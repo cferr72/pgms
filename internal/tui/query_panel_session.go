@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/radix29/pgmo"
@@ -95,6 +96,9 @@ func (p *QueryPanel) sessionToolReason(i int) string {
 	case p.connectingTo != "":
 		return "Still connecting"
 	case !p.connected():
+		if p.conn != nil && p.conn.IsEntra() {
+			return entraRecoveryMessage
+		}
 		return "Not connected — use Query > Reconnect or Connect"
 	case p.executing:
 		return "A query is executing in this window"
@@ -229,6 +233,9 @@ func (p *QueryPanel) databaseMenuItems(dbs []*pgmo.Database) []controls.MenuItem
 		if d.IsInvalid() {
 			note = "invalid (a DROP DATABASE was interrupted)"
 		}
+		if !p.supportsDatabase(name) {
+			ok, note = false, "Fabric HorizonDB preview supports only postgres"
+		}
 		items = append(items, controls.MenuItem{
 			Label:   label,
 			Enabled: func() bool { return ok },
@@ -245,6 +252,9 @@ func (p *QueryPanel) databaseMenuItems(dbs []*pgmo.Database) []controls.MenuItem
 // session. A failed dial leaves the tab where it was.
 func (p *QueryPanel) changeDatabase(database string) {
 	switch {
+	case !p.supportsDatabase(database):
+		p.app.setStatus("Fabric HorizonDB preview supports only postgres")
+		return
 	case database == p.database:
 		return
 	case p.sessionToolReason(sessToolDatabase) != "":
@@ -259,6 +269,11 @@ func (p *QueryPanel) changeDatabase(database string) {
 	})
 }
 
+func (p *QueryPanel) supportsDatabase(name string) bool {
+	return p.conn == nil || !p.conn.IsEntra() ||
+		!strings.HasSuffix(strings.ToLower(p.conn.Opts.Host), ".horizondb.fabric.microsoft.com") || name == "postgres"
+}
+
 // onExplorerConnection reports whether p is connected under the same
 // identity (server, user, service) as Object Explorer's sc, so a database
 // node of sc names a database p could move to. Identity, not pointer: a
@@ -266,7 +281,7 @@ func (p *QueryPanel) changeDatabase(database string) {
 // never on it.
 func (p *QueryPanel) onExplorerConnection(sc *db.ServerConn) bool {
 	return p != nil && p.connected() && sc != nil &&
-		p.conn.Opts.IdentityKey() == sc.Opts.IdentityKey()
+		connectionIdentity(p.conn) == connectionIdentity(sc)
 }
 
 // activeDatabase reports whether the database name on Object Explorer's
@@ -280,7 +295,7 @@ func activeDatabase(p *QueryPanel, sc *db.ServerConn, name string) bool {
 // than p's.
 func (p *QueryPanel) canUseDatabase(sc *db.ServerConn, node *explorerNode) bool {
 	return p.onExplorerConnection(sc) && sc.IsOpen() && p.sessionToolReason(sessToolDatabase) == "" &&
-		!node.data.Disabled && node.data.DBName != "" && p.database != node.data.DBName
+		!node.data.Disabled && node.data.DBName != "" && p.database != node.data.DBName && p.supportsDatabase(node.data.DBName)
 }
 
 // useDatabaseMenuItem is a database node's Use Database item: it moves the

@@ -9,6 +9,9 @@ import (
 
 // applyHistory fills the form from History row i.
 func (d *ConnectDialog) applyHistory(i int) {
+	if d.usingEntra() {
+		return
+	}
 	if i < 0 || i >= len(d.historyConns) {
 		return
 	}
@@ -19,6 +22,9 @@ func (d *ConnectDialog) applyHistory(i int) {
 // showing, matched on the saved-connection key; a form matching nothing
 // saved leaves it.
 func (d *ConnectDialog) syncHistorySelection() {
+	if d.usingEntra() {
+		return
+	}
 	opts, _ := d.currentOptions()
 	name := opts.GeneratedName()
 	for i, c := range d.historyConns {
@@ -34,6 +40,10 @@ func (d *ConnectDialog) syncHistorySelection() {
 // does not recover. The confirmation is a nested dialog, leaving this one
 // inert, so the selection cannot move under the callback.
 func (d *ConnectDialog) deleteSelectedHistory() {
+	if d.usingEntra() {
+		d.app.setStatus(entraUnsupportedMessage)
+		return
+	}
 	i := d.history.Selected()
 	if i < 0 || i >= len(d.historyConns) || d.app == nil || d.app.cfg == nil {
 		return
@@ -68,6 +78,10 @@ func (d *ConnectDialog) deleteSelectedHistory() {
 // connection (config.Config.SetProfile). The highlight stays on the same
 // entry, which reloadHistory may renumber.
 func (d *ConnectDialog) profileSelectedHistory() {
+	if d.usingEntra() {
+		d.app.setStatus(entraUnsupportedMessage)
+		return
+	}
 	i := d.history.Selected()
 	if i < 0 || i >= len(d.historyConns) || d.app == nil || d.app.cfg == nil {
 		return

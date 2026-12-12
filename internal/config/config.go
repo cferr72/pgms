@@ -91,6 +91,15 @@ func AllColorThemes() []ColorTheme {
 // otherwise.
 const DefaultPort = 5432
 
+// AuthMethod is runtime-only; saved connections always use ordinary authentication.
+type AuthMethod int
+
+const (
+	AuthPassword AuthMethod = iota
+	AuthEntraMFA
+	AuthEntraDeviceCode
+)
+
 // Connection is one saved server connection, the Connect dialog's fields
 // (P7.5). Password is plaintext in memory; Load and Save encrypt at the JSON
 // boundary (see secret.go).
@@ -100,7 +109,8 @@ const DefaultPort = 5432
 // typed in the dialog is parsed into these fields, never stored whole, so a
 // password in it is sealed like any other.
 type Connection struct {
-	Name string `json:"name"`
+	AuthMethod AuthMethod `json:"-"`
+	Name       string     `json:"name"`
 	// Host is a host name, an IP address, a Unix-domain socket directory or a
 	// comma-separated list of them, as libpq's host.
 	Host     string `json:"host"`
@@ -550,8 +560,12 @@ const MaxSavedConnections = 30
 // AddOrUpdate saves a successful connection. Name is set to
 // conn.GeneratedName(), the dedup key: a match is replaced, and its Profile and
 // MaxAllow carry over. The entry moves to the end (most recent) and the oldest
-// unnamed entries are trimmed to MaxSavedConnections.
+// unnamed entries are trimmed to MaxSavedConnections. Runtime-only authentication
+// methods are ignored without touching history or the original saved profile.
 func (c *Config) AddOrUpdate(conn Connection) {
+	if conn.AuthMethod != AuthPassword {
+		return
+	}
 	conn.Name = conn.GeneratedName()
 	// Remember Password off: the entry is saved without a password, and the
 	// replaced entry's ciphertext goes with it.

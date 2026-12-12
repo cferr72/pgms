@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -28,6 +29,63 @@ func fakeSession(qp *QueryPanel, tx query.TxStatus) {
 	qp.conn = &db.ServerConn{Opts: config.Connection{Host: "srv", User: "alice"}}
 	qp.session = &query.Session{}
 	qp.database, qp.pid, qp.tx = "app", 4242, tx
+}
+
+func TestEntraMissingChildOwnerAndReconnectFailClosed(t *testing.T) {
+	a, qp := newQueryApp(t)
+	sc := &db.ServerConn{Opts: config.Connection{
+		AuthMethod: config.AuthEntraMFA, Host: "fixture.postgres.database.azure.com",
+	}}
+	a.connectForQueryPanel(qp, sc, "postgres", nil)
+	if qp.conn == nil || !qp.conn.IsEntra() || qp.conn == sc || qp.connectingTo != "" || a.statusText != entraRecoveryMessage {
+		t.Fatal("missing owner started a child dial or lost the tab's authentication marker")
+	}
+	qp.Reconnect()
+	if queryReconnectable(qp) || a.statusText != entraUnsupportedMessage {
+		t.Fatal("Entra query reconnect was available")
+	}
+	for _, guidance := range []string{qp.notConnectedMessage(), qp.lostSessionGuidance(), qp.lostConnectionGuidance(), qp.sessionToolReason(sessToolDatabase)} {
+		if !strings.Contains(guidance, "server root") || strings.Contains(guidance, "Query > Reconnect") {
+			t.Fatalf("incorrect Entra recovery guidance: %s", guidance)
+		}
+	}
+}
+
+func TestEntraDisconnectPreservesQueryContentAndDetachesPendingTabs(t *testing.T) {
+	a, qp := newQueryApp(t)
+	root := &db.ServerConn{Opts: config.Connection{AuthMethod: config.AuthEntraMFA}}
+	ordinary := &db.ServerConn{}
+	a.connections = []*db.ServerConn{ordinary, root}
+	a.entraWorkspace = root
+	qp.conn = root
+	qp.editor.SetText("SELECT 'retained editor'")
+	qp.setResult(testResult(), false)
+	result := qp.result
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	qp.executing, qp.cancel = true, cancel
+	pending := a.openQueryWithText(nil, "", "SELECT 'pending editor'")
+	pending.connectSource = root
+	pending.connectingTo, pending.connectingDB = "fixture", "postgres"
+	a.disconnect(root)
+	if ctx.Err() == nil || qp.executing || qp.session != nil || qp.result != result || qp.editor.Text() != "SELECT 'retained editor'" {
+		t.Fatal("disconnect lost editor/results or left execution attached")
+	}
+	if pending.connectSource != nil || pending.connectingTo != "" || pending.conn == nil || !pending.conn.IsEntra() || pending.conn == root {
+		t.Fatal("pending tab lost its disconnected authentication marker")
+	}
+	if a.entraWorkspace != nil || !slices.Equal(a.connections, []*db.ServerConn{ordinary}) || a.confirmDialog().Visible() {
+		t.Fatal("disconnect retained the slot, affected an ordinary root, or requested confirmation")
+	}
+	a.entraWorkspace = &db.ServerConn{Opts: root.Opts}
+	a.connections = append(a.connections, a.entraWorkspace)
+	if qp.session != nil || pending.session != nil || qp.conn == a.entraWorkspace || pending.conn == a.entraWorkspace {
+		t.Fatal("old tabs reattached to a later root")
+	}
+	a.connectDialog().ShowForQueryPanel(pending, nil)
+	if a.connectDialog().Visible() {
+		t.Fatal("old pending Entra tab offered a standalone sign-in")
+	}
 }
 
 // The connection bar says where the panel runs and in what transaction

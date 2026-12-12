@@ -15,6 +15,7 @@ func TestServiceFileHonoursPGSERVICEFILE(t *testing.T) {
 	t.Setenv("PGSERVICEFILE", "")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("APPDATA", "")
 	if got, want := ServiceFile(), filepath.Join(home, ".pg_service.conf"); got != want {
 		t.Errorf("ServiceFile() = %q, want %q", got, want)

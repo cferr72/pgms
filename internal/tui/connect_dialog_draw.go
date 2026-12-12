@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/tuikit/controls"
@@ -12,6 +13,10 @@ import (
 // layoutFields positions every control for the current pane mode, here
 // rather than in Draw so the mouse code reads the geometry that was painted.
 func (d *ConnectDialog) layoutFields() {
+	if shown := d.usingEntra() && d.fabricDraft(); shown != d.scopeShown {
+		d.scopeShown = shown
+		d.rebuildFocusable()
+	}
 	if want := d.Rect().W >= connectTwoPaneWidth; want != d.twoPane {
 		d.twoPane = want
 		d.rebuildFocusable()
@@ -34,10 +39,25 @@ func (d *ConnectDialog) layoutFields() {
 	d.tabRect = core.Rect{X: rx, Y: inner.Y, W: max(0, inner.Right()-rx), H: 1}
 
 	row := inner.Y + 2
-	for _, f := range []interface{ SetBounds(x, y int) }{
+	if d.target == nil {
+		d.ddAuth.SetBounds(rx, row)
+		row++
+	}
+	firstRow := row
+	fields := []interface{ SetBounds(x, y int) }{
 		d.fHost, d.fPort, d.fDatabase, d.fUser, d.fPassword, d.cbRemember,
 		d.ddSSLMode, d.fRootCert, d.ddService,
-	} {
+	}
+	if d.usingEntra() {
+		fields = []interface{ SetBounds(x, y int) }{
+			d.fHost, d.fPort, d.fDatabase, d.fUser, d.fTenant, d.fClient,
+		}
+		if d.fabricDraft() {
+			fields = append(fields, d.fScope)
+		}
+		fields = append(fields, d.fRootCert)
+	}
+	for _, f := range fields {
 		f.SetBounds(rx, row)
 		row++
 	}
@@ -51,13 +71,13 @@ func (d *ConnectDialog) layoutFields() {
 
 	// The Connection String editor fills what the shared section leaves,
 	// under its label, with a row kept for a parse error.
-	d.connStrLabelY = inner.Y + 2
+	d.connStrLabelY = firstRow
 	d.fConnStr.SetBounds(rx, d.connStrLabelY+1, w, max(1, d.extraPropsLabelY-2-(d.connStrLabelY+1)))
 }
 
 // rightWidth is the tabbed pane's content width, from real widget geometry.
 func (d *ConnectDialog) rightWidth() int {
-	return d.fPassword.InputX() + d.fPassword.Width() + 2 - d.rightX
+	return d.fHost.InputX() + d.fHost.Width() + 2 - d.rightX
 }
 
 // tabBar returns the right pane's tab bar, built fresh each call; drawing
@@ -85,8 +105,15 @@ func (d *ConnectDialog) Draw(s tcell.Screen) {
 	if d.twoPane {
 		d.drawHistoryPane(s, labelStyle)
 	}
-	d.tabBar().Draw(s)
+	if d.usingEntra() {
+		core.DrawText(s, d.rightX, d.tabRect.Y, labelStyle, "Connection Properties")
+	} else {
+		d.tabBar().Draw(s)
+	}
 	core.DrawHLine(s, d.rightX, d.tabRect.Y+1, d.rightWidth(), theme.StyleDialogLine())
+	if d.target == nil {
+		d.ddAuth.Draw(s)
+	}
 
 	w := d.rightWidth()
 	switch d.tab {
@@ -100,16 +127,36 @@ func (d *ConnectDialog) Draw(s tcell.Screen) {
 		for _, f := range d.inputFields() {
 			f.Draw(s)
 		}
-		d.cbRemember.Draw(s)
-		d.ddSSLMode.Draw(s)
-		d.ddService.Draw(s)
+		if !d.usingEntra() {
+			d.cbRemember.Draw(s)
+			d.ddSSLMode.Draw(s)
+			d.ddService.Draw(s)
+		} else {
+			hint := "TLS: verify-full (system trust or Root Certificate)"
+			if d.fabricDraft() {
+				hint = "TLS: verify-full; blank scope uses oss-rdbms"
+			}
+			core.DrawTextClipped(s, d.rightX, d.hintY, w, theme.StyleDialogDim(), "* these fields require proper testing")
+			core.DrawTextClipped(s, d.rightX, d.hintY+1, w, theme.StyleDialogDim(), hint)
+		}
 		if d.passwordHint != "" {
 			core.DrawTextClipped(s, d.rightX, d.hintY, w, theme.StyleDialogDim(), d.passwordHint)
 		}
 	}
 
-	d.drawSection(s, "Custom Properties", d.extraPropsLabelY)
-	d.fExtraProps.Draw(s)
+	if d.usingEntra() {
+		d.drawSection(s, "Microsoft Entra", d.extraPropsLabelY)
+		first, second := "Tenant/Client ID blank: Microsoft SDK defaults.", "Development sign-in; production: registered app."
+		if strings.TrimSpace(d.fClient.Value()) != "" {
+			first = "Registered app; tenant required for single-tenant."
+			second = "pgMS does not save sign-in settings or tokens."
+		}
+		core.DrawTextClipped(s, d.rightX, d.extraPropsLabelY+1, w, theme.StyleDialogDim(), first)
+		core.DrawTextClipped(s, d.rightX, d.extraPropsLabelY+2, w, theme.StyleDialogDim(), second)
+	} else {
+		d.drawSection(s, "Custom Properties", d.extraPropsLabelY)
+		d.fExtraProps.Draw(s)
+	}
 
 	d.DrawSeparator(s)
 	d.DrawSplitButtons(s, connectLeftButtons, connectRightButtons, d.btnFocus, d.buttonsDisabled())
@@ -117,9 +164,12 @@ func (d *ConnectDialog) Draw(s tcell.Screen) {
 	d.drawConnecting(s, labelStyle)
 
 	// Last, so an open list is not painted over by what lies below it.
-	if d.tab == connectTabProperties {
+	if d.tab == connectTabProperties && !d.usingEntra() {
 		d.ddSSLMode.DrawOverlay(s)
 		d.ddService.DrawOverlay(s)
+	}
+	if d.target == nil {
+		d.ddAuth.DrawOverlay(s)
 	}
 }
 
@@ -154,5 +204,5 @@ func (d *ConnectDialog) drawConnecting(s tcell.Screen, style tcell.Style) {
 	x, y := l.GapX, l.RightY
 	connectSpinner.DrawSince(s, x, y, style, d.connectStarted)
 	lx := x + connectSpinner.Width() + 1
-	core.DrawText(s, lx, y, style, core.Truncate("Connecting...", max(0, l.GapX+l.GapW-lx)))
+	core.DrawText(s, lx, y, style, core.Truncate(d.connectLabel, max(0, l.GapX+l.GapW-lx)))
 }

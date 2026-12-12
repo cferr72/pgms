@@ -334,7 +334,7 @@ func sameObject(a, b *explorerNode) bool {
 // profileOf is the profile name opts is saved under, or "" when it has none.
 // Display only: the connection itself is never renamed. Nil-safe.
 func (a *App) profileOf(opts config.Connection) string {
-	if a == nil || a.cfg == nil {
+	if a == nil || a.cfg == nil || opts.AuthMethod != config.AuthPassword {
 		return ""
 	}
 	if saved, err := a.cfg.ProfileByName(opts.GeneratedName()); err == nil {

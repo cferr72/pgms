@@ -22,7 +22,7 @@ func TestTextMatchesFormatText(t *testing.T) {
 			continue
 		}
 		got := mustParseFile(t, path).Text()
-		gl, wl := strings.Split(figures.ReplaceAllString(got, "#"), "\n"), strings.Split(figures.ReplaceAllString(string(want), "#"), "\n")
+		gl, wl := strings.Split(figures.ReplaceAllString(got, "#"), "\n"), strings.Split(figures.ReplaceAllString(strings.ReplaceAll(string(want), "\r\n", "\n"), "#"), "\n")
 		for i := range max(len(gl), len(wl)) {
 			var g, w string
 			if i < len(gl) {

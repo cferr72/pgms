@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -86,6 +87,10 @@ func NewGenerateScriptsDialog(app *App) *GenerateScriptsDialog {
 
 // showGenerateScriptsFor opens Generate Scripts on one database.
 func (a *App) showGenerateScriptsFor(sc *db.ServerConn, dbName string) {
+	if sc != nil && sc.IsEntra() && !sc.EntraActive() {
+		a.setStatus(entraRecoveryMessage)
+		return
+	}
 	if !a.requireConn(sc) {
 		return
 	}
@@ -105,6 +110,10 @@ func (d *GenerateScriptsDialog) show(sc *db.ServerConn, dbName string) {
 func (d *GenerateScriptsDialog) onLoadPage(page, seq int) {
 	if page == genScriptsObjectsPage {
 		d.SetPageForm(page, seq, d.objectsForm())
+		return
+	}
+	if d.sc.IsEntra() {
+		d.SetPageForm(page, seq, d.generalForm(nil, errors.New(entraUnsupportedMessage)))
 		return
 	}
 	find, server := d.findPgDump, d.sc.Server.Version()
@@ -127,6 +136,9 @@ func (d *GenerateScriptsDialog) onLoadPage(page, seq int) {
 // generalForm is the General page: c is the pg_dump found, or why none can
 // be used (dumpErr).
 func (d *GenerateScriptsDialog) generalForm(c *dump.Client, dumpErr error) *propsheet.Form {
+	if d.sc != nil && d.sc.IsEntra() {
+		c, dumpErr = nil, errors.New(entraUnsupportedMessage)
+	}
 	pgDumpLabel := "pg_dump --schema-only"
 	if dumpErr == nil {
 		pgDumpLabel = c.String() + " --schema-only"
@@ -214,6 +226,12 @@ func (d *GenerateScriptsDialog) script() {
 	groups := d.groups()
 	usePgDump := d.engine.Selected() == genScriptsPgDump && d.pgDump != nil
 	switch {
+	case d.sc.IsEntra() && d.engine.Selected() == genScriptsPgDump:
+		d.SetMessage(entraUnsupportedMessage, true)
+		return
+	case d.sc.IsEntra() && !d.sc.EntraActive():
+		d.SetMessage(entraRecoveryMessage, true)
+		return
 	case groups != nil && len(groups) == 0:
 		d.SetMessage("Tick at least one object type on Objects.", true)
 		return
@@ -233,6 +251,9 @@ func (d *GenerateScriptsDialog) script() {
 	task, ctx := a.tasks.Start(sc.Server.Context(), "Generate Scripts: "+dbName)
 	a.setStatus(task.Label + " started — Tools > Background Tasks to follow or cancel it")
 	deliver := func(text, msg string) {
+		if sc.IsEntra() && !sc.EntraActive() {
+			return
+		}
 		if toFile {
 			a.saveScriptAs(nodeData{Type: NodeDatabase, DBName: dbName, Name: dbName}, text)
 			a.setStatus(msg)
@@ -291,6 +312,9 @@ func (d *GenerateScriptsDialog) script() {
 
 // runPgDump is the pg_dump engine's run, on the connection's own options.
 func runPgDump(ctx context.Context, c *dump.Client, sc *db.ServerConn, dbName string, o dump.SchemaOptions) (string, error) {
+	if sc.IsEntra() {
+		return "", errors.New(entraUnsupportedMessage)
+	}
 	co, err := db.ToOptions(sc.Opts, db.RoleExplorer)
 	if err != nil {
 		return "", err
