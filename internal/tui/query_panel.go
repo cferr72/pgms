@@ -10,6 +10,7 @@ import (
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/format"
 	"github.com/radix29/pgms/internal/query"
+	"github.com/radix29/pgms/internal/tui/planview"
 	"github.com/radix29/pgms/internal/tui/sqledit"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/controls/editor"
@@ -135,9 +136,14 @@ type QueryPanel struct {
 	formatRun latest
 	formatJob *formatJob
 
-	result    *query.Result // last run's result; nil until the first
-	activeTab int           // 0..len(result.Sets)-1 = grids; len(result.Sets) = Messages
-	tabRect   core.Rect     // the results tab bar's row; zero while hidden
+	result *query.Result // last run's result; nil until the first, and after an estimated plan
+	// planView is the Execution Plan tab: nil until a plan, and after a run
+	// that made none (query_panel_plan.go). With result nil it is an
+	// estimated plan's, its notes in planMessages (resultTabs).
+	planView     *planview.PlanView
+	planMessages []query.Message
+	activeTab    int       // see resultTabs: the grids, the Execution Plan, then Messages
+	tabRect      core.Rect // the results tab bar's row; zero while hidden
 
 	// statusRect is the results area's bottom row, where drawResultsStatus
 	// paints the status line on the Messages tab (the grid draws its own).
@@ -341,7 +347,7 @@ func (p *QueryPanel) layoutChildren() {
 	p.editor.SetBounds(top.X, top.Y, top.W, top.H)
 	// Once a result exists, the results area's first row is its tab bar.
 	respY, respH := bottom.Y, bottom.H
-	if p.result != nil && bottom.H > 1 {
+	if p.tabCount() > 0 && bottom.H > 1 {
 		p.tabRect = core.Rect{X: bottom.X, Y: bottom.Y, W: bottom.W, H: 1}
 		respY, respH = bottom.Y+1, bottom.H-1
 	} else {
@@ -358,6 +364,9 @@ func (p *QueryPanel) layoutChildren() {
 	p.results.SetBounds(bottom.X, respY, bottom.W, respH)
 	p.messages.SetBounds(bottom.X, respY, bottom.W, msgH)
 	p.resultsText.SetBounds(bottom.X, respY, bottom.W, msgH)
+	if p.planView != nil {
+		p.planView.SetBounds(bottom.X, respY, bottom.W, msgH)
+	}
 }
 
 // SetResultsMode changes how results show (Query > Results To …); the
@@ -403,6 +412,9 @@ func (p *QueryPanel) syncFocusVisuals() {
 	p.results.Focus(p.resultsHasFocus())
 	p.messages.Focus(p.resultsHasFocus())
 	p.resultsText.Focus(p.resultsHasFocus())
+	if p.planView != nil {
+		p.planView.SetActive(p.resultsHasFocus() && p.planTabActive())
+	}
 }
 
 // setResultsFocused moves keyboard focus between the editor and results.
@@ -431,6 +443,9 @@ func (p *QueryPanel) FocusedClipboardTarget() core.ClipboardTarget {
 	}
 	if p.textTabActive() {
 		return p.resultsText
+	}
+	if p.planTabActive() {
+		return p.planView
 	}
 	if _, ok := p.activeResultSet(); ok {
 		return p.results

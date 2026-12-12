@@ -1270,3 +1270,55 @@ routing, clipboard), its names and keys. What differs is PostgreSQL's:
   callers is not worth an API to keep stable. Ported, as T5's remainder was.
 - **PlanPanel** is gossms's, the plan viewer's window; Top Queries' Show
   Plan opens one instead of the JSON in a query window.
+
+## Query window plans: EXPLAIN on the session, the actual plan rolled back (2026-12-12)
+
+P12.3 ports gossms's Estimated Execution Plan and Include Actual Execution
+Plan: the Query menu items (after Refresh IntelliSense Cache, as gossms
+places them, no key — Ctrl+L stays Delete Line), the toolbar's Est.Plan
+and Act.Plan (DropRank 5 and 6), the App-wide toggle off at startup, the
+results area's Execution Plan tab (before Messages; alone with Messages
+for an estimated plan) and its `[ Expand ]` to a PlanPanel. What differs
+is PostgreSQL's:
+
+- **EXPLAIN runs on the window's own session** (`query.Session`), never
+  pgmo's `Database.Explain` and its pool: the statement may read the
+  session's temporary tables, follow its search_path, or sit in its open
+  transaction. The head is pgmo's (`ExplainOptions.Prefix`, added for
+  this), so the options stay explicit as `Explain` sends them.
+- **Every EXPLAIN is rolled back**, as pgmo's are: on an idle session in a
+  `BEGIN … ROLLBACK` of its own, inside an open block to a savepoint
+  (`pgms_explain`), released after — so a failing EXPLAIN does not fail
+  the user's block. A failed block gets neither; the server refuses the
+  EXPLAIN and says why. The ROLLBACK is sent after a cancel too. Under
+  Autocommit off, the plan's statement opens no block of the user's.
+- **An actual plan replaces the statement's rows.** EXPLAIN ANALYZE
+  returns the plan, not the result, and SQL Server's both-at-once has no
+  PostgreSQL counterpart a non-superuser can use (auto_explain's
+  `log_level` is superuser-only). Running the statement twice, once for
+  rows and once for the plan, was rejected: a write would happen twice
+  and the timings would be of a warm second run. So with the toggle on,
+  Execute sends each statement EXPLAIN takes (`query.Explainable`: SELECT,
+  INSERT, UPDATE, DELETE, MERGE, VALUES, WITH, TABLE, EXECUTE, DECLARE,
+  CREATE … AS) under `EXPLAIN (ANALYZE, BUFFERS, TIMING, SUMMARY)` and
+  rolls it back; every other statement (CREATE TABLE, SET, DO) runs as
+  Execute runs it and is kept. Results To File ignores the toggle, as
+  gossms's does.
+- **A script that writes asks first** (`query.Writes`: INSERT, UPDATE,
+  DELETE, MERGE, a WITH holding one, CREATE … AS, SELECT … INTO, EXECUTE),
+  naming the verbs, Yes the default: the user who pressed Execute on an
+  UPDATE gets it undone. A SELECT is rolled back too (a function it calls
+  may write) but does not ask.
+- **The estimated plan skips what EXPLAIN cannot take**, with a Messages
+  note, and runs nothing; a statement that depends on a skipped one (a
+  SELECT from a table the script creates) fails, as SSMS's does.
+- **One document**: the run's EXPLAIN documents are merged into one JSON
+  array, each entry led by its `"Query Text"` (auto_explain's key, which
+  pgmo and the viewer already read), laid out as EXPLAIN lays out its own:
+  the statement selector names each statement, and the JSON tab holds a
+  document the viewer reads back (P12.4's Save).
+- **An error's position is the statement's**: the EXPLAIN head's length is
+  taken off, so the caret and Messages' go-to-line point into the editor.
+- **Top Queries' keyword classifier moved** to `internal/query`
+  (`FirstKeyword`, `HasWord`, `Explainable`), shared with the plans.
+

@@ -100,7 +100,7 @@ pgms/
 │   ├── config/              # saved connections (JSON in the user config dir /pgms/), profiles, AES-256-GCM password store (pgms.key), libpq service/pgpass lookups (D7)
 │   ├── db/                  # pgmo connection wrapper: config.Connection → pgmo.ConnectionOptions, per-role application_name, Custom Properties, the Connect preview, PasswordSource (D7); capability probe cached per connection over a keyed single-flight (flight.go)
 │   ├── activity/            # Activity Monitor collection over pgmo's pg_stat_* readings: differencing, wait-event categories, 30-minute store, collectors
-│   ├── query/               # script executor: a Session per query tab (pgmo OpenSession), statements sent one by one (extended protocol), result sets, notices, command tags, psql-worded errors, transaction state, cancel; Max fetch rows (stop reading, cancel the statement), a RowSink for Results To File, column kinds per type OID (cells stay the server's text)
+│   ├── query/               # script executor: a Session per query tab (pgmo OpenSession), statements sent one by one (extended protocol), result sets, notices, command tags, psql-worded errors, transaction state, cancel; Max fetch rows (stop reading, cancel the statement), a RowSink for Results To File, column kinds per type OID (cells stay the server's text); plans on the session itself (plan.go: ExplainEstimated, WithActualPlan — EXPLAIN ANALYZE in a rolled-back block or savepoint — merged into one EXPLAIN JSON document with each statement's Query Text)
 │   ├── explain/             # parses EXPLAIN (FORMAT JSON) into an operator tree; derived figures and warnings; the plan as FORMAT TEXT; plan comparison. No TUI/DB deps
 │   ├── dump/                # pg_dump / pg_restore / pg_dumpall runner: tool discovery, version check, temp PGPASSFILE (P10.3's pg_dump --schema-only; the rest P13; PLAN D12)
 │   ├── maintenance/         # the Maintenance menu without a screen: VACUUM/ANALYZE/REINDEX/CLUSTER/REFRESH through pgmo's writes on a session of the run's own, its pg_stat_progress_* row (by PID) worded as one sentence, its notices kept
@@ -222,16 +222,17 @@ pgms/
 │       ├── picture_panel_draw.go # the picture panel's toolbar facts and the art, centred or scrolled
 │       ├── picture_panel_input.go # the picture panel's toolbar, keys, mouse and Save As (the original bytes)
 │       ├── profile_dialog.go # names a saved connection for the command line and sets its operation ceiling (Connect's Profile...)
-│       ├── plan_panel.go    # PlanPanel: a top-level window over one planview.PlanView (Top Queries' Show Plan), openPlanPanel
+│       ├── plan_panel.go    # PlanPanel: a top-level window over one planview.PlanView (Top Queries' Show Plan, the Execution Plan tab's Expand), openPlanPanel
 │       ├── progress_job.go  # runWithProgress: a menu-driven write behind tuikit's progress dialog (Cancel, the reveal delay, serverWriteTimeout)
 │       ├── query_panel.go   # QueryPanel (P9.4): editor over results behind a splitter, its connection/session/transaction-state fields, Results To Grid/Text/File mode, Dirty/Text, layout, focus
 │       ├── query_panel_draw.go # the connection bar (server | user (pid) | database | transaction state), the results status line and its Max fetch rows alert
 │       ├── query_panel_exec.go # Execute/Execute Selection on the session in the background, Cancel (cancel request), Reconnect, Close, endTransaction, setResult
 │       ├── query_panel_input.go # keys (F5, Ctrl+Enter, Ctrl+R, Ctrl+PgUp/PgDn, splitter) and mouse routing with drag zones
 │       ├── query_panel_export.go # Results To File (the destination asked first, rows streamed to CSV through a temp file committed only by a clean run) and Export Results (the set on screen, in the order shown, to CSV/TSV/JSON/XML; gokit export, kinds by type OID)
+│       ├── query_panel_plan.go # Query > Estimated Execution Plan and Actual Execution Plan (toolbar Est.Plan / Act.Plan): the Execution Plan tab (a planview.PlanView, Expand to a PlanPanel), the prompt before an actual plan of a script that writes
 │       ├── query_panel_session.go # the session settings toolbar under the connection bar (P9.8): Database picker (a new connection — no USE; Use Database on a database node, the active window's database emphasised), search_path and statement_timeout (set_config, set again on the next session), Autocommit off (psql's); the Query menu's items for them
 │       ├── query_panel_sort.go # the results grid's column sort: header click / cell menu, by type OID (integers, floats, numeric exactly, timestamptz by instant, NULL last), display-only permutation, large sets off the UI goroutine
-│       ├── query_panel_tabs.go # result tabs: a grid (or text) per set, Messages (error lines coloured, Enter/double-click goes to the error's line), alignment by column kind
+│       ├── query_panel_tabs.go # result tabs: a grid (or text) per set, the Execution Plan, Messages (error lines coloured, Enter/double-click goes to the error's line), alignment by column kind
 │       ├── query_panel_text.go # Results To Text: a set in psql's aligned format (centred headers, numbers right, "+" continuations, "(n rows)"), large sets formatted off the UI goroutine
 │       ├── role_membership.go # Role Properties' Member Of and Members pages: a toggle grid of Granted/Admin (+ Inherit/Set on 16+) per other role, one GRANT or REVOKE per change
 │       ├── role_props.go    # Role Properties: General (attributes, connection limit, password and its expiry), the membership pages, Parameters, Comment

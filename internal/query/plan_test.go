@@ -1,0 +1,92 @@
+package query
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/radix29/pgmo"
+)
+
+// Explainable and Writes tell statements apart by their keywords, outside
+// comments and literals.
+func TestExplainableWrites(t *testing.T) {
+	for _, c := range []struct {
+		text            string
+		explain, writes bool
+	}{
+		{"SELECT 1", true, false},
+		{"-- c\n/* d */ select * from t", true, false},
+		{"(SELECT 1) UNION SELECT 2", true, false},
+		{"TABLE t", true, false},
+		{"VALUES (1)", true, false},
+		{"WITH x AS (SELECT 1) SELECT * FROM x", true, false},
+		{"WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d", true, true},
+		{"SELECT 'update' FROM t", true, false},
+		{`SELECT "insert" FROM t`, true, false},
+		{"SELECT * INTO t2 FROM t", true, true},
+		{"INSERT INTO t VALUES (1)", true, true},
+		{"update t set a = 1", true, true},
+		{"DELETE FROM t", true, true},
+		{"MERGE INTO t USING s ON true WHEN MATCHED THEN DO NOTHING", true, true},
+		{"EXECUTE p(1)", true, true},
+		{"DECLARE c CURSOR FOR SELECT 1", true, false},
+		{"CREATE TABLE t2 AS SELECT 1", true, true},
+		{"CREATE MATERIALIZED VIEW v AS SELECT 1", true, true},
+		{"CREATE TABLE t2 (a int)", false, false},
+		{"SET search_path = x", false, false},
+		{"BEGIN", false, false},
+		{"DO $$ BEGIN END $$", false, false},
+		{"", false, false},
+	} {
+		if got := Explainable(c.text); got != c.explain {
+			t.Errorf("Explainable(%q) = %v", c.text, got)
+		}
+		if c.explain {
+			if got := Writes(c.text); got != c.writes {
+				t.Errorf("Writes(%q) = %v", c.text, got)
+			}
+		}
+	}
+}
+
+// The run's documents merge into one EXPLAIN document, each entry led by
+// its statement, which pgmo's parser reads back.
+func TestMergePlans(t *testing.T) {
+	if mergePlans(nil) != nil {
+		t.Error("no plans: want nil")
+	}
+	doc := "[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Result\"\n    }\n  }\n]"
+	two := "[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Seq Scan\"\n    }\n  }\n]"
+	got := mergePlans([]planDoc{{json: []byte(doc), text: "SELECT 1 < 2"}, {json: []byte("not json"), text: "x"},
+		{json: []byte(two), text: "SELECT \"a\"\nFROM t"}})
+	plans, err := pgmo.ParseExplainJSON(got)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, got)
+	}
+	if len(plans) != 2 || plans[0].QueryText != "SELECT 1 < 2" || plans[1].QueryText != "SELECT \"a\"\nFROM t" ||
+		plans[0].Plan.NodeType != "Result" || plans[1].Plan.NodeType != "Seq Scan" {
+		t.Fatalf("plans %+v\n%s", plans, got)
+	}
+	if !strings.HasPrefix(string(got), "[\n  {\n    \"Query Text\": \"SELECT 1 < 2\",\n    \"Plan\"") {
+		t.Errorf("layout:\n%s", got)
+	}
+}
+
+// An error's position moves from the EXPLAIN to the statement.
+func TestShiftPosition(t *testing.T) {
+	head := "EXPLAIN (FORMAT JSON)\n"
+	err := shiftPosition(&pgconn.PgError{Position: int32(len(head)) + 8}, head)
+	if pe, ok := errors.AsType[*pgconn.PgError](err); !ok || pe.Position != 8 {
+		t.Errorf("shifted %v", err)
+	}
+	err = shiftPosition(&pgconn.PgError{Position: 3}, head)
+	if pe, _ := errors.AsType[*pgconn.PgError](err); pe.Position != 0 {
+		t.Errorf("in the head: %d", pe.Position)
+	}
+	plain := errors.New("x")
+	if shiftPosition(plain, head) != plain {
+		t.Error("not a PgError: changed")
+	}
+}

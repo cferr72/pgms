@@ -9,8 +9,8 @@ import (
 )
 
 // PlanPanel is a top-level window showing one EXPLAIN plan in its own
-// planview.PlanView: Top Queries' Show Plan opens one (gossms's PlanPanel,
-// opened there by the Execution Plan tab's "[ Expand ]" and File > Open).
+// planview.PlanView: Top Queries' Show Plan and a query window's Execution
+// Plan tab's "[ Expand ]" open one (gossms's PlanPanel).
 // Every Show Plan creates a new PlanPanel. It's an ordinary closable panel
 // (no Closable() override), so it gets the tab bar's [x] like a Query window.
 type PlanPanel struct {
@@ -41,10 +41,16 @@ func (a *App) openPlanPanel(title string, data []byte) error {
 	if err != nil {
 		return err
 	}
+	a.openParsedPlanPanel(title, plan)
+	return nil
+}
+
+// openParsedPlanPanel opens plan, already parsed, in a new PlanPanel titled
+// title, focused: the Execution Plan tab's "[ Expand ]" hands its own over.
+func (a *App) openParsedPlanPanel(title string, plan *explain.Plan) {
 	a.panels.SetActiveIndex(a.panels.AddPanel(NewPlanPanel(a, title, plan)))
 	a.focusPanels()
 	a.setStatus("Opened " + title)
-	return nil
 }
 
 // Title returns the panel's tab/window title (Panel interface).

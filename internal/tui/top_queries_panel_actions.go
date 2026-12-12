@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgsql"
+	"github.com/radix29/pgms/internal/query"
 	"github.com/radix29/tuikit/core"
 )
 
@@ -17,60 +17,6 @@ import (
 // query window, and Reset — its counters or every statement's (gossms's
 // query_store_panel_plans.go, whose plan actions have no PostgreSQL
 // counterpart).
-
-// tqExplainable are the first keywords of the statements EXPLAIN takes
-// (pgmo.Database.Explain); WITH and TABLE start a SELECT, and CREATE is
-// only CREATE TABLE … AS or CREATE MATERIALIZED VIEW … AS: a CREATE with
-// no AS is refused here, and the rest (CREATE FUNCTION … AS) the server
-// tells apart.
-var tqExplainable = map[string]bool{
-	"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true, "MERGE": true, "VALUES": true,
-	"WITH": true, "TABLE": true, "EXECUTE": true, "DECLARE": true, "CREATE": true,
-}
-
-// tqFirstKeyword is text's first word, upper-cased, comments skipped; "("
-// for a parenthesised statement, "" for none.
-func tqFirstKeyword(text string) string {
-	for sp := range pgsql.Spans(text) {
-		if sp.IsComment() {
-			continue
-		}
-		if sp.Kind != pgsql.SpanCode {
-			return ""
-		}
-		code := strings.TrimLeftFunc(text[sp.Start:sp.End], unicode.IsSpace)
-		if code == "" {
-			continue
-		}
-		if code[0] == '(' {
-			return "("
-		}
-		end := strings.IndexFunc(code, func(r rune) bool { return !unicode.IsLetter(r) && r != '_' })
-		if end < 0 {
-			end = len(code)
-		}
-		return strings.ToUpper(code[:end])
-	}
-	return ""
-}
-
-// tqHasWord reports word (upper case) as a keyword of text's code, outside
-// every literal, quoted identifier and comment.
-func tqHasWord(text, word string) bool {
-	for sp := range pgsql.Spans(text) {
-		if sp.Kind != pgsql.SpanCode {
-			continue
-		}
-		for f := range strings.FieldsFuncSeq(text[sp.Start:sp.End], func(r rune) bool {
-			return !unicode.IsLetter(r) && r != '_'
-		}) {
-			if strings.EqualFold(f, word) {
-				return true
-			}
-		}
-	}
-	return false
-}
 
 // tqHasParams reports a $N parameter outside any literal: a normalised
 // statement whose constants pg_stat_statements replaced.
@@ -85,12 +31,12 @@ func tqHasParams(text string) bool {
 
 // planRefusal is why Show Plan cannot plan st, "" when it can.
 func (p *TopQueriesPanel) planRefusal(st *pgmo.StatementStats) string {
-	switch kw := tqFirstKeyword(st.Query); {
+	switch kw := query.FirstKeyword(st.Query); {
 	case st.DetailsHidden:
 		return "The server withholds this statement's text from your role (it needs that role's privileges or pg_read_all_stats)"
 	case st.Database == "":
 		return "The statement's database no longer exists"
-	case kw != "(" && !tqExplainable[kw], kw == "CREATE" && !tqHasWord(st.Query, "AS"):
+	case !query.Explainable(st.Query):
 		return fmt.Sprintf("EXPLAIN takes SELECT, INSERT, UPDATE, DELETE, MERGE, VALUES, EXECUTE, DECLARE and CREATE TABLE … AS; this is %s",
 			strings.TrimSpace(strings.ToUpper(kw)+" …"))
 	case tqHasParams(st.Query) && p.conn != nil && p.conn.Server != nil && p.conn.Server.Version() < pgmo.PostgreSQL16:

@@ -16,6 +16,10 @@ func (p *QueryPanel) HandleKey(ev *tcell.EventKey) bool {
 	if p.gridTabActive() && p.results.OverlayActive() {
 		return p.results.HandleKey(ev)
 	}
+	// And the plan view's summary popup.
+	if p.planTabActive() && p.planView.OverlayActive() {
+		return p.planView.HandleKey(ev)
+	}
 	// So does the editor's completion popup.
 	if p.editor.OverlayActive() {
 		return p.editor.HandleKey(ev)
@@ -35,7 +39,7 @@ func (p *QueryPanel) HandleKey(ev *tcell.EventKey) bool {
 		return true
 	}
 	// Ctrl+PgUp/PgDn cycle the result tabs, where the terminal reports Ctrl.
-	if p.result != nil && ev.Modifiers()&tcell.ModCtrl != 0 {
+	if p.tabCount() > 0 && ev.Modifiers()&tcell.ModCtrl != 0 {
 		switch ev.Key() {
 		case tcell.KeyPgUp:
 			p.setActiveTab(p.activeTab - 1)
@@ -52,7 +56,11 @@ func (p *QueryPanel) HandleKey(ev *tcell.EventKey) bool {
 		p.layoutChildren()
 		return true
 	}
-	if p.textTabActive() {
+	if p.planTabActive() {
+		if p.planView.HandleKey(ev) {
+			return true
+		}
+	} else if p.textTabActive() {
 		if p.resultsText.HandleKey(ev) {
 			return true
 		}
@@ -78,7 +86,8 @@ func (p *QueryPanel) HandleKey(ev *tcell.EventKey) bool {
 // OverlayActive implements layout.OverlayPanel: the grid's popup or the
 // editor's completion is open.
 func (p *QueryPanel) OverlayActive() bool {
-	return (p.gridTabActive() && p.results.OverlayActive()) || p.editor.OverlayActive()
+	return (p.gridTabActive() && p.results.OverlayActive()) ||
+		(p.planTabActive() && p.planView.OverlayActive()) || p.editor.OverlayActive()
 }
 
 // HandleMouse routes mouse events to the splitter, the result tabs, the
@@ -88,6 +97,10 @@ func (p *QueryPanel) HandleMouse(ev *tcell.EventMouse) bool {
 	if p.gridTabActive() && p.results.OverlayActive() {
 		p.setResultsFocused(true)
 		return p.results.HandleMouse(ev)
+	}
+	if p.planTabActive() && p.planView.OverlayActive() {
+		p.setResultsFocused(true)
+		return p.planView.HandleMouse(ev)
 	}
 	if p.editor.OverlayActive() {
 		return p.editor.HandleMouse(ev)
@@ -111,6 +124,9 @@ func (p *QueryPanel) HandleMouse(ev *tcell.EventMouse) bool {
 			handled = true
 		}
 		if p.results.HandleMouse(ev) {
+			handled = true
+		}
+		if p.planView != nil && p.planView.HandleMouse(ev) {
 			handled = true
 		}
 		p.dragZone.Release()
@@ -167,6 +183,8 @@ func (p *QueryPanel) resultsHandleMouse(ev *tcell.EventMouse) bool {
 	switch {
 	case p.onMessagesTab():
 		return p.messages.HandleMouse(ev)
+	case p.planTabActive():
+		return p.planView.HandleMouse(ev)
 	case p.textTabActive():
 		return p.resultsText.HandleMouse(ev)
 	}

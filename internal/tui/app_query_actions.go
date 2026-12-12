@@ -312,8 +312,9 @@ func queryReconnectable(qp *QueryPanel) bool {
 	return qp != nil && qp.conn != nil && !qp.executing && qp.connectingTo == ""
 }
 
-// queryMenu is the Query menu (gossms's, holding what P9.4 brings: plans
-// are P12, Results To Text/File P9.5).
+// queryMenu is the Query menu (gossms's, less what has no PostgreSQL
+// counterpart: Live Query Statistics, Output Column Metadata; Compare
+// Showplan is P12.4).
 func (a *App) queryMenu() controls.Menu {
 	anyPanel := func() bool { return a.activeQueryPanel() != nil }
 	return controls.Menu{Label: "Query", Items: append(append([]controls.MenuItem{
@@ -330,6 +331,10 @@ func (a *App) queryMenu() controls.Menu {
 		{Divider: true},
 		{Label: "Refresh IntelliSense Cache", Shortcut: "Ctrl+R", Action: a.refreshCompletionCache, Enabled: anyPanel},
 		{Divider: true},
+		{Label: "Estimated Execution Plan", Action: a.showEstimatedExecutionPlan, Enabled: anyPanel},
+		{Label: "Actual Execution Plan", Action: a.toggleActualExecutionPlan,
+			Checked: func() bool { return a.actualPlanEnabled }},
+		{Divider: true},
 		a.resultsModeItem("Results To Text", ResultsModeText),
 		a.resultsModeItem("Results To Grid", ResultsModeGrid),
 		a.resultsModeItem("Results To File", ResultsModeFile),
@@ -345,8 +350,9 @@ func (a *App) resultsModeItem(label string, mode ResultsMode) controls.MenuItem 
 		Checked: func() bool { qp := a.activeQueryPanel(); return qp != nil && qp.resultsMode == mode }}
 }
 
-// queryToolbar is the toolbar: gossms's buildToolbar's query buttons and
-// Activity Monitor (P11.2); the plan toggles come with P12.
+// queryToolbar is the toolbar: gossms's buildToolbar's query buttons, its
+// plan buttons and Activity Monitor (P11.2). Narrowed, the plan buttons go
+// first (DropRank), each kept in the Query menu.
 func (a *App) queryToolbar() []controls.ToolbarButton {
 	anyPanel := func() bool { return a.activeQueryPanel() != nil }
 	return []controls.ToolbarButton{
@@ -356,6 +362,11 @@ func (a *App) queryToolbar() []controls.ToolbarButton {
 		{Icon: "▷", Tooltip: "Execute Selection", Action: a.executeSelectedQuery, DropRank: 3, Enabled: anyPanel},
 		{Icon: "■", Tooltip: "Stop Execution", Action: a.cancelExecutingQuery, DropRank: 1,
 			Enabled: func() bool { qp := a.activeQueryPanel(); return qp != nil && qp.cancellable() }},
+		{Divider: true, Icon: "|"},
+		{Icon: "Est.Plan", Tooltip: "Show Estimated Execution Plan", Action: a.showEstimatedExecutionPlan, DropRank: 5,
+			Enabled: anyPanel},
+		{Icon: "Act.Plan", Tooltip: "Include Actual Execution Plan", Action: a.toggleActualExecutionPlan, DropRank: 6,
+			On: func() bool { return a.actualPlanEnabled }},
 		{Divider: true, Icon: "|"},
 		{Icon: "📈", Tooltip: "Activity Monitor", Action: a.showActivityMonitor, DropRank: 4,
 			Enabled: a.activityMonitorEnabled},

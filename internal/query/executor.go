@@ -30,6 +30,8 @@ type runOptions struct {
 	maxRows  int
 	// manualCommit is WithAutocommit(false).
 	manualCommit bool
+	// plan is the plan the run captures (plan.go).
+	plan planMode
 }
 
 // WithProgress reports the rows read into prog. Rows streamed to a RowSink
@@ -110,6 +112,9 @@ type run struct {
 	// number a Max fetch rows note names.
 	sets int
 
+	// plans are the statements explained so far (plan.go).
+	plans []planDoc
+
 	// cutCancelled is set once a Max fetch rows cancel stopped a statement
 	// on the server (57014), which inside a transaction block failed it.
 	cutCancelled bool
@@ -147,6 +152,9 @@ func (s *Session) execute(ctx context.Context, script string, sink RowSink, opts
 	for _, opt := range opts {
 		opt(&r.opts)
 	}
+	if sink != nil && r.opts.plan == planActual {
+		r.opts.plan = planNone // rows go to the sink; EXPLAIN ANALYZE has none
+	}
 	res := r.res
 	res.MaxRows = r.opts.maxRows
 	defer func() { res.Elapsed = time.Since(start) }()
@@ -166,13 +174,23 @@ func (s *Session) execute(ctx context.Context, script string, sink RowSink, opts
 		if ctx.Err() != nil {
 			break
 		}
+		explain := r.opts.plan != planNone && Explainable(st.Text)
+		if r.opts.plan == planEstimated && !explain {
+			res.addNote(skipNote(i+1, st.Text))
+			continue
+		}
 		if refusal := refused(st.Text); refusal != "" {
 			res.addError(refusal)
 			res.Stopped = i < len(stmts)-1
 			break
 		}
 		res.Statements++
-		out := s.runStatement(r, st)
+		var out stmtOutcome
+		if explain {
+			out = s.explainStatement(r, st)
+		} else {
+			out = s.runStatement(r, st)
+		}
 		if out == stmtDone {
 			continue
 		}
@@ -185,6 +203,7 @@ func (s *Session) execute(ctx context.Context, script string, sink RowSink, opts
 	if ctx.Err() != nil {
 		res.addError(CancelledMessage)
 	}
+	res.PlanJSON = mergePlans(r.plans)
 	pc := s.conn.PgConn()
 	if pc.IsClosed() {
 		s.lost.Store(true)

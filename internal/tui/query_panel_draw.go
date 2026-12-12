@@ -37,6 +37,10 @@ func (p *QueryPanel) Draw(s tcell.Screen) {
 	case p.onMessagesTab():
 		p.messages.Draw(s)
 		p.drawResultsStatus(s)
+	case p.planTabActive():
+		p.planView.Draw(s)
+		p.drawResultsStatus(s)
+		p.planView.DrawOverlay(s)
 	case p.textTabActive():
 		p.resultsText.Draw(s)
 		p.drawResultsStatus(s)
@@ -170,11 +174,21 @@ func (p *QueryPanel) statusDetailText() string {
 		return text
 	}
 	if p.result == nil {
+		// An estimated plan ran nothing: no elapsed time or rows to report.
+		switch {
+		case p.planView != nil && p.onMessagesTab():
+			return fmt.Sprintf("Estimated execution plan | %d message(s)", len(p.planMessages))
+		case p.planView != nil:
+			return "Estimated execution plan"
+		}
 		return ""
 	}
 	elapsed := core.FormatClock(p.result.Elapsed)
-	if p.onMessagesTab() {
+	switch {
+	case p.onMessagesTab():
 		return fmt.Sprintf("%s | %d message(s)", elapsed, len(p.result.Messages))
+	case p.planTabActive():
+		return elapsed + " | Actual execution plan (rolled back)"
 	}
 	if p.runMode == ResultsModeFile && len(p.result.Sets) == 0 {
 		return fmt.Sprintf("%s | %d row(s) written", elapsed, p.result.RowsWritten)

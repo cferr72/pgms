@@ -10,6 +10,7 @@ import (
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgmotest"
 	"github.com/radix29/pgms/internal/db"
+	"github.com/radix29/pgms/internal/query"
 	"github.com/radix29/tuikit/core"
 )
 
@@ -225,12 +226,12 @@ func TestTQFirstKeyword(t *testing.T) {
 		"values ($1), ($2)":           "VALUES",
 		"refresh materialized view x": "REFRESH",
 	} {
-		if got := tqFirstKeyword(in); got != want {
+		if got := query.FirstKeyword(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
 	}
-	if !tqHasWord("CREATE TABLE x as select 1", "AS") || tqHasWord("CREATE TABLE t (\"as\" int, b text) -- as", "AS") ||
-		tqHasWord("create table alias (a int)", "AS") {
+	if !query.HasWord("CREATE TABLE x as select 1", "AS") || query.HasWord("CREATE TABLE t (\"as\" int, b text) -- as", "AS") ||
+		query.HasWord("create table alias (a int)", "AS") {
 		t.Error("tqHasWord")
 	}
 	if !tqHasParams("select $1") || tqHasParams("select '$1'") || tqHasParams("select 1 -- $1") {

@@ -105,6 +105,11 @@ type App struct {
 	// toggleGroupBySchema (View menu, Alt+G, the explorer's title button).
 	groupBySchema bool
 
+	// actualPlanEnabled is Query > Actual Execution Plan (the toolbar's
+	// Act.Plan), off at startup and never saved: Execute runs each statement
+	// EXPLAIN takes under EXPLAIN ANALYZE, rolled back (query_panel_plan.go).
+	actualPlanEnabled bool
+
 	// savedFilters remembers each filtered folder's nodeFilter by identity
 	// (filterKey), so a reconnect or a Refresh above it comes back filtered;
 	// session only. filterMu guards it: fetchChildren restores from it on the

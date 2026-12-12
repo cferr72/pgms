@@ -168,6 +168,11 @@ type Result struct {
 	RowsWritten       int
 	SinkSetsTruncated int
 
+	// PlanJSON is the run's plans as one EXPLAIN (FORMAT JSON) document:
+	// an entry per statement explained (ExplainEstimated, WithActualPlan),
+	// in script order, each with its "Query Text". nil when nothing was.
+	PlanJSON []byte
+
 	// SessionLost reports that the run's session is gone (the connection
 	// broke, the backend was terminated), taking its temporary tables,
 	// settings and transaction with it; later runs fail at once.

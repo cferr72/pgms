@@ -84,7 +84,7 @@ func (a *App) cycleFocus() {
 		if qp != nil {
 			qp.setResultsFocused(false)
 		}
-	case qp != nil && !qp.resultsFocused && qp.result != nil:
+	case qp != nil && !qp.resultsFocused && qp.tabCount() > 0:
 		qp.setResultsFocused(true)
 	default:
 		a.cycleToExplorer(qp, false)
@@ -99,7 +99,7 @@ func (a *App) cycleFocusReverse() {
 	case a.focus == focusOnExplorer:
 		a.focusPanels()
 		if qp != nil {
-			qp.setResultsFocused(qp.result != nil)
+			qp.setResultsFocused(qp.tabCount() > 0)
 		}
 	case qp != nil && qp.resultsFocused:
 		qp.setResultsFocused(false)
@@ -118,7 +118,7 @@ func (a *App) cycleToExplorer(qp *QueryPanel, reverse bool) {
 	}
 	a.focusPanels()
 	if qp != nil {
-		qp.setResultsFocused(reverse && qp.result != nil)
+		qp.setResultsFocused(reverse && qp.tabCount() > 0)
 	}
 }
 

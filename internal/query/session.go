@@ -28,6 +28,8 @@ type Session struct {
 	conn     *pgx.Conn
 	pid      uint32
 	database string
+	// version is the server's, for the EXPLAIN options it may take.
+	version pgmo.ServerVersion
 
 	// mu guards sink and pending, which the notice handler writes on the
 	// goroutine reading the connection.
@@ -71,7 +73,7 @@ var ErrSessionLost = errors.New("the session's connection to the server was lost
 // Open opens a session on srv in database ("" for srv's current one) and
 // reads its state. ctx bounds the dial and the read.
 func Open(ctx context.Context, srv *pgmo.Server, database string) (*Session, SessionState, error) {
-	s := &Session{}
+	s := &Session{version: srv.Version()}
 	conn, err := srv.OpenSession(ctx, database, s.onNotice)
 	if err != nil {
 		return nil, SessionState{}, err

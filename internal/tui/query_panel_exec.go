@@ -204,6 +204,7 @@ func (p *QueryPanel) endTransaction(commit bool, then func()) {
 // run's grid, tabs and messages do not look current.
 func (p *QueryPanel) clearResults() {
 	p.result = nil
+	p.planView = nil
 	p.activeTab = 0
 	p.results.SetData(nil, nil)
 	p.messages.SetText("")
@@ -220,12 +221,35 @@ func (p *QueryPanel) clearResults() {
 // runQuery runs text, taken from the editor at origin (so an error's line
 // and column are the editor's), on the panel's session. Under Results To
 // File it asks for the file first: rows stream there as they are read, so
-// the destination must exist before the first one.
+// the destination must exist before the first one. With Include Actual
+// Execution Plan on, a script that writes asks first (confirmActualPlan).
 func (p *QueryPanel) runQuery(text string, origin query.Origin) {
+	if p.runRefused(text, func() { p.runQuery(text, origin) }) {
+		return
+	}
+	if p.resultsMode == ResultsModeFile {
+		p.promptResultsFile(func(path string) {
+			// Re-checked: the dialog is modal, the connection is not.
+			if !p.stillRunnable() {
+				return
+			}
+			p.startRun(text, origin, path)
+		})
+		return
+	}
+	actual := p.app.actualPlanEnabled
+	p.confirmActualPlan(text, actual, func() { p.startRun(text, origin, "") })
+}
+
+// runRefused reports whether text cannot run now, having said why: a tab
+// that is not SQL, nothing to run, no session (the Connect dialog offered,
+// retry run once it connects) or a run already in flight. Execute and the
+// estimated plan share it (gossms's runRefused).
+func (p *QueryPanel) runRefused(text string, retry func()) bool {
 	switch {
 	case p.lang != format.LangSQL:
 		p.app.setStatus(fmt.Sprintf("This tab holds a %s value, not SQL — nothing to execute", p.lang))
-		return
+		return true
 	case text == "":
 		p.resultsNotice = "No query to execute"
 	case !p.connected():
@@ -234,50 +258,82 @@ func (p *QueryPanel) runQuery(text string, origin query.Origin) {
 			// The run the user asked for, once the dialog connects this
 			// window: the Connect dialog stands between a lost session and
 			// a new one, so nothing runs on a session nobody connected.
-			p.app.connectDialog().ShowForQueryPanel(p, func() { p.runQuery(text, origin) })
+			p.app.connectDialog().ShowForQueryPanel(p, retry)
 		}
 	case p.executing:
 		p.app.setStatus("A query is already executing in this panel")
-		return
-	case p.resultsMode == ResultsModeFile:
-		p.promptResultsFile(func(path string) {
-			// Re-checked: the dialog is modal, the connection is not.
-			switch {
-			case p.executing:
-				p.app.setStatus("A query is already executing in this panel")
-			case !p.connected():
-				p.app.setStatus(p.notConnectedMessage())
-			default:
-				p.startRun(text, origin, path)
-			}
-		})
-		return
+		return true
 	default:
-		p.startRun(text, origin, "")
-		return
+		return false
 	}
 	p.showResultsPane() // the notice is drawn on the results status line
 	p.app.setStatus(p.resultsNotice)
+	return true
 }
 
-// startRun executes text on the session in the background. It holds the
-// single-flight latch, the cancel CancelExecution reaches and the
-// elapsed-time ticker for the run's duration, and repairs all three after a
-// panic. exportPath is set for a Results To File run, which streams every
-// row there instead of retaining it.
+// stillRunnable re-checks, after a modal question, that a run can start:
+// the dialog is modal, the connection is not.
+func (p *QueryPanel) stillRunnable() bool {
+	switch {
+	case p.executing:
+		p.app.setStatus("A query is already executing in this panel")
+	case !p.connected():
+		p.app.setStatus(p.notConnectedMessage())
+	default:
+		return true
+	}
+	return false
+}
+
+// startRun executes text on the session in the background. exportPath is
+// set for a Results To File run, which streams every row there instead of
+// retaining it and captures no plan.
 func (p *QueryPanel) startRun(text string, origin query.Origin, exportPath string) {
 	p.clearResults()
 	p.runMode = ResultsModeGrid
 	if exportPath != "" {
 		p.runMode = ResultsModeFile
 	}
-	p.resultsNotice = ""
-	p.showResultsPane()
 	prog := &query.Progress{}
-	// Read here, on the UI goroutine: Options may change cfg mid-run.
+	// Read here, on the UI goroutine: Options and the plan toggle may
+	// change mid-run.
 	opts := []query.Option{query.WithProgress(prog), query.WithOrigin(origin),
 		query.WithMaxRows(p.app.cfg.MaxFetchRows), query.WithAutocommit(!p.manualCommit)}
+	if p.app.actualPlanEnabled && exportPath == "" {
+		opts = append(opts, query.WithActualPlan())
+	}
 	neutralize := !p.app.cfg.ExportKeepFormulas
+	var export exportOutcome
+	p.launch("query execution", "Executing query...", prog,
+		func(ctx context.Context, sess *query.Session) *query.Result {
+			if exportPath != "" {
+				var res *query.Result
+				res, export = runToFile(ctx, sess, text, exportPath, neutralize, opts)
+				return res
+			}
+			return sess.Execute(ctx, text, opts...)
+		},
+		func(res *query.Result, cancelled bool) {
+			p.setResult(res, cancelled)
+			if exportPath != "" {
+				p.reportExport(res, exportPath, export)
+			}
+		})
+}
+
+// launch starts run on the panel's session in the background: the one
+// run-start path Execute, Results To File and the estimated plan share
+// (gossms's). It holds the single-flight latch, the cancel CancelExecution
+// reaches and the elapsed-time ticker for the run's duration, and repairs
+// all three after a panic. Once run returns, the session's state is taken
+// in and finish installs the result on the UI goroutine — for a panel still
+// hosted; a closed one gets the status bar told instead. prog is the run's
+// row counter, nil for a run that reads no rows.
+func (p *QueryPanel) launch(what, status string, prog *query.Progress,
+	run func(context.Context, *query.Session) *query.Result,
+	finish func(res *query.Result, cancelled bool)) {
+	p.resultsNotice = ""
+	p.showResultsPane()
 	// Snapshotted: closeConnection and connectForQueryPanel replace it on
 	// the UI goroutine while the run is in flight.
 	sess := p.session
@@ -286,24 +342,18 @@ func (p *QueryPanel) startRun(text string, origin query.Origin, exportPath strin
 	p.executing = true
 	p.execStart = time.Now()
 	p.progress = prog
-	p.app.setStatus("Executing query...")
+	p.app.setStatus(status)
 
 	done := make(chan struct{})
 	p.execDone = done
 	p.app.animateUntil("the query elapsed-time timer", time.Second, done)
 
-	p.app.safegoRepair("query execution", p.execPanicked, func() {
+	p.app.safegoRepair(what, p.execPanicked, func() {
 		// Both on every exit: a panic past them would leak ctx and leave the
 		// ticker waking the event loop for the life of the process.
 		defer cancel()
 		defer close(done)
-		var res *query.Result
-		var export exportOutcome
-		if exportPath != "" {
-			res, export = runToFile(ctx, sess, text, exportPath, neutralize, opts)
-		} else {
-			res = sess.Execute(ctx, text, opts...)
-		}
+		res := run(ctx, sess)
 		// Read while ctx is live: the deferred cancel sets ctx.Err itself.
 		cancelled := ctx.Err() != nil
 		p.app.postAndWake(func() {
@@ -315,10 +365,7 @@ func (p *QueryPanel) startRun(text string, origin query.Origin, exportPath strin
 				return
 			}
 			lost := p.noteSessionState(sess, res)
-			p.setResult(res, cancelled)
-			if exportPath != "" {
-				p.reportExport(res, exportPath, export)
-			}
+			finish(res, cancelled)
 			if lost {
 				p.app.setStatus("Connection lost — the session's state is gone; use Query > Reconnect")
 			}
@@ -378,12 +425,19 @@ func (p *QueryPanel) execPanicked() {
 func (p *QueryPanel) setResult(res *query.Result, cancelled bool) {
 	p.result = res
 	p.showResultsPane()
+	p.setResultPlan(res)
 	p.activeTab = 0
-	if len(res.Sets) == 0 || res.HasErrors() {
+	switch {
+	case res.HasErrors():
+		p.activeTab = p.messagesTabIndex()
+	case len(res.Sets) == 0 && p.planView != nil:
+		p.activeTab = len(res.Sets) // the plan is what the run produced
+	case len(res.Sets) == 0:
 		p.activeTab = p.messagesTabIndex()
 	}
 	p.layoutChildren()
 	p.renderActiveTab()
+	p.syncFocusVisuals()
 
 	elapsed := res.Elapsed.Round(time.Millisecond)
 	switch {

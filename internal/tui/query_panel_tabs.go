@@ -14,8 +14,8 @@ import (
 )
 
 // query_panel_tabs.go is the results area's tabs: one grid per result set,
-// then Messages (gossms's query_panel_tabs.go adapted; the plan tab is
-// P12).
+// the Execution Plan when there is one, then Messages (gossms's
+// query_panel_tabs.go adapted).
 
 // messagesHighlighter colours a Messages line red when it belongs to an
 // error (gossms's rule), and a notice's by its severity: a WARNING's every
@@ -44,12 +44,20 @@ func (p *QueryPanel) messagesHighlighter(doc *editor.Document, idx int) []editor
 	return nil
 }
 
-// tabCount is how many result tabs there are: one per set, plus Messages.
+// tabCount is how many result tabs there are (resultTabs' count, without
+// formatting labels).
 func (p *QueryPanel) tabCount() int {
+	if p.planView != nil && p.result == nil {
+		return 2 // Execution Plan, Messages
+	}
 	if p.result == nil {
 		return 0
 	}
-	return len(p.result.Sets) + 1
+	n := len(p.result.Sets) + 1
+	if p.planView != nil {
+		n++ // Execution Plan, before Messages
+	}
+	return n
 }
 
 // messagesTabIndex is the Messages tab's index (always the last), or -1
@@ -62,29 +70,52 @@ func (p *QueryPanel) onMessagesTab() bool {
 	return idx >= 0 && p.activeTab == idx
 }
 
+// planTabActive reports whether the active tab is the Execution Plan: the
+// first after an estimated plan (no result), after the Results tabs when
+// Execute captured actual plans.
+func (p *QueryPanel) planTabActive() bool {
+	if p.planView == nil {
+		return false
+	}
+	if p.result == nil {
+		return p.activeTab == 0
+	}
+	return p.activeTab == len(p.result.Sets)
+}
+
 // textTabActive reports whether the active tab is a result set shown as
 // text (Results To Text) rather than the grid.
 func (p *QueryPanel) textTabActive() bool {
-	return !p.onMessagesTab() && p.resultsMode == ResultsModeText && p.result != nil
+	return !p.onMessagesTab() && !p.planTabActive() && p.resultsMode == ResultsModeText && p.result != nil
 }
 
 // gridTabActive reports whether the grid is what the results area shows:
-// neither Messages nor Results To Text. Only then does its popup get input.
-func (p *QueryPanel) gridTabActive() bool { return !p.onMessagesTab() && !p.textTabActive() }
+// neither Messages, the plan nor Results To Text. Only then does its popup
+// get input.
+func (p *QueryPanel) gridTabActive() bool {
+	return !p.onMessagesTab() && !p.planTabActive() && !p.textTabActive()
+}
 
 // resultTabs is the tab labels: "Results" alone for one set, "Results N"
-// for several, then Messages.
+// for several, the Execution Plan when there is one, then Messages. An
+// estimated plan, which ran nothing, has the plan and Messages alone.
 func (p *QueryPanel) resultTabs() []string {
+	if p.planView != nil && p.result == nil {
+		return []string{"Execution Plan", "Messages"}
+	}
 	if p.result == nil {
 		return nil
 	}
-	tabs := make([]string, 0, len(p.result.Sets)+1)
+	tabs := make([]string, 0, len(p.result.Sets)+2)
 	if len(p.result.Sets) == 1 {
 		tabs = append(tabs, "Results")
 	} else {
 		for i := range p.result.Sets {
 			tabs = append(tabs, fmt.Sprintf("Results %d", i+1))
 		}
+	}
+	if p.planView != nil {
+		tabs = append(tabs, "Execution Plan")
 	}
 	return append(tabs, "Messages")
 }
@@ -104,12 +135,16 @@ func (p *QueryPanel) setActiveTab(i int) {
 	}
 	p.activeTab = i
 	p.renderActiveTab()
+	p.syncFocusVisuals() // the plan view is active only on its tab
 }
 
 // renderActiveTab loads the active tab's content into the grid or the
 // Messages editor.
 func (p *QueryPanel) renderActiveTab() {
 	if p.result == nil {
+		if p.planView != nil && p.onMessagesTab() {
+			p.setMessages(p.planMessages) // an estimated plan's notes
+		}
 		return
 	}
 	// +2: the Options "max cell length" is characters; the grid's clamp
@@ -118,6 +153,9 @@ func (p *QueryPanel) renderActiveTab() {
 	if p.onMessagesTab() {
 		p.setMessages(p.result.Messages)
 		return
+	}
+	if p.planTabActive() {
+		return // the plan view draws itself
 	}
 	set, ok := p.activeResultSet()
 	if !ok {

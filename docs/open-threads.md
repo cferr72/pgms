@@ -723,10 +723,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P12.2 EXPLAIN plan viewer: what it leaves out
 
-- **An analyzed plan is not driven in the binary**: the only way in is
-  Top Queries' Show Plan, which explains without ANALYZE, until P12.3's
-  Query menu (and P12.4's File > Open). Analyzed plans are covered by the
-  unit tests over the corpus (times, buffers, warnings, text).
 - **The Text tab guesses two things** the JSON does not hold: a trigger's
   relation is named only when the triggers are on several tables (the
   server also names it for one fired on a table the statement did not
@@ -739,7 +735,22 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   not make one.
 - **The statement bar's text** is auto_explain's Query Text; EXPLAIN's own
   plan of several statements (a rule's rewrite) shows none.
-- **No Expand, Save, Compare or plan context menu** yet (P12.3, P12.4).
+- **No Save, Compare or plan context menu** yet (P12.4).
+
+## P12.3 Query window plans: what they leave out
+
+- **An actual plan has no rows**: EXPLAIN ANALYZE returns the plan
+  instead (`docs/decisions.md` § Query window plans). auto_explain with
+  `log_level = notice` would give both, for a superuser only; not done.
+- **Writes are told by keyword**: a SELECT calling a function that writes
+  runs without the prompt (rolled back all the same), and a WITH whose
+  column or alias is named `insert`, unquoted, asks needlessly.
+- **What a rollback cannot undo is not undone**: sequences advanced by
+  nextval, work through dblink, a notice sent.
+- **No generic plan**: a statement holding `$1` fails as Execute's would;
+  Top Queries' Show Plan is the way to GENERIC_PLAN.
+- **Driven on pg18 only**; the session code is live-tested on pg15–pg18
+  (`TestLiveExplainEstimated`, `TestLiveActualPlan`).
 
 ## gokit: two copies until gossms switches
 
