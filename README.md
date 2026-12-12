@@ -38,7 +38,7 @@ installer, client libraries or separate drivers.
   terminate; top queries from `pg_stat_statements`;
   the server log.
 - **EXPLAIN viewer**: estimated and actual plans as a graph, a tree, JSON and
-  text.
+  text; saved and opened as `.json`, and two plans compared node by node.
 - **Backup and restore** through `pg_dump` and `pg_restore`.
 - **Replication** (read-only) and **pg_cron** jobs where installed.
 

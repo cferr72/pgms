@@ -18,6 +18,10 @@ type PlanPanel struct {
 	title    string
 	planView *planview.PlanView
 	active   bool
+
+	// filePath is the .json plan this panel was opened from, and where Save
+	// writes back without prompting. Empty for a plan that came from a query.
+	filePath string
 }
 
 // NewPlanPanel creates a plan panel already showing plan. plan goes to a
@@ -30,6 +34,7 @@ func NewPlanPanel(app *App, title string, plan *explain.Plan) *PlanPanel {
 	v.OnStatus = app.setStatus
 	v.SetPlan(plan)
 	pp := new(PlanPanel{title: title, planView: v})
+	v.OnContextMenu = func(x, y int) { app.showPlanContextMenu(x, y, pp) }
 	v.OnTextContextMenu = func(x, y int) { app.showClipboardMenu(v, x, y) }
 	return pp
 }
@@ -55,6 +60,14 @@ func (a *App) openParsedPlanPanel(title string, plan *explain.Plan) {
 
 // Title returns the panel's tab/window title (Panel interface).
 func (pp *PlanPanel) Title() string { return pp.title }
+
+// PlanJSON returns the plan's source document, for File > Save.
+func (pp *PlanPanel) PlanJSON() string {
+	if plan := pp.planView.Plan(); plan != nil {
+		return plan.JSON
+	}
+	return ""
+}
 
 // SetBounds positions the panel, reserving the first row for the title bar.
 func (pp *PlanPanel) SetBounds(x, y, w, h int) {

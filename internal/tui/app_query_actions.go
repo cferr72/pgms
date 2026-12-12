@@ -230,8 +230,12 @@ func (p *QueryPanel) refreshCompletionCache() {
 
 // saveQuery runs File > Save (saveAs=false) or File > Save As... (saveAs=true).
 func (a *App) saveQuery(saveAs bool) {
-	// A picture panel holds no editable text — its Save is the cell's
-	// original bytes.
+	// A plan panel holds no editable text — its Save is the .json plan.
+	if pp, ok := a.panels.ActivePanel().(*PlanPanel); ok {
+		a.savePlanPanel(pp, saveAs)
+		return
+	}
+	// Nor does a picture panel — its Save is the cell's original bytes.
 	if pp, ok := a.panels.ActivePanel().(*PicturePanel); ok {
 		a.savePicturePanel(pp, saveAs)
 		return
@@ -245,13 +249,17 @@ func (a *App) saveQuery(saveAs bool) {
 }
 
 // canSaveActivePanel gates File > Save / Save As...: a query panel saves its
-// text, a picture panel its picture; nothing else has anything to write.
+// text, a plan panel its .json plan, a picture panel its picture; nothing
+// else has anything to write.
 func (a *App) canSaveActivePanel() bool {
 	if a.activeQueryPanel() != nil {
 		return true
 	}
-	_, ok := a.panels.ActivePanel().(*PicturePanel)
-	return ok
+	switch a.panels.ActivePanel().(type) {
+	case *PlanPanel, *PicturePanel:
+		return true
+	}
+	return false
 }
 
 // saveQueryPanel saves qp — straight to qp.filePath when it has one and saveAs
@@ -313,8 +321,7 @@ func queryReconnectable(qp *QueryPanel) bool {
 }
 
 // queryMenu is the Query menu (gossms's, less what has no PostgreSQL
-// counterpart: Live Query Statistics, Output Column Metadata; Compare
-// Showplan is P12.4).
+// counterpart: Live Query Statistics, Output Column Metadata).
 func (a *App) queryMenu() controls.Menu {
 	anyPanel := func() bool { return a.activeQueryPanel() != nil }
 	return controls.Menu{Label: "Query", Items: append(append([]controls.MenuItem{
@@ -334,6 +341,10 @@ func (a *App) queryMenu() controls.Menu {
 		{Label: "Estimated Execution Plan", Action: a.showEstimatedExecutionPlan, Enabled: anyPanel},
 		{Label: "Actual Execution Plan", Action: a.toggleActualExecutionPlan,
 			Checked: func() bool { return a.actualPlanEnabled }},
+		{Divider: true},
+		{Label: "Compare Showplan...", Action: a.compareShowplan,
+			Enabled: func() bool { return a.activePlan() != nil }, Note: "no execution plan"},
+		a.activeCompareWithItem(),
 		{Divider: true},
 		a.resultsModeItem("Results To Text", ResultsModeText),
 		a.resultsModeItem("Results To Grid", ResultsModeGrid),

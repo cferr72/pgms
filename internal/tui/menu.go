@@ -38,6 +38,8 @@ func (a *App) buildMenus() []controls.Menu {
 				Enabled: a.canSaveActivePanel},
 			{Label: "Save As...", Action: func() { a.saveQuery(true) },
 				Enabled: a.canSaveActivePanel},
+			{Label: "Save Execution Plan As...", Action: a.saveExecutionPlanAs,
+				Enabled: func() bool { return a.activePlan() != nil }},
 			exportResultsMenu(a.activeQueryPanel),
 			{Divider: true},
 			{Label: "Exit", Shortcut: "Ctrl+Q", Action: func() { a.requestQuit() }},

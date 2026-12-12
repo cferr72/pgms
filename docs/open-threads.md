@@ -735,7 +735,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   not make one.
 - **The statement bar's text** is auto_explain's Query Text; EXPLAIN's own
   plan of several statements (a rule's rewrite) shows none.
-- **No Save, Compare or plan context menu** yet (P12.4).
 
 ## P12.3 Query window plans: what they leave out
 
@@ -751,6 +750,19 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   Top Queries' Show Plan is the way to GENERIC_PLAN.
 - **Driven on pg18 only**; the session code is live-tested on pg15–pg18
   (`TestLiveExplainEstimated`, `TestLiveActualPlan`).
+
+
+## P12.4 Plan comparison: what it leaves out
+
+- **Pairing is greedy by sibling order**: an Append whose partitions were
+  pruned differently pairs what matches and leaves the rest one-sided; a
+  subtree that moved under another parent shows twice, once a side.
+- **Node times are not compared**, only shown in each plan; a comparison
+  of two analyzed runs says nothing about which node got slower.
+- **No graph side by side**: the comparison is gossms's two grids; Enter
+  opens a side in its own plan panel.
+- **A `.json` that is a plan cannot be opened as text** from File > Open;
+  its JSON tab holds the document, and Copy takes it.
 
 ## gokit: two copies until gossms switches
 

@@ -1215,7 +1215,8 @@ viewer unchanged. What the package adds is what a viewer derives:
   with a BOM is decoded first (gokit `textenc`), as gossms reads .sqlplan.
 - **`Rank` gains `RankByEstimate`** for the worst-estimate highlight
   (P12.2); gossms's Live Query Statistics and missing indexes have no
-  PostgreSQL counterpart and are not ported. Compare is P12.4.
+  PostgreSQL counterpart and are not ported. Compare is P12.4 (§ Plan
+  comparison and plan files).
 
 ## EXPLAIN plan viewer: gossms's planview, four tabs, shares of time (2026-12-11)
 
@@ -1321,4 +1322,52 @@ is PostgreSQL's:
   taken off, so the caret and Messages' go-to-line point into the editor.
 - **Top Queries' keyword classifier moved** to `internal/query`
   (`FirstKeyword`, `HasWord`, `Explainable`), shared with the plans.
+
+## Plan comparison and plan files: gossms's Compare Showplan, a .json plan (2026-12-12)
+
+P12.4 ports gossms's Compare Showplan (`showplan/compare.go`,
+`PlanComparePanel`, `plan_compare_open.go`), its .sqlplan Save/Open and
+`cmd/plandemo`: the same two grids (statement properties over paired
+nodes), the per-side statement pickers and their `[ ]` / `{ }` keys,
+Enter (or the row's right-click) opening a side's plan at the node, the
+Query menu's Compare Showplan... and Compare with ▸, the plan's right-click
+menu, File > Save Execution Plan As.... What differs is PostgreSQL's:
+
+- **Nodes pair by type, strategy, subplan name and what they read**
+  (schema, relation or function/CTE name, alias) — gossms's physical
+  operator and object. A HashAggregate and a GroupAggregate are different
+  operations (Strategy), a Hash Join and a Hash Left Join the same with a
+  changed join type, two Index Scans of a table the same with a changed
+  index; a Bitmap Heap Scan become an Index Scan is two one-sided lines.
+  Roots always pair, as gossms's do.
+- **Changes are EXPLAIN's figures**: index, join type, Parallel, workers
+  planned, estimated rows and total cost (gossms's 1% tolerance), and on
+  two analyzed plans the counts exactly — actual rows over every loop,
+  loops, the node's own shared buffers hit + read (gossms's logical
+  reads; cached or not, the pages it touched). **Times are never
+  compared** per node: no two runs take the same time, and every node
+  would read Changed. The statement's planning and execution times are in
+  the property grid, beside the top node, cost, rows, node count, workers,
+  warnings, query identifier, shared hit/read and temp written (a dash
+  where EXPLAIN reported none, not a zero), and SETTINGS — two plans made
+  under different planner settings say so. Memory grant and missing
+  indexes have no counterpart.
+- **No Query Store way in**: pg_stat_statements keeps no plans, so Top
+  Queries has no Compare Plans; its Show Plan's panel is comparable like
+  any other.
+- **A plan file is `.json`**, EXPLAIN (FORMAT JSON)'s document as the
+  viewer holds it (`explain.Plan.JSON`: a query window's merged document
+  with each statement's Query Text), written as UTF-8 with a final newline;
+  a UTF-16 file with a BOM opens. File > Open shows a `.json` in a plan
+  panel only when it parses as a plan (explain.Parse); any other JSON opens
+  as text, as before. A dedicated extension was rejected: `.json` is what
+  psql -At and every other tool write, and a plan must stay readable as
+  JSON.
+- **Compare Showplan... starts in the plan file's directory** with its
+  separator: tuikit's FileDialog reads a start path without one as a
+  directory and a name to select, so gossms's `filepath.Dir` start opens
+  one level up with the folder's name in the File field (a gossms bug,
+  left there: read-only).
+- **plandemo** is gossms's without `-live` (Live Query Statistics has no
+  counterpart): one PlanView full-screen over a plan file.
 

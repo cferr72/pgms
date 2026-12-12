@@ -4,33 +4,45 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/radix29/gokit/fileutil"
 	"github.com/radix29/pgms/internal/db"
+	"github.com/radix29/pgms/internal/explain"
 	"github.com/radix29/pgms/internal/format"
+	"github.com/radix29/tuikit/core"
 )
 
-// app_panel_actions.go opens what File > Open opens: a query file, or a
-// picture file in a picture panel (gossms's app_panel_actions.go at
-// 1613e24866d7, without the .sqlplan, whose PostgreSQL counterpart comes with
-// the plan viewer, P12). Saving is app_query_actions.go's, closing and
-// quitting app_panel_close.go's.
+// app_panel_actions.go opens what File > Open opens: a query file, a .json
+// EXPLAIN plan in a plan panel, or a picture file in a picture panel, and
+// saves a plan back out (gossms's app_panel_actions.go at 1613e24866d7, its
+// .sqlplan a .json plan). Saving a query is app_query_actions.go's, closing
+// and quitting app_panel_close.go's.
 
 // openQueryFile runs File > Open: prompts for a path and loads its content into
 // a new query panel, never the active one, as SSMS does. The panel's title then
-// tracks the file's name. A file whose bytes sniff as a picture opens in a
-// picture panel instead.
+// tracks the file's name. A .json file that is an EXPLAIN document opens in a
+// plan panel instead, and a file whose bytes sniff as a picture in a picture
+// panel.
 func (a *App) openQueryFile() {
 	a.fileDialog().ShowOpen("Open Query File", "", func(path string) { a.openPath(path) })
 }
 
 // openPath is File > Open's body once a path is chosen, and what a file named
 // on the command line opens through (OpenAtStartup). It returns the query
-// panel it opened, nil for a picture or a failed read.
+// panel it opened, nil for a plan, a picture or a failed read.
 func (a *App) openPath(path string) *QueryPanel {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		a.setStatus(fmt.Sprintf("Open failed: %v", err))
 		return nil
+	}
+	if strings.EqualFold(filepath.Ext(path), planFileExt) {
+		if plan, err := explain.Parse(data); err == nil {
+			a.openPlanFile(path, plan)
+			return nil
+		}
+		// Any other JSON is a document to edit: it opens as text, in JSON.
 	}
 	// By content, never by extension: a picture saved as .bin, or a
 	// renamed .sql that is really a PNG, is still a picture.
@@ -109,4 +121,93 @@ func (a *App) openPictureFile(path string, data []byte) {
 	a.panels.SetActiveIndex(a.panels.AddPanel(pp))
 	a.focusPanels()
 	a.setStatus("Opened " + path)
+}
+
+// planFileExt is the extension a saved EXPLAIN plan takes (gossms's
+// .sqlplan): the document is EXPLAIN (FORMAT JSON)'s, which any JSON tool
+// reads, and what psql -At writes of it opens here too. File > Open shows a
+// .json in a plan panel only when it parses as a plan.
+const planFileExt = ".json"
+
+// openPlanFile shows an already-parsed plan file in its own PlanPanel.
+func (a *App) openPlanFile(path string, plan *explain.Plan) {
+	pp := NewPlanPanel(a, filepath.Base(path), plan)
+	pp.filePath = path
+	a.panels.SetActiveIndex(a.panels.AddPanel(pp))
+	a.focusPanels()
+	a.setStatus("Opened " + path)
+}
+
+// savePlanPanel runs File > Save / Save As... for a plan panel, writing the
+// plan's source document back out. A panel opened from a file saves straight
+// back to it; anything else prompts.
+func (a *App) savePlanPanel(pp *PlanPanel, saveAs bool) {
+	doc := pp.PlanJSON()
+	if doc == "" {
+		a.setStatus("No execution plan to save")
+		return
+	}
+	write := func(path string) {
+		if a.writePlanFile(path, doc) {
+			pp.filePath = path
+		}
+	}
+	if !saveAs && pp.filePath != "" {
+		write(pp.filePath)
+		return
+	}
+	initial := pp.filePath
+	if initial == "" {
+		initial = core.SafeFileName(pp.Title()) + planFileExt
+	}
+	a.fileDialog().ShowSave("Save Execution Plan", initial, write)
+}
+
+// saveExecutionPlanAs runs File > Save Execution Plan As..., which works from
+// a plan panel and from a query panel's Execution Plan tab alike — unlike
+// Save, which in a query panel means the script.
+func (a *App) saveExecutionPlanAs() {
+	switch p := a.panels.ActivePanel().(type) {
+	case *PlanPanel:
+		a.savePlanPanel(p, true)
+	case *QueryPanel:
+		plan := a.activePlan()
+		if plan == nil {
+			a.setStatus("No execution plan to save")
+			return
+		}
+		a.fileDialog().ShowSave("Save Execution Plan", core.SafeFileName(p.Title())+planFileExt, func(path string) {
+			a.writePlanFile(path, plan.JSON)
+		})
+	default:
+		a.setStatus("No execution plan to save")
+	}
+}
+
+// activePlan returns the plan the active panel is showing — a plan panel's,
+// or a query panel's Execution Plan tab — or nil when there is none.
+func (a *App) activePlan() *explain.Plan {
+	switch p := a.panels.ActivePanel().(type) {
+	case *PlanPanel:
+		return p.planView.Plan()
+	case *QueryPanel:
+		if p.planView != nil {
+			return p.planView.Plan()
+		}
+	}
+	return nil
+}
+
+// writePlanFile writes the document as UTF-8, as it was read (a UTF-16 file
+// was decoded on open), atomically for the reason writeQueryFile is.
+func (a *App) writePlanFile(path, doc string) bool {
+	if !strings.HasSuffix(doc, "\n") {
+		doc += "\n"
+	}
+	if err := fileutil.WriteAtomic(path, []byte(doc), 0o644); err != nil {
+		a.setStatus(fmt.Sprintf("Save failed: %v", err))
+		return false
+	}
+	a.setStatus("Saved to " + path)
+	return true
 }

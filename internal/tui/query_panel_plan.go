@@ -137,7 +137,8 @@ func (p *QueryPanel) setResultPlan(res *query.Result) {
 }
 
 // newPlanView is a PlanView wired to the app's status bar and clipboard,
-// whose "[ Expand ]" opens the plan in a window of its own (PlanPanel).
+// whose "[ Expand ]" opens the plan in a window of its own (PlanPanel) and
+// whose right-click is the plan menu (Save, Compare).
 func (p *QueryPanel) newPlanView() *planview.PlanView {
 	v := planview.New()
 	v.OnStatus = p.app.setStatus
@@ -147,6 +148,7 @@ func (p *QueryPanel) newPlanView() *planview.PlanView {
 			p.app.openParsedPlanPanel("Execution Plan — "+p.Title(), plan)
 		}
 	}
+	v.OnContextMenu = func(x, y int) { p.app.showPlanContextMenu(x, y, p) }
 	v.OnTextContextMenu = func(x, y int) { p.app.showClipboardMenu(v, x, y) }
 	return v
 }
