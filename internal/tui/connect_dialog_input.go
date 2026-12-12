@@ -109,11 +109,12 @@ func (d *ConnectDialog) HandleMouse(ev *tcell.EventMouse) bool {
 		d.cbRemember.HandleMouse(ev)
 		d.ddSSLMode.HandleMouse(ev)
 		d.ddService.HandleMouse(ev)
+		d.ddAuth.HandleMouse(ev)
 		d.history.HandleMouse(ev)
 		d.drag.Release(ev)
 	}
 	// A gesture the history list latched keeps its events past the edge.
-	if mx, my := ev.Position(); d.twoPane && !d.Rect().Contains(mx, my) {
+	if mx, my := ev.Position(); d.twoPane && !d.usingEntra() && !d.Rect().Contains(mx, my) {
 		d.TrackPress(ev)
 		if d.history.HandleMouse(ev) {
 			return true
@@ -128,7 +129,7 @@ func (d *ConnectDialog) HandleMouse(ev *tcell.EventMouse) bool {
 
 	// The wheel scrolls whatever it is over, without moving focus.
 	if ev.Buttons() == tcell.WheelUp || ev.Buttons() == tcell.WheelDown {
-		if d.twoPane && d.history.HandleMouse(ev) {
+		if d.twoPane && !d.usingEntra() && d.history.HandleMouse(ev) {
 			return true
 		}
 		for _, ed := range d.visibleEditors() {
@@ -163,13 +164,22 @@ func (d *ConnectDialog) HandleMouse(ev *tcell.EventMouse) bool {
 	if d.drag.Replay(ev) {
 		return true
 	}
+	if d.target == nil && d.ddAuth.HandleMouse(ev) {
+		d.setFocus(dialogs.IndexOfFocusable(d.focusable, d.ddAuth))
+		return true
+	}
 
 	// An open dropdown list is an overlay: first refusal of every click, the
 	// open one first (its list may cover the other's row).
 	if d.tab == connectTabProperties {
 		dropdowns := []*widgets.DropDown{d.ddSSLMode, d.ddService}
+		if d.usingEntra() {
+			dropdowns = nil
+		}
 		if d.ddService.OverlayActive() {
-			dropdowns = []*widgets.DropDown{d.ddService, d.ddSSLMode}
+			if !d.usingEntra() {
+				dropdowns = []*widgets.DropDown{d.ddService, d.ddSSLMode}
+			}
 		}
 		for _, dd := range dropdowns {
 			if dd.HandleMouse(ev) {
@@ -191,12 +201,12 @@ func (d *ConnectDialog) HandleMouse(ev *tcell.EventMouse) bool {
 	}
 
 	mx, my := ev.Position()
-	if d.twoPane && d.history.HandleMouse(ev) {
+	if d.twoPane && !d.usingEntra() && d.history.HandleMouse(ev) {
 		d.setFocus(dialogs.IndexOfFocusable(d.focusable, d.history))
 		return true
 	}
 
-	if d.tab == connectTabProperties && d.cbRemember.HandleMouse(ev) {
+	if d.tab == connectTabProperties && !d.usingEntra() && d.cbRemember.HandleMouse(ev) {
 		d.setFocus(dialogs.IndexOfFocusable(d.focusable, d.cbRemember))
 		return true
 	}
@@ -222,6 +232,9 @@ func (d *ConnectDialog) HandleMouse(ev *tcell.EventMouse) bool {
 
 // visibleEditors is the editors the active tab shows, in focus order.
 func (d *ConnectDialog) visibleEditors() []*editor.Editor {
+	if d.usingEntra() {
+		return nil
+	}
 	if d.tab == connectTabString {
 		return []*editor.Editor{d.fConnStr, d.fExtraProps}
 	}

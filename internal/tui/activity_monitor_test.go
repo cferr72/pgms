@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -69,6 +70,42 @@ func amClick(am *ActivityMonitor, x, y int) bool {
 
 // amBase is the fixtures' first sample time.
 var amBase = time.Date(2026, 12, 10, 15, 32, 0, 0, time.UTC)
+
+func TestEntraMonitoringRequiresAnActiveOwner(t *testing.T) {
+	a := newTestApp()
+	sc := &db.ServerConn{Opts: config.Connection{AuthMethod: config.AuthEntraMFA}}
+	am := NewActivityMonitor(a, sc)
+	a.panels.AddPanel(am)
+	a.connectForActivityMonitor(am, sc)
+	if am.connecting || am.feedConn != nil || am.act.status != entraRecoveryMessage {
+		t.Fatal("missing workspace owner opened a monitoring connection")
+	}
+}
+
+func TestEntraMonitoringDetachPreservesSamplesAndRejectsLateResults(t *testing.T) {
+	am := hostedActivityMonitor(t, 100, 30)
+	am.applySample(amSample(0))
+	before := am.history
+	am.conn.Opts.AuthMethod = config.AuthEntraMFA
+	am.connecting = true
+	am.feedConn = &db.ServerConn{Opts: am.conn.Opts}
+	am.owned = []*db.ServerConn{am.feedConn}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	am.act.cancel = cancel
+	am.procs.busy = true
+	am.detachEntra()
+	am.applySample(amSample(1))
+	am.procs.applyResult(procResult{}, errors.New("late result"), amBase.Add(time.Minute))
+	am.procs.panicRepair()
+	am.procs.refresh()
+	if ctx.Err() == nil || am.connecting || am.feedConn != nil || len(am.owned) != 0 || am.act.restart != nil {
+		t.Fatal("monitoring detach retained a connection or restart")
+	}
+	if !reflect.DeepEqual(am.history, before) || am.procs.busy || am.procs.status != entraRecoveryMessage || am.act.status != entraRecoveryMessage {
+		t.Fatal("a late monitoring callback replaced retained data or recovery guidance")
+	}
+}
 
 // amSample is a sample at amBase plus i ticks of two seconds, with some
 // activity in every section.

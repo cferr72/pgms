@@ -13,6 +13,34 @@ import (
 	"github.com/radix29/tuikit/controls"
 )
 
+func TestEntraProfileLabelsAndDatabasePicker(t *testing.T) {
+	a, qp := newQueryApp(t)
+	opts := config.Connection{
+		Host: "fixture.horizondb.fabric.microsoft.com", User: "fixture-user", Profile: "saved-ordinary",
+	}
+	a.cfg.AddOrUpdate(opts)
+	if a.profileOf(opts) != opts.Profile {
+		t.Fatal("ordinary profile label changed")
+	}
+	opts.AuthMethod = config.AuthEntraMFA
+	qp.conn = &db.ServerConn{Opts: opts}
+	if a.profileOf(opts) != "" {
+		t.Fatal("Entra inherited an equal-coordinate ordinary profile label")
+	}
+	items := qp.databaseMenuItems([]*pgmo.Database{
+		{Name: "postgres", AllowConnections: true},
+		{Name: "another", AllowConnections: true},
+	})
+	if !items[0].Enabled() || items[1].Enabled() {
+		t.Fatal("Fabric database picker offered a database other than postgres")
+	}
+	qp.tx = query.TxActive
+	qp.changeDatabase("another")
+	if a.confirmDialog().Visible() || qp.connectingTo != "" || !strings.Contains(a.statusText, "only postgres") {
+		t.Fatal("bypassed Fabric database choice prompted for a transaction or started a dial")
+	}
+}
+
 // The toolbar sits on the row under the connection bar, and the editor
 // starts under it.
 func TestSessionToolbarLayout(t *testing.T) {

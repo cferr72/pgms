@@ -5,14 +5,64 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/radix29/pgmo/pgmotest"
+	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/dump"
 	"github.com/radix29/pgms/internal/scripting"
 	"github.com/radix29/tuikit/propsheet"
 )
+
+func TestEntraGenerateScriptsNeverDiscoversOrRunsExternalTools(t *testing.T) {
+	for _, withClient := range []bool{false, true} {
+		t.Run(map[bool]string{false: "no-client-no-fallback", true: "forced-client"}[withClient], func(t *testing.T) {
+			sc, fake := opFake(t)
+			sc.Opts.AuthMethod = config.AuthEntraMFA
+			a := newTestApp()
+			d := NewGenerateScriptsDialog(a)
+			var discoveries, runs atomic.Int32
+			d.findPgDump = func(context.Context) (*dump.Client, error) {
+				discoveries.Add(1)
+				return &dump.Client{}, nil
+			}
+			d.runPgDump = func(context.Context, *dump.Client, *db.ServerConn, string, dump.SchemaOptions) (string, error) {
+				runs.Add(1)
+				return "", nil
+			}
+			d.show(sc, pgmotest.DefaultDatabase)
+			drainUntil(t, a, func() bool { return d.engine != nil }, "Entra General page")
+			if discoveries.Load() != 0 || d.pgDump != nil || d.engine.OptionEnabled(genScriptsPgDump) || !d.engine.OptionEnabled(genScriptsPgMS) {
+				t.Fatal("Entra discovered a tool, offered pg_dump, or disabled the in-process engine")
+			}
+			if notes := strings.Join(formText(d.PageForm(genScriptsGeneralPage)), "\n"); !strings.Contains(notes, entraUnsupportedMessage) {
+				t.Fatal("disabled external engine has no shared unsupported-action reason")
+			}
+			d.engine.SetOptionEnabled(genScriptsPgDump, true)
+			d.engine.SetSelected(genScriptsPgDump)
+			if withClient {
+				d.pgDump = &dump.Client{Path: "must-not-execute"}
+			}
+			before := len(fake.Queries())
+			d.script()
+			if len(a.tasks.All()) != 0 || runs.Load() != 0 || discoveries.Load() != 0 || len(fake.Queries()) != before || !d.Visible() {
+				t.Fatal("bypassed external selection executed, discovered or fell back to in-process SQL")
+			}
+			d.engine.SetSelected(genScriptsPgMS)
+			d.script()
+			if len(a.tasks.All()) != 0 || len(fake.Queries()) != before {
+				t.Fatal("an Entra marker without an owner read the catalog")
+			}
+			text, err := runPgDump(context.Background(), nil, &db.ServerConn{Opts: sc.Opts}, "postgres", dump.SchemaOptions{})
+			if text != "" || err == nil || err.Error() != entraUnsupportedMessage {
+				t.Fatal("direct external execution did not reject before client/connection access")
+			}
+			d.Dismiss()
+		})
+	}
+}
 
 // Generate Scripts (P10.3, gossms generate_scripts_dialog.go): the menu
 // item, the two pages, the two engines and the Background Task each run is.

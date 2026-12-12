@@ -281,6 +281,9 @@ func TestCompositeShowsItsFailure(t *testing.T) {
 // tree's own folder under the table, then the row's object in it.
 func TestEmbeddedDrillFindsTheTreeFolder(t *testing.T) {
 	f := compositeFake(t)
+	f.On("pg_catalog.has_database_privilege", rowsOf(
+		[]uint32{pgtype.TextOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID},
+		[]any{"appdb", true, true, true, true, false}))
 	a, db, sc := detailsApp(f)
 	a.explorer.AddRoot(sc)
 	root := a.explorer.tree.Roots()[0]
@@ -311,4 +314,8 @@ func TestEmbeddedDrillFindsTheTreeFolder(t *testing.T) {
 	if a.explorer.Selected() != trig {
 		t.Errorf("selected %v, want the tree's touch_orders", a.explorer.Selected())
 	}
+	drainUntil(t, a, func() bool {
+		_, known := sc.CachedDatabasePrivileges("appdb")
+		return known
+	}, "the database privilege probe")
 }

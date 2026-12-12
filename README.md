@@ -51,9 +51,50 @@ both. A command-line mode like goSSMS's is planned after v1.
 
 ## Building from source
 
-Not yet buildable: no Go code exists. During development pgMS builds against
-sibling checkouts of `pgmo` and `tuikit` (`replace` directives in `go.mod`);
-see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+During development pgMS builds against sibling checkouts of `pgmo`, `tuikit`
+and `gokit` (`replace` directives in `go.mod`); see
+[`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+```powershell
+go build -o pgms.exe ./cmd/pgms
+```
+
+## Microsoft Entra sign-in
+
+Server-root Connect offers **Microsoft Entra MFA** (browser) and **Microsoft Entra
+Device Code** for Azure PostgreSQL and Fabric HorizonDB. Enter the explicit endpoint,
+port, database and authorized PostgreSQL user. **Tenant ID and Client ID are optional:**
+leave both blank to use the Azure Identity SDK's built-in development application and
+`organizations` authority for work/school accounts. This follows goSSMS's default
+public-client approach, without copying its SQL Server-specific tenant discovery.
+The SDK recommends a registered application for production; enter its Client ID and,
+for a single-tenant app or a specific resource tenant, Tenant ID as overrides.
+No Azure CLI installation or persistent SDK cache is needed.
+Device Code shows the provider URL/code in a dialog with Copy Code and Cancel Sign-in;
+provider SSO can satisfy sign-in. pgMS does not force a new MFA challenge.
+
+Fabric accepts canonical HorizonDB hosts, including daily endpoints, and only the
+`postgres` database. Use the creator identity and exact service-provided user.
+Blank Token Scope uses `https://ossrdbms-aad.database.windows.net/.default`,
+as confirmed by the HorizonDB connection sample's `--resource-type oss-rdbms`.
+A nonempty Token Scope remains an explicit override; pgMS never retries another
+audience automatically. Both services require verified
+TLS; supply a CA through the existing field when necessary. Conflicting driver or
+trust-store environment settings are rejected before sign-in.
+
+Only one Entra attempt/workspace is supported; ordinary workspaces can coexist.
+Entra credentials and fields are unsaved: no profiles/history, connection strings or
+external tools, including `pg_dump`. The in-process scripting engine remains available.
+There is no token renewal: a physical connection needs at least 60 seconds of token
+lifetime, while expiry alone does not close an established session.
+
+Recover from a lost Entra session with server-root Disconnect/Connect, then open a
+**new query tab** and copy SQL manually from old tabs. Disconnect preserves editor text
+and displayed query results but ends workspace sessions; old tabs are not reattached.
+Cancel is available during the five-minute sign-in and separate connection phase:
+two minutes for HorizonDB preview, 30 seconds for Azure PostgreSQL.
+Actual service acceptance remains tracked separately in the
+[validation quickstart](specs/001-entra-mfa/quickstart.md).
 
 ## Documentation
 

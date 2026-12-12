@@ -78,8 +78,8 @@ func (a *App) selectedConnTarget() (sc *db.ServerConn, database string) {
 // outliving Object Explorer's, and on it the one session every run uses
 // (query.Open, pgmo's Server.OpenSession). database, if set, is where the
 // session is; PostgreSQL binds a connection to one database. Async:
-// qp.conn stays as it was until the dial lands; onConnected, if set, runs
-// once it has.
+// Entra tabs retain an authentication marker even if their first dial fails.
+// onConnected, if set, runs once the session lands.
 func (a *App) connectForQueryPanel(qp *QueryPanel, sc *db.ServerConn, database string, onConnected func()) {
 	opts := sc.Opts
 	if database != "" {
@@ -96,7 +96,7 @@ func (a *App) connectForQueryPanel(qp *QueryPanel, sc *db.ServerConn, database s
 	if profile == "" && sc == qp.conn {
 		profile = qp.profile
 	}
-	a.dialQueryPanel(parent, qp, opts, profile, nil, onConnected)
+	a.dialQueryPanel(parent, qp, opts, profile, sc, nil, onConnected)
 }
 
 // dialQueryPanel dials opts for qp in the background, then opens the
@@ -108,14 +108,33 @@ func (a *App) connectForQueryPanel(qp *QueryPanel, sc *db.ServerConn, database s
 // whether the attempt is still wanted, and a failure it wants gets an alert
 // as well as the status bar.
 func (a *App) dialQueryPanel(ctx context.Context, qp *QueryPanel, opts config.Connection, profile string,
-	done func(err error) bool, onConnected func()) {
+	source *db.ServerConn, done func(err error) bool, onConnected func()) {
+	if source != nil && source.IsEntra() {
+		if qp.conn == nil {
+			marker := opts
+			marker.AuthMethod = source.Opts.AuthMethod
+			qp.conn = &db.ServerConn{Opts: marker}
+			qp.database = opts.Database
+		}
+		if !source.EntraActive() {
+			a.setStatus(entraRecoveryMessage)
+			return
+		}
+	}
 	target := cmp.Or(profile, connectTarget(opts))
 	qp.connectingTo, qp.connectingDB = target, opts.Database
+	qp.connectSource = source
 	pins := slices.Clone(qp.pins)
 	a.setStatus(fmt.Sprintf("Connecting to %s...", target))
 
 	a.safego("connecting the query panel", func() {
-		newConn, err := db.Connect(ctx, opts, db.RoleQuery)
+		var newConn *db.ServerConn
+		var err error
+		if source != nil {
+			newConn, err = db.ConnectChild(ctx, source, opts, db.RoleQuery)
+		} else {
+			newConn, err = db.Connect(ctx, opts, db.RoleQuery)
+		}
 		var sess *query.Session
 		var state query.SessionState
 		var pinFailures []string
@@ -132,7 +151,17 @@ func (a *App) dialQueryPanel(ctx context.Context, qp *QueryPanel, opts config.Co
 			}
 		}
 		a.postAndWake(func() {
+			if source != nil && source.IsEntra() && !source.EntraActive() {
+				if sess != nil {
+					a.safego("closing an abandoned query session", sess.Close)
+				}
+				if newConn != nil {
+					a.safego("closing an abandoned query connection", newConn.Close)
+				}
+				return
+			}
 			qp.connectingTo, qp.connectingDB = "", ""
+			qp.connectSource = nil
 			wanted := true
 			if done != nil {
 				wanted = done(err)
@@ -141,11 +170,11 @@ func (a *App) dialQueryPanel(ctx context.Context, qp *QueryPanel, opts config.Co
 				a.reportConnectError(target, err, done != nil && wanted)
 				return
 			}
-			if !wanted || !a.panelHosted(qp) {
+			if !wanted || !a.panelHosted(qp) || source != nil && source.IsEntra() && !source.EntraActive() {
 				// Cancelled, or qp closed while connecting; nothing else
 				// references them.
 				a.safego("closing a query session", sess.Close)
-				newConn.Close()
+				a.safego("closing an abandoned query connection", newConn.Close)
 				if !wanted {
 					a.setStatus(fmt.Sprintf("Cancelled connecting to %s", target))
 				}
@@ -309,7 +338,7 @@ func (a *App) writeQueryFile(qp *QueryPanel, path string) bool {
 // queryReconnectable is Reconnect's Enabled: a panel that had a connection,
 // idle.
 func queryReconnectable(qp *QueryPanel) bool {
-	return qp != nil && qp.conn != nil && !qp.executing && qp.connectingTo == ""
+	return qp != nil && qp.conn != nil && !qp.conn.IsEntra() && !qp.executing && qp.connectingTo == ""
 }
 
 // queryMenu is the Query menu (gossms's, holding what P9.4 brings: plans

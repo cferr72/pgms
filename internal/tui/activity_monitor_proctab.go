@@ -342,7 +342,7 @@ func (pt *amProcTab) signal(pid int, sig procSignal) {
 		}
 		return err
 	}, func(err error, cancelled bool) {
-		if !pt.am.app.panelHosted(pt.am) {
+		if !pt.am.app.panelHosted(pt.am) || conn.IsEntra() && !conn.EntraActive() {
 			return
 		}
 		pt.am.app.setStatus(signalStatus(pid, sig, delivered, err, cancelled))
@@ -409,7 +409,7 @@ func (pt *amProcTab) activate() {
 // panicRepair releases the busy latch after a panic in the read (see
 // App.safegoRepair), which skips the completion callback that clears it.
 func (pt *amProcTab) panicRepair() {
-	if !pt.am.app.panelHosted(pt.am) {
+	if !pt.am.app.panelHosted(pt.am) || pt.am.conn.IsEntra() && !pt.am.conn.EntraActive() {
 		return
 	}
 	pt.busy = false
@@ -439,6 +439,10 @@ func (pt *amProcTab) view() string {
 
 // refresh reads the tab's views into the grid.
 func (pt *amProcTab) refresh() {
+	if pt.am.conn.IsEntra() && !pt.am.conn.EntraActive() {
+		pt.setStatus(entraRecoveryMessage)
+		return
+	}
 	if pt.busy {
 		return
 	}
@@ -520,7 +524,7 @@ func nameRelations(ctx context.Context, srv *pgmo.Server, need relNeed) relNames
 // applyResult loads a read into the grid. An error goes to the status line,
 // keeping the previous rows as the last true picture.
 func (pt *amProcTab) applyResult(res procResult, err error, at time.Time) {
-	if !pt.am.app.panelHosted(pt.am) || pt.grid == nil {
+	if !pt.am.app.panelHosted(pt.am) || pt.grid == nil || pt.am.conn.IsEntra() && !pt.am.conn.EntraActive() {
 		return
 	}
 	pt.busy = false

@@ -1,0 +1,35 @@
+BEGIN;
+SET LOCAL statement_timeout = '5s';
+SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+SET search_path TO public, extra;
+SHOW work_mem;
+EXPLAIN (ANALYZE, buffers) SELECT *
+FROM t
+WHERE a = 1;
+EXPLAIN ANALYZE SELECT
+    a
+  , b
+FROM t;
+PREPARE p (int) AS SELECT *
+FROM t
+WHERE a = $1;
+EXECUTE p(1);
+DECLARE c CURSOR WITH HOLD FOR SELECT
+    a
+  , b
+FROM t;
+FETCH 10 FROM c;
+COPY t (a, b) FROM STDIN WITH (format csv);
+COPY (
+    SELECT
+        a
+      , b
+    FROM t
+) TO STDOUT;
+DO $$
+begin
+  raise notice 'x';
+end
+$$;
+VACUUM (VERBOSE, ANALYZE) t;
+COMMIT;

@@ -9,6 +9,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"sync"
@@ -98,7 +99,10 @@ type App struct {
 
 	// connections is Object Explorer's connections, one root each, in the
 	// order they were made (app_connections.go).
-	connections []*db.ServerConn
+	connections    []*db.ServerConn
+	entraAttempt   *entraConnectAttempt
+	entraWorkspace *db.ServerConn
+	entraDial      func(context.Context, *db.EntraConfig, func(db.DeviceCodePrompt), func(string)) (*db.ServerConn, error)
 
 	// groupBySchema is View > Group by Schema (P8.3), off at startup and
 	// never saved: flat schema.name lists, goSSMS's default. Flipped by

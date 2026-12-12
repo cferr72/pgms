@@ -1,13 +1,66 @@
 package tui
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/radix29/pgmo"
+	"github.com/radix29/pgms/internal/config"
+	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/tuikit/controls/editor"
 )
+
+func TestEntraCompletionIdentityNeverFallsBackToProfileCoordinates(t *testing.T) {
+	opts := config.Connection{Host: "fixture.postgres.database.azure.com", User: "fixture-user"}
+	ordinary := &db.ServerConn{Opts: opts}
+	if got := completionKey(ordinary, "postgres"); got != opts.IdentityKey()+"\x00postgres" {
+		t.Fatal("ordinary completion key changed")
+	}
+	opts.AuthMethod = config.AuthEntraMFA
+	first, next := &db.ServerConn{Opts: opts}, &db.ServerConn{Opts: opts}
+	if completionKey(first, "postgres") == completionKey(ordinary, "postgres") ||
+		completionKey(first, "postgres") == completionKey(next, "postgres") {
+		t.Fatal("missing Entra owner shared another identity's inventory")
+	}
+	a := newTestApp()
+	inv := a.completionInventoryFor(first, "postgres", time.Time{}, nil)
+	if inv.err == nil || len(a.completion) != 0 {
+		t.Fatal("inactive Entra completion started a catalog read")
+	}
+}
+
+func TestEntraPurgeUsesWorkspaceKeyAndAbandonsPendingLoads(t *testing.T) {
+	a := newTestApp()
+	root := &db.ServerConn{Opts: config.Connection{AuthMethod: config.AuthEntraMFA}}
+	lastReader, ordinary := &db.ServerConn{}, &db.ServerConn{Opts: config.Connection{Host: "ordinary"}}
+	inv := &completionInventory{sc: lastReader, loading: true}
+	ctx, seq := inv.load.Begin(context.Background())
+	key, otherKey := completionKey(root, "postgres"), completionKey(ordinary, "postgres")
+	other := &completionInventory{sc: ordinary}
+	a.completion = map[string]*completionInventory{key: inv, otherKey: other}
+	a.purgeCompletion(root)
+	if ctx.Err() == nil || inv.load.Done(seq) || a.completion[key] != nil || a.completion[otherKey] != other {
+		t.Fatal("workspace purge depended on its last reader or accepted a late load")
+	}
+	a.reloadCompletion(root, "postgres")
+	if len(a.completion) != 1 {
+		t.Fatal("inactive root restarted a completion load")
+	}
+	data := nodeData{Type: NodeTable, DBName: "postgres"}
+	rootFilter, otherFilter := newFilterKey(root, data), newFilterKey(ordinary, data)
+	a.savedFilters = map[filterKey]*nodeFilter{rootFilter: nameFilter("root"), otherFilter: nameFilter("ordinary")}
+	a.forgetEntraFilters(root)
+	if len(a.savedFilters) != 1 || a.savedFilters[otherFilter] == nil {
+		t.Fatal("workspace cleanup retained its filters or removed ordinary filters")
+	}
+	a.rememberFilter(root, data, nameFilter("late"))
+	if len(a.savedFilters) != 1 {
+		t.Fatal("late callback restored an inactive workspace filter")
+	}
+}
 
 // testCatalog is a small database: public and app on the path in that
 // order, a shadowed name, a schema off the path, a mixed-case name, a

@@ -6,10 +6,175 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
 )
+
+const entraUnsupportedMessage = "manual server Connect only for Entra; use server-root Disconnect/Connect; saved profiles, connection strings and external tools are unavailable"
+const entraRecoveryMessage = "Sign-in required; disconnect and connect again from the server root, then open a new query tab. Copy SQL manually from old tabs if needed."
+
+type entraConnectAttempt struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func openEntraWorkspace(ctx context.Context, cfg *db.EntraConfig, prompt func(db.DeviceCodePrompt), phase func(string)) (*db.ServerConn, error) {
+	token, err := db.AcquireEntra(ctx, cfg, prompt)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	phase("Connecting...")
+	return db.ConnectEntra(ctx, cfg, token, db.RoleExplorer)
+}
+
+func (a *App) connectEntra(parent context.Context, opts config.Connection, cfg *db.EntraConfig,
+	done func(error) bool, phase func(string)) func() {
+	if a.entraAttempt != nil || a.entraWorkspace != nil && a.entraWorkspace.EntraActive() {
+		err := errors.New("disconnect the existing Entra workspace or cancel its sign-in before connecting again")
+		if done == nil || done(err) {
+			a.reportConnectError(connectTarget(opts), err, true)
+		}
+		return nil
+	}
+	ctx, cancel := context.WithCancel(parent)
+	attempt := &entraConnectAttempt{cancel: cancel, done: make(chan struct{})}
+	a.entraAttempt = attempt
+	release := func() {
+		if a.entraAttempt == attempt {
+			a.entraAttempt = nil
+			close(attempt.done)
+		}
+		if d, ok := builtDialog[*DeviceCodeDialog](a); ok {
+			d.signInEnded(attempt)
+		}
+		cancel()
+	}
+	finish := func(sc *db.ServerConn, err error) {
+		if a.entraAttempt != attempt {
+			if sc != nil {
+				a.safego("closing an abandoned Entra connection", sc.Close)
+			}
+			return
+		}
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err == nil && (sc == nil || !sc.EntraActive()) {
+			err = errors.New("the Entra workspace is no longer active; try Connect again")
+		}
+		if err == nil {
+			a.entraWorkspace = sc
+		}
+		wanted := true
+		if done != nil {
+			wanted = done(err)
+		}
+		release()
+		if err != nil || !wanted {
+			if a.entraWorkspace == sc {
+				a.entraWorkspace = nil
+			}
+			if sc != nil {
+				sc.InvalidateEntra()
+				a.safego("closing an unsuccessful Entra connection", sc.Close)
+			}
+			if err != nil && wanted {
+				a.reportConnectError(connectTarget(opts), err, true)
+			}
+			return
+		}
+		a.connections = append(a.connections, sc)
+		a.explorer.ExpandNode(a.addServerRoot(sc))
+		a.setStatus("Connected to " + sc.Label())
+		a.connectStartupPanel(sc)
+	}
+	a.setStatus("Signing in to Microsoft Entra...")
+	connecting := make(chan struct{})
+	var phaseOnce sync.Once
+	reportPhase := func(label string) {
+		if label == "Connecting..." {
+			phaseOnce.Do(func() { close(connecting) })
+		}
+		a.postAndWake(func() {
+			if a.entraAttempt == attempt && ctx.Err() == nil {
+				if label == "Connecting..." {
+					if d, ok := builtDialog[*DeviceCodeDialog](a); ok {
+						d.signInEnded(attempt)
+					}
+				}
+				a.setStatus(label)
+				if phase != nil {
+					phase(label)
+				}
+			}
+		})
+	}
+	prompt := func(m db.DeviceCodePrompt) {
+		if opts.AuthMethod != config.AuthEntraDeviceCode {
+			return
+		}
+		a.postAndWake(func() {
+			if a.entraAttempt != attempt || ctx.Err() != nil {
+				return
+			}
+			select {
+			case <-connecting:
+				return
+			default:
+			}
+			a.deviceCodeDialog().showCode(m, func() {
+				if a.entraAttempt != attempt {
+					return
+				}
+				release()
+				if done != nil {
+					done(context.Canceled)
+				}
+				a.setStatus("Microsoft Entra sign-in cancelled")
+			}, attempt)
+		})
+	}
+	// Local deadlines release the slot even if a provider has not unwound yet.
+	a.safego("waiting for Entra sign-in", func() {
+		timer := time.NewTimer(5 * time.Minute)
+		defer timer.Stop()
+		message := "Microsoft Entra sign-in timed out; try Connect again"
+		nextPhase := connecting
+		for {
+			select {
+			case <-attempt.done:
+				return
+			case <-ctx.Done():
+				a.postAndWake(func() { finish(nil, ctx.Err()) })
+				return
+			case <-nextPhase:
+				nextPhase = nil
+				timer.Reset(cfg.ConnectTimeout())
+				message = "Database connection timed out; try Connect again"
+			case <-timer.C:
+				a.postAndWake(func() { finish(nil, errors.New(message)) })
+				return
+			}
+		}
+	})
+	dial := a.entraDial
+	if dial == nil {
+		dial = openEntraWorkspace
+	}
+	a.safegoRepair("connecting with Microsoft Entra",
+		func() { finish(nil, errors.New("the Microsoft Entra connection failed; try Connect again")) },
+		func() {
+			sc, err := dial(ctx, cfg, prompt, reportPhase)
+			a.postAndWake(func() { finish(sc, err) })
+		})
+	return release
+}
 
 // Connection management: gossms's app_connections.go at 765e0891e2a3, the
 // Object Explorer connections only (query panels and the Activity Monitor
@@ -93,6 +258,9 @@ func (a *App) reportConnectError(target string, err error, wanted bool) {
 // History pane (auto-named, most recent first, capped at
 // config.MaxSavedConnections).
 func (a *App) rememberConnection(opts config.Connection) {
+	if opts.AuthMethod != config.AuthPassword {
+		return
+	}
 	a.cfg.AddOrUpdate(opts)
 	a.saveConfig(func(err error) {
 		if err != nil {
@@ -155,6 +323,10 @@ func (a *App) connOrFirst() *db.ServerConn {
 // collector. The panel owns and closes it; its reads every few seconds
 // mustn't queue behind Object Explorer's work.
 func (a *App) connectForActivityMonitor(am *ActivityMonitor, sc *db.ServerConn) {
+	if sc.IsEntra() && !sc.EntraActive() {
+		am.act.status = entraRecoveryMessage
+		return
+	}
 	if am.connecting {
 		return
 	}
@@ -167,8 +339,14 @@ func (a *App) connectForActivityMonitor(am *ActivityMonitor, sc *db.ServerConn) 
 	// connectForQueryPanel is.
 	parent := sc.Server.Context()
 	a.safego("connecting Activity Monitor", func() {
-		newConn, err := db.Connect(parent, opts, db.RoleActivityMonitor)
+		newConn, err := db.ConnectChild(parent, sc, opts, db.RoleActivityMonitor)
 		a.postAndWake(func() {
+			if sc.IsEntra() && !sc.EntraActive() {
+				if newConn != nil {
+					a.safego("closing an abandoned monitoring connection", newConn.Close)
+				}
+				return
+			}
 			am.connecting = false
 			if err != nil {
 				// The collector will not start, so the header says why.
@@ -178,9 +356,9 @@ func (a *App) connectForActivityMonitor(am *ActivityMonitor, sc *db.ServerConn) 
 				}
 				return
 			}
-			if !a.panelHosted(am) {
+			if !a.panelHosted(am) || sc.IsEntra() && !sc.EntraActive() {
 				// Panel closed while connecting; close newConn here.
-				newConn.Close()
+				a.safego("closing an abandoned monitoring connection", newConn.Close)
 				return
 			}
 			am.startCollector(newConn)
@@ -191,7 +369,12 @@ func (a *App) connectForActivityMonitor(am *ActivityMonitor, sc *db.ServerConn) 
 
 // disconnect closes sc and removes it from the connection list and tree.
 func (a *App) disconnect(sc *db.ServerConn) {
-	sc.Close()
+	if sc.IsEntra() {
+		a.detachEntraWorkspace(sc)
+		a.safego("closing the Entra workspace", sc.Close)
+	} else {
+		sc.Close()
+	}
 	if i := slices.Index(a.connections, sc); i >= 0 {
 		a.connections = slices.Delete(a.connections, i, i+1)
 	}
@@ -202,11 +385,61 @@ func (a *App) disconnect(sc *db.ServerConn) {
 	a.setStatus("Disconnected")
 }
 
+func sameEntraWorkspace(root, child *db.ServerConn) bool {
+	return child != nil && child.IsEntra() && connectionIdentity(root) == connectionIdentity(child)
+}
+
+func (a *App) detachEntraWorkspace(sc *db.ServerConn) {
+	sc.InvalidateEntra()
+	if sameEntraWorkspace(sc, a.entraWorkspace) {
+		a.entraWorkspace = nil
+	}
+	for i := range a.panels.Count() {
+		switch p := a.panels.PanelAt(i).(type) {
+		case *QueryPanel:
+			if !sameEntraWorkspace(sc, p.conn) && !sameEntraWorkspace(sc, p.connectSource) {
+				continue
+			}
+			if p.conn == nil && p.connectSource != nil {
+				// Keep an authentication marker, never a borrowed root connection.
+				p.conn = &db.ServerConn{Opts: p.connectSource.Opts}
+				p.database = p.connectingDB
+			}
+			p.connectSource = nil
+			p.connectingTo, p.connectingDB = "", ""
+			if p.cancel != nil {
+				p.cancel()
+			}
+			p.closeConnection()
+			p.executing, p.ending, p.cancel, p.progress = false, "", nil, nil
+			p.editor.CloseCompletion()
+		case *ActivityMonitor:
+			if sameEntraWorkspace(sc, p.conn) {
+				p.detachEntra()
+			}
+		}
+	}
+	a.purgeCompletion(sc)
+	a.forgetEntraFilters(sc)
+}
+
 // closeConnections closes every Object Explorer connection, as the event
 // loop ends: each pgmo.Server's Close ends its sessions on the server rather
 // than leaving them to time out.
 func (a *App) closeConnections() {
+	if attempt := a.entraAttempt; attempt != nil {
+		a.entraAttempt = nil
+		close(attempt.done)
+		attempt.cancel()
+		if d, ok := builtDialog[*DeviceCodeDialog](a); ok {
+			d.signInEnded(attempt)
+		}
+	}
 	for _, sc := range a.connections {
+		if sc.IsEntra() {
+			a.detachEntraWorkspace(sc)
+		}
+		// The event loop has ended; shutdown can wait for root closure.
 		sc.Close()
 	}
 	a.connections = nil

@@ -189,6 +189,7 @@ func TestCloseMarksClosed(t *testing.T) {
 	if !sc.IsOpen() {
 		t.Fatal("a fresh ServerConn reads closed")
 	}
+
 	sc.Close()
 	if sc.IsOpen() {
 		t.Error("open after Close")
@@ -196,5 +197,22 @@ func TestCloseMarksClosed(t *testing.T) {
 	var none *ServerConn
 	if none.IsOpen() {
 		t.Error("nil reads open")
+	}
+}
+
+func TestNonordinaryAuthNeverUsesOrdinaryResolution(t *testing.T) {
+	clearLibpqEnv(t)
+	t.Setenv("PGPASSWORD", "nonfunctional-environment-fixture")
+	for _, method := range []config.AuthMethod{config.AuthEntraMFA, config.AuthEntraDeviceCode, 99, -1} {
+		opts := config.Connection{AuthMethod: method}
+		if _, err := ToOptions(opts, RoleExplorer); err == nil {
+			t.Errorf("method %d converted to ordinary options", method)
+		}
+		if text, err := BuildConnectionString(opts); err == nil || text != "" {
+			t.Errorf("method %d produced a preview", method)
+		}
+		if source := PasswordSource(opts); source != "" {
+			t.Errorf("method %d resolved ordinary password source %q", method, source)
+		}
 	}
 }

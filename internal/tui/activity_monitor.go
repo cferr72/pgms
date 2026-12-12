@@ -294,7 +294,11 @@ func (am *ActivityMonitor) Close() {
 	}
 	f.collecting = false
 	for _, sc := range am.owned {
-		sc.Close()
+		if sc.IsEntra() {
+			am.app.safego("closing an Entra monitoring connection", sc.Close)
+		} else {
+			sc.Close()
+		}
 	}
 	am.owned = nil
 	am.feedConn = nil
@@ -310,6 +314,30 @@ func (am *ActivityMonitor) Close() {
 	// The views are empty now, so drop it outright.
 	am.tooltip = nil
 	am.canvas = nil
+}
+
+func (am *ActivityMonitor) detachEntra() {
+	f := &am.act
+	if f.cancel != nil {
+		f.cancel()
+		f.cancel = nil
+	}
+	if f.runner != nil {
+		f.runner.Stop()
+		f.runner = nil
+	}
+	f.collecting, f.restart, f.status = false, nil, entraRecoveryMessage
+	am.connecting, am.feedConn = false, nil
+	for _, sc := range am.owned {
+		am.app.safego("closing a detached monitoring connection", sc.Close)
+	}
+	am.owned = nil
+	for _, pt := range am.procTabs() {
+		pt.busy = false
+		pt.setStatus(entraRecoveryMessage)
+	}
+	am.buildTools()
+	am.syncLoading()
 }
 
 // startCollector takes ownership of the connection and starts the feed.
@@ -442,7 +470,7 @@ func (am *ActivityMonitor) restartCollector() {
 // applySample stores a tick and rebuilds both dashboards. UI goroutine, via
 // postAndWake.
 func (am *ActivityMonitor) applySample(s activity.Sample) {
-	if !am.app.panelHosted(am) {
+	if !am.app.panelHosted(am) || am.conn.IsEntra() && !am.conn.EntraActive() {
 		return
 	}
 	am.store.Append(s)

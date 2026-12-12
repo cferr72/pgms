@@ -4,6 +4,33 @@ Work knowingly left undone, deferred scope and what to watch. Close an item by
 deleting it. The plan (what will be done, in order) is `PLAN.md`; this file
 is for what is *not* being done, or is blocked.
 
+## Minimal Entra MFA: acceptance pending
+
+The Browser/Device Code implementation has controlled offline regressions, but live
+service acceptance and required environment-dependent verification remain open.
+The [feature quickstart](../specs/001-entra-mfa/quickstart.md) owns the exact evidence,
+blocked checks and approved-app/service prerequisites; offline tests are not live MFA.
+
+Native Browser application-path checks passed on Azure PostgreSQL and MSIT Fabric,
+including SQL, query/monitoring children and disconnect cleanup. The user reported
+manually checking the final executable on 2026-12-12. Remaining verification:
+
+- **Terminal acceptance (T026/T027):** finish the built-executable keyboard, reverse
+  focus, Escape and resize checks through a reliable tmux terminal. The Windows/WinPTY
+  bridge provided partial smoke evidence, not a complete terminal pass.
+- **Device Code acceptance (T028):** obtain separate successful sign-in and read-only
+  SQL results for Azure and Fabric. Azure reached the local sign-in deadline; Fabric
+  had a user-reported managed-device policy rejection (`530033`) and was cancelled.
+  Confirm an organization-approved configuration before further policy-blocked checks;
+  do not bypass Conditional Access or count Browser success as Device Code acceptance.
+
+The SDK-default development client removes the owned-app requirement for local
+testing, but does not bypass tenant policy, consent or database role provisioning.
+Production should use a registered app. Blank Tenant ID uses `organizations`, not
+goSSMS's SQL Server-specific server-tenant discovery; guest/resource tenants may need
+an explicit override. No CLI dependency or disk cache was needed.
+This does not complete the broader P16.2 authentication roadmap.
+
 ## Version support: the policy
 
 The floor is **PostgreSQL 15** (`PLAN.md` D2), the oldest lab cluster. Every

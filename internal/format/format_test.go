@@ -29,7 +29,7 @@ func TestGolden(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := Format(t.Context(), LangSQL, string(src), Options{})
+			got, err := Format(t.Context(), LangSQL, strings.ReplaceAll(string(src), "\r\n", "\n"), Options{})
 			if err != nil {
 				t.Fatalf("Format: %v", err)
 			}
@@ -43,7 +43,7 @@ func TestGolden(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != string(want) {
+			if got != strings.ReplaceAll(string(want), "\r\n", "\n") {
 				t.Errorf("got:\n%s\nwant:\n%s", got, want)
 			}
 			again, err := Format(t.Context(), LangSQL, got, Options{})

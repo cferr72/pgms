@@ -1,0 +1,149 @@
+SELECT
+    a
+  , b
+  , count(*) AS n
+FROM public.t
+JOIN s ON s.id = t.id
+    AND s.k = t.k
+LEFT OUTER JOIN u USING (id)
+WHERE a = 1
+    AND b BETWEEN 1 AND 5
+    OR c IS NOT NULL
+GROUP BY
+    a
+  , b
+HAVING count(*) > 1
+ORDER BY n DESC NULLS LAST
+LIMIT 10
+OFFSET 5;
+SELECT DISTINCT ON (a)
+    a
+  , b
+FROM t
+ORDER BY
+    a
+  , b
+FETCH FIRST 5 ROWS ONLY;
+SELECT x
+FROM t
+FOR UPDATE OF t SKIP LOCKED;
+INSERT INTO t (a, b)
+VALUES
+    (1, 'x')
+  , (2, 'y')
+ON CONFLICT (a) DO UPDATE SET
+    b = excluded.b
+  , c = 1
+WHERE t.b <> excluded.b
+RETURNING *;
+INSERT INTO t DEFAULT VALUES;
+INSERT INTO t
+SELECT *
+FROM s;
+UPDATE t
+SET
+    a = 1
+  , b = s.b
+FROM s
+WHERE s.id = t.id
+RETURNING t.id;
+DELETE FROM t
+USING s
+WHERE s.id = t.id;
+WITH RECURSIVE r(n) AS (
+    SELECT 1
+    UNION ALL
+    SELECT n + 1
+    FROM r
+    WHERE n < 10
+)
+, m AS MATERIALIZED (
+    SELECT 2
+)
+SELECT *
+FROM
+    r
+  , m;
+WITH d AS (
+    DELETE FROM t
+    WHERE a < 0
+    RETURNING *
+)
+INSERT INTO log
+SELECT *
+FROM d;
+MERGE INTO tgt t
+USING src s ON s.id = t.id
+WHEN MATCHED AND s.v <> t.v THEN
+    UPDATE SET v = s.v
+WHEN NOT MATCHED THEN
+    INSERT (id, v)
+    VALUES (s.id, s.v)
+WHEN MATCHED THEN
+    DELETE;
+SELECT
+    CASE
+        WHEN a = 1 THEN 'one'
+        WHEN a = 2 THEN 'two'
+        ELSE 'many'
+    END
+  , b
+FROM t;
+SELECT sum(x) FILTER (WHERE x > 0) OVER (PARTITION BY g ORDER BY d ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+FROM t;
+SELECT string_agg(name, ', ' ORDER BY name) WITHIN GROUP (ORDER BY x), percentile_cont(0.5) WITHIN GROUP (ORDER BY v)
+FROM t;
+SELECT
+    a::text
+  , b ->> 'k'
+  , c @> '{"a":1}'::jsonb
+  , d || e
+  , -1
+  , x - 1
+  , arr[1]
+  , arr[1:2]
+  , f(a => 1)
+FROM t;
+SELECT
+    now() AT TIME ZONE 'utc'
+  , '2024-01-01'::timestamp with time zone
+  , CAST(a AS numeric(10, 2))
+  , COALESCE(a, b)
+  , NULLIF(a, 0)
+  , EXISTS (
+        SELECT 1
+    )
+FROM t;
+SELECT *
+FROM t
+WHERE a IN (
+    SELECT b
+    FROM u
+    WHERE u.c = t.c
+)
+    AND NOT EXISTS (
+        SELECT 1
+        FROM v
+    );
+SELECT
+    name
+  , data
+  , position
+  , VALUES
+  , key
+FROM t;
+(
+    SELECT 1
+)
+UNION (
+    SELECT 2
+);
+VALUES
+    (1, 2)
+  , (3, 4);
+SELECT *
+FROM generate_series(1, 3) WITH ORDINALITY AS g(n, i)
+CROSS JOIN LATERAL (
+    SELECT n * 2
+) d
+NATURAL JOIN z;

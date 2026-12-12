@@ -103,6 +103,7 @@ type QueryPanel struct {
 	// connectingTo is the server connectForQueryPanel is still dialling for
 	// this panel, "" when none; connectingDB the database it asked for.
 	connectingTo, connectingDB string
+	connectSource              *db.ServerConn
 	// profile is the saved profile conn was opened from, "" for none: the
 	// connection bar's name for the server.
 	profile string

@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/radix29/pgmo"
@@ -49,7 +51,17 @@ type completionInventory struct {
 // (the catalog is the same for all, but a future privilege filter would not
 // be) and where.
 func completionKey(sc *db.ServerConn, database string) string {
-	return sc.Opts.IdentityKey() + "\x00" + database
+	return connectionIdentity(sc) + "\x00" + database
+}
+
+func connectionIdentity(sc *db.ServerConn) string {
+	if sc.IsEntra() {
+		if key := sc.WorkspaceKey(); key != "" {
+			return "entra\x00" + key
+		}
+		return fmt.Sprintf("entra-missing:%p", sc)
+	}
+	return sc.Opts.IdentityKey()
 }
 
 // completionInventoryFor returns the inventory of database on sc, starting a
@@ -58,6 +70,9 @@ func completionKey(sc *db.ServerConn, database string) string {
 // sees the new object). ed, when the answer is still loading, is refreshed
 // when it lands.
 func (a *App) completionInventoryFor(sc *db.ServerConn, database string, since time.Time, ed *editor.Editor) *completionInventory {
+	if sc.IsEntra() && !sc.EntraActive() {
+		return &completionInventory{err: fmt.Errorf("%s", entraRecoveryMessage)}
+	}
 	if a.completion == nil {
 		a.completion = map[string]*completionInventory{}
 	}
@@ -125,6 +140,10 @@ func (a *App) startCompletionLoad(key string, inv *completionInventory, sc *db.S
 // schema outside pgMS. The cached catalog keeps answering until the new one
 // lands.
 func (a *App) reloadCompletion(sc *db.ServerConn, database string) {
+	if sc.IsEntra() && !sc.EntraActive() {
+		a.setStatus(entraRecoveryMessage)
+		return
+	}
 	if a.completion == nil {
 		a.completion = map[string]*completionInventory{}
 	}
@@ -140,8 +159,14 @@ func (a *App) reloadCompletion(sc *db.ServerConn, database string) {
 // purgeCompletion drops every inventory read through sc, on disconnect.
 func (a *App) purgeCompletion(sc *db.ServerConn) {
 	for key, inv := range a.completion {
-		if inv.sc == sc {
+		if inv.sc == sc || sc.IsEntra() && strings.HasPrefix(key, connectionIdentity(sc)+"\x00") {
 			inv.load.Abandon()
+			if sc.IsEntra() {
+				for _, ed := range inv.waiters {
+					ed.CloseCompletion()
+				}
+				inv.waiters = nil
+			}
 			delete(a.completion, key)
 		}
 	}

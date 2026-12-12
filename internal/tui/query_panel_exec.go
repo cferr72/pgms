@@ -85,6 +85,9 @@ func (p *QueryPanel) connected() bool {
 // transaction); an open transaction is offered for commit first.
 func (p *QueryPanel) Reconnect() {
 	switch {
+	case p.conn != nil && p.conn.IsEntra():
+		p.app.setStatus(entraUnsupportedMessage)
+		return
 	case p.conn == nil:
 		p.app.setStatus("Nothing to reconnect — this query window was never connected")
 		return
@@ -130,7 +133,11 @@ func (p *QueryPanel) closeConnection() {
 		p.app.safego("closing a query session", s.Close)
 	}
 	if p.conn != nil {
-		p.conn.Close()
+		if p.conn.IsEntra() {
+			p.app.safego("closing an Entra query connection", p.conn.Close)
+		} else {
+			p.conn.Close()
+		}
 	}
 	p.tx = query.TxIdle
 	p.settings = query.Settings{}
@@ -166,6 +173,9 @@ func (p *QueryPanel) endTransaction(commit bool, then func()) {
 		lost := sess.Lost()
 		p.app.postAndWake(func() {
 			p.executing, p.ending = false, ""
+			if p.conn != nil && p.conn.IsEntra() && (!p.conn.EntraActive() || p.session != sess) {
+				return
+			}
 			if p.session == sess {
 				p.tx = state.Tx
 				if read {
@@ -180,9 +190,12 @@ func (p *QueryPanel) endTransaction(commit bool, then func()) {
 				return
 			case err != nil && commit && lost:
 				p.closeConnection()
-				p.app.setStatus("Connection lost — the session's state is gone; use Query > Reconnect")
-				p.app.alertDialog().ShowAlert("Commit Failed",
-					fmt.Sprintf("The transaction in %s could not be committed: %v\n\nThe connection to the server was lost, and the server rolled the transaction back. The window was left open; use Query > Reconnect to start a new session.", p.Title(), err))
+				p.app.setStatus(p.lostConnectionGuidance())
+				message := fmt.Sprintf("The transaction in %s could not be committed: %v\n\nThe connection to the server was lost, and the server rolled the transaction back. The window was left open; use Query > Reconnect to start a new session.", p.Title(), err)
+				if p.conn != nil && p.conn.IsEntra() {
+					message = fmt.Sprintf("The transaction in %s could not be committed: %v\n\n%s", p.Title(), err, p.lostSessionGuidance())
+				}
+				p.app.alertDialog().ShowAlert("Commit Failed", message)
 				return
 			case err != nil && commit:
 				p.app.setStatus("Commit failed — " + p.Title() + " was left open")
@@ -310,6 +323,9 @@ func (p *QueryPanel) startRun(text string, origin query.Origin, exportPath strin
 			p.executing = false
 			p.cancel = nil
 			p.progress = nil
+			if p.conn != nil && p.conn.IsEntra() && (!p.conn.EntraActive() || p.session != sess) {
+				return
+			}
 			if !p.app.panelHosted(p) {
 				p.app.setStatus(closedPanelResultStatus(p.Title(), cancelled))
 				return
@@ -320,7 +336,7 @@ func (p *QueryPanel) startRun(text string, origin query.Origin, exportPath strin
 				p.reportExport(res, exportPath, export)
 			}
 			if lost {
-				p.app.setStatus("Connection lost — the session's state is gone; use Query > Reconnect")
+				p.app.setStatus(p.lostConnectionGuidance())
 			}
 		})
 	})
@@ -329,6 +345,20 @@ func (p *QueryPanel) startRun(text string, origin query.Origin, exportPath strin
 // sessionLostMessage closes the Messages of a run that lost its session.
 const sessionLostMessage = "The connection to the server was lost. This session's temporary tables, " +
 	"settings and any open transaction are gone; use Query > Reconnect to start a new session."
+
+func (p *QueryPanel) lostConnectionGuidance() string {
+	if p.conn != nil && p.conn.IsEntra() {
+		return "Connection lost. " + entraRecoveryMessage
+	}
+	return "Connection lost — the session's state is gone; use Query > Reconnect"
+}
+
+func (p *QueryPanel) lostSessionGuidance() string {
+	if p.conn != nil && p.conn.IsEntra() {
+		return "The connection was lost and the server rolled back any open transaction. " + entraRecoveryMessage
+	}
+	return sessionLostMessage
+}
 
 // noteSessionState takes in what a finished run on sess says about it,
 // reporting whether the session was lost. A lost session takes the panel's
@@ -340,7 +370,7 @@ func (p *QueryPanel) noteSessionState(sess *query.Session, res *query.Result) (l
 	}
 	if res.SessionLost {
 		p.closeConnection()
-		res.Messages = append(res.Messages, query.Message{Text: sessionLostMessage, IsError: true})
+		res.Messages = append(res.Messages, query.Message{Text: p.lostSessionGuidance(), IsError: true})
 		return true
 	}
 	p.tx = res.Tx
@@ -370,6 +400,9 @@ func (p *QueryPanel) execPanicked() {
 	p.ending = ""
 	p.cancel = nil
 	p.progress = nil
+	if p.conn != nil && p.conn.IsEntra() && !p.conn.EntraActive() {
+		return
+	}
 	p.resultsNotice = "Execution stopped unexpectedly — see the log for details."
 }
 

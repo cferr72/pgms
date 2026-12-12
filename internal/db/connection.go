@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgms/internal/config"
 )
@@ -60,6 +61,9 @@ type ServerConn struct {
 	Server *pgmo.Server
 
 	capabilityFields
+	entra     *entraOwner
+	entraPool *pgxpool.Config
+	entraRoot bool
 
 	// closed is atomic: Close runs on the UI goroutine while loaders ask
 	// IsOpen from theirs. Not derived from Server.Context(), so a bare
@@ -105,6 +109,9 @@ func newServerConn(ctx context.Context, opts config.Connection, srv *pgmo.Server
 // libpq's chain — the service's entry, PG* variables, the password file —
 // supplies it (D7).
 func ToOptions(opts config.Connection, role Role) (pgmo.ConnectionOptions, error) {
+	if opts.AuthMethod != config.AuthPassword {
+		return pgmo.ConnectionOptions{}, errors.New("manual server Connect is required for Entra; ordinary connection options are unavailable")
+	}
 	params, err := ParseExtraProperties(opts.ExtraProperties)
 	if err != nil {
 		return pgmo.ConnectionOptions{}, err
@@ -241,7 +248,13 @@ func serviceHasPassword(cs string) bool {
 // Close disconnects: pgmo's Close cancels Server.Context() (every statement
 // in flight) before closing the pools.
 func (sc *ServerConn) Close() {
+	if sc == nil {
+		return
+	}
 	sc.closed.Store(true)
+	if sc.entraRoot {
+		sc.InvalidateEntra()
+	}
 	if sc.Server != nil {
 		sc.Server.Close()
 	}

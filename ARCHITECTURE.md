@@ -86,6 +86,46 @@ per database, opened lazily (P2.2.3). In pgMS:
   scope, `DatabasePrivileges` for every database at once (`pg_database` is
   shared, so no per-database pool is needed to ask).
 
+## Minimal Entra workspace
+
+`internal/db/entra.go` owns explicit public-cloud Browser/Device Code acquisition.
+Blank Tenant/Client ID use the SDK's documented `organizations` authority/development
+public client; explicit overrides remain available. No client ID is hardcoded in pgMS.
+Unlike goSSMS's TDS path, PostgreSQL does not supply SQL Server federation metadata.
+The SDK recommends a registered application for production. No CLI cache is imported.
+HorizonDB's connection sample confirms the `oss-rdbms` audience: blank scope uses the
+same default as Azure PostgreSQL; an explicit override never triggers fallback probing.
+The database layer validates and freezes endpoint/TLS configuration before acquisition.
+`entra_connection.go` keeps token/expiry in a private owner shared by root and children.
+The SDK credential is not retained. Every physical connection receives the token only
+on its configuration copy after owner, cancellation and 60-second lifetime checks;
+the pool's base configuration remains token-free. Children never reparse ambient inputs.
+After the root is established, physical authentication rejections also carry root
+Disconnect/Connect guidance on direct-session and replacement/per-database pool paths.
+Physical PostgreSQL error fields redact echoed credentials before configured handlers
+or direct-session/pool callers can observe them, not only in constructor wrappers.
+DNS resolution and pending dialing retain the original request and owner cancellation
+despite the pool's detached constructor context.
+
+The UI owns one attempt/workspace slot, not a global authentication coordinator.
+The frozen Entra configuration supplies the same connection budget to the driver,
+backend request and UI watchdog: two minutes for HorizonDB preview, 30 seconds for Azure.
+`connectEntra` posts phase/prompt changes, applies independent sign-in/dial deadlines
+and rejects stale results. The Device Code callback returns immediately for SDK polling;
+its dialog and cancellation are scoped to the originating attempt.
+
+`config.Connection.AuthMethod` is a nonserialized runtime marker, not a profile format.
+Entra completion/filter keys use workspace identity instead of ordinary coordinates.
+Root Disconnect invalidates ownership before detaching query/monitoring children and
+purging that workspace's cache/filter state; blocking closes run off the UI goroutine.
+Editors and query results remain, but late results cannot reattach sessions or replace
+them. Ordinary identity, profile persistence and disconnect behavior remain unchanged.
+
+Standalone query sign-in, ordinary option conversion and external-tool discovery/run
+reject Entra markers without a password fallback. Generate Scripts keeps its in-process
+engine, with external engine gates repeated at execution. No renewal, pgMS account cache,
+external credential transport or old-tab restoration is introduced.
+
 ## Package map
 
 ```
@@ -148,6 +188,7 @@ pgms/
 │       ├── connect_dialog_draw.go # its layout (two panes or one by terminal width), tab bar, password hint, spinner
 │       ├── connect_dialog_history.go # its History pane: saved connections, row labels, Delete and Profile...
 │       ├── connect_dialog_input.go # its keys and mouse: focus ring, tabs, buttons, dropdown overlays, field gestures
+│       ├── device_code_dialog.go # attempt-scoped Entra Device Code prompt: provider URL/code, Copy Code and Cancel Sign-in; no terminal stdout instructions
 │       ├── database_props.go # Database Properties: General (owner, encoding/locale, size), Options (ALLOW_CONNECTIONS, CONNECTION LIMIT, IS_TEMPLATE), Parameters, Privileges, Default Privileges (read-only), Comment
 │       ├── detail_browser.go # Object Explorer Details: the always-present first panel (title bar, [⟳], grid), ShowNodeDetails, the per-node cache, Invalidate/Forget/PurgeConn, View > Object Explorer Details
 │       ├── detail_browser_backfill.go # its slow columns: detailFill (Databases' per-row Size, Tables' one TableSizes read), runFill, backfillRows over fanOut

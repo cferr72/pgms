@@ -27,14 +27,14 @@ import (
 // when it is left, where gossms's is a read-only preview.
 
 // Dialog geometry. Every label is padded to connectLabelWidth at construction
-// (InputField and DropDown fix their label at New time); the widest, "Root
-// Certificate", fits with a column to spare.
+// (InputField and DropDown fix their label at New time); the widest,
+// "* Token Scope (opt.)", fits without truncation.
 //
 // connectTwoPaneWidth is also the threshold: a terminal at least that wide
 // gets the History pane, a narrower one the right pane alone at
 // connectOnePaneWidth (it drops the pane, it does not clip).
 const (
-	connectLabelWidth = 18
+	connectLabelWidth = 20
 	connectValueWidth = 35
 	// A field row is label + gap + "[" + value + "]".
 	connectRightWidth  = connectLabelWidth + 1 + connectValueWidth + 2
@@ -87,6 +87,13 @@ const serviceNoneLabel = "(none)"
 type ConnectDialog struct {
 	dialogs.ModalDialog
 	app *App
+
+	ddAuth     *widgets.DropDown
+	fTenant    *widgets.InputField
+	fClient    *widgets.InputField
+	fScope     *widgets.InputField
+	auth       config.AuthMethod
+	scopeShown bool
 
 	fHost      *widgets.InputField
 	fPort      *widgets.InputField
@@ -156,6 +163,8 @@ type ConnectDialog struct {
 	connectStarted time.Time
 	connectAttempt chan struct{}
 	connectCancel  context.CancelFunc
+	connectRelease func()
+	connectLabel   string
 
 	// target is the query window this showing connects (ShowForQueryPanel,
 	// cleared by Hide): Connect dials that window's own connection instead
@@ -173,6 +182,13 @@ func NewConnectDialog(app *App) *ConnectDialog {
 	d.InitModal(connectDialogTitle, connectOnePaneWidth, connectDialogHeight)
 
 	label := func(s string) string { return core.PadRight(s, connectLabelWidth) }
+	d.ddAuth = widgets.NewDropDown(label("Authentication"), []string{
+		"PostgreSQL", "Microsoft Entra MFA", "Microsoft Entra Device Code",
+	}, connectValueWidth)
+	d.ddAuth.OnChange = func(i int) { d.setAuthentication(config.AuthMethod(i)) }
+	d.fTenant = widgets.NewInputField(label("* Tenant ID (opt.)"), connectValueWidth, false)
+	d.fClient = widgets.NewInputField(label("* Client ID (opt.)"), connectValueWidth, false)
+	d.fScope = widgets.NewInputField(label("* Token Scope (opt.)"), connectValueWidth, false)
 	d.fHost = widgets.NewInputField(label("Host"), connectValueWidth, false)
 	d.fPort = widgets.NewInputField(label("Port"), connectValueWidth, false)
 	d.fDatabase = widgets.NewInputField(label("Database"), connectValueWidth, false)
@@ -181,7 +197,7 @@ func NewConnectDialog(app *App) *ConnectDialog {
 	d.cbRemember = widgets.NewCheckBox("Remember Password")
 	d.ddSSLMode = widgets.NewDropDown(label("SSL Mode"), nil, connectValueWidth)
 	d.setSSLMode("")
-	d.fRootCert = widgets.NewInputField(label("Root Certificate"), connectValueWidth, false)
+	d.fRootCert = widgets.NewInputField(label("* Root Certificate"), connectValueWidth, false)
 	d.ddService = widgets.NewDropDown(label("Service"), nil, connectValueWidth)
 	d.setService("")
 
@@ -232,10 +248,19 @@ func (d *ConnectDialog) rebuildFocusable() {
 	onButtons := d.focusable != nil && d.onButtons()
 	prev := d.focusedWidget()
 	var list []focusable
-	if d.twoPane {
+	if d.twoPane && !d.usingEntra() {
 		list = append(list, d.history)
 	}
-	if d.tab == connectTabString {
+	if d.target == nil {
+		list = append(list, d.ddAuth)
+	}
+	if d.usingEntra() {
+		list = append(list, d.fHost, d.fPort, d.fDatabase, d.fUser, d.fTenant, d.fClient)
+		if d.fabricDraft() {
+			list = append(list, d.fScope)
+		}
+		list = append(list, d.fRootCert)
+	} else if d.tab == connectTabString {
 		list = append(list, d.fConnStr, d.fExtraProps)
 	} else {
 		list = append(list,
@@ -266,6 +291,10 @@ func (d *ConnectDialog) focusedWidget() focusable {
 // the Connection String tab applies text typed there; a string that does not
 // parse keeps the tab, with the reason under it.
 func (d *ConnectDialog) setTab(t connectTab) {
+	if d.usingEntra() && t == connectTabString {
+		d.app.setStatus(entraUnsupportedMessage)
+		return
+	}
 	if d.tab == t {
 		return
 	}
@@ -348,6 +377,7 @@ func (d *ConnectDialog) service() string { return d.services[d.ddService.Selecte
 // Remember Password is ticked for an entry carrying a password (or an
 // unreadable one), so it stays remembered until deliberately unticked.
 func (d *ConnectDialog) PreFill(c *config.Connection) {
+	d.setAuthentication(c.AuthMethod)
 	d.fHost.SetValue(c.Host)
 	d.fPort.SetValue("")
 	if c.Port != 0 {
@@ -361,6 +391,10 @@ func (d *ConnectDialog) PreFill(c *config.Connection) {
 	d.fRootCert.SetValue(c.SSLRootCert)
 	d.setService(c.Service)
 	d.fExtraProps.SetText(c.ExtraProperties)
+	if d.usingEntra() {
+		d.fPassword.SetValue("")
+		d.cbRemember.SetChecked(false)
+	}
 	// Picked, not typed: the head of a long value is what identifies it, and
 	// SetValue alone leaves the view on the tail.
 	for _, f := range d.inputFields() {
@@ -374,7 +408,39 @@ func (d *ConnectDialog) PreFill(c *config.Connection) {
 
 // inputFields is the properties tab's text fields, in drawing order.
 func (d *ConnectDialog) inputFields() []*widgets.InputField {
+	if d.usingEntra() {
+		fields := []*widgets.InputField{d.fHost, d.fPort, d.fDatabase, d.fUser, d.fTenant, d.fClient}
+		if d.fabricDraft() {
+			fields = append(fields, d.fScope)
+		}
+		return append(fields, d.fRootCert)
+	}
 	return []*widgets.InputField{d.fHost, d.fPort, d.fDatabase, d.fUser, d.fPassword, d.fRootCert}
+}
+
+func (d *ConnectDialog) usingEntra() bool { return d.auth != config.AuthPassword }
+
+func (d *ConnectDialog) fabricDraft() bool {
+	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(d.fHost.Value())), ".horizondb.fabric.microsoft.com")
+}
+
+func (d *ConnectDialog) setAuthentication(method config.AuthMethod) {
+	if d.target != nil && method != config.AuthPassword {
+		method = config.AuthPassword
+		d.app.setStatus(entraUnsupportedMessage)
+	}
+	if d.auth != method && (d.usingEntra() || method != config.AuthPassword) {
+		d.fPassword.SetValue("")
+		d.cbRemember.SetChecked(false)
+	}
+	d.auth = method
+	d.ddAuth.SetSelected(int(method))
+	if d.usingEntra() {
+		d.tab = connectTabProperties
+		d.connStrBuilt, d.connStrErr = "", ""
+		d.fConnStr.SetText("")
+	}
+	d.rebuildFocusable()
 }
 
 // buttonsDisabled is the gating the button row paints and doButton
@@ -383,7 +449,7 @@ func (d *ConnectDialog) inputFields() []*widgets.InputField {
 // operating-system user) are a connection, as a bare psql is.
 func (d *ConnectDialog) buttonsDisabled() []bool {
 	gated := make([]bool, connectButtonCount)
-	gated[connectBtnDelete] = d.connecting || d.history.Selected() < 0
+	gated[connectBtnDelete] = d.connecting || d.usingEntra() || d.history.Selected() < 0
 	gated[connectBtnProfile] = gated[connectBtnDelete]
 	gated[connectBtnNew] = d.connecting
 	gated[connectBtnConnect] = d.connecting
@@ -393,9 +459,13 @@ func (d *ConnectDialog) buttonsDisabled() []bool {
 // resetForm clears the right pane to its built state. History is left
 // alone.
 func (d *ConnectDialog) resetForm() {
+	d.setAuthentication(config.AuthPassword)
 	for _, f := range d.inputFields() {
 		f.SetValue("")
 	}
+	d.fTenant.SetValue("")
+	d.fClient.SetValue("")
+	d.fScope.SetValue("")
 	d.fExtraProps.SetText("")
 	d.cbRemember.SetChecked(false)
 	d.setSSLMode("")
@@ -428,7 +498,9 @@ func (d *ConnectDialog) Show() {
 	d.drag.Clear()
 	d.btnFocus = connectBtnConnect
 	d.twoPane = d.Rect().W >= connectTwoPaneWidth
-	d.setService(d.service())
+	if !d.usingEntra() {
+		d.setService(d.service())
+	}
 	d.reloadHistory()
 	// Open on the most recent connection (as SSMS does), but only into an
 	// empty form.
@@ -441,7 +513,7 @@ func (d *ConnectDialog) Show() {
 	d.rebuildFocusable()
 	// On History when it has a row to pick; an empty one would only swallow
 	// the Enter meant for Connect.
-	if len(d.historyConns) > 0 {
+	if len(d.historyConns) > 0 && !d.usingEntra() {
 		d.setFocus(0)
 	} else {
 		d.setFocus(dialogs.IndexOfFocusable(d.focusable, d.fHost))
@@ -452,6 +524,12 @@ func (d *ConnectDialog) Show() {
 // with no connection), then runs then (nil for nothing) on success. A window
 // that had a connection pre-fills it, in its database.
 func (d *ConnectDialog) ShowForQueryPanel(qp *QueryPanel, then func()) {
+	if qp.conn != nil && qp.conn.IsEntra() || qp.connectSource != nil && qp.connectSource.IsEntra() {
+		d.app.setStatus(entraUnsupportedMessage)
+		return
+	}
+	d.setAuthentication(config.AuthPassword)
+	d.target, d.targetThen = qp, then
 	if qp.conn != nil {
 		opts := qp.conn.Opts
 		if qp.database != "" {
@@ -465,7 +543,7 @@ func (d *ConnectDialog) ShowForQueryPanel(qp *QueryPanel, then func()) {
 	if qp.conn != nil {
 		d.setFocus(dialogs.IndexOfFocusable(d.focusable, d.fHost))
 	}
-	d.target, d.targetThen = qp, then
+	d.rebuildFocusable()
 }
 
 // refreshConnStr rebuilds the Connection String tab from the fields — the
@@ -475,6 +553,12 @@ func (d *ConnectDialog) ShowForQueryPanel(qp *QueryPanel, then func()) {
 // unchanged text: SetText resets the cursor and selection, which would wipe
 // a mouse selection on every click.
 func (d *ConnectDialog) refreshConnStr() {
+	if d.usingEntra() {
+		d.passwordHint = ""
+		d.connStrBuilt = ""
+		d.fConnStr.SetText("")
+		return
+	}
 	opts, portErr := d.currentOptions()
 	d.passwordHint = ""
 	if src := db.PasswordSource(opts); src != "" && portErr == nil {
@@ -507,6 +591,9 @@ func (d *ConnectDialog) connStrEdited() bool {
 // for text that parsed, or that was not edited. A failure keeps the text
 // and shows why under it.
 func (d *ConnectDialog) applyConnStr() bool {
+	if d.usingEntra() {
+		return true
+	}
 	if !d.connStrEdited() {
 		return true
 	}
@@ -531,6 +618,9 @@ func (d *ConnectDialog) applyConnStr() bool {
 // refused rather than dropped, so the form never dials something other than
 // the text says.
 func (d *ConnectDialog) applyConnString(s string) error {
+	if d.usingEntra() {
+		return fmt.Errorf("%s", entraUnsupportedMessage)
+	}
 	o, err := pgmo.ParseConnectionString(strings.TrimSpace(s))
 	if err != nil {
 		return err
@@ -589,6 +679,10 @@ func (d *ConnectDialog) applyConnString(s string) error {
 // showConnStrMenu is the Connection String editor's right-click menu: the
 // text-field items plus Copy Connection String (the masked text).
 func (d *ConnectDialog) showConnStrMenu(x, y int) {
+	if d.usingEntra() {
+		d.app.setStatus(entraUnsupportedMessage)
+		return
+	}
 	a := d.app
 	ed := d.fConnStr
 	a.contextMenu.Show(x, y, []controls.MenuItem{
@@ -613,6 +707,9 @@ func (d *ConnectDialog) port() (int, error) {
 	}
 	n, err := strconv.Atoi(s)
 	if err != nil || n < 1 || n > 65535 {
+		if d.usingEntra() {
+			return 0, fmt.Errorf("port must be a number from 1 to 65535")
+		}
 		return 0, fmt.Errorf("the port %q must be a number from 1 to 65535", s)
 	}
 	return n, nil
@@ -624,6 +721,13 @@ func (d *ConnectDialog) port() (int, error) {
 // succeeds.
 func (d *ConnectDialog) currentOptions() (config.Connection, error) {
 	port, err := d.port()
+	if d.usingEntra() {
+		return config.Connection{
+			AuthMethod: d.auth, Host: strings.TrimSpace(d.fHost.Value()), Port: port,
+			Database: d.fDatabase.Value(), User: d.fUser.Value(),
+			SSLMode: pgmo.SSLModeVerifyFull, SSLRootCert: strings.TrimSpace(d.fRootCert.Value()),
+		}, err
+	}
 	return config.Connection{
 		Host:             strings.TrimSpace(d.fHost.Value()),
 		Port:             port,
@@ -645,6 +749,28 @@ var connectSpinner = widgets.SpinnerBraille
 // startConnect enters the connecting state and dials. The dialog closes on
 // success; on failure it returns to normal with the fields as typed.
 func (d *ConnectDialog) startConnect(opts config.Connection) {
+	if d.connecting {
+		return
+	}
+	var validated *db.EntraConfig
+	if opts.AuthMethod != config.AuthPassword {
+		if d.target != nil {
+			d.app.setStatus(entraUnsupportedMessage)
+			return
+		}
+		var err error
+		draft := db.EntraDraft{
+			Connection: opts, TenantID: d.fTenant.Value(), ClientID: d.fClient.Value(),
+		}
+		if d.fabricDraft() {
+			draft.TokenScope = d.fScope.Value()
+		}
+		validated, err = db.ValidateEntra(draft)
+		if err != nil {
+			d.app.reportConnectError(connectTarget(opts), err, true)
+			return
+		}
+	}
 	d.stopConnecting()
 	attempt := make(chan struct{})
 	// Background: this dial makes the first ServerConn, so there is no
@@ -654,6 +780,7 @@ func (d *ConnectDialog) startConnect(opts config.Connection) {
 	d.connectStarted = time.Now()
 	d.connectAttempt = attempt
 	d.connectCancel = cancel
+	d.connectLabel = "Connecting..."
 	// Cancel is the only live control from here.
 	d.btnFocus = connectBtnCancel
 
@@ -674,9 +801,18 @@ func (d *ConnectDialog) startConnect(opts config.Connection) {
 		d.btnFocus = connectBtnConnect
 		return true
 	}
+	if validated != nil {
+		d.connectLabel = "Signing in..."
+		d.connectRelease = d.app.connectEntra(ctx, opts, validated, done, func(label string) {
+			if d.connectAttempt == attempt {
+				d.connectLabel = label
+			}
+		})
+		return
+	}
 	if qp := d.target; qp != nil {
 		then := d.targetThen
-		d.app.dialQueryPanel(ctx, qp, opts, d.app.profileOf(opts), done, func() {
+		d.app.dialQueryPanel(ctx, qp, opts, d.app.profileOf(opts), nil, done, func() {
 			d.app.rememberConnection(opts)
 			if then != nil {
 				then()
@@ -690,6 +826,10 @@ func (d *ConnectDialog) startConnect(opts config.Connection) {
 // stopConnecting leaves the connecting state, stopping the spinner and
 // aborting any attempt in flight. Idempotent.
 func (d *ConnectDialog) stopConnecting() {
+	if release := d.connectRelease; release != nil {
+		d.connectRelease = nil
+		release()
+	}
 	if d.connectAttempt != nil {
 		close(d.connectAttempt)
 		d.connectAttempt = nil

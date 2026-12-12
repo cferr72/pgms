@@ -190,14 +190,14 @@ type filterKey struct {
 }
 
 func newFilterKey(sc *db.ServerConn, d nodeData) filterKey {
-	return filterKey{conn: sc.Opts.IdentityKey(), dbName: d.DBName, typ: d.Type}
+	return filterKey{conn: connectionIdentity(sc), dbName: d.DBName, typ: d.Type}
 }
 
 // rememberFilter records (nil f forgets) a folder's filter so a reconnect, or
 // a Refresh of a folder above it, within the session comes back filtered, as
 // SSMS does. Nothing is persisted.
 func (a *App) rememberFilter(sc *db.ServerConn, d nodeData, f *nodeFilter) {
-	if sc == nil {
+	if sc == nil || sc.IsEntra() && !sc.EntraActive() {
 		return
 	}
 	a.filterMu.Lock()
@@ -210,6 +210,17 @@ func (a *App) rememberFilter(sc *db.ServerConn, d nodeData, f *nodeFilter) {
 		a.savedFilters = make(map[filterKey]*nodeFilter)
 	}
 	a.savedFilters[newFilterKey(sc, d)] = f
+}
+
+func (a *App) forgetEntraFilters(sc *db.ServerConn) {
+	key := connectionIdentity(sc)
+	a.filterMu.Lock()
+	defer a.filterMu.Unlock()
+	for k := range a.savedFilters {
+		if k.conn == key {
+			delete(a.savedFilters, k)
+		}
+	}
 }
 
 // restoreFilters reattaches remembered filters to freshly loaded folder

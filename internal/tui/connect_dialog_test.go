@@ -1,17 +1,483 @@
 package tui
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgms/internal/config"
+	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/tuikit/core"
+	"github.com/radix29/tuikit/dialogs"
 	"github.com/radix29/tuikit/tuikittest"
 )
+
+func entraConnectDialog(t *testing.T) (*App, *ConnectDialog) {
+	t.Helper()
+	a, d := newConnectApp(t)
+	t.Setenv("PGSERVICEFILE", "")
+	t.Setenv("PGPASSFILE", "")
+	t.Setenv("SSL_CERT_FILE", "")
+	t.Setenv("SSL_CERT_DIR", "")
+	d.Show()
+	d.fHost.SetValue("fixture.postgres.database.azure.com")
+	d.fDatabase.SetValue("postgres")
+	d.fUser.SetValue("fixture-user")
+	d.fTenant.SetValue("11111111-1111-4111-8111-111111111111")
+	d.fClient.SetValue("22222222-2222-4222-8222-222222222222")
+	d.setAuthentication(config.AuthEntraMFA)
+	t.Cleanup(d.Hide)
+	return a, d
+}
+
+func TestEntraFormPreservesSavedProfileAndHidesOrdinaryControls(t *testing.T) {
+	saved := config.Connection{
+		Host: "fixture.postgres.database.azure.com", User: "fixture-user",
+		Password: "nonfunctional-password-fixture", RememberPassword: true,
+	}
+	a, d := newConnectApp(t, saved)
+	d.Show()
+	d.setAuthentication(config.AuthEntraMFA)
+	d.layoutFields()
+	opts, err := d.currentOptions()
+	if err != nil || opts.Password != "" || opts.RememberPassword || opts.Service != "" || opts.ExtraProperties != "" {
+		t.Fatal("Entra form retained ordinary credentials or resolution inputs")
+	}
+	for _, field := range []focusable{d.history, d.fPassword, d.cbRemember, d.ddSSLMode, d.ddService, d.fExtraProps, d.fConnStr} {
+		for _, visible := range d.focusable {
+			if visible == field {
+				t.Fatalf("ordinary control %T remains reachable", field)
+			}
+		}
+	}
+	d.setTab(connectTabString)
+	if d.tab != connectTabProperties || d.fConnStr.Text() != "" || d.applyConnString("host=other") == nil {
+		t.Fatal("Entra connection-string path was available")
+	}
+	d.deleteSelectedHistory()
+	d.profileSelectedHistory()
+	d.applyHistory(0)
+	if len(a.cfg.Connections) != 1 || a.cfg.Connections[0].Password != saved.Password {
+		t.Fatal("Entra selection mutated the saved password")
+	}
+	d.setAuthentication(config.AuthPassword)
+	if d.fPassword.Value() != "" || d.cbRemember.Checked() {
+		t.Fatal("switching back restored a saved password into the draft")
+	}
+}
+
+func TestEntraDraftSurvivesOnlyInMemoryAcrossUnrelatedSaveAndRestart(t *testing.T) {
+	saved := config.Connection{
+		Host: "fixture.postgres.database.azure.com", User: "fixture-user", Service: "pg18",
+		Password: "ordinary-nonfunctional-fixture", RememberPassword: true, Profile: "ordinary fixture",
+	}
+	a, d := newConnectApp(t, saved)
+	d.Show()
+	d.setAuthentication(config.AuthEntraMFA)
+	d.fTenant.SetValue("11111111-1111-4111-8111-111111111111")
+	d.fClient.SetValue("22222222-2222-4222-8222-222222222222")
+	d.fScope.SetValue("https://scope.fixture.invalid/.default")
+	d.deleteSelectedHistory()
+	d.profileSelectedHistory()
+	d.applyHistory(0)
+	opts, err := d.currentOptions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.Password, opts.RememberPassword = "must-not-replace-ordinary-fixture", true
+	a.rememberConnection(opts)
+	a.cfg.IndentWidth = 3
+	a.saveConfig(func(err error) {
+		if err != nil {
+			t.Errorf("unrelated save: %v", err)
+		}
+	})
+	waitForSaves(t, a)
+	disk := config.Load()
+	if len(disk.Connections) != 1 || disk.IndentWidth != 3 {
+		t.Fatal("Entra changed saved history during an unrelated save")
+	}
+	got := disk.Connections[0]
+	if got.Password != saved.Password || got.Service != saved.Service || got.Profile != saved.Profile || !got.RememberPassword || got.AuthMethod != config.AuthPassword {
+		t.Fatal("ordinary saved profile did not survive the round trip")
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = filepath.WalkDir(filepath.Join(dir, "pgms"), func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, forbidden := range []string{d.fTenant.Value(), d.fClient.Value(), d.fScope.Value(), opts.Password} {
+			if strings.Contains(string(data), forbidden) {
+				t.Error("transient Entra input appeared in a configuration file")
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.setAuthentication(config.AuthPassword)
+	if d.fPassword.Value() != "" || d.cbRemember.Checked() {
+		t.Fatal("switching methods restored an ordinary password into the draft")
+	}
+	d.Hide()
+}
+
+func TestEntraFabricScopeLayoutAndQueryOnlyRestriction(t *testing.T) {
+	a, d := entraConnectDialog(t)
+	d.fHost.SetValue("item--x.2.daily.horizondb.fabric.microsoft.com")
+	d.layoutFields()
+	if dialogs.IndexOfFocusable(d.focusable, d.fScope) < 0 || d.fScope.Bounds().Y >= d.ButtonRowY()-1 {
+		t.Fatal("Fabric scope is not a reachable field above the buttons")
+	}
+	d.fHost.SetValue("fixture.postgres.database.azure.com")
+	d.layoutFields()
+	if dialogs.IndexOfFocusable(d.focusable, d.fScope) >= 0 {
+		t.Fatal("Azure retained the Fabric-only scope field")
+	}
+	d.Hide()
+	qp := a.openQueryWithText(nil, "", "")
+	d.ShowForQueryPanel(qp, nil)
+	d.setAuthentication(config.AuthEntraMFA)
+	if d.usingEntra() || dialogs.IndexOfFocusable(d.focusable, d.ddAuth) >= 0 {
+		t.Fatal("standalone query window offers Entra")
+	}
+}
+
+func TestConnectTestingMarkersAndEntraWarning(t *testing.T) {
+	const warning = "* these fields require proper testing"
+	for _, method := range []config.AuthMethod{config.AuthPassword, config.AuthEntraMFA, config.AuthEntraDeviceCode} {
+		for _, fabric := range []bool{false, true} {
+			for _, width := range []int{connectOnePaneWidth, connectTwoPaneWidth} {
+				t.Run(fmt.Sprintf("auth=%d/fabric=%t/width=%d", method, fabric, width), func(t *testing.T) {
+					_, d := newConnectApp(t)
+					d.Show()
+					defer d.Hide()
+					d.setAuthentication(method)
+					if fabric {
+						d.fHost.SetValue("fixture.region.daily.horizondb.fabric.microsoft.com")
+					} else {
+						d.fHost.SetValue("fixture.postgres.database.azure.com")
+					}
+					d.SetSize(width, connectDialogHeight)
+					screen := core.NewBuffer(140, 40)
+					d.Draw(screen)
+					rows := screen.Rows()
+					text := strings.Join(rows, "\n")
+					if !strings.Contains(text, "* Root Certificate") {
+						t.Error("Root Certificate is missing its testing marker")
+					}
+					if method == config.AuthPassword {
+						if strings.Contains(text, warning) || strings.Contains(text, "* Tenant ID") {
+							t.Error("ordinary authentication shows Entra testing guidance")
+						}
+						return
+					}
+					for _, label := range []string{"* Tenant ID (opt.)", "* Client ID (opt.)"} {
+						if !strings.Contains(text, label) {
+							t.Errorf("missing complete testing-marked label %q", label)
+						}
+					}
+					if strings.Contains(text, "* Token Scope (opt.)") != fabric {
+						t.Error("Fabric scope testing marker is missing or shown for Azure")
+					}
+					if d.fTenant.InputX() != d.fHost.InputX() ||
+						d.fClient.InputX() != d.fHost.InputX() ||
+						d.fRootCert.InputX() != d.fHost.InputX() ||
+						fabric && d.fScope.InputX() != d.fHost.InputX() {
+						t.Error("testing markers misaligned the input fields")
+					}
+					tlsRow := -1
+					for y, row := range rows {
+						if strings.Contains(row, "TLS: verify-full") {
+							tlsRow = y
+							break
+						}
+					}
+					if tlsRow < 1 || !strings.Contains(rows[tlsRow-1], warning) {
+						t.Error("complete testing warning is not immediately above TLS")
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestEntraAzureIgnoresHiddenFabricScope(t *testing.T) {
+	a, d := entraConnectDialog(t)
+	d.fScope.SetValue("https://scope.fixture.invalid/.default")
+	var calls atomic.Int32
+	a.entraDial = func(context.Context, *db.EntraConfig, func(db.DeviceCodePrompt), func(string)) (*db.ServerConn, error) {
+		calls.Add(1)
+		return nil, errors.New("fixture acquisition reached")
+	}
+	opts, _ := d.currentOptions()
+	d.startConnect(opts)
+	drainUntil(t, a, func() bool { return calls.Load() == 1 }, "Azure acquisition without the hidden Fabric scope")
+	d.Hide()
+}
+
+func TestEntraWithoutRegistrationReachesSignIn(t *testing.T) {
+	for _, method := range []config.AuthMethod{config.AuthEntraMFA, config.AuthEntraDeviceCode} {
+		t.Run(fmt.Sprint(method), func(t *testing.T) {
+			a, d := entraConnectDialog(t)
+			d.setAuthentication(method)
+			d.fTenant.SetValue("")
+			d.fClient.SetValue("")
+			var calls atomic.Int32
+			a.entraDial = func(context.Context, *db.EntraConfig, func(db.DeviceCodePrompt), func(string)) (*db.ServerConn, error) {
+				calls.Add(1)
+				return nil, errors.New("fixture default SDK sign-in reached")
+			}
+			d.btnFocus = connectBtnConnect
+			d.doButton()
+			drainUntil(t, a, func() bool { return calls.Load() == 1 && !d.connecting }, "SDK sign-in without registration fields")
+		})
+	}
+}
+
+func TestEntraFabricWithoutScopeReachesSignIn(t *testing.T) {
+	for _, method := range []config.AuthMethod{config.AuthEntraMFA, config.AuthEntraDeviceCode} {
+		t.Run(fmt.Sprint(method), func(t *testing.T) {
+			a, d := entraConnectDialog(t)
+			d.setAuthentication(method)
+			d.fHost.SetValue("fixture.region.daily.horizondb.fabric.microsoft.com")
+			d.fTenant.SetValue("")
+			d.fClient.SetValue("")
+			d.fScope.SetValue("")
+			var calls atomic.Int32
+			a.entraDial = func(context.Context, *db.EntraConfig, func(db.DeviceCodePrompt), func(string)) (*db.ServerConn, error) {
+				calls.Add(1)
+				return nil, errors.New("fixture default HorizonDB sign-in reached")
+			}
+			d.btnFocus = connectBtnConnect
+			d.doButton()
+			drainUntil(t, a, func() bool { return calls.Load() == 1 && !d.connecting }, "HorizonDB sign-in without scope override")
+		})
+	}
+}
+
+func TestAuthenticationOverlayIsVisibleOnConnectionStringTab(t *testing.T) {
+	_, d := newConnectApp(t)
+	d.Show()
+	d.setTab(connectTabString)
+	d.setFocus(dialogs.IndexOfFocusable(d.focusable, d.ddAuth))
+	d.HandleKey(key(tcell.KeyEnter))
+	if !d.ddAuth.OverlayActive() {
+		t.Fatal("authentication dropdown did not open")
+	}
+	screen := core.NewBuffer(140, 40)
+	d.Draw(screen)
+	rows := strings.Join(screen.Rows(), "\n")
+	if !strings.Contains(rows, "Microsoft Entra MFA") || !strings.Contains(rows, "Microsoft Entra Device Code") {
+		t.Fatal("authentication options were not drawn over the connection-string editor")
+	}
+	d.Hide()
+}
+
+func TestEntraInvalidInputNeverStartsAcquisition(t *testing.T) {
+	for _, name := range []string{"host", "tenant", "environment", "certificate", "port"} {
+		t.Run(name, func(t *testing.T) {
+			a, d := entraConnectDialog(t)
+			var calls atomic.Int32
+			a.entraDial = func(context.Context, *db.EntraConfig, func(db.DeviceCodePrompt), func(string)) (*db.ServerConn, error) {
+				calls.Add(1)
+				return nil, errors.New("acquisition must not run")
+			}
+			switch name {
+			case "host":
+				d.fHost.SetValue("fixture.postgres.database.azure.com.evil.invalid")
+			case "tenant":
+				d.fTenant.SetValue("invalid tenant")
+			case "environment":
+				t.Setenv("PGHOST", "conflict.invalid")
+			case "certificate":
+				d.fRootCert.SetValue(filepath.Join(t.TempDir(), "missing.pem"))
+			case "port":
+				d.fPort.SetValue("0")
+			}
+			d.btnFocus = connectBtnConnect
+			d.doButton()
+			if calls.Load() != 0 || a.entraAttempt != nil || d.connecting {
+				t.Fatal("invalid configuration reached acquisition or reserved the slot")
+			}
+		})
+	}
+}
+
+func TestEntraStandaloneQueryAndBypassedStringPathsStayBlocked(t *testing.T) {
+	for _, method := range []config.AuthMethod{config.AuthEntraMFA, config.AuthEntraDeviceCode} {
+		a, d := entraConnectDialog(t)
+		d.setAuthentication(method)
+		var calls atomic.Int32
+		a.entraDial = func(context.Context, *db.EntraConfig, func(db.DeviceCodePrompt), func(string)) (*db.ServerConn, error) {
+			calls.Add(1)
+			return nil, errors.New("must not acquire")
+		}
+		d.Hide()
+		qp := a.openQueryWithText(nil, "", "")
+		qp.connectSource = &db.ServerConn{Opts: config.Connection{AuthMethod: method}}
+		d.ShowForQueryPanel(qp, nil)
+		if d.Visible() || a.statusText != entraUnsupportedMessage {
+			t.Fatal("pending Entra tab opened standalone Connect")
+		}
+		qp.conn, qp.connectSource = qp.connectSource, nil
+		d.ShowForQueryPanel(qp, nil)
+		if d.Visible() {
+			t.Fatal("Entra tab opened standalone Connect")
+		}
+		d.target = qp
+		d.startConnect(config.Connection{AuthMethod: method})
+		if calls.Load() != 0 || a.entraAttempt != nil || d.connecting {
+			t.Fatal("direct query Connect bypassed the root-only acquisition guard")
+		}
+		if err := d.applyConnString("host=ordinary"); err == nil || err.Error() != entraUnsupportedMessage {
+			t.Fatal("direct string application bypassed the Entra guard")
+		}
+	}
+}
+
+func TestEntraCancelReleasesSlotBeforeProviderReturns(t *testing.T) {
+	for _, connecting := range []bool{false, true} {
+		t.Run(map[bool]string{false: "signing-in", true: "connecting"}[connecting], func(t *testing.T) {
+			a, d := entraConnectDialog(t)
+			unblock := make(chan struct{})
+			defer close(unblock)
+			var calls atomic.Int32
+			a.entraDial = func(ctx context.Context, _ *db.EntraConfig, _ func(db.DeviceCodePrompt), phase func(string)) (*db.ServerConn, error) {
+				calls.Add(1)
+				if connecting {
+					phase("Connecting...")
+				}
+				<-unblock
+				return nil, ctx.Err()
+			}
+			opts, _ := d.currentOptions()
+			d.startConnect(opts)
+			drainUntil(t, a, func() bool {
+				return calls.Load() == 1 && (!connecting || d.connectLabel == "Connecting...")
+			}, "the selected initial phase")
+			d.startConnect(opts)
+			if calls.Load() != 1 {
+				t.Fatal("repeated Connect started another acquisition")
+			}
+			oldRelease := d.connectRelease
+			d.HandleKey(key(tcell.KeyEscape))
+			if d.connecting || a.entraAttempt != nil {
+				t.Fatal("Cancel waited for the external provider")
+			}
+			d.Show()
+			d.startConnect(opts)
+			second := a.entraAttempt
+			if second == nil {
+				t.Fatal("immediate retry did not reserve a fresh slot")
+			}
+			oldRelease()
+			if a.entraAttempt != second || !d.connecting {
+				t.Fatal("old cancellation released a newer attempt")
+			}
+			d.Hide()
+		})
+	}
+}
+
+func TestEntraParentDeadlineReleasesUnresponsiveAttempt(t *testing.T) {
+	a, d := entraConnectDialog(t)
+	opts, _ := d.currentOptions()
+	cfg, err := db.ValidateEntra(db.EntraDraft{
+		Connection: opts, TenantID: d.fTenant.Value(), ClientID: d.fClient.Value(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unblock := make(chan struct{})
+	defer close(unblock)
+	a.entraDial = func(context.Context, *db.EntraConfig, func(db.DeviceCodePrompt), func(string)) (*db.ServerConn, error) {
+		<-unblock
+		return nil, errors.New("late provider result")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var received error
+	release := a.connectEntra(ctx, opts, cfg, func(err error) bool { received = err; return true }, nil)
+	defer release()
+	cancel()
+	drainUntil(t, a, func() bool { return a.entraAttempt == nil }, "local attempt cancellation")
+	if !errors.Is(received, context.Canceled) {
+		t.Fatal("external completion was required to release the attempt")
+	}
+}
+
+func TestEntraLocalPhaseDeadlinesAndInitialFailureAllowRetry(t *testing.T) {
+	for _, fabric := range []bool{false, true} {
+		for _, connecting := range []bool{false, true} {
+			t.Run(fmt.Sprintf("fabric=%t/connecting=%t", fabric, connecting), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					a, d := entraConnectDialog(t)
+					if fabric {
+						d.fHost.SetValue("fixture.daily.horizondb.fabric.microsoft.com")
+					}
+					a.entraDial = func(ctx context.Context, _ *db.EntraConfig, _ func(db.DeviceCodePrompt), phase func(string)) (*db.ServerConn, error) {
+						if connecting {
+							phase("Connecting...")
+						}
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}
+					opts, _ := d.currentOptions()
+					d.startConnect(opts)
+					synctest.Wait()
+					a.drainPending()
+					bound := 5 * time.Minute
+					if connecting {
+						bound = 30 * time.Second
+						if fabric {
+							bound = 2 * time.Minute
+						}
+					}
+					time.Sleep(bound - time.Nanosecond)
+					a.drainPending()
+					if a.entraAttempt == nil {
+						t.Fatal("attempt ended before its phase deadline")
+					}
+					time.Sleep(time.Nanosecond)
+					synctest.Wait()
+					a.drainPending()
+					if a.entraAttempt != nil || d.connecting || !d.Visible() {
+						t.Fatal("phase deadline did not return to a usable Connect form")
+					}
+					a.entraDial = func(context.Context, *db.EntraConfig, func(db.DeviceCodePrompt), func(string)) (*db.ServerConn, error) {
+						return nil, errors.New("fixture connection refused")
+					}
+					d.startConnect(opts)
+					synctest.Wait()
+					a.drainPending()
+					if a.entraAttempt != nil || d.connecting || !strings.Contains(a.statusText, "fixture connection refused") {
+						t.Fatal("initial dial failure did not release a retryable attempt")
+					}
+					d.Hide()
+					synctest.Wait()
+					a.drainPending()
+				})
+			})
+		}
+	}
+}
 
 // isolateLibpq points the service and password files at a temp service file
 // with two entries and an empty password file, and clears the PG* variables

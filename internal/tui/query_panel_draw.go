@@ -91,6 +91,9 @@ func (p *QueryPanel) notConnectedMessage() string {
 	case p.connectingTo != "":
 		return fmt.Sprintf("Still connecting to %s — try again once it connects", p.connectingTo)
 	case p.conn != nil:
+		if p.conn.IsEntra() {
+			return entraRecoveryMessage
+		}
 		return "Not connected — use Query > Reconnect"
 	}
 	return notConnectedMessage

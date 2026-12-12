@@ -15,6 +15,20 @@ import (
 func nameProp() filterProp   { return filterProp{id: fpName, name: "Name"} }
 func schemaProp() filterProp { return filterProp{id: fpSchema, name: "Schema"} }
 
+func TestEntraFilterKeysPreserveOrdinaryBehaviorAndIsolation(t *testing.T) {
+	opts := config.Connection{Host: "fixture.postgres.database.azure.com", User: "fixture-user"}
+	data := nodeData{Type: NodeTable, DBName: "postgres"}
+	ordinary := &db.ServerConn{Opts: opts}
+	if key := newFilterKey(ordinary, data); key.conn != opts.IdentityKey() || key.dbName != data.DBName || key.typ != data.Type {
+		t.Fatal("ordinary filter key changed")
+	}
+	opts.AuthMethod = config.AuthEntraMFA
+	first, next := &db.ServerConn{Opts: opts}, &db.ServerConn{Opts: opts}
+	if newFilterKey(first, data) == newFilterKey(ordinary, data) || newFilterKey(first, data) == newFilterKey(next, data) {
+		t.Fatal("Entra filter identity fell back to equal coordinates")
+	}
+}
+
 func nameFilter(value string) *nodeFilter {
 	return &nodeFilter{criteria: []filterCriterion{{prop: nameProp(), op: opContains, value: value}}}
 }

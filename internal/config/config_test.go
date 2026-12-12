@@ -16,6 +16,50 @@ import (
 	"github.com/radix29/pgmo"
 )
 
+func TestRuntimeAuthCannotReplaceSavedConnection(t *testing.T) {
+	for _, method := range []AuthMethod{AuthEntraMFA, AuthEntraDeviceCode, 99, -1} {
+		scratchConfigDir(t)
+		saved := Connection{Host: "ordinary", User: "user", Profile: "ordinary",
+			Password: "nonfunctional-synthetic-password", RememberPassword: true}
+		c := &Config{}
+		c.AddOrUpdate(saved)
+		before, err := json.Marshal(c.Connections)
+		if err != nil {
+			t.Fatal(err)
+		}
+		draft := saved
+		draft.AuthMethod = method
+		draft.Database = "other"
+		c.AddOrUpdate(draft)
+		after, err := json.Marshal(c.Connections)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(before) != string(after) || len(c.ops) != 1 {
+			t.Errorf("method %d mutated saved history", method)
+		}
+		encoded, err := json.Marshal(draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded Connection
+		if err := json.Unmarshal(encoded, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if decoded.AuthMethod != AuthPassword {
+			t.Fatal("runtime authentication marker was persisted")
+		}
+		if err := c.Save(); err != nil {
+			t.Fatal(err)
+		}
+		reloaded := Load()
+		if len(reloaded.Connections) != 1 || reloaded.Connections[0].Password != saved.Password ||
+			reloaded.Connections[0].Profile != saved.Profile || reloaded.Connections[0].AuthMethod != AuthPassword {
+			t.Fatal("unrelated save after rejected draft changed the original encrypted profile")
+		}
+	}
+}
+
 func TestConnectionName(t *testing.T) {
 	if got, want := ConnectionName("myhost", 5433, "mydb", "alice"), "myhost,5433,mydb,alice"; got != want {
 		t.Errorf("ConnectionName(...) = %q, want %q", got, want)
