@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -470,6 +471,7 @@ type entraTestPeer struct {
 	cancelRequests  atomic.Int32
 	cancelRequested chan struct{}
 	queryStarted    chan struct{}
+	beforeTLS       func()
 }
 
 func newEntraTestPeer(t *testing.T, cfg *EntraConfig, trusted bool) *entraTestPeer {
@@ -549,6 +551,9 @@ func (p *entraTestPeer) serve(raw net.Conn) {
 	}
 	if _, err := raw.Write([]byte("S")); err != nil {
 		return
+	}
+	if p.beforeTLS != nil {
+		p.beforeTLS()
 	}
 	conn := tls.Server(raw, &tls.Config{Certificates: []tls.Certificate{p.cert}})
 	if err := conn.Handshake(); err != nil {
@@ -1094,6 +1099,63 @@ func TestEntraInitialCutoffAndSingleUseToken(t *testing.T) {
 	}
 }
 
+func TestEntraCutoffRecheckedAfterDNSAtExactBoundary(t *testing.T) {
+	for _, remaining := range []time.Duration{time.Minute - time.Nanosecond, time.Minute, time.Minute + time.Nanosecond} {
+		t.Run(remaining.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cfg, err := ValidateEntra(entraTestDraft(t))
+				if err != nil {
+					t.Fatal(err)
+				}
+				peer := newEntraTestPeer(t, cfg, true)
+				token, acquisitions := acquireEntraTestToken(t, cfg)
+				owner, err := newEntraOwner(cfg, token)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer owner.invalidate()
+				cc := cfg.pool.ConnConfig.Copy()
+				if err := owner.beforeConnect(context.Background(), cc); err != nil {
+					t.Fatal(err)
+				}
+				lookup := cc.LookupFunc
+				cc.LookupFunc = func(ctx context.Context, host string) ([]string, error) {
+					addresses, err := lookup(ctx, host)
+					owner.mu.Lock()
+					owner.expires = time.Now().Add(remaining)
+					owner.mu.Unlock()
+					return addresses, err
+				}
+				conn, err := pgx.ConnectConfig(context.Background(), cc)
+				if remaining < time.Minute {
+					if conn != nil {
+						_ = conn.Close(context.Background())
+						t.Fatal("late DNS result bypassed the physical cutoff")
+					}
+					if err == nil || !strings.Contains(err.Error(), entraSignInRequired) || peer.authenticated.Load() != 0 {
+						t.Fatalf("below-cutoff connection sent a credential or lost its recovery error: %v", err)
+					}
+				} else {
+					if err != nil {
+						t.Fatalf("exactly/above60s physical connection refused: %v", err)
+					}
+					defer conn.Close(context.Background())
+					var value int
+					if err := conn.QueryRow(context.Background(), "SELECT 1").Scan(&value); err != nil || value != 1 {
+						t.Fatalf("admitted boundary session not usable: %v", err)
+					}
+					if peer.authenticated.Load() != 1 {
+						t.Fatal("boundary session did not authenticate exactly once")
+					}
+				}
+				if acquisitions.Load() != 1 || cfg.pool.ConnConfig.Password != "" {
+					t.Fatal("boundary handling reacquired or retained a base credential")
+				}
+			})
+		})
+	}
+}
+
 func TestEntraPendingDialCancellationIsRequestScoped(t *testing.T) {
 	cfg, owner := testEntraOwner(t)
 	client, server := net.Pipe()
@@ -1178,6 +1240,129 @@ func TestEntraCanceledAcquireStopsPendingLookup(t *testing.T) {
 	}
 	if !root.EntraActive() || acquisitions.Load() != 1 || peer.authenticated.Load() != 2 {
 		t.Fatal("DNS cancellation invalidated the owner, signed in again or authenticated the canceled request")
+	}
+}
+
+func TestEntraPendingSessionBoundaryCancellation(t *testing.T) {
+	for _, boundary := range []string{"DNS", "dial", "TLS", "authentication"} {
+		for _, disconnect := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/root-disconnect=%t", boundary, disconnect), func(t *testing.T) {
+				cfg, err := ValidateEntra(entraTestDraft(t))
+				if err != nil {
+					t.Fatal(err)
+				}
+				peer := newEntraTestPeer(t, cfg, true)
+				var blocking atomic.Bool
+				started, release := make(chan struct{}, 1), make(chan struct{})
+				var releaseOnce sync.Once
+				unblock := func() { releaseOnce.Do(func() { close(release) }) }
+				defer unblock()
+				pause := func(ctx context.Context) error {
+					started <- struct{}{}
+					<-ctx.Done()
+					return ctx.Err()
+				}
+				switch boundary {
+				case "DNS":
+					lookup := cfg.pool.ConnConfig.LookupFunc
+					cfg.pool.ConnConfig.LookupFunc = func(ctx context.Context, host string) ([]string, error) {
+						if blocking.Load() {
+							return nil, pause(ctx)
+						}
+						return lookup(ctx, host)
+					}
+				case "dial":
+					dial := cfg.pool.ConnConfig.DialFunc
+					cfg.pool.ConnConfig.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
+						if blocking.Load() {
+							return nil, pause(ctx)
+						}
+						return dial(ctx, network, address)
+					}
+				case "TLS":
+					peer.beforeTLS = func() {
+						if blocking.Load() {
+							started <- struct{}{}
+							<-release
+						}
+					}
+				case "authentication":
+					peer.pauseDatabase = "pending-boundary"
+					started = peer.authStarted
+					unblock = func() { peer.releaseOnce.Do(func() { close(peer.authRelease) }) }
+					defer unblock()
+				}
+				token, acquisitions := acquireEntraTestToken(t, cfg)
+				root, err := ConnectEntra(context.Background(), cfg, token, RoleExplorer)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer root.Close()
+				sibling, err := ConnectChild(context.Background(), root, root.Opts, RoleQuery)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer sibling.Close()
+				blocking.Store(true)
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				result := make(chan error, 1)
+				go func() {
+					session, err := root.Server.OpenSession(ctx, "pending-boundary", nil)
+					if session != nil {
+						_ = session.Close(context.Background())
+					}
+					result <- err
+				}()
+				select {
+				case <-started:
+				case <-time.After(time.Second):
+					t.Fatal("pending session did not reach the selected boundary")
+				}
+				if disconnect {
+					root.Close()
+				} else {
+					cancel()
+				}
+				select {
+				case err := <-result:
+					if err == nil {
+						t.Fatal("pending session attached after cancellation/disconnect")
+					}
+				case <-time.After(time.Second):
+					t.Fatal("pending physical work did not release its caller")
+				}
+				unblock()
+				blocking.Store(false)
+				if acquisitions.Load() != 1 || peer.authenticated.Load() != 2 {
+					t.Fatal("canceled session authenticated or reacquired a token")
+				}
+				if disconnect {
+					if root.EntraActive() || sibling.EntraActive() {
+						t.Fatal("root disconnect retained active workspace ownership")
+					}
+				} else {
+					for _, sc := range []*ServerConn{root, sibling} {
+						var value int
+						if !sc.EntraActive() {
+							t.Fatal("individual cancellation invalidated an established sibling")
+						}
+						if err := sc.Server.Pool().QueryRow(context.Background(), "SELECT 1").Scan(&value); err != nil || value != 1 {
+							t.Fatalf("established sibling was not usable: %v", err)
+						}
+					}
+				}
+				sibling.Close()
+				root.Close()
+				stopped := make(chan struct{})
+				go func() { peer.wg.Wait(); close(stopped) }()
+				select {
+				case <-stopped:
+				case <-time.After(time.Second):
+					t.Fatal("synthetic physical connections did not finish bounded cleanup")
+				}
+			})
+		}
 	}
 }
 

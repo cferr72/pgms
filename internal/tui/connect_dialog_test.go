@@ -397,6 +397,110 @@ func TestEntraCancelReleasesSlotBeforeProviderReturns(t *testing.T) {
 	}
 }
 
+func TestEntraLateCompletionSchedulesCannotAffectRetry(t *testing.T) {
+	orders := []string{"pfr", "prf", "fpr", "frp", "rpf", "rfp"}
+	for _, method := range []config.AuthMethod{config.AuthEntraMFA, config.AuthEntraDeviceCode} {
+		for i, order := range orders {
+			for _, success := range []bool{false, true} {
+				t.Run(fmt.Sprintf("method=%d/order=%s/success=%t", method, order, success), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						a, d := entraConnectDialog(t)
+						defer d.Hide()
+						d.setAuthentication(method)
+						type completion struct {
+							sc  *db.ServerConn
+							err error
+						}
+						type hooks struct {
+							prompt func(db.DeviceCodePrompt)
+							phase  func(string)
+							result chan completion
+						}
+						started := make(chan hooks, 2)
+						shutdown := make(chan struct{})
+						defer close(shutdown)
+						a.entraDial = func(_ context.Context, _ *db.EntraConfig, prompt func(db.DeviceCodePrompt), phase func(string)) (*db.ServerConn, error) {
+							h := hooks{prompt, phase, make(chan completion, 1)}
+							started <- h
+							select {
+							case result := <-h.result:
+								return result.sc, result.err
+							case <-shutdown:
+								return nil, context.Canceled
+							}
+						}
+						opts, _ := d.currentOptions()
+						d.startConnect(opts)
+						synctest.Wait()
+						first := <-started
+						oldRelease := d.connectRelease
+						d.Hide()
+						d.Show()
+						d.startConnect(opts)
+						synctest.Wait()
+						second := <-started
+						current := a.entraAttempt
+						second.prompt(db.DeviceCodePrompt{URL: testDeviceCode.URL, Code: "CURRENT-FIXTURE"})
+						a.drainPending()
+						status, label := a.statusText, d.connectLabel
+						var late *db.ServerConn
+						if success {
+							late = &db.ServerConn{Opts: opts}
+						}
+						for _, event := range order {
+							switch event {
+							case 'p':
+								first.prompt(db.DeviceCodePrompt{URL: testDeviceCode.URL, Code: "STALE-FIXTURE"})
+							case 'f':
+								first.phase("Connecting...")
+							case 'r':
+								result := completion{sc: late}
+								if !success {
+									result.err = errors.New("stale provider rejection")
+								}
+								first.result <- result
+							}
+							synctest.Wait()
+							if i%2 == 0 {
+								a.drainPending()
+							}
+						}
+						a.drainPending()
+						synctest.Wait()
+						oldRelease()
+						if current == nil || a.entraAttempt != current || !d.connecting ||
+							a.statusText != status || d.connectLabel != label ||
+							a.entraWorkspace != nil || len(a.connections) != 0 {
+							t.Fatal("late callbacks released, repainted or attached to the retry")
+						}
+						if late != nil && late.IsOpen() {
+							t.Fatal("abandoned successful result was not closed")
+						}
+						if prompt, ok := builtDialog[*DeviceCodeDialog](a); method == config.AuthEntraDeviceCode {
+							if !ok || !prompt.Visible() || prompt.prompt.Code != "CURRENT-FIXTURE" {
+								t.Fatal("stale callback changed the current Device Code prompt")
+							}
+						} else if ok && prompt.Visible() {
+							t.Fatal("Browser attempt displayed a Device Code prompt")
+						}
+						second.result <- completion{err: errors.New("current provider rejection")}
+						synctest.Wait()
+						a.drainPending()
+						synctest.Wait()
+						if a.entraAttempt != nil || d.connecting || !strings.Contains(a.statusText, "current provider rejection") {
+							t.Fatal("current provider completion failed to release its own attempt")
+						}
+						if prompt, ok := builtDialog[*DeviceCodeDialog](a); ok && (prompt.Visible() || prompt.prompt.Code != "") {
+							t.Fatal("finished attempt retained its Device Code prompt")
+						}
+						d.Hide()
+					})
+				})
+			}
+		}
+	}
+}
+
 func TestEntraParentDeadlineReleasesUnresponsiveAttempt(t *testing.T) {
 	a, d := entraConnectDialog(t)
 	opts, _ := d.currentOptions()
