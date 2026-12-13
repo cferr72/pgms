@@ -59,6 +59,8 @@ func everyDialog(a *App) []Dialog {
 		a.newEventTriggerDialog(),
 		a.tasksDialog(),
 		a.generateScriptsDialog(),
+		a.backupDialog(),
+		a.restoreDialog(),
 	}
 }
 

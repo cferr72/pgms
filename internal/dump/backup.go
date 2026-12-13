@@ -1,0 +1,590 @@
+package dump
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/radix29/pgmo"
+)
+
+// backup.go is the Backup dialog's run (P13.3): pg_dump of one database to
+// a file or a directory, in any of its four formats, its --verbose lines
+// handed on as they come.
+
+// Format is pg_dump's output format (--format).
+type Format int
+
+// The formats, in the order the Backup dialog lists them.
+const (
+	// FormatCustom is one compressed archive file, read back by pg_restore.
+	FormatCustom Format = iota
+	// FormatDirectory is a directory of one file per table and a table of
+	// contents, read by pg_restore; the only format dumped in parallel.
+	FormatDirectory
+	// FormatTar is a tar archive of the directory format, never compressed.
+	FormatTar
+	// FormatPlain is an SQL script, replayed by psql.
+	FormatPlain
+)
+
+// formatNames are the formats' --format values, by Format.
+var formatNames = [...]string{"custom", "directory", "tar", "plain"}
+
+// String is the format's --format value ("custom").
+func (f Format) String() string {
+	if f < 0 || int(f) >= len(formatNames) {
+		return "custom"
+	}
+	return formatNames[f]
+}
+
+// Ext is the file extension a dump of this format is named with: ".dump"
+// (pg_dump's documentation's), ".tar", ".sql", and none for a directory.
+func (f Format) Ext() string {
+	switch f {
+	case FormatDirectory:
+		return ""
+	case FormatTar:
+		return ".tar"
+	case FormatPlain:
+		return ".sql"
+	}
+	return ".dump"
+}
+
+// Contents is what of the database a dump holds.
+type Contents int
+
+// The contents.
+const (
+	ContentsAll    Contents = iota // definitions and data
+	ContentsSchema                 // --schema-only
+	ContentsData                   // --data-only
+)
+
+// The compression methods (DumpOptions.Compression). The zero value is
+// pg_dump's default: gzip for the custom and directory formats, none for
+// plain; tar is never compressed.
+const (
+	CompressDefault = ""
+	CompressNone    = "none"
+	CompressGzip    = "gzip"
+	CompressLZ4     = "lz4"
+	CompressZstd    = "zstd"
+)
+
+// DumpOptions are what Dump passes pg_dump.
+type DumpOptions struct {
+	Format Format
+	// Path is the file written, or the directory for FormatDirectory: one
+	// that does not exist yet, or is empty.
+	Path string
+	// Jobs is the number of tables dumped at once (--jobs), directory format
+	// only; 0 and 1 are one.
+	Jobs     int
+	Contents Contents
+	// Schemas and Tables limit the dump to what they match; ExcludeSchemas
+	// and ExcludeTables leave out what they match. Each is a pg_dump
+	// pattern (psql's: * and ? wildcards, an unquoted name folded to lower
+	// case), passed as one argument each: SplitPatterns reads a list.
+	Schemas, ExcludeSchemas []string
+	Tables, ExcludeTables   []string
+	// Compression is one of the Compress constants.
+	Compression string
+	// Progress, when set, receives each --verbose line without its
+	// "pg_dump: " prefix ("dumping contents of table \"public.t\""), on the
+	// run's own goroutine.
+	Progress func(line string)
+}
+
+// DumpResult is what a finished Dump reports.
+type DumpResult struct {
+	// Bytes is the size written: the file's, or the directory's files'.
+	Bytes int64
+	// Warnings are pg_dump's warning lines, without "pg_dump: warning: ".
+	Warnings []string
+}
+
+// SplitPatterns reads a comma-separated list of pg_dump patterns, as the
+// Backup dialog's fields hold them: each trimmed, empty ones dropped, a
+// comma inside double quotes part of the name ("a,b").
+func SplitPatterns(s string) []string {
+	var out []string
+	var cur strings.Builder
+	quoted := false
+	flush := func() {
+		if p := strings.TrimSpace(cur.String()); p != "" {
+			out = append(out, p)
+		}
+		cur.Reset()
+	}
+	for _, r := range s {
+		switch {
+		case r == '"':
+			quoted = !quoted
+		case r == ',' && !quoted:
+			flush()
+			continue
+		}
+		cur.WriteRune(r)
+	}
+	flush()
+	return out
+}
+
+// dumpArgs is Dump's pg_dump arguments but the connection, with path the
+// file or directory pg_dump writes (Dump's staging path, or o.Path for a
+// command line shown).
+func (c *Client) dumpArgs(o DumpOptions, path string) ([]string, error) {
+	if strings.TrimSpace(o.Path) == "" {
+		return nil, errors.New("a destination is required")
+	}
+	if o.Format < FormatCustom || o.Format > FormatPlain {
+		return nil, fmt.Errorf("unknown format %d", o.Format)
+	}
+	args := []string{"--format=" + o.Format.String(), "--file=" + path}
+	switch {
+	case o.Jobs > 1 && o.Format != FormatDirectory:
+		return nil, errors.New("parallel jobs need the directory format")
+	case o.Jobs > 1:
+		args = append(args, "--jobs="+strconv.Itoa(o.Jobs))
+	}
+	switch o.Contents {
+	case ContentsSchema:
+		args = append(args, "--schema-only")
+	case ContentsData:
+		args = append(args, "--data-only")
+	}
+	comp, err := c.compressArg(o)
+	if err != nil {
+		return nil, err
+	}
+	if comp != "" {
+		args = append(args, comp)
+	}
+	for _, l := range []struct {
+		flag     string
+		patterns []string
+	}{
+		{"--schema=", o.Schemas}, {"--exclude-schema=", o.ExcludeSchemas},
+		{"--table=", o.Tables}, {"--exclude-table=", o.ExcludeTables},
+	} {
+		for _, p := range l.patterns {
+			if p = strings.TrimSpace(p); p != "" {
+				args = append(args, l.flag+p)
+			}
+		}
+	}
+	return append(args, "--verbose"), nil
+}
+
+// compressArg is o's --compress argument, "" for pg_dump's default. From
+// pg_dump 16 it names a method; before, it is a gzip level, 0 for none.
+func (c *Client) compressArg(o DumpOptions) (string, error) {
+	switch o.Compression {
+	case CompressDefault:
+		return "", nil
+	case CompressNone, CompressGzip, CompressLZ4, CompressZstd:
+	default:
+		return "", fmt.Errorf("unknown compression %q", o.Compression)
+	}
+	if o.Format == FormatTar && o.Compression != CompressNone {
+		return "", errors.New("the tar format cannot be compressed")
+	}
+	if c.Major >= 16 {
+		return "--compress=" + o.Compression, nil
+	}
+	switch o.Compression {
+	case CompressNone:
+		return "--compress=0", nil
+	case CompressGzip:
+		return "--compress=6", nil // pg_dump's own gzip default
+	}
+	return "", fmt.Errorf("%s compression needs pg_dump 16 or later (this is %s)", o.Compression, c)
+}
+
+// CommandLine is the pg_dump command Dump runs for o, for the user to read:
+// the connection without its password (a password file of the run's own
+// carries it), the destination as given rather than the staging path.
+func (c *Client) CommandLine(co pgmo.ConnectionOptions, dbName string, o DumpOptions) (string, error) {
+	cl := *c
+	cl.Tool = PgDump
+	args, err := cl.dumpArgs(o, o.Path)
+	if err != nil {
+		return "", err
+	}
+	return cl.commandLine(co, dbName, args)
+}
+
+// commandLine is the command command runs with args on dbName of co, as a
+// shell would read it: the connection without its password.
+func (c *Client) commandLine(co pgmo.ConnectionOptions, dbName string, args []string) (string, error) {
+	co.Database = dbName
+	conn, _, err := c.connection(co)
+	if err != nil {
+		return "", err
+	}
+	words := append([]string{c.Path, "--dbname=" + conn, "--no-password"}, args...)
+	for i, w := range words {
+		words[i] = shellQuote(w)
+	}
+	return strings.Join(words, " "), nil
+}
+
+// shellQuote quotes s for a POSIX shell when it needs it.
+func shellQuote(s string) string {
+	if s != "" && !strings.ContainsAny(s, " \t\n'\"\\$`*?[]{}()<>|&;#~!") {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// CheckDestination checks o.Path before a run, reporting whether it exists
+// (a file the run would replace, or an empty directory it would fill): a
+// file format refuses a directory, the directory format a file or a
+// directory with anything in it, and either a parent directory that does
+// not exist.
+func CheckDestination(o DumpOptions) (exists bool, err error) {
+	path := strings.TrimSpace(o.Path)
+	if path == "" {
+		return false, errors.New("a destination is required")
+	}
+	parent := filepath.Dir(path)
+	if st, err := os.Stat(parent); err != nil || !st.IsDir() {
+		return false, fmt.Errorf("the folder %s does not exist", parent)
+	}
+	st, err := os.Stat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, err
+	case o.Format != FormatDirectory && st.IsDir():
+		return true, fmt.Errorf("%s is a folder: add a file name", path)
+	case o.Format == FormatDirectory && !st.IsDir():
+		return true, fmt.Errorf("%s is a file: the directory format writes a folder", path)
+	case o.Format == FormatDirectory:
+		entries, err := os.ReadDir(path)
+		if err != nil {
+			return true, err
+		}
+		if len(entries) > 0 {
+			return true, fmt.Errorf("the folder %s is not empty", path)
+		}
+	}
+	return true, nil
+}
+
+// Dump runs pg_dump on dbName of the cluster co connects to, writing o.Path
+// (SchemaOnly's connection handling, version recheck and cancellation).
+//
+// pg_dump writes a staging file or directory beside o.Path, renamed over it
+// once pg_dump succeeds: a failed or cancelled run leaves no half-written
+// dump, and an existing file it was to replace untouched — pg_dump itself
+// truncates its file before it has connected. The staging file is created
+// readable by its owner alone, as pg_dump creates a directory format's
+// directory (0700): a dump holds the database's data.
+func (c *Client) Dump(ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion,
+	dbName string, o DumpOptions) (*DumpResult, error) {
+	cur := *c
+	c = &cur
+	c.Tool = PgDump
+	if err := c.Recheck(ctx, server); err != nil {
+		return nil, err
+	}
+	if _, err := c.dumpArgs(o, o.Path); err != nil {
+		return nil, err
+	}
+	exists, err := CheckDestination(o)
+	if err != nil {
+		return nil, err
+	}
+	stage, err := stagePath(o)
+	if err != nil {
+		return nil, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			os.RemoveAll(stage)
+		}
+	}()
+	args, err := c.dumpArgs(o, stage)
+	if err != nil {
+		return nil, err
+	}
+	co.Database = dbName
+	cmd, cleanup, err := c.command(ctx, co, args)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("%s: %w", c, err)
+	}
+	res := &DumpResult{}
+	msgs := readVerbose(stderr, PgDump, o.Progress, &res.Warnings)
+	if err := cmd.Wait(); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if msg := msgs.failure(); msg != "" {
+			return nil, fmt.Errorf("%s: %s", c, msg)
+		}
+		return nil, fmt.Errorf("%s: %w", c, err)
+	}
+	if o.Format == FormatDirectory && exists {
+		// CheckDestination found it empty; Rename does not replace a
+		// directory on every platform.
+		if err := os.Remove(o.Path); err != nil {
+			return nil, err
+		}
+	}
+	if err := os.Rename(stage, o.Path); err != nil {
+		return nil, err
+	}
+	committed = true
+	res.Bytes = treeSize(o.Path)
+	return res, nil
+}
+
+// stagePath creates the empty file or directory pg_dump writes for o,
+// hidden beside o.Path so the rename over it stays on one filesystem.
+func stagePath(o DumpOptions) (string, error) {
+	dir, base := filepath.Split(o.Path)
+	if dir == "" {
+		dir = "."
+	}
+	pattern := "." + base + ".*.pgms-partial"
+	if o.Format == FormatDirectory {
+		return os.MkdirTemp(dir, pattern)
+	}
+	f, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
+// treeSize is the size of the file at path, or of the files under it.
+func treeSize(path string) int64 {
+	var n int64
+	filepath.WalkDir(path, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if info, err := d.Info(); err == nil {
+				n += info.Size()
+			}
+		}
+		return nil
+	})
+	return n
+}
+
+// toolMessages is what readVerbose kept of a tool's stderr for its error.
+type toolMessages struct {
+	// errs are the error, detail and hint lines, their continuations joined,
+	// the first maxErrLines of them; errCount counts every error line but
+	// the benign ones.
+	errs     []string
+	errCount int
+	// benign counts the lines holding a benignError, serverErrs those
+	// holding any other server error ("ERROR:  "): counted in whole lines,
+	// whatever prefix the line has, since pg_restore --jobs's workers write
+	// their prefixes and their messages to one stderr in separate writes —
+	// a prefix can end up on another line than its message, never a message
+	// split.
+	benign, serverErrs int
+	// ignored is pg_restore's own count of the errors it went on past
+	// ("errors ignored on restore: N"), 0 for none or another tool. Not
+	// exact under --jobs, where a worker's errors can go uncounted: it says
+	// that there were some, errCount how many.
+	ignored int
+	tail    []string // the last lines read, for a failure with no error line
+}
+
+// failure is the message a failed run reports: its error lines, else the
+// last lines it wrote. A pg_restore that went on past errors says how many
+// and the first: the rest are the same kind of line, hundreds of them for a
+// dump of objects the target already has.
+func (m *toolMessages) failure() string {
+	switch {
+	case m.ignored > 0 && len(m.errs) > 0:
+		return fmt.Sprintf("%d error(s) ignored on restore, the rest restored; the first: %s",
+			m.errCount, m.errs[0])
+	case len(m.errs) > 0:
+		return strings.Join(m.errs, " ")
+	}
+	return strings.Join(m.tail, " ")
+}
+
+// tailLines is how many trailing lines toolMessages keeps, maxErrLines how
+// many error lines.
+const (
+	tailLines   = 3
+	maxErrLines = 10
+)
+
+// ignoredPrefix is pg_restore's closing warning after errors it went on past.
+const ignoredPrefix = "errors ignored on restore: "
+
+// onlyBenign reports whether pg_restore went on past errors and every one
+// was a benignError: the restore did all it was asked.
+func (m *toolMessages) onlyBenign() bool {
+	return m.ignored > 0 && m.benign > 0 && m.serverErrs == 0
+}
+
+// benignError reports whether a pg_restore error is one that changes
+// nothing restored: pg_restore 17 and later opens every session with SET
+// transaction_timeout = 0, a setting a server before 17 does not have, so a
+// restore into one always fails it — once per connection — and pgMS's client
+// is the newest.
+func benignError(msg string) bool {
+	return strings.Contains(msg, `unrecognized configuration parameter "transaction_timeout"`)
+}
+
+// toolLine is raw without the tool's "tool: " prefix, ok false for a line
+// without one (a continuation). pg_restore --jobs's workers write to one
+// stderr and their lines interleave — "pg_restore:pg_restore:  from TOC
+// entry …", then "from TOC entry …" alone on the next line — so a repeated
+// prefix is one, and a pg_restore line opening as its messages do is one
+// whose prefix went to another line.
+func toolLine(raw string, tool Tool) (string, bool) {
+	name := string(tool) + ":"
+	t, ok := raw, false
+	for {
+		s := strings.TrimLeft(t, " ")
+		if !strings.HasPrefix(s, name) {
+			break
+		}
+		t, ok = s[len(name):], true
+	}
+	if ok {
+		return strings.TrimLeft(t, " "), true
+	}
+	if tool == PgRestore {
+		s := strings.TrimLeft(raw, " ")
+		for _, p := range []string{"error: ", "warning: ", "from TOC entry ", "while "} {
+			if strings.HasPrefix(s, p) {
+				return s, true
+			}
+		}
+	}
+	return raw, false
+}
+
+// readVerbose reads a tool's stderr to its end: each line without the
+// "tool: " prefix (toolLine) goes to progress, a warning to warnings as
+// well, and error, detail and hint lines are kept for the error, joined by
+// what continues them: libpq's tab-indented second line, and the server's
+// DETAIL and HINT lines of a failed statement (pg_restore's). The
+// statement's CONTEXT and "Command was:" text, SQL running to many lines, is
+// not kept. pg_restore names the archive entry before its error ("from TOC
+// entry 1; 3079 16434 EXTENSION pg_cron radu"), which leads the error kept;
+// its benignError lines are counted apart, wherever in a line they fall.
+func readVerbose(r io.Reader, tool Tool, progress func(string), warnings *[]string) *toolMessages {
+	m := &toolMessages{}
+	inErr := false
+	entry := ""
+	addErr := func(msg string) {
+		if len(m.errs) < maxErrLines {
+			m.errs = append(m.errs, msg)
+			inErr = true
+		}
+	}
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	for sc.Scan() {
+		raw := sc.Text()
+		if tool == PgRestore && benignError(raw) {
+			m.benign++
+			inErr, entry = false, ""
+			continue
+		}
+		if strings.Contains(raw, "ERROR:  ") {
+			m.serverErrs++
+		}
+		line, ok := toolLine(raw, tool)
+		if !ok {
+			// A continuation of the line before: libpq's indented second line,
+			// the server's DETAIL and HINT; anything else ends the error.
+			t := strings.TrimSpace(raw)
+			switch {
+			case t == "" || !inErr:
+			case strings.HasPrefix(raw, "\t"), strings.HasPrefix(t, "DETAIL:"), strings.HasPrefix(t, "HINT:"):
+				m.errs[len(m.errs)-1] += " " + t
+			default:
+				inErr = false
+			}
+			continue
+		}
+		m.tail = append(m.tail, line)
+		if len(m.tail) > tailLines {
+			m.tail = m.tail[1:]
+		}
+		inErr = false
+		switch {
+		case strings.HasPrefix(line, "from TOC entry "):
+			entry = tocEntryLabel(line)
+		case strings.HasPrefix(line, "error: "):
+			msg := strings.TrimSpace(strings.TrimPrefix(line, "error: "))
+			if inner, ok := toolLine(msg, tool); ok {
+				msg = inner // "error: pg_restore: …", interleaved
+			}
+			if strings.HasPrefix(msg, "from TOC entry ") || strings.HasPrefix(msg, "while ") {
+				// Another line's text after this error's prefix: its message
+				// comes on a line of its own.
+				if strings.HasPrefix(msg, "from TOC entry ") {
+					entry = tocEntryLabel(msg)
+				}
+				break
+			}
+			m.errCount++
+			if entry != "" {
+				msg, entry = entry+": "+msg, ""
+			}
+			addErr(msg)
+		case strings.HasPrefix(line, "detail: "), strings.HasPrefix(line, "hint: "):
+			addErr(line)
+		case strings.HasPrefix(line, "warning: "):
+			w := strings.TrimPrefix(line, "warning: ")
+			if n, ok := strings.CutPrefix(w, ignoredPrefix); ok {
+				m.ignored, _ = strconv.Atoi(strings.TrimSpace(n))
+			}
+			*warnings = append(*warnings, w)
+		}
+		if progress != nil {
+			progress(line)
+		}
+	}
+	return m
+}
+
+// tocEntryLabel is the entry a "from TOC entry 1; 3079 16434 EXTENSION
+// pg_cron radu" line names, without its number and catalog ids.
+func tocEntryLabel(line string) string {
+	_, rest, ok := strings.Cut(line, "; ")
+	if !ok {
+		return ""
+	}
+	f := strings.SplitN(rest, " ", 3)
+	if len(f) < 3 {
+		return ""
+	}
+	return strings.TrimSpace(f[2])
+}

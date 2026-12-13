@@ -141,3 +141,5 @@ func (a *App) tasksDialog() *TasksDialog { return dialogOf(a, NewTasksDialog) }
 func (a *App) generateScriptsDialog() *GenerateScriptsDialog {
 	return dialogOf(a, NewGenerateScriptsDialog)
 }
+func (a *App) backupDialog() *BackupDialog   { return dialogOf(a, NewBackupDialog) }
+func (a *App) restoreDialog() *RestoreDialog { return dialogOf(a, NewRestoreDialog) }

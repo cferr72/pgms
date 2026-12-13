@@ -1,0 +1,203 @@
+package tui
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/radix29/pgms/internal/db"
+	"github.com/radix29/pgms/internal/dump"
+	"github.com/radix29/tuikit/core"
+)
+
+// backupValidPrefix opens Validate's status line, the pg_dump command a
+// Start Backup would run.
+const backupValidPrefix = "Valid: "
+
+// browseDest opens the file dialog on this machine's filesystem — pg_dump
+// writes where it runs, unlike SQL Server's BACKUP, which gossms browses the
+// server for.
+func (d *BackupDialog) browseDest() {
+	start := strings.TrimSpace(d.fDest.Value())
+	if start == "" {
+		start = d.autoDest()
+	}
+	title := "Backup Destination"
+	if dump.Format(d.ddFormat.Selected()) == dump.FormatDirectory {
+		title = "Backup Destination (a new or empty folder)"
+	}
+	d.app.fileDialog().ShowSave(title, start, func(path string) {
+		d.fDest.SetValue(path)
+		// The user's own choice now: a change of database or format no
+		// longer regenerates it. An overwrite the file dialog asked about
+		// is not asked again.
+		d.lastAutoDest = ""
+		d.confirmedDest = path
+		d.refreshRestingStatus()
+	})
+}
+
+// currentOptions assembles dump.DumpOptions from the form; an error names
+// the field that cannot be read.
+func (d *BackupDialog) currentOptions() (dump.DumpOptions, error) {
+	o := dump.DumpOptions{
+		Format:         dump.Format(d.ddFormat.Selected()),
+		Path:           strings.TrimSpace(d.fDest.Value()),
+		Contents:       dump.Contents(d.ddContents.Selected()),
+		Compression:    backupCompressions[d.ddCompress.Selected()].value,
+		Schemas:        dump.SplitPatterns(d.fSchemas.Value()),
+		ExcludeSchemas: dump.SplitPatterns(d.fExSchemas.Value()),
+		Tables:         dump.SplitPatterns(d.fTables.Value()),
+		ExcludeTables:  dump.SplitPatterns(d.fExTables.Value()),
+	}
+	if o.Format == dump.FormatDirectory {
+		jobs := strings.TrimSpace(d.fJobs.Value())
+		n, err := strconv.Atoi(jobs)
+		switch {
+		case jobs == "":
+			n = 1
+		case err != nil || n < 1 || n > 128:
+			return o, errors.New("jobs is a number from 1 to 128")
+		}
+		o.Jobs = n
+	}
+	return o, nil
+}
+
+// commandLine checks the form and renders the pg_dump command it runs.
+func (d *BackupDialog) commandLine() (dump.DumpOptions, string, error) {
+	if d.ddDatabase.Value() == "" {
+		return dump.DumpOptions{}, "", errors.New("select a database to back up")
+	}
+	if d.pgDump == nil {
+		msg, _ := d.restingStatus()
+		return dump.DumpOptions{}, "", errors.New(msg)
+	}
+	o, err := d.currentOptions()
+	if err != nil {
+		return o, "", err
+	}
+	co, err := db.ToOptions(d.sc.Opts, db.RoleExplorer)
+	if err != nil {
+		return o, "", err
+	}
+	cl, err := d.pgDump.CommandLine(co, d.ddDatabase.Value(), o)
+	return o, cl, err
+}
+
+// validate checks the form without running anything and shows the pg_dump
+// command line — gossms's Validate, which shows the BACKUP statement. The
+// password is not in it: the run hands it over in a file of its own.
+func (d *BackupDialog) validate() {
+	_, cl, err := d.commandLine()
+	if err != nil {
+		d.setStatusMsg(err.Error(), true)
+		return
+	}
+	d.setStatusMsg(backupValidPrefix+cl, false)
+}
+
+// startBackup checks the form and the destination, asks before replacing a
+// file, and runs the backup.
+func (d *BackupDialog) startBackup() {
+	o, _, err := d.commandLine()
+	if err != nil {
+		d.setStatusMsg(err.Error(), true)
+		return
+	}
+	exists, err := dump.CheckDestination(o)
+	if err != nil {
+		d.setStatusMsg(err.Error(), true)
+		return
+	}
+	if !exists || o.Format == dump.FormatDirectory || o.Path == d.confirmedDest {
+		d.runBackup(o)
+		return
+	}
+	d.app.confirmDialog().ShowConfirmDefaultNo("Overwrite Backup File",
+		o.Path+" already exists. Overwrite it once the backup has succeeded?",
+		func(yes bool) {
+			if yes && d.Visible() && d.mode == backupModeForm {
+				d.runBackup(o)
+			}
+		})
+}
+
+// runBackup switches to the progress view and runs pg_dump as a Background
+// Task, its --verbose lines the task's message.
+func (d *BackupDialog) runBackup(o dump.DumpOptions) {
+	a, sc, c, run, dbName := d.app, d.sc, d.pgDump, d.runDump, d.ddDatabase.Value()
+	if !a.requireConn(sc) {
+		return
+	}
+	// Parented on the connection, so a disconnect cancels it.
+	task, ctx := a.tasks.Start(sc.Server.Context(), "Backup "+dbName)
+	task.Progress, task.Message = -1, "Starting "+c.String()+"..."
+	d.task, d.taskResult = task, nil
+	d.taskDB = dbName
+	d.taskFormat = backupFormats[o.Format]
+	d.taskDest = o.Path
+	d.lastDir = filepath.Dir(o.Path)
+	d.mode = backupModeProgress
+	d.btnFocus = 0
+	d.SetTitle("Back Up Database - Progress")
+
+	a.safegoRepair("the backup", a.backupRepair(task), func() {
+		p := &throttledProgress{post: func(msg string) { a.tasks.Progress(task, -1, msg) }}
+		tables := 0
+		o.Progress = func(line string) {
+			if strings.HasPrefix(line, "dumping contents of table ") {
+				tables++
+				line = fmt.Sprintf("%d tables: %s", tables, line)
+			}
+			p.report(line)
+		}
+		res, err := run(ctx, c, sc, dbName, o)
+		p.stop()
+		a.postAndWake(func() {
+			if d.task == task && err == nil {
+				d.taskResult = res
+			}
+			a.tasks.Finish(task, err)
+		})
+	})
+}
+
+// backupDoneMessage is the progress view's success line: the size written
+// and where, and pg_dump's warnings when it gave any.
+func (d *BackupDialog) backupDoneMessage(t *Task) string {
+	msg := "Backup completed successfully."
+	if r := d.taskResult; r != nil && t == d.task {
+		msg = fmt.Sprintf("Backup completed successfully: %s written.", core.FormatBytes(r.Bytes))
+		if n := len(r.Warnings); n > 0 {
+			msg += fmt.Sprintf(" %d warning(s): %s", n, strings.Join(r.Warnings, " "))
+		}
+	}
+	return msg
+}
+
+// progressButtons is the progress view's button row: Hide keeps the backup
+// running without the dialog; once it has finished only Close remains.
+func (d *BackupDialog) progressButtons() []string {
+	if d.task != nil && d.task.Done {
+		return []string{"Close"}
+	}
+	return []string{"Hide", "Cancel Backup"}
+}
+
+func (d *BackupDialog) doFormButton() {
+	switch d.btnFocus {
+	case 0:
+		d.startBackup()
+	case 1:
+		d.validate()
+	case 2:
+		d.Hide()
+	}
+}
+
+func (d *BackupDialog) doProgressButton() {
+	runProgressButton(d.task, d.btnFocus, d.Hide)
+}

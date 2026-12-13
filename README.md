@@ -39,7 +39,11 @@ installer, client libraries or separate drivers.
   the server log.
 - **EXPLAIN viewer**: estimated and actual plans as a graph, a tree, JSON and
   text; saved and opened as `.json`, and two plans compared node by node.
-- **Backup and restore** through `pg_dump` and `pg_restore`.
+- **Backup and restore** through `pg_dump` and `pg_restore`: Back Up
+  Database... dumps a database to this machine in any of pg_dump's formats
+  (custom, directory with parallel jobs, tar, plain SQL), schema or data
+  only, limited to schemas and tables, compressed with gzip, lz4 or zstd,
+  as a Background Task whose progress is pg_dump's own.
 - **Replication** (read-only) and **pg_cron** jobs where installed.
 
 The footer is a status line and, like Midnight Commander's function-key bar,

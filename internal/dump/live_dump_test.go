@@ -7,6 +7,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -99,5 +100,196 @@ func TestLiveFindEveryTool(t *testing.T) {
 		if err := c.Recheck(ctx, srv.Version()); err != nil {
 			t.Errorf("%s against %d: %v", tool, srv.Version(), err)
 		}
+	}
+}
+
+// Every format of the lab cluster's database, through the options pgMS
+// connects with: a file or directory with something in it, the verbose
+// lines handed on, and pg_dump's own error for a pattern matching nothing.
+func TestLiveDump(t *testing.T) {
+	if *livedb == "" {
+		t.Skip("-livedb not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	co := pgmo.ConnectionOptions{ConnString: *livedb}
+	srv, err := pgmo.Connect(ctx, co)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	c, err := Find(ctx, PgDump, "")
+	if err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	for _, o := range []DumpOptions{
+		{Format: FormatCustom, Path: filepath.Join(dir, "a.dump")},
+		{Format: FormatDirectory, Path: filepath.Join(dir, "d"), Jobs: 2, Compression: CompressLZ4},
+		{Format: FormatTar, Path: filepath.Join(dir, "a.tar"), Contents: ContentsSchema},
+		{Format: FormatPlain, Path: filepath.Join(dir, "a.sql.gz"), Compression: CompressGzip,
+			Schemas: []string{"public"}, ExcludeTables: []string{"*.nosuch*"}},
+	} {
+		var lines int
+		o.Progress = func(string) { lines++ }
+		res, err := c.Dump(ctx, co, srv.Version(), srv.CurrentDatabase(), o)
+		if err != nil {
+			t.Errorf("%s: %v", o.Format, err)
+			continue
+		}
+		if res.Bytes == 0 || lines < 10 {
+			t.Errorf("%s: %d bytes, %d lines", o.Format, res.Bytes, lines)
+		}
+	}
+	_, err = c.Dump(ctx, co, srv.Version(), srv.CurrentDatabase(),
+		DumpOptions{Path: filepath.Join(dir, "none.dump"), Schemas: []string{"no_such_schema_pgms"}})
+	if err == nil || !strings.Contains(err.Error(), "no matching schemas were found") {
+		t.Errorf("no matching schema: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "none.dump")); !os.IsNotExist(err) {
+		t.Errorf("a failed dump left its file: %v", err)
+	}
+}
+
+// pg_restore through the options pgMS connects with, in every way the
+// Restore dialog runs it, on throwaway databases: a source with a table, its
+// data, a view and a foreign key dumped in each archive format and listed;
+// restored into an empty database in parallel without owners or privileges,
+// again over itself with --clean --if-exists in one transaction, and with
+// --create into the source's own name after the source was dropped, then
+// once more with --clean over it.
+func TestLiveRestore(t *testing.T) {
+	if *livedb == "" {
+		t.Skip("-livedb not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	co := pgmo.ConnectionOptions{ConnString: *livedb}
+	srv, err := pgmo.Connect(ctx, co)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	dumpC, err := Find(ctx, PgDump, "")
+	if err != nil {
+		t.Skip(err)
+	}
+	restoreC, err := Find(ctx, PgRestore, "")
+	if err != nil {
+		t.Skip(err)
+	}
+	suffix := strconv.FormatInt(time.Now().UnixNano()%1e9, 36)
+	src, tgt := "pgms_test_src_"+suffix, "pgms_test_tgt_"+suffix
+	created := map[string]bool{}
+	create := func(name string) {
+		t.Helper()
+		if _, err := srv.CreateDatabase(ctx, pgmo.CreateDatabaseRequest{Name: name, Template: "template0"}); err != nil {
+			t.Fatal(err)
+		}
+		created[name] = true
+	}
+	drop := func(name string) {
+		t.Helper()
+		srv.ReleaseDatabase(ctx, name)
+		if err := srv.DatabaseRef(name).Drop(ctx, pgmo.DropDatabaseOptions{Force: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() {
+		for name := range created {
+			if db, err := srv.DatabaseByName(ctx, name); err == nil && db != nil {
+				drop(name)
+			}
+		}
+	}()
+	create(src)
+	if _, err := srv.DatabaseQuerier(src).Exec(ctx, `
+		CREATE SCHEMA app;
+		CREATE TABLE app.parent (id int PRIMARY KEY, name text);
+		CREATE TABLE app.child (id int PRIMARY KEY, parent_id int REFERENCES app.parent);
+		INSERT INTO app.parent SELECT g, 'p' || g FROM generate_series(1, 100) g;
+		INSERT INTO app.child SELECT g, g FROM generate_series(1, 100) g;
+		CREATE VIEW app.v AS SELECT p.name FROM app.parent p JOIN app.child c ON c.parent_id = p.id;`); err != nil {
+		t.Fatal(err)
+	}
+	count := func(dbName string) int {
+		t.Helper()
+		var n int
+		if err := srv.DatabaseQuerier(dbName).QueryRow(ctx, "SELECT count(*) FROM app.v").Scan(&n); err != nil {
+			t.Fatalf("%s: %v", dbName, err)
+		}
+		return n
+	}
+	dir := t.TempDir()
+	archives := map[Format]string{}
+	for _, f := range []Format{FormatCustom, FormatDirectory, FormatTar} {
+		path := filepath.Join(dir, "a"+f.Ext())
+		if f == FormatDirectory {
+			path = filepath.Join(dir, "d")
+		}
+		if _, err := dumpC.Dump(ctx, co, srv.Version(), src, DumpOptions{Format: f, Path: path}); err != nil {
+			t.Fatal(err)
+		}
+		a, err := restoreC.List(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.Format != f || a.Database != src || a.ServerMajor != int(srv.Version())/10000 {
+			t.Errorf("%s: %+v", f, a)
+		}
+		kinds := map[string]int{}
+		for _, k := range a.Kinds() {
+			kinds[k.Kind] = k.Count
+		}
+		if kinds["TABLE"] != 2 || kinds["TABLE DATA"] != 2 || kinds["VIEW"] != 1 || kinds["FK CONSTRAINT"] != 1 {
+			t.Errorf("%s kinds %v", f, kinds)
+		}
+		archives[f] = path
+	}
+
+	run := func(dbName string, o RestoreOptions) {
+		t.Helper()
+		steps := 0
+		o.Progress = func(l string) {
+			if RestoreStep(l) {
+				steps++
+			}
+		}
+		if _, err := restoreC.Restore(ctx, co, srv.Version(), dbName, o); err != nil {
+			t.Fatalf("%+v: %v", o, err)
+		}
+		if steps < 5 {
+			t.Errorf("%+v: %d steps", o, steps)
+		}
+	}
+	create(tgt)
+	run(tgt, RestoreOptions{Path: filepath.Join(archives[FormatDirectory], "toc.dat"), Jobs: 2, NoOwner: true,
+		NoPrivileges: true})
+	if n := count(tgt); n != 100 {
+		t.Errorf("restored %d rows", n)
+	}
+	// One transaction where this pg_restore can (SingleTransactionError).
+	oneTx := restoreC.SingleTransactionError(srv.Version()) == nil
+	run(tgt, RestoreOptions{Path: archives[FormatTar], Clean: true, IfExists: true, SingleTransaction: oneTx})
+	if n := count(tgt); n != 100 {
+		t.Errorf("over itself: %d rows", n)
+	}
+	// Into a database holding the objects already, without --clean: the
+	// errors pg_restore went past are the failure.
+	_, err = restoreC.Restore(ctx, co, srv.Version(), tgt, RestoreOptions{Path: archives[FormatCustom]})
+	if err == nil || !strings.Contains(err.Error(), "the rest restored; the first: ") ||
+		!strings.Contains(err.Error(), "already exists") {
+		t.Errorf("over existing objects: %v", err)
+	}
+
+	drop(src)
+	run("postgres", RestoreOptions{Path: archives[FormatCustom], Create: true})
+	if n := count(src); n != 100 {
+		t.Errorf("--create: %d rows", n)
+	}
+	srv.ReleaseDatabase(ctx, src)
+	run("postgres", RestoreOptions{Path: archives[FormatCustom], Create: true, Clean: true, IfExists: true, Jobs: 2})
+	if n := count(src); n != 100 {
+		t.Errorf("--create --clean: %d rows", n)
 	}
 }

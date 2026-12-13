@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/radix29/pgmo"
 )
@@ -328,6 +329,8 @@ func schemaOnlyArgs(o SchemaOptions) []string {
 //     own, so the environment is passed on as it is;
 //   - a client key passphrase (sslpassword) has no file libpq reads, so a
 //     connection with one is refused rather than put on the command line.
+//   - --no-password follows the connection: a password libpq finds nowhere
+//     fails the run rather than being asked for on the terminal.
 //
 // The caller runs cleanup, which removes the password file, once the tool
 // has exited: pg_dump -j and pg_dumpall open connections all along the run.
@@ -347,9 +350,28 @@ func (c *Client) command(ctx context.Context, co pgmo.ConnectionOptions, args []
 		conn += " passfile=" + quoteValue(path)
 		env = withoutEnv(env, "PGPASSWORD")
 	}
-	cmd := exec.CommandContext(ctx, c.Path, append([]string{"--dbname=" + conn}, args...)...)
+	// --no-password: a password libpq cannot find is an error, never a
+	// prompt — the tool would read it from the terminal pgMS is drawing on.
+	cmd := exec.CommandContext(ctx, c.Path, append([]string{"--dbname=" + conn, "--no-password"}, args...)...)
 	cmd.Env = env
+	// Cancelled, the tool is interrupted rather than killed: on SIGINT
+	// pg_dump and pg_restore send the server a cancel request for each of
+	// their sessions before they exit. Killed, a session waiting on a lock
+	// stays on the server, and its statement — a restore's DROP — runs once
+	// the lock is free. Windows has no SIGINT to send: there it is killed.
+	// One still running WaitDelay later is killed (and Wait gives up on the
+	// workers of a -j run holding stderr open).
+	cmd.Cancel = func() error { return interrupt(cmd.Process) }
+	cmd.WaitDelay = 5 * time.Second
 	return cmd, cleanup, nil
+}
+
+// interrupt sends p SIGINT, or kills it where there is none (Windows).
+func interrupt(p *os.Process) error {
+	if err := p.Signal(os.Interrupt); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		return p.Kill()
+	}
+	return nil
 }
 
 // sslPasswordKeyword finds a sslpassword keyword in keyword/value text as

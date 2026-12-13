@@ -190,7 +190,7 @@ func TestCommand(t *testing.T) {
 		t.Fatalf("password on the command line: %s", joined)
 	}
 	if cmd.Args[0] != c.Path || !strings.HasPrefix(cmd.Args[1], "--dbname=") ||
-		!slices.Equal(cmd.Args[2:], []string{"--list", "x.dump"}) {
+		!slices.Equal(cmd.Args[2:], []string{"--no-password", "--list", "x.dump"}) {
 		t.Errorf("args %q", cmd.Args)
 	}
 	for _, want := range []string{"host=h1", "port=5418", "dbname='other db'", "user=u", "service=pg18",

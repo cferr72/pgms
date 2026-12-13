@@ -1,0 +1,321 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/radix29/pgmo/pgmotest"
+	"github.com/radix29/pgms/internal/config"
+	"github.com/radix29/pgms/internal/db"
+	"github.com/radix29/pgms/internal/dump"
+)
+
+// Back Up Database (P13.3, gossms backup_dialog.go over pg_dump): the menu
+// items, the form's rules, Validate, Start and the progress view.
+
+// backupFixture is a dialog on a fake connection with pg_dump found (or
+// not, by findErr), generating destinations in a temporary folder at a
+// fixed time; runs records each run's options and returns res, err.
+func backupFixture(t *testing.T, findErr error) (*App, *BackupDialog, *[]dump.DumpOptions) {
+	t.Helper()
+	sc, f := opFake(t)
+	sc.Opts.Password = "s3cret"
+	f.On("FROM pg_catalog.pg_database d", rowsOf(databaseTypes,
+		databaseRow("app", false, true, -1),
+		databaseRow("closed", false, false, -1),
+		databaseRow("half_dropped", false, true, -2),
+		databaseRow(pgmotest.DefaultDatabase, false, true, -1),
+		databaseRow("template0", true, false, -1),
+		databaseRow("template1", true, true, -1)))
+	a := newTestApp()
+	d := NewBackupDialog(a)
+	d.lastDir = t.TempDir()
+	d.now = func() time.Time { return time.Date(2026, 12, 13, 21, 0, 5, 0, time.UTC) }
+	d.findPgDump = func(context.Context, string) (*dump.Client, error) {
+		if findErr != nil {
+			return nil, findErr
+		}
+		return &dump.Client{Tool: dump.PgDump, Path: "/fake/pg_dump", Major: 99, Version: "99.1"}, nil
+	}
+	var runs []dump.DumpOptions
+	d.runDump = func(_ context.Context, _ *dump.Client, _ *db.ServerConn, _ string, o dump.DumpOptions) (*dump.DumpResult, error) {
+		runs = append(runs, o)
+		o.Progress(`dumping contents of table "public.t"`)
+		return &dump.DumpResult{Bytes: 2048, Warnings: []string{"circular foreign keys"}}, nil
+	}
+	d.show(sc, pgmotest.DefaultDatabase)
+	drainUntil(t, a, func() bool {
+		return (d.pgDump != nil || d.toolErr != nil) && len(d.ddDatabase.Items()) > 1
+	}, "the pg_dump search and the database list")
+	return a, d, &runs
+}
+
+// The database menu and the Databases folder offer Back Up Database...,
+// ungated: pg_dump reports what the role cannot read.
+func TestMenusOfferBackUpDatabase(t *testing.T) {
+	sc, _ := opFake(t)
+	a := newTestApp()
+	for _, node := range []*explorerNode{
+		{label: "appdb", data: nodeData{Type: NodeDatabase, DBName: "appdb", Name: "appdb", conn: sc}},
+		{label: "Databases", data: nodeData{Type: NodeDatabases, conn: sc}},
+	} {
+		items := a.contextMenuItemsForNode(node)
+		i := slices.Index(menuLabels(items), "Back Up Database...")
+		if i < 0 {
+			t.Errorf("%v: menu = %v", node.data.Type, menuLabels(items))
+			continue
+		}
+		if items[i].Enabled != nil {
+			t.Errorf("%v: Back Up Database... is gated", node.data.Type)
+		}
+	}
+}
+
+// An Entra connection has no password pg_dump could be given: refused
+// before the dialog opens.
+func TestBackupRefusesEntra(t *testing.T) {
+	sc, _ := opFake(t)
+	sc.Opts.AuthMethod = config.AuthEntraMFA
+	a := newTestApp()
+	a.showBackupDialog(sc, "appdb")
+	if d, ok := builtDialog[*BackupDialog](a); ok && d.Visible() {
+		t.Fatal("the dialog opened on an Entra connection")
+	}
+	if _, err := runDump(context.Background(), nil, &db.ServerConn{Opts: sc.Opts}, "x", dump.DumpOptions{}); err == nil ||
+		err.Error() != entraUnsupportedMessage {
+		t.Errorf("runDump: %v", err)
+	}
+}
+
+// The defaults, and the format's rules: Jobs for the directory format alone,
+// no compression for tar, the generated name following the format and a
+// plain script's compression until the user sets one.
+func TestBackupFormRules(t *testing.T) {
+	_, d, _ := backupFixture(t, nil)
+	// Every database a session can open, the one the dialog opened on kept
+	// selected; not template0 or one closed to connections or half-dropped.
+	if got := d.ddDatabase.Items(); !slices.Equal(got, []string{"app", pgmotest.DefaultDatabase, "template1"}) ||
+		d.ddDatabase.Value() != pgmotest.DefaultDatabase {
+		t.Errorf("databases %v, selected %q", got, d.ddDatabase.Value())
+	}
+	if !strings.HasPrefix(d.status, "Ready: pg_dump 99.1") || d.statusErr {
+		t.Errorf("status %q", d.status)
+	}
+	base := filepath.Join(d.lastDir, pgmotest.DefaultDatabase+"_20261213_210005")
+	if d.fDest.Value() != base+".dump" || d.fJobs.Enabled() || !d.ddCompress.Enabled() {
+		t.Fatalf("defaults: dest %q, jobs %v, compression %v", d.fDest.Value(), d.fJobs.Enabled(), d.ddCompress.Enabled())
+	}
+	set := func(dd interface{ SetSelected(int) }, i int) { dd.SetSelected(i); d.syncForm() }
+
+	set(d.ddFormat, int(dump.FormatDirectory))
+	if d.fDest.Value() != base || !d.fJobs.Enabled() {
+		t.Errorf("directory: dest %q, jobs %v", d.fDest.Value(), d.fJobs.Enabled())
+	}
+	set(d.ddCompress, 2) // gzip
+	set(d.ddFormat, int(dump.FormatTar))
+	if d.fDest.Value() != base+".tar" || d.fJobs.Enabled() || d.ddCompress.Enabled() || d.ddCompress.Selected() != 0 {
+		t.Errorf("tar: dest %q, jobs %v, compression %v/%d", d.fDest.Value(), d.fJobs.Enabled(),
+			d.ddCompress.Enabled(), d.ddCompress.Selected())
+	}
+	set(d.ddFormat, int(dump.FormatPlain))
+	set(d.ddCompress, 4) // zstd
+	if d.fDest.Value() != base+".sql.zst" {
+		t.Errorf("plain zstd: dest %q", d.fDest.Value())
+	}
+
+	// A destination the user typed survives a change of format.
+	d.fDest.SetValue("/elsewhere/mine.sql")
+	set(d.ddFormat, int(dump.FormatCustom))
+	if d.fDest.Value() != "/elsewhere/mine.sql" {
+		t.Errorf("typed destination replaced: %q", d.fDest.Value())
+	}
+}
+
+// Validate shows the command line the run would use, without the password.
+func TestBackupValidateShowsTheCommand(t *testing.T) {
+	_, d, runs := backupFixture(t, nil)
+	d.fSchemas.SetValue(`public, "My,Schema"`)
+	d.validate()
+	if d.statusErr || !strings.HasPrefix(d.status, backupValidPrefix+"/fake/pg_dump '--dbname=") {
+		t.Fatalf("status %q", d.status)
+	}
+	for _, want := range []string{"--format=custom", "--schema=public", `'--schema="My,Schema"'`, "--verbose"} {
+		if !strings.Contains(d.status, want) {
+			t.Errorf("missing %s: %s", want, d.status)
+		}
+	}
+	if strings.Contains(d.status, "s3cret") || len(*runs) != 0 || d.mode != backupModeForm {
+		t.Errorf("Validate showed the password or ran: %q", d.status)
+	}
+
+	d.ddFormat.SetSelected(int(dump.FormatDirectory))
+	d.syncForm()
+	d.fJobs.SetValue("0")
+	d.validate()
+	if !d.statusErr || !strings.Contains(d.status, "jobs") {
+		t.Errorf("jobs 0: %q", d.status)
+	}
+}
+
+// Start runs the options of the form as a Background Task in the progress
+// view: the task's message from pg_dump's lines, the result's size and
+// warnings when it finishes; Close then hides the dialog.
+func TestBackupStartRunsATask(t *testing.T) {
+	a, d, runs := backupFixture(t, nil)
+	d.ddFormat.SetSelected(int(dump.FormatDirectory))
+	d.syncForm()
+	d.fJobs.SetValue("4")
+	d.ddContents.SetSelected(int(dump.ContentsSchema))
+	d.fExTables.SetValue("*.log_*, audit.big")
+	d.startBackup()
+	if d.mode != backupModeProgress || d.task == nil {
+		t.Fatalf("not in progress: %q", d.status)
+	}
+	drainUntil(t, a, func() bool { return d.task.Done }, "the backup")
+	if len(*runs) != 1 {
+		t.Fatalf("%d runs", len(*runs))
+	}
+	o := (*runs)[0]
+	if o.Format != dump.FormatDirectory || o.Jobs != 4 || o.Contents != dump.ContentsSchema ||
+		!slices.Equal(o.ExcludeTables, []string{"*.log_*", "audit.big"}) || o.Path != d.taskDest {
+		t.Errorf("options %+v", o)
+	}
+	msg, isErr := taskProgressMessage("Backup", d.backupDoneMessage)(d.task)
+	if isErr || msg != "Backup completed successfully: 2.0 KB written. 1 warning(s): circular foreign keys" {
+		t.Errorf("done message %q", msg)
+	}
+	if got := d.progressButtons(); !slices.Equal(got, []string{"Close"}) {
+		t.Errorf("buttons %v", got)
+	}
+	d.doProgressButton()
+	if d.Visible() {
+		t.Error("Close left the dialog open")
+	}
+}
+
+// A failed run's error is the progress view's message; Cancel Backup
+// cancels the run's context.
+func TestBackupFailureAndCancel(t *testing.T) {
+	a, d, _ := backupFixture(t, nil)
+	d.runDump = func(ctx context.Context, _ *dump.Client, _ *db.ServerConn, _ string, _ dump.DumpOptions) (*dump.DumpResult, error) {
+		return nil, errors.New("pg_dump 99.1: no matching schemas were found")
+	}
+	d.startBackup()
+	drainUntil(t, a, func() bool { return d.task.Done }, "the failed backup")
+	if msg, isErr := taskProgressMessage("Backup", d.backupDoneMessage)(d.task); !isErr ||
+		msg != "Failed: pg_dump 99.1: no matching schemas were found" {
+		t.Errorf("message %q", msg)
+	}
+
+	_, d, _ = backupFixture(t, nil)
+	a = d.app
+	started := make(chan struct{})
+	d.runDump = func(ctx context.Context, _ *dump.Client, _ *db.ServerConn, _ string, _ dump.DumpOptions) (*dump.DumpResult, error) {
+		close(started)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	d.startBackup()
+	<-started
+	if got := d.progressButtons(); !slices.Equal(got, []string{"Hide", "Cancel Backup"}) {
+		t.Errorf("buttons %v", got)
+	}
+	d.btnFocus = 1
+	d.doProgressButton()
+	drainUntil(t, a, func() bool { return d.task.Done }, "the cancelled backup")
+	if !d.task.Cancelled {
+		t.Error("not cancelled")
+	}
+}
+
+// Start checks the destination first: a non-empty folder for the directory
+// format is refused, an existing file asks before it is replaced, and one
+// the file dialog already confirmed is not asked about again.
+func TestBackupDestinationChecks(t *testing.T) {
+	a, d, runs := backupFixture(t, nil)
+	full := filepath.Join(d.lastDir, "full")
+	os.Mkdir(full, 0o700)
+	os.WriteFile(filepath.Join(full, "toc.dat"), nil, 0o600)
+	d.ddFormat.SetSelected(int(dump.FormatDirectory))
+	d.syncForm()
+	d.fDest.SetValue(full)
+	d.startBackup()
+	if !d.statusErr || !strings.Contains(d.status, "not empty") || d.mode != backupModeForm {
+		t.Errorf("non-empty folder: %q", d.status)
+	}
+
+	file := filepath.Join(d.lastDir, "old.dump")
+	os.WriteFile(file, []byte("old"), 0o600)
+	d.ddFormat.SetSelected(int(dump.FormatCustom))
+	d.syncForm()
+	d.fDest.SetValue(file)
+	d.startBackup()
+	if !a.confirmDialog().Visible() || d.mode != backupModeForm || len(*runs) != 0 {
+		t.Fatal("an existing file was not asked about")
+	}
+	a.confirmDialog().Hide()
+
+	d.confirmedDest = file
+	d.startBackup()
+	if d.mode != backupModeProgress {
+		t.Errorf("a confirmed file was asked about again: %q", d.status)
+	}
+	drainUntil(t, a, func() bool { return d.task.Done }, "the backup")
+}
+
+// With no usable pg_dump the status says why, and Start says it again
+// rather than running.
+func TestBackupWithoutAClient(t *testing.T) {
+	_, d, runs := backupFixture(t, errors.New("pg_dump was not found on PATH"))
+	if !d.statusErr || d.status != "pg_dump was not found on PATH" {
+		t.Errorf("status %q", d.status)
+	}
+	d.startBackup()
+	if d.mode != backupModeForm || len(*runs) != 0 || !strings.Contains(d.status, "not found") {
+		t.Errorf("started without a client: %q", d.status)
+	}
+}
+
+// Progress lines are posted at most once per progressThrottle, the first at
+// once and the latest when the interval ends — never dropped while pg_dump
+// is quiet — and nothing after stop.
+func TestThrottledProgressKeepsTheLatest(t *testing.T) {
+	posts := make(chan string, 10)
+	p := &throttledProgress{post: func(m string) { posts <- m }}
+	p.report("a")
+	p.report("b")
+	p.report("c")
+	if got := <-posts; got != "a" {
+		t.Fatalf("first post %q", got)
+	}
+	select {
+	case got := <-posts:
+		if got != "c" {
+			t.Errorf("trailing post %q, want the latest", got)
+		}
+	case <-time.After(5 * progressThrottle):
+		t.Fatal("the latest line was never posted")
+	}
+	if len(posts) != 0 {
+		t.Errorf("%d extra posts", len(posts))
+	}
+	p.report("d")
+	p.stop()
+	time.Sleep(2 * progressThrottle)
+	for len(posts) > 0 {
+		if got := <-posts; got != "d" {
+			t.Errorf("posted after stop: %q", got)
+		}
+	}
+	p.report("e")
+	time.Sleep(2 * progressThrottle)
+	if len(posts) != 0 {
+		t.Errorf("posted after stop: %q", <-posts)
+	}
+}

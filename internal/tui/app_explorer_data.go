@@ -145,8 +145,22 @@ func (a *App) contextMenuItemsForNode(node *explorerNode) []controls.MenuItem {
 		// pg_stat_statements read through this database, its statements alone
 		// (P11.5); gossms opens Query Store from a database's folder.
 		sc, dbName := resolveConn(node), node.data.DBName
+		// Back Up Database... and Restore Database... where gossms's
+		// databaseMenuItems has them, after New Query; pg_dump and pg_restore
+		// are clients of the server's, so they are not gated: what the role
+		// cannot read or create, the tool reports.
 		items = insertBeforeRefresh(items, []controls.MenuItem{
+			{Label: "Back Up Database...", Action: func() { a.showBackupDialog(sc, dbName) }},
+			{Label: "Restore Database...", Action: func() { a.showRestoreDialog(sc, dbName) }},
 			{Label: "Top Queries", Action: func() { a.showTopQueriesFor(sc, dbName) }}})
+	}
+	if node.data.Type == NodeDatabases {
+		// gossms's databasesMenuItems: Back Up opens on the list's first
+		// database, Restore on no target (the analyzed archive's).
+		sc := resolveConn(node)
+		items = insertBeforeRefresh(items, []controls.MenuItem{
+			{Label: "Back Up Database...", Action: func() { a.showBackupDialog(sc, "") }},
+			{Label: "Restore Database...", Action: func() { a.showRestoreDialog(sc, "") }}})
 	}
 	items = insertBeforeRefresh(items, a.maintenanceMenuItems(node))
 	items = insertBeforeRefresh(items, a.scriptMenuItems(node))

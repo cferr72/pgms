@@ -1410,3 +1410,36 @@ P13.2.
   back through pgmo's parser first, so a password inside a connection
   string is moved out too; `sslpassword`, which libpq reads from nothing
   but the connection text, is refused rather than shown.
+
+## Backup dialog: gossms's dialog over pg_dump, a staging path, no prompt (2026-12-13)
+
+P13.3.
+
+- **gossms's Back Up Database, ported**: the option form and the in-place
+  progress view of a Background Task (Hide keeps it running; Cancel Backup;
+  Close), Validate, the generated destination regenerated only while the
+  user has not set one, an existing file asked about. Dropped with BACKUP:
+  the backup type, verify, checksum, copy-only, the server's filesystem.
+  Script became nothing: the run is a command, not SQL — Validate shows the
+  pg_dump command line instead (no password: the run's own file holds it).
+- **The destination is on this machine** (pg_dump writes where it runs):
+  Browse is the local file dialog; the generated name goes in the last
+  backup's folder, the home directory until one ran in the session.
+- **A staging path beside the destination**, renamed over it when pg_dump
+  succeeds: pg_dump truncates its `--file` before it has even connected, so
+  writing the destination directly destroyed the file to be replaced on a
+  failed connection, and left a half-written dump on a cancel. The staging
+  file is 0600 (a dump holds the data), as pg_dump makes a directory
+  format's folder 0700. A directory destination may exist only empty.
+- **`--no-password` on every client tool**: with no password anywhere,
+  libpq would prompt on the terminal the TUI is drawing on.
+- **Progress is pg_dump's `--verbose` stderr**, one line as the task's
+  message (a table count once data is being dumped), throttled to one post
+  per 100 ms with the latest held back rather than dropped, so a pg_dump
+  waiting on a lock shows where. No percentage: pg_dump announces no total.
+  Error, detail and hint lines (with libpq's indented continuations) are the
+  failure's message; warnings are listed on success.
+- **Patterns are comma-separated**, a comma inside double quotes part of the
+  name, each passed as its own argument: pg_dump folds and matches them
+  (psql's rules), so the dialog does not.
+

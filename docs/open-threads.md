@@ -800,6 +800,19 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **A client key passphrase (`sslpassword`) is refused**: libpq reads it
   from no file or variable. pgMS's Connect dialog never sets one.
 
+## P13.3 Backup dialog: what it leaves out
+
+- **Validate's command line is clipped** to the status line's three rows:
+  the `--dbname` text alone takes most of one. No way to copy it yet.
+- **No per-method compression level** (`gzip:9`, `zstd:19`): the method's
+  default level only. pg_dump 15 gets gzip at 6 and refuses lz4/zstd.
+- **No other pg_dump switches** (`--no-owner`, `--no-privileges`,
+  `--clean`, `--create`, `--exclude-table-data`, `--section`): the plan
+  named the ones here; the restore side (P13.4) carries owner and
+  privilege choices.
+- **The last folder is the session's**: P13.6's local history is where a
+  remembered folder would live across sessions.
+
 ## gokit: two copies until gossms switches
 
 gokit (D11) was extracted from gossms `765e0891e2a3`; gossms still has its own
