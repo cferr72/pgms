@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!--
+    PGMS application icon source.  The Terminal composition matches goSSMS's
+    14_breakout_ssms candidate; its SQL Server mark is replaced with PostgreSQL's
+    official Slonik elephant.  Rasterize through generate_icons.sh.
+
+    postgresql-elephant.png comes from PostgreSQL's official press kit:
+    https://www.postgresql.org/media/img/about/press/elephant.png
+    PostgreSQL and the Elephant Logo are trademarks of the PostgreSQL Community
+    Association.  See https://www.postgresql.org/about/policies/trademarks/.
+  -->
+  <defs>
+    <clipPath id="plate-clip"><rect width="1024" height="1024" rx="230.4"/></clipPath>
+    <clipPath id="window-clip">
+      <rect x="81.92" y="122.88" width="737.28" height="593.92" rx="92.16"/>
+    </clipPath>
+    <filter id="window-shadow" x="-10%" y="-10%" width="125%" height="130%">
+      <feDropShadow dx="0" dy="10.24" stdDeviation="10" flood-color="#00050f" flood-opacity="0.16"/>
+    </filter>
+  </defs>
+
+  <!-- Rounded app plate. -->
+  <g clip-path="url(#plate-clip)">
+    <polygon points="1000.0,-1000 1065.0,-1000 -2935.0,3000.0 -3000.0,3000.0" fill="#2e85e7"/>
+    <polygon points="1064.0,-1000 1129.0,-1000 -2871.0,3000.0 -2936.0,3000.0" fill="#2d84e5"/>
+    <polygon points="1128.0,-1000 1193.0,-1000 -2807.0,3000.0 -2872.0,3000.0" fill="#2c82e4"/>
+    <polygon points="1192.0,-1000 1257.0,-1000 -2743.0,3000.0 -2808.0,3000.0" fill="#2b81e2"/>
+    <polygon points="1256.0,-1000 1321.0,-1000 -2679.0,3000.0 -2744.0,3000.0" fill="#2a7fe0"/>
+    <polygon points="1320.0,-1000 1385.0,-1000 -2615.0,3000.0 -2680.0,3000.0" fill="#297ede"/>
+    <polygon points="1384.0,-1000 1449.0,-1000 -2551.0,3000.0 -2616.0,3000.0" fill="#287cdd"/>
+    <polygon points="1448.0,-1000 1513.0,-1000 -2487.0,3000.0 -2552.0,3000.0" fill="#277bdb"/>
+    <polygon points="1512.0,-1000 1577.0,-1000 -2423.0,3000.0 -2488.0,3000.0" fill="#2679d9"/>
+    <polygon points="1576.0,-1000 1641.0,-1000 -2359.0,3000.0 -2424.0,3000.0" fill="#2578d7"/>
+    <polygon points="1640.0,-1000 1705.0,-1000 -2295.0,3000.0 -2360.0,3000.0" fill="#2476d6"/>
+    <polygon points="1704.0,-1000 1769.0,-1000 -2231.0,3000.0 -2296.0,3000.0" fill="#2375d4"/>
+    <polygon points="1768.0,-1000 1833.0,-1000 -2167.0,3000.0 -2232.0,3000.0" fill="#2273d2"/>
+    <polygon points="1832.0,-1000 1897.0,-1000 -2103.0,3000.0 -2168.0,3000.0" fill="#2172d0"/>
+    <polygon points="1896.0,-1000 1961.0,-1000 -2039.0,3000.0 -2104.0,3000.0" fill="#2070cf"/>
+    <polygon points="1960.0,-1000 2025.0,-1000 -1975.0,3000.0 -2040.0,3000.0" fill="#1f6fcd"/>
+    <polygon points="2024.0,-1000 2089.0,-1000 -1911.0,3000.0 -1976.0,3000.0" fill="#1e6dcb"/>
+    <polygon points="2088.0,-1000 2153.0,-1000 -1847.0,3000.0 -1912.0,3000.0" fill="#1d6cc9"/>
+    <polygon points="2152.0,-1000 2217.0,-1000 -1783.0,3000.0 -1848.0,3000.0" fill="#1c6ac8"/>
+    <polygon points="2216.0,-1000 2281.0,-1000 -1719.0,3000.0 -1784.0,3000.0" fill="#1b69c6"/>
+    <polygon points="2280.0,-1000 2345.0,-1000 -1655.0,3000.0 -1720.0,3000.0" fill="#1a67c4"/>
+    <polygon points="2344.0,-1000 2409.0,-1000 -1591.0,3000.0 -1656.0,3000.0" fill="#1966c2"/>
+    <polygon points="2408.0,-1000 2473.0,-1000 -1527.0,3000.0 -1592.0,3000.0" fill="#1864c1"/>
+    <polygon points="2472.0,-1000 2537.0,-1000 -1463.0,3000.0 -1528.0,3000.0" fill="#1763bf"/>
+    <polygon points="2536.0,-1000 2601.0,-1000 -1399.0,3000.0 -1464.0,3000.0" fill="#1661bd"/>
+    <polygon points="2600.0,-1000 2665.0,-1000 -1335.0,3000.0 -1400.0,3000.0" fill="#1560bb"/>
+    <polygon points="2664.0,-1000 2729.0,-1000 -1271.0,3000.0 -1336.0,3000.0" fill="#145eba"/>
+    <polygon points="2728.0,-1000 2793.0,-1000 -1207.0,3000.0 -1272.0,3000.0" fill="#135db8"/>
+    <polygon points="2792.0,-1000 2857.0,-1000 -1143.0,3000.0 -1208.0,3000.0" fill="#125bb6"/>
+    <polygon points="2856.0,-1000 2921.0,-1000 -1079.0,3000.0 -1144.0,3000.0" fill="#115ab4"/>
+    <polygon points="2920.0,-1000 2985.0,-1000 -1015.0,3000.0 -1080.0,3000.0" fill="#1058b3"/>
+    <polygon points="2984.0,-1000 3049.0,-1000 -951.0,3000.0 -1016.0,3000.0" fill="#0f57b1"/>
+  </g>
+
+  <!-- macOS Terminal-style window (the goSSMS 14 layout). -->
+  <rect x="81.92" y="122.88" width="737.28" height="593.92" rx="92.16" fill="#0c1b2e" filter="url(#window-shadow)"/>
+  <g clip-path="url(#window-clip)">
+    <rect x="81.92" y="122.88" width="737.28" height="148.48" fill="#1d3a5c"/>
+  </g>
+  <rect x="81.92" y="122.88" width="737.28" height="593.92" rx="92.16" fill="none" stroke="#ffffff" stroke-opacity="0.804" stroke-width="13.312"/>
+
+  <!-- Terminal traffic lights. -->
+  <circle cx="143.36" cy="197.12" r="27.648" fill="#ff5f57"/>
+  <circle cx="221.184" cy="197.12" r="27.648" fill="#febc2e"/>
+  <circle cx="299.008" cy="197.12" r="27.648" fill="#28c840"/>
+
+  <!-- >_ prompt: rounded stroke chevron like goSSMS, nudged left. -->
+  <g fill="#ffffff">
+    <polygon points="210.86,447.47 260.86,513.47 291.14,490.53 241.14,424.53"/>
+    <polygon points="260.86,490.53 210.86,556.53 241.14,579.47 291.14,513.47"/>
+    <circle cx="226" cy="436" r="19"/>
+    <circle cx="276" cy="502" r="19"/>
+    <circle cx="226" cy="568" r="19"/>
+  </g>
+  <rect x="301" y="553.37" width="92.16" height="25.19" rx="12.595" fill="#3fd37a"/>
+
+  <!-- PostgreSQL's official elephant replaces the goSSMS SSMS mark. -->
+  <image x="440" y="410" width="520" height="536.4" preserveAspectRatio="xMidYMid meet" href="postgresql-elephant.png" xlink:href="postgresql-elephant.png"/>
+</svg>
