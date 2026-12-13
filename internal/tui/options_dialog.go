@@ -16,7 +16,8 @@ import (
 // OptionsDialog is the application's Options/Settings dialog, reachable
 // from Tools > Options. gossms's, without its SQL Format Style (pgms has one
 // SQL style, docs/decisions.md § Saved connections) and Extended Events
-// capacity (no counterpart).
+// capacity (no counterpart), with a Client Tools section of pgMS's own: the
+// directory pg_dump, pg_restore and pg_dumpall are run from (P13.1).
 type OptionsDialog struct {
 	dialogs.ModalDialog
 	app *App
@@ -29,6 +30,7 @@ type OptionsDialog struct {
 	fMaxFetchRows  *widgets.InputField
 	cbIntelliSense *widgets.CheckBox
 	cbNeutralize   *widgets.CheckBox
+	fToolsDir      *widgets.InputField // config.ClientToolsDir
 
 	// focusable is the Tab order, top to bottom as sections lays them out;
 	// Tab/Backtab, hit-testing and the clipboard target derive from it, so a new
@@ -64,6 +66,7 @@ func NewOptionsDialog(app *App) *OptionsDialog {
 	d.fMaxTextLen = widgets.NewInputField(optionsLabel("Max characters per column (text):"), optionsFieldWidth, false)
 	d.fMaxFetchRows = widgets.NewInputField(optionsLabel("Max fetch rows (0 = unlimited):"), optionsFieldWidth, false)
 	d.cbNeutralize = widgets.NewCheckBox("Neutralize spreadsheet formulas on export")
+	d.fToolsDir = widgets.NewInputField(optionsLabel("Directory (empty = PATH):"), optionsPathWidth, false)
 	// Every field is a non-negative whole number: digits only, which also sets
 	// them against the right bracket.
 	for _, f := range []*widgets.InputField{d.fIndentWidth, d.fMaxCellLen, d.fMaxTextLen, d.fMaxFetchRows} {
@@ -73,6 +76,7 @@ func NewOptionsDialog(app *App) *OptionsDialog {
 		d.ddTheme, d.ddIconStyle,
 		d.fIndentWidth, d.cbIntelliSense,
 		d.fMaxCellLen, d.fMaxTextLen, d.fMaxFetchRows, d.cbNeutralize,
+		d.fToolsDir,
 	}
 	d.ring = dialogs.FieldRing{
 		Fields:  func() []focusable { return d.focusable },
@@ -104,6 +108,7 @@ func (d *OptionsDialog) Show() {
 	d.fMaxFetchRows.SetValue(strconv.Itoa(max(d.app.cfg.MaxFetchRows, 0)))
 	d.cbIntelliSense.SetChecked(!d.app.cfg.IntelliSenseDisabled)
 	d.cbNeutralize.SetChecked(!d.app.cfg.ExportKeepFormulas)
+	d.fToolsDir.SetValue(d.app.cfg.ClientToolsDir)
 	d.ring.Reset()
 	d.ModalDialog.Show()
 	d.layout()
@@ -113,10 +118,13 @@ func (d *OptionsDialog) Show() {
 // optionsLabelWidth, so the input boxes and dropdowns line up in one column.
 const (
 	optionsWidth         = 60
-	optionsHeight        = 19
+	optionsHeight        = 22
 	optionsLabelWidth    = 33 // "Max characters per column (text):", the longest
 	optionsDropDownWidth = 16
 	optionsFieldWidth    = 9
+	// optionsPathWidth ends the path field where the dropdowns end; a longer
+	// path scrolls.
+	optionsPathWidth = optionsDropDownWidth
 )
 
 // optionsLabel pads a control label to the shared label column.
@@ -143,6 +151,7 @@ func (d *OptionsDialog) sections() []optionsSection {
 		{"Appearance", []optionsControl{d.ddTheme, d.ddIconStyle}},
 		{"Query Editor", []optionsControl{d.fIndentWidth, d.cbIntelliSense}},
 		{"Results", []optionsControl{d.fMaxCellLen, d.fMaxTextLen, d.fMaxFetchRows, d.cbNeutralize}},
+		{"Client Tools (pg_dump, pg_restore, pg_dumpall)", []optionsControl{d.fToolsDir}},
 	}
 }
 
@@ -295,6 +304,8 @@ func (d *OptionsDialog) apply() {
 	d.app.cfg.IntelliSenseDisabled = !d.cbIntelliSense.Checked()
 	// Read when an export or a Results To File run starts.
 	d.app.cfg.ExportKeepFormulas = !d.cbNeutralize.Checked()
+	// Read when a dialog looks for a tool (dump.Find).
+	d.app.cfg.ClientToolsDir = strings.TrimSpace(d.fToolsDir.Value())
 	d.app.saveConfig(func(err error) {
 		if err != nil {
 			d.app.logStatus("save config: %v", err)

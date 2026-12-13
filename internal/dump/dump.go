@@ -1,17 +1,18 @@
-// Package dump runs PostgreSQL's client tools — pg_dump today, pg_restore
-// and pg_dumpall with P13 — for pgMS (D12): pgmo stays a pure SQL library,
-// so what shells out lives here. Headless: the standard library and pgmo's
-// connection options only.
+// Package dump runs PostgreSQL's client tools — pg_dump, pg_restore and
+// pg_dumpall — for pgMS (D12): pgmo stays a pure SQL library, so what shells
+// out lives here. Headless: the standard library and pgmo's connection
+// options only.
 //
-// A tool is found on PATH and its version read before every run: pg_dump
-// refuses a server of a newer major version than its own, and saying so
-// before it starts names the fix (install a newer client) rather than
-// relaying its error.
+// A tool is found in the configured directory, else on PATH, else in the
+// platform's usual install directories (Find), and its version read again
+// before every run: pg_dump refuses a server of a newer major version than
+// its own, and saying so before it starts names the fix (install a newer
+// client) rather than relaying its error.
 //
 // The connection goes on the command line as keyword/value text without
-// the password, which goes in a password file of the run's own (PGPASSFILE,
+// the password, which goes in a password file of the run's own (passfile,
 // mode 0600, removed after), so no other user of the machine reads it from
-// the process list or the process environment.
+// the process list or the process environment (command).
 package dump
 
 import (
@@ -21,15 +22,30 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/radix29/pgmo"
 )
 
+// Tool is one of the client tools pgMS runs, named as its executable.
+type Tool string
+
+// The client tools.
+const (
+	PgDump    Tool = "pg_dump"
+	PgRestore Tool = "pg_restore"
+	PgDumpAll Tool = "pg_dumpall"
+)
+
 // Client is one client tool found and its version.
 type Client struct {
+	// Tool is which tool it is; the zero value reads as pg_dump.
+	Tool Tool
 	// Path is the executable's absolute path.
 	Path string
 	// Major and Minor are its version, 18 and 7 for 18.7; Minor is 0 for a
@@ -40,38 +56,170 @@ type Client struct {
 	Version string
 }
 
+// name is the tool's name, pg_dump for a zero Tool.
+func (c *Client) name() Tool {
+	if c.Tool == "" {
+		return PgDump
+	}
+	return c.Tool
+}
+
 // String is "pg_dump 18.7" for a message.
 func (c *Client) String() string {
 	if f := strings.Fields(c.Version); len(f) > 0 {
-		return "pg_dump " + f[0]
+		return string(c.name()) + " " + f[0]
 	}
-	return fmt.Sprintf("pg_dump %d", c.Major)
+	return fmt.Sprintf("%s %d", c.name(), c.Major)
 }
 
-// ErrNotFound is FindPgDump's error when no pg_dump is on PATH.
-var ErrNotFound = errors.New("pg_dump was not found on PATH")
+// ErrNotFound is what Find's error wraps when the tool is nowhere it looks.
+var ErrNotFound = errors.New("not found")
 
-// FindPgDump locates pg_dump on PATH and reads its version (`pg_dump
-// --version`). A configured path is P13.1's.
-func FindPgDump(ctx context.Context) (*Client, error) {
-	path, err := exec.LookPath("pg_dump")
-	if err != nil {
-		return nil, ErrNotFound
+// NotFoundError is Find's error for a tool it did not find: in Dir when one
+// is configured, else on PATH and in the usual install directories.
+type NotFoundError struct {
+	Tool Tool
+	Dir  string
+}
+
+func (e *NotFoundError) Error() string {
+	if e.Dir != "" {
+		return fmt.Sprintf("%s was not found in %s (Tools > Options > Client Tools)", e.Tool, e.Dir)
 	}
-	out, err := exec.CommandContext(ctx, path, "--version").Output()
-	if err != nil {
-		return nil, fmt.Errorf("%s --version: %w", path, err)
+	return fmt.Sprintf("%s was not found on PATH: install the PostgreSQL client tools, "+
+		"or set their directory in Tools > Options", e.Tool)
+}
+
+// Unwrap makes errors.Is(err, ErrNotFound) hold.
+func (e *NotFoundError) Unwrap() error { return ErrNotFound }
+
+// installDirs is where Find looks when PATH has no tool: the usual bin
+// directories of the platform's installers, each a glob whose one wildcard
+// is the major version. A variable for tests.
+var installDirs = defaultInstallDirs
+
+// defaultInstallDirs is installDirs for this platform.
+func defaultInstallDirs() []string {
+	switch runtime.GOOS {
+	case "windows":
+		var dirs []string
+		for _, env := range []string{"ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"} {
+			if pf := os.Getenv(env); pf != "" {
+				dirs = append(dirs, filepath.Join(pf, "PostgreSQL", "*", "bin"))
+			}
+		}
+		return dirs
+	case "darwin":
+		return []string{
+			"/Applications/Postgres.app/Contents/Versions/*/bin",
+			"/opt/homebrew/opt/postgresql@*/bin",
+			"/usr/local/opt/postgresql@*/bin",
+		}
+	default:
+		return []string{
+			"/usr/lib/postgresql/*/bin", // Debian, Ubuntu
+			"/usr/pgsql-*/bin",          // the PGDG RPMs
+		}
 	}
-	c, err := parseVersion(string(out))
+}
+
+// Find locates tool and reads its version (`--version`). dir, when set, is
+// the only place looked in (the Options dialog's client tools directory);
+// otherwise PATH, then the platform's usual install directories, the
+// newest major version first — a Windows installer does not add its bin
+// directory to PATH. A tool not found is a *NotFoundError.
+func Find(ctx context.Context, tool Tool, dir string) (*Client, error) {
+	path, err := lookTool(tool, dir)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, err
 	}
-	c.Path = path
+	c := &Client{Tool: tool, Path: path}
+	if err := c.readVersion(ctx); err != nil {
+		return nil, err
+	}
 	return c, nil
 }
 
+// lookTool is Find's search, without running anything.
+func lookTool(tool Tool, dir string) (string, error) {
+	if dir != "" {
+		// LookPath on a path tries Windows' executable extensions too.
+		path, err := exec.LookPath(filepath.Join(dir, string(tool)))
+		if err != nil {
+			return "", &NotFoundError{Tool: tool, Dir: dir}
+		}
+		return filepath.Abs(path)
+	}
+	if path, err := exec.LookPath(string(tool)); err == nil {
+		return filepath.Abs(path)
+	}
+	for _, d := range installedDirs() {
+		if path, err := exec.LookPath(filepath.Join(d, string(tool))); err == nil {
+			return path, nil
+		}
+	}
+	return "", &NotFoundError{Tool: tool}
+}
+
+// installedDirs is installDirs' matches, the newest major version first
+// (18 before 9, by number), the patterns' order among equals.
+func installedDirs() []string {
+	type dir struct {
+		path  string
+		major int
+	}
+	var dirs []dir
+	seen := map[string]bool{} // Windows' ProgramFiles and ProgramW6432 are often one
+	for _, pat := range installDirs() {
+		matches, _ := filepath.Glob(pat)
+		for _, m := range matches {
+			if !seen[m] {
+				seen[m] = true
+				dirs = append(dirs, dir{m, globMajor(pat, m)})
+			}
+		}
+	}
+	slices.SortStableFunc(dirs, func(a, b dir) int { return b.major - a.major })
+	out := make([]string, len(dirs))
+	for i, d := range dirs {
+		out[i] = d.path
+	}
+	return out
+}
+
+// globMajor is the major version the wildcard of pat matched in path ("18"
+// of /usr/lib/postgresql/18/bin, "17" of postgresql@17, "16" of Postgres.app's
+// "16" or "16.4"), 0 when it is not a number.
+func globMajor(pat, path string) int {
+	pre, _, _ := strings.Cut(pat, "*")
+	if len(path) < len(pre) {
+		return 0
+	}
+	rest := path[len(pre):]
+	end := strings.IndexFunc(rest, func(r rune) bool { return r < '0' || r > '9' })
+	if end < 0 {
+		end = len(rest)
+	}
+	n, _ := strconv.Atoi(rest[:end])
+	return n
+}
+
+// readVersion runs `Path --version` and sets the version fields from it.
+func (c *Client) readVersion(ctx context.Context) error {
+	out, err := exec.CommandContext(ctx, c.Path, "--version").Output()
+	if err != nil {
+		return fmt.Errorf("%s --version: %w", c.Path, err)
+	}
+	v, err := parseVersion(string(out))
+	if err != nil {
+		return fmt.Errorf("%s: %w", c.Path, err)
+	}
+	c.Major, c.Minor, c.Version = v.Major, v.Minor, v.Version
+	return nil
+}
+
 // versionLine matches what --version prints: "pg_dump (PostgreSQL) 18.7
-// (Ubuntu 18.7-0ubuntu0.26.04.1)", "pg_dump (PostgreSQL) 19devel".
+// (Ubuntu 18.7-0ubuntu0.26.04.1)", "pg_restore (PostgreSQL) 19devel".
 var versionLine = regexp.MustCompile(`\(PostgreSQL\) ((\d+)(?:\.(\d+))?\S*.*)`)
 
 // parseVersion reads a --version line.
@@ -89,12 +237,27 @@ func parseVersion(s string) (*Client, error) {
 }
 
 // CheckServer refuses a server whose major version is newer than the
-// client's, which pg_dump cannot dump ("server version mismatch").
+// client's: pg_dump and pg_dumpall cannot dump one ("server version
+// mismatch"), and pg_restore's SQL is not known to it.
 func (c *Client) CheckServer(server pgmo.ServerVersion) error {
 	if sm := int(server) / 10000; sm > c.Major {
-		return fmt.Errorf("%s cannot dump a PostgreSQL %d server: install pg_dump %d or later", c, sm, sm)
+		verb := "dump"
+		if c.name() == PgRestore {
+			verb = "restore into"
+		}
+		return fmt.Errorf("%s cannot %s a PostgreSQL %d server: install %s %d or later", c, verb, sm, c.name(), sm)
 	}
 	return nil
+}
+
+// Recheck reads the tool's version again into c and checks it against
+// server: a run is preceded by one, on a copy of the client, so a client upgraded, downgraded or removed since
+// Find is caught before it starts rather than by its error.
+func (c *Client) Recheck(ctx context.Context, server pgmo.ServerVersion) error {
+	if err := c.readVersion(ctx); err != nil {
+		return err
+	}
+	return c.CheckServer(server)
 }
 
 // SchemaOptions are what SchemaOnly passes pg_dump.
@@ -105,32 +268,24 @@ type SchemaOptions struct {
 
 // SchemaOnly runs `pg_dump --schema-only` on dbName of the cluster co
 // connects to and returns its script, UTF-8 whatever the database's
-// encoding. co is the connection's own options (db.ToOptions): its database
-// is replaced by dbName, its runtime parameters (Custom Properties) left
-// out — pg_dump sets the session it needs — and its password, if any,
-// passed in a password file of its own (one with none reads ~/.pgpass, as
-// pgMS's own connection did). server is the connected server's version,
-// checked against the client first. Cancelling ctx kills pg_dump.
+// encoding. co is the connection's own options (db.ToOptions), dbName
+// replacing its database; how they reach pg_dump is command's. server is
+// the connected server's version, checked against the client's version,
+// read again, first (Recheck). Cancelling ctx kills pg_dump.
 func (c *Client) SchemaOnly(ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion,
 	dbName string, o SchemaOptions) (string, error) {
-	if err := c.CheckServer(server); err != nil {
+	// A copy: c may be read on another goroutine (a dialog's label).
+	cur := *c
+	c = &cur
+	if err := c.Recheck(ctx, server); err != nil {
 		return "", err
 	}
-	password := co.Password
-	args, err := schemaOnlyArgs(co, dbName, o)
+	co.Database = dbName
+	cmd, cleanup, err := c.command(ctx, co, schemaOnlyArgs(o))
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.CommandContext(ctx, c.Path, args...)
-	cmd.Env = os.Environ()
-	if password != "" {
-		passfile, err := writePassFile(password)
-		if err != nil {
-			return "", err
-		}
-		defer os.Remove(passfile)
-		cmd.Env = append(cmd.Env, "PGPASSFILE="+passfile)
-	}
+	defer cleanup()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
@@ -145,26 +300,103 @@ func (c *Client) SchemaOnly(ctx context.Context, co pgmo.ConnectionOptions, serv
 	return stdout.String(), nil
 }
 
-// appName is the application_name pg_dump's session reports.
-const appName = "pgMS - pg_dump"
-
-// schemaOnlyArgs is SchemaOnly's arguments: never the password.
-func schemaOnlyArgs(co pgmo.ConnectionOptions, dbName string, o SchemaOptions) ([]string, error) {
-	co.Password, co.Database, co.Params, co.ApplicationName = "", dbName, nil, appName
-	conn, err := co.ConnectionString(false)
-	if err != nil {
-		return nil, err
-	}
-	args := []string{"--schema-only", "--encoding=UTF8", "--dbname=" + conn}
+// schemaOnlyArgs is SchemaOnly's pg_dump arguments but the connection.
+func schemaOnlyArgs(o SchemaOptions) []string {
+	args := []string{"--schema-only", "--encoding=UTF8"}
 	if o.NoPrivileges {
 		args = append(args, "--no-privileges")
 	}
-	return args, nil
+	return args
+}
+
+// command is the tool run with args on the connection co, whose
+// credentials never reach the tool's command line or the environment it is
+// given (P13.2) — both readable by other users of the machine, and the
+// command line the one a process list or an audit log shows:
+//
+//   - the connection goes first, as --dbname keyword/value text without the
+//     password, with application_name "pgMS - <tool>" and without co's
+//     runtime parameters (Custom Properties): the tool sets the session it
+//     needs, and libpq would refuse them as keywords;
+//   - a password — co.Password, or one inside co.ConnString — goes in a
+//     password file of the run's own (passFile), named by the connection's
+//     passfile keyword, which beats a PGPASSFILE or a passfile the user
+//     set; PGPASSWORD, which would beat the file, is left out of the
+//     environment;
+//   - with none, libpq resolves it as pgMS's own connection did: the
+//     service file (service=), PGPASSWORD, then ~/.pgpass — the user's
+//     own, so the environment is passed on as it is;
+//   - a client key passphrase (sslpassword) has no file libpq reads, so a
+//     connection with one is refused rather than put on the command line.
+//
+// The caller runs cleanup, which removes the password file, once the tool
+// has exited: pg_dump -j and pg_dumpall open connections all along the run.
+func (c *Client) command(ctx context.Context, co pgmo.ConnectionOptions, args []string) (*exec.Cmd, func(), error) {
+	conn, password, err := c.connection(co)
+	if err != nil {
+		return nil, nil, err
+	}
+	env := os.Environ()
+	cleanup := func() {}
+	if password != "" {
+		path, err := writePassFile(password)
+		if err != nil {
+			return nil, nil, err
+		}
+		cleanup = func() { os.Remove(path) }
+		conn += " passfile=" + quoteValue(path)
+		env = withoutEnv(env, "PGPASSWORD")
+	}
+	cmd := exec.CommandContext(ctx, c.Path, append([]string{"--dbname=" + conn}, args...)...)
+	cmd.Env = env
+	return cmd, cleanup, nil
+}
+
+// sslPasswordKeyword finds a sslpassword keyword in keyword/value text as
+// pgmo writes it (each keyword at the start or after a space).
+var sslPasswordKeyword = regexp.MustCompile(`(^|\s)sslpassword=`)
+
+// connection is command's --dbname text and the password kept out of it.
+// co is read back through pgmo's parser first, so a password or a passfile
+// inside its ConnString is a field like any other.
+func (c *Client) connection(co pgmo.ConnectionOptions) (conn, password string, err error) {
+	co.Params, co.ApplicationName = nil, "pgMS - "+string(c.name())
+	full, err := co.ConnectionString(false)
+	if err != nil {
+		return "", "", err
+	}
+	n, err := pgmo.ParseConnectionString(full)
+	if err != nil {
+		return "", "", err
+	}
+	if sslPasswordKeyword.MatchString(n.ConnString) {
+		return "", "", fmt.Errorf("%s: a connection with a client key passphrase (sslpassword) cannot be "+
+			"passed without putting the passphrase on its command line", c.name())
+	}
+	password, n.Password = n.Password, ""
+	conn, err = n.ConnectionString(false)
+	return conn, password, err
+}
+
+// quoteValue is s as a quoted keyword/value value (a path may hold spaces
+// or, on Windows, backslashes), as libpq unquotes it.
+func quoteValue(s string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(s) + "'"
+}
+
+// withoutEnv is env less the variables named, matched without regard to
+// case (Windows' environment is case-insensitive).
+func withoutEnv(env []string, names ...string) []string {
+	return slices.DeleteFunc(env, func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, name) })
+	})
 }
 
 // writePassFile writes a password file matching every host, port, database
 // and user with password, readable by its owner alone (os.CreateTemp's
-// 0600), and returns its path; the caller removes it.
+// 0600, in the user's temporary directory), and returns its path; the
+// caller removes it.
 func writePassFile(password string) (string, error) {
 	f, err := os.CreateTemp("", "pgms-*.pgpass")
 	if err != nil {

@@ -71,12 +71,14 @@ func TestOptionsApplyReadsEveryField(t *testing.T) {
 	d.fMaxFetchRows.SetValue("500")
 	d.cbIntelliSense.SetChecked(false)
 	d.cbNeutralize.SetChecked(false)
+	d.fToolsDir.SetValue("  /usr/lib/postgresql/18/bin ")
 	d.apply()
 
 	c := a.cfg
 	if c.IconStyle != config.IconStylePortable || c.MaxCellLength != 40 ||
 		c.MaxTextColumnLength != config.DefaultMaxTextColumnLength || c.IndentWidth != 7 ||
-		c.MaxFetchRows != 500 || !c.IntelliSenseDisabled || !c.ExportKeepFormulas {
+		c.MaxFetchRows != 500 || !c.IntelliSenseDisabled || !c.ExportKeepFormulas ||
+		c.ClientToolsDir != "/usr/lib/postgresql/18/bin" {
 		t.Errorf("config after OK = %+v", *c)
 	}
 	if got := editor.NewEditor(nil).IndentWidth(); got != 7 {
@@ -88,8 +90,8 @@ func TestOptionsApplyReadsEveryField(t *testing.T) {
 		t.Errorf("indent %d out of range gave %d, want the default", config.MaxIndentWidth+1, c.IndentWidth)
 	}
 	waitForSaves(t, a)
-	if disk := config.Load(); disk.MaxFetchRows != 500 {
-		t.Errorf("MaxFetchRows on disk = %d, want 500", disk.MaxFetchRows)
+	if disk := config.Load(); disk.MaxFetchRows != 500 || disk.ClientToolsDir != "/usr/lib/postgresql/18/bin" {
+		t.Errorf("on disk MaxFetchRows = %d, ClientToolsDir = %q", disk.MaxFetchRows, disk.ClientToolsDir)
 	}
 }
 
@@ -111,6 +113,7 @@ func TestOptionsDialogPressFocusesTheControlUnderIt(t *testing.T) {
 		{"intellisense", d.cbIntelliSense.Bounds().X + 1, d.cbIntelliSense.Bounds().Y, d.cbIntelliSense},
 		{"icons", d.ddIconStyle.Bounds().Right() - 3, d.ddIconStyle.Bounds().Y, d.ddIconStyle},
 		{"cell", d.fMaxCellLen.InputX() + 1, d.fMaxCellLen.Bounds().Y, d.fMaxCellLen},
+		{"tools", d.fToolsDir.InputX() + 1, d.fToolsDir.Bounds().Y, d.fToolsDir},
 	} {
 		d.HandleMouse(tcell.NewEventMouse(tc.x, tc.y, tcell.Button1, tcell.ModNone))
 		d.HandleMouse(tcell.NewEventMouse(tc.x, tc.y, tcell.ButtonNone, tcell.ModNone))

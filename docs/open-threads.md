@@ -606,12 +606,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P10.3 Generate Scripts: what it leaves out
 
-- **pg_dump is found on PATH only**; a configured path is P13.1's, with
-  pg_restore and pg_dumpall.
-- **A service file entry holding a password beats the one typed** for
-  pg_dump: libpq reads the service before the password file pgMS writes,
-  where pgmo puts the typed field first. Passwords in a service file are
-  rare and discouraged; not worked around.
 - **Custom Properties do not reach pg_dump**: they are runtime parameters,
   which libpq refuses as connection keywords, and pg_dump sets the session
   it needs. A `role` set there is not assumed.
@@ -790,6 +784,21 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   opens a side in its own plan panel.
 - **A `.json` that is a plan cannot be opened as text** from File > Open;
   its JSON tab holds the document, and Copy takes it.
+
+## P13.2 client tool credentials: what they leave out
+
+- **A service file entry holding a password beats the one typed** for
+  every client tool: libpq reads the service before the password file pgMS
+  writes, where pgmo puts the typed field first. Passwords in a service
+  file are rare and discouraged; not worked around (resolving the service
+  in pgMS and passing its keywords instead would be).
+- **A password file outlives a killed pgMS**: it is removed when the tool
+  exits, but a pgMS killed (SIGKILL, a crash, power loss) mid-run leaves
+  its `pgms-*.pgpass` in the user's temporary directory, mode 0600. No
+  sweep at start-up: another pgMS may be mid-run, and a pg_dump -j or
+  pg_dumpall reads the file all along its run, so no age is safe.
+- **A client key passphrase (`sslpassword`) is refused**: libpq reads it
+  from no file or variable. pgMS's Connect dialog never sets one.
 
 ## gokit: two copies until gossms switches
 

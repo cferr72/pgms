@@ -1,7 +1,10 @@
 package dump
 
 import (
+	"context"
+	"errors"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -47,28 +50,151 @@ func TestCheckServer(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "install pg_dump 18") {
 		t.Errorf("18.1 on a 17 client: %v", err)
 	}
+	r := &Client{Tool: PgRestore, Major: 16, Version: "16.4"}
+	err = r.CheckServer(170000)
+	if err == nil || err.Error() != "pg_restore 16.4 cannot restore into a PostgreSQL 17 server: install pg_restore 17 or later" {
+		t.Errorf("17 on a 16 pg_restore: %v", err)
+	}
+	a := &Client{Tool: PgDumpAll, Major: 15, Version: "15.2"}
+	if err := a.CheckServer(180000); err == nil || !strings.Contains(err.Error(), "pg_dumpall 15.2 cannot dump") {
+		t.Errorf("18 on a 15 pg_dumpall: %v", err)
+	}
 }
 
-// The password never reaches the command line; the database is the one
-// asked for, the runtime parameters (which libpq would refuse as keywords)
-// are left out.
-func TestSchemaOnlyArgs(t *testing.T) {
-	co := pgmo.ConnectionOptions{Host: "h1", Port: 5418, Database: "radu", User: "u", Password: "s3cret pw",
-		Service: "pg18", ApplicationName: "pgMS", Params: map[string]string{"search_path": "app"}}
-	args, err := schemaOnlyArgs(co, "other db", SchemaOptions{NoPrivileges: true})
+// fakeTool writes an executable script in dir printing tool's version line.
+func fakeTool(t *testing.T, dir string, tool Tool, version string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fakes")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, string(tool))
+	script := "#!/bin/sh\necho '" + string(tool) + " (PostgreSQL) " + version + "'\n"
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// withInstallDirs points installDirs at patterns for the test's own tree.
+func withInstallDirs(t *testing.T, pats ...string) {
+	t.Helper()
+	saved := installDirs
+	installDirs = func() []string { return pats }
+	t.Cleanup(func() { installDirs = saved })
+}
+
+// A configured directory is the only place looked: its tool is found
+// whatever PATH holds, and one missing there is not looked for elsewhere.
+func TestFindInConfiguredDir(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "bin18")
+	path := fakeTool(t, dir, PgRestore, "18.1")
+	fakeTool(t, filepath.Join(root, "onpath"), PgDump, "18.1")
+	t.Setenv("PATH", filepath.Join(root, "onpath"))
+	withInstallDirs(t)
+
+	c, err := Find(context.Background(), PgRestore, dir)
+	if err != nil || c.Path != path || c.Tool != PgRestore || c.Major != 18 || c.String() != "pg_restore 18.1" {
+		t.Fatalf("Find = %+v, %v", c, err)
+	}
+	_, err = Find(context.Background(), PgDump, dir)
+	var nf *NotFoundError
+	if !errors.As(err, &nf) || !errors.Is(err, ErrNotFound) || nf.Dir != dir || !strings.Contains(err.Error(), dir) {
+		t.Errorf("pg_dump missing from the directory: %v", err)
+	}
+}
+
+// PATH comes first; without the tool there, the usual install directories,
+// the newest major version first (18 before 9, numerically).
+func TestFindOnPathThenInstallDirs(t *testing.T) {
+	root := t.TempDir()
+	onPath := fakeTool(t, filepath.Join(root, "onpath"), PgDump, "16.3")
+	for _, v := range []string{"9", "18", "17"} {
+		fakeTool(t, filepath.Join(root, "lib", v, "bin"), PgDumpAll, v+".2")
+	}
+	fakeTool(t, filepath.Join(root, "lib", "18", "bin"), PgDump, "18.2")
+	t.Setenv("PATH", filepath.Join(root, "onpath"))
+	withInstallDirs(t, filepath.Join(root, "lib", "*", "bin"))
+
+	if c, err := Find(context.Background(), PgDump, ""); err != nil || c.Path != onPath || c.Major != 16 {
+		t.Errorf("pg_dump = %+v, %v; want PATH's 16", c, err)
+	}
+	if c, err := Find(context.Background(), PgDumpAll, ""); err != nil || c.Major != 18 ||
+		c.Path != filepath.Join(root, "lib", "18", "bin", "pg_dumpall") {
+		t.Errorf("pg_dumpall = %+v, %v; want the installed 18", c, err)
+	}
+	_, err := Find(context.Background(), PgRestore, "")
+	if !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "pg_restore was not found on PATH") {
+		t.Errorf("pg_restore nowhere: %v", err)
+	}
+}
+
+// Recheck reads the version again: a client replaced since Find by an
+// older one is refused before it runs.
+func TestRecheckReadsTheVersionAgain(t *testing.T) {
+	dir := t.TempDir()
+	fakeTool(t, dir, PgDump, "18.1")
+	withInstallDirs(t)
+	c, err := Find(context.Background(), PgDump, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	joined := strings.Join(args, " ")
-	if strings.Contains(joined, "s3cret") || strings.Contains(joined, "password") {
-		t.Fatalf("password on the command line: %s", joined)
+	fakeTool(t, dir, PgDump, "16.9")
+	err = c.Recheck(context.Background(), 180000)
+	if c.Major != 16 || err == nil || !strings.Contains(err.Error(), "pg_dump 16.9 cannot dump a PostgreSQL 18 server") {
+		t.Errorf("after a downgrade: %+v, %v", c, err)
 	}
-	for _, want := range []string{"--schema-only", "--encoding=UTF8", "--no-privileges"} {
-		if !slices.Contains(args, want) {
-			t.Errorf("missing %s: %s", want, joined)
+	os.Remove(filepath.Join(dir, "pg_dump"))
+	if err := c.Recheck(context.Background(), 180000); err == nil {
+		t.Error("a removed client passed")
+	}
+}
+
+func TestGlobMajor(t *testing.T) {
+	for _, tc := range []struct {
+		pat, path string
+		want      int
+	}{
+		{"/usr/lib/postgresql/*/bin", "/usr/lib/postgresql/18/bin", 18},
+		{"/usr/pgsql-*/bin", "/usr/pgsql-9/bin", 9},
+		{"/opt/homebrew/opt/postgresql@*/bin", "/opt/homebrew/opt/postgresql@17/bin", 17},
+		{"/Applications/Postgres.app/Contents/Versions/*/bin", "/Applications/Postgres.app/Contents/Versions/16.4/bin", 16},
+		{"/Applications/Postgres.app/Contents/Versions/*/bin", "/Applications/Postgres.app/Contents/Versions/latest/bin", 0},
+	} {
+		if got := globMajor(tc.pat, tc.path); got != tc.want {
+			t.Errorf("globMajor(%q) = %d, want %d", tc.path, got, tc.want)
 		}
 	}
-	for _, want := range []string{"host=h1", "port=5418", "dbname='other db'", "user=u", "service=pg18", "application_name='pgMS - pg_dump'"} {
+}
+
+// The password never reaches the command line nor the environment: it is
+// in a password file the connection names, which wins over the user's own
+// PGPASSFILE and PGPASSWORD. The runtime parameters (which libpq would
+// refuse as keywords) are left out, the application name is the tool's.
+func TestCommand(t *testing.T) {
+	t.Setenv("PGPASSWORD", "stale")
+	t.Setenv("PGSERVICEFILE", "/home/u/services.conf")
+	c := &Client{Tool: PgRestore, Path: "/fake/pg_restore"}
+	co := pgmo.ConnectionOptions{Host: "h1", Port: 5418, Database: "other db", User: "u", Password: "s3cret pw",
+		Service: "pg18", ApplicationName: "pgMS", Params: map[string]string{"search_path": "app"},
+		ConnString: "passfile=/home/u/.pgpass sslcertmode=allow"}
+	cmd, cleanup, err := c.command(context.Background(), co, []string{"--list", "x.dump"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(cmd.Args, " ")
+	if strings.Contains(joined, "s3cret") || strings.Contains(joined, "password=") {
+		t.Fatalf("password on the command line: %s", joined)
+	}
+	if cmd.Args[0] != c.Path || !strings.HasPrefix(cmd.Args[1], "--dbname=") ||
+		!slices.Equal(cmd.Args[2:], []string{"--list", "x.dump"}) {
+		t.Errorf("args %q", cmd.Args)
+	}
+	for _, want := range []string{"host=h1", "port=5418", "dbname='other db'", "user=u", "service=pg18",
+		"application_name='pgMS - pg_restore'", "sslcertmode=allow"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %s: %s", want, joined)
 		}
@@ -76,9 +202,68 @@ func TestSchemaOnlyArgs(t *testing.T) {
 	if strings.Contains(joined, "search_path") {
 		t.Errorf("runtime parameter passed as a keyword: %s", joined)
 	}
-	args, err = schemaOnlyArgs(pgmo.ConnectionOptions{Service: "pg18"}, "radu", SchemaOptions{})
-	if err != nil || slices.Contains(args, "--no-privileges") {
-		t.Errorf("args %q, %v", args, err)
+	// The last passfile is the run's own: libpq takes the last of a
+	// repeated keyword.
+	i := strings.LastIndex(joined, "passfile=")
+	path, _, _ := strings.Cut(strings.Trim(joined[i+len("passfile="):], "'"), "'")
+	if b, err := os.ReadFile(path); err != nil || string(b) != "*:*:*:*:s3cret pw\n" {
+		t.Errorf("password file %s = %q, %v", path, b, err)
+	}
+	for _, kv := range cmd.Env {
+		if strings.Contains(kv, "s3cret") || strings.HasPrefix(kv, "PGPASSWORD=") {
+			t.Errorf("in the environment: %s", kv)
+		}
+	}
+	if !slices.Contains(cmd.Env, "PGSERVICEFILE=/home/u/services.conf") {
+		t.Error("the environment was not passed on")
+	}
+	cleanup()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("password file left behind: %v", err)
+	}
+
+	// A password inside the connection string is moved out of it too.
+	cmd, cleanup, err = c.command(context.Background(),
+		pgmo.ConnectionOptions{ConnString: "postgres://u:s3cret@h1/db"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if joined := strings.Join(cmd.Args, " "); strings.Contains(joined, "s3cret") || !strings.Contains(joined, "passfile=") {
+		t.Errorf("args %q", cmd.Args)
+	}
+
+	// With none, libpq resolves it as pgMS's connection did: the service,
+	// PGPASSWORD, ~/.pgpass — no file of the run's own.
+	cmd, cleanup, err = c.command(context.Background(), pgmo.ConnectionOptions{Service: "pg18"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if joined := strings.Join(cmd.Args, " "); strings.Contains(joined, "passfile") || !slices.Contains(cmd.Env, "PGPASSWORD=stale") {
+		t.Errorf("args %q, PGPASSWORD dropped: %v", cmd.Args, !slices.Contains(cmd.Env, "PGPASSWORD=stale"))
+	}
+
+	// A key passphrase would have to go on the command line: refused.
+	_, _, err = c.command(context.Background(), pgmo.ConnectionOptions{Host: "h1", ConnString: "sslpassword=k3y"}, nil)
+	if err == nil || strings.Contains(err.Error(), "k3y") || !strings.Contains(err.Error(), "sslpassword") {
+		t.Errorf("sslpassword: %v", err)
+	}
+}
+
+func TestSchemaOnlyArgs(t *testing.T) {
+	if got := schemaOnlyArgs(SchemaOptions{NoPrivileges: true}); !slices.Equal(got,
+		[]string{"--schema-only", "--encoding=UTF8", "--no-privileges"}) {
+		t.Errorf("args %q", got)
+	}
+	if got := schemaOnlyArgs(SchemaOptions{}); slices.Contains(got, "--no-privileges") {
+		t.Errorf("args %q", got)
+	}
+}
+
+func TestQuoteValue(t *testing.T) {
+	if got := quoteValue(`C:\Users\Jo O'Neil\x`); got != `'C:\\Users\\Jo O\'Neil\\x'` {
+		t.Errorf("got %s", got)
 	}
 }
 

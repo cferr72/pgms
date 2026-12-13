@@ -1371,3 +1371,42 @@ menu, File > Save Execution Plan As.... What differs is PostgreSQL's:
 - **plandemo** is gossms's without `-live` (Live Query Statistics has no
   counterpart): one PlanView full-screen over a plan file.
 
+## Client tools: one configured directory, else PATH, else the usual install directories (2026-12-13)
+
+P13.1.
+
+- **One directory for all three tools**, not a path per tool: pg_dump,
+  pg_restore and pg_dumpall ship together in one bin directory on every
+  platform. Tools > Options > Client Tools, `client_tools_dir` in
+  config.json; empty is the default. When set it is the only place looked,
+  so a typo is reported rather than silently replaced by another client.
+- **Unset: PATH, then the usual install directories**, newest major
+  version first: a Windows installer (EDB) does not put its bin directory
+  on PATH, and a second client installed beside the distribution's is
+  common on Linux. Matched by glob, ordered by the wildcard's number.
+- **Refused before running**: a client whose major version is older than
+  the server's, for every tool (pg_dump and pg_dumpall refuse one; what
+  pg_restore emits is not known to an older client). The version is read
+  again before every run (`Client.Recheck`) on a copy of the client a
+  dialog found, so an upgrade or removal in between is caught and the
+  dialog's label is not written from the run's goroutine.
+
+## Client tool credentials: the run's own password file, named by passfile (2026-12-13)
+
+P13.2.
+
+- **The password goes in a file of the run's own** (`os.CreateTemp`,
+  0600, the user's temporary directory, one `*:*:*:*:` line), removed when
+  the tool exits — not on the command line (any user reads a process
+  list) and not as `PGPASSWORD` (inherited by everything the tool starts,
+  and discouraged by libpq's documentation for that reason).
+- **Named by the `passfile` keyword, not `PGPASSFILE`**: the keyword beats
+  a `PGPASSFILE` the user set, and is last on the connection text so it
+  wins over a `passfile` in the connection string. Only an inherited
+  `PGPASSWORD` beats it, so it is removed from the environment when pgMS
+  has a password; with none it stays, with `~/.pgpass` and the service
+  file, as pgMS's own connection read them.
+- **One path for every tool** (`Client.command`): the connection is read
+  back through pgmo's parser first, so a password inside a connection
+  string is moved out too; `sslpassword`, which libpq reads from nothing
+  but the connection text, is refused rather than shown.

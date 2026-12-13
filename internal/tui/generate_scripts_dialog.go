@@ -53,9 +53,10 @@ type GenerateScriptsDialog struct {
 	sc     *db.ServerConn
 	dbName string
 
-	// findPgDump locates the client and runPgDump runs it: dump.FindPgDump
-	// and runPgDump, fakes in tests.
-	findPgDump func(context.Context) (*dump.Client, error)
+	// findPgDump locates the client in dir (Options' client tools
+	// directory, empty for PATH) and runPgDump runs it: findPgDump and
+	// runPgDump, fakes in tests.
+	findPgDump func(ctx context.Context, dir string) (*dump.Client, error)
 	runPgDump  func(ctx context.Context, c *dump.Client, sc *db.ServerConn, dbName string, o dump.SchemaOptions) (string, error)
 	// pgDump is the client the General page found, nil when none can dump
 	// this server.
@@ -77,7 +78,7 @@ const (
 
 // NewGenerateScriptsDialog creates the dialog and wires its callbacks.
 func NewGenerateScriptsDialog(app *App) *GenerateScriptsDialog {
-	d := &GenerateScriptsDialog{app: app, findPgDump: dump.FindPgDump, runPgDump: runPgDump}
+	d := &GenerateScriptsDialog{app: app, findPgDump: findPgDump, runPgDump: runPgDump}
 	d.PropertySheet = propsheet.NewPropertySheet("Generate Scripts")
 	d.SetScriptOnly(true)
 	d.OnLoadPage = d.onLoadPage
@@ -116,11 +117,11 @@ func (d *GenerateScriptsDialog) onLoadPage(page, seq int) {
 		d.SetPageForm(page, seq, d.generalForm(nil, errors.New(entraUnsupportedMessage)))
 		return
 	}
-	find, server := d.findPgDump, d.sc.Server.Version()
+	find, server, dir := d.findPgDump, d.sc.Server.Version(), d.app.cfg.ClientToolsDir
 	d.app.safegoRepair("looking for pg_dump", func() { d.SetPageError(page, seq, loop.ErrTaskPanicked) }, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), genScriptsProbeTimeout)
 		defer cancel()
-		c, err := find(ctx)
+		c, err := find(ctx, dir)
 		if err == nil {
 			err = c.CheckServer(server)
 		}
@@ -308,6 +309,11 @@ func (d *GenerateScriptsDialog) script() {
 			deliver(r.Text, fmt.Sprintf("Scripted %d objects", r.Objects)+r.StatusSuffix())
 		})
 	})
+}
+
+// findPgDump is the pg_dump engine's client.
+func findPgDump(ctx context.Context, dir string) (*dump.Client, error) {
+	return dump.Find(ctx, dump.PgDump, dir)
 }
 
 // runPgDump is the pg_dump engine's run, on the connection's own options.

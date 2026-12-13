@@ -224,6 +224,10 @@ type Config struct {
 	// block sextants (U+1FB00), for a terminal font that lacks those glyphs.
 	// The picture panel's Mode switch sets it.
 	PictureASCII bool `json:"picture_ascii,omitempty"`
+	// ClientToolsDir is the directory pg_dump, pg_restore and pg_dumpall are
+	// run from (dump.Find); empty looks on PATH, then in the platform's usual
+	// install directories.
+	ClientToolsDir string `json:"client_tools_dir,omitempty"`
 
 	// unreadable is Load's error reading an existing config.json; it
 	// write-protects this Config (see Save) to spare a likely-intact file.

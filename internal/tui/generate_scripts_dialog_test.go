@@ -24,7 +24,7 @@ func TestEntraGenerateScriptsNeverDiscoversOrRunsExternalTools(t *testing.T) {
 			a := newTestApp()
 			d := NewGenerateScriptsDialog(a)
 			var discoveries, runs atomic.Int32
-			d.findPgDump = func(context.Context) (*dump.Client, error) {
+			d.findPgDump = func(context.Context, string) (*dump.Client, error) {
 				discoveries.Add(1)
 				return &dump.Client{}, nil
 			}
@@ -74,7 +74,7 @@ func genScriptsFixture(t *testing.T, findErr error) (*App, *GenerateScriptsDialo
 	sc, f := opFake(t)
 	a := newTestApp()
 	d := NewGenerateScriptsDialog(a)
-	d.findPgDump = func(context.Context) (*dump.Client, error) {
+	d.findPgDump = func(context.Context, string) (*dump.Client, error) {
 		if findErr != nil {
 			return nil, findErr
 		}
@@ -120,7 +120,7 @@ func TestGenerateScriptsDefaults(t *testing.T) {
 
 // No usable pg_dump: its option is greyed and the page says why.
 func TestGenerateScriptsWithoutPgDump(t *testing.T) {
-	_, d, _, _ := genScriptsFixture(t, dump.ErrNotFound)
+	_, d, _, _ := genScriptsFixture(t, &dump.NotFoundError{Tool: dump.PgDump})
 	if d.engine.OptionEnabled(genScriptsPgDump) {
 		t.Error("pg_dump offered though none was found")
 	}
@@ -291,5 +291,23 @@ func TestTaskStatusText(t *testing.T) {
 		if got := taskStatusText(&c.task); got != c.want {
 			t.Errorf("taskStatusText = %q, want %q", got, c.want)
 		}
+	}
+}
+
+// The General page looks for pg_dump in Options' client tools directory.
+func TestGenerateScriptsFindsPgDumpInTheConfiguredDir(t *testing.T) {
+	sc, _ := opFake(t)
+	a := newTestApp()
+	a.cfg.ClientToolsDir = "/opt/pg/18/bin"
+	d := NewGenerateScriptsDialog(a)
+	var got atomic.Value
+	d.findPgDump = func(_ context.Context, dir string) (*dump.Client, error) {
+		got.Store(dir)
+		return &dump.Client{Path: "/opt/pg/18/bin/pg_dump", Major: 99, Version: "99.1"}, nil
+	}
+	d.show(sc, pgmotest.DefaultDatabase)
+	drainUntil(t, a, func() bool { return d.engine != nil }, "the General page")
+	if got.Load() != "/opt/pg/18/bin" || d.pgDump == nil {
+		t.Errorf("looked in %v, client %v", got.Load(), d.pgDump)
 	}
 }
