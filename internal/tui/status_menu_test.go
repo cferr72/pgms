@@ -69,6 +69,9 @@ func statusDetails(t *testing.T) (*selectionTree, *DetailBrowser) {
 	objs := []nodeData{st.alice.data, st.bob.data, st.carol.data}
 	pane.showRows([]string{"Name"}, [][]string{{"alice"}, {"bob"}, {"carol"}}, objs)
 	a.focusPanels()
+	// Visible: the panel manager, never laid out here, left the pane 0×0,
+	// and a key on a grid showing no row is refused (gridShowsNoRows).
+	pane.SetBounds(0, 0, 80, 20)
 	return st, pane
 }
 

@@ -154,8 +154,16 @@ func TestTableDetailsComposite(t *testing.T) {
 	if db.HandleKey(paneKey(tcell.KeyTab)) || p.focused != objectSelector {
 		t.Error("Tab from the last part kept the focus in the panel")
 	}
-	if !db.HandleKey(paneKey(tcell.KeyBacktab)) || p.focused != objectChild {
-		t.Error("Shift+Tab from the selector did not go back to the child grid")
+	if db.HandleKey(paneKey(tcell.KeyBacktab)) || p.focused != objectChild {
+		t.Error("Shift+Tab from the first part kept the focus in the panel")
+	}
+	db.focusTabEntry(false)
+	if p.focused != objectSelector {
+		t.Error("Tab entry did not land on the selector")
+	}
+	db.focusTabEntry(true)
+	if p.focused != objectChild {
+		t.Error("Shift+Tab entry did not land on the child grid")
 	}
 
 	db.ShowNodeDetails(a, nil)
@@ -318,4 +326,60 @@ func TestEmbeddedDrillFindsTheTreeFolder(t *testing.T) {
 		_, known := sc.CachedDatabasePrivileges("appdb")
 		return known
 	}, "the database privilege probe")
+}
+
+// A grid too short to show a data row claims no key (gossms f47631a's
+// Details half): Enter would open the hidden selected row's child, an
+// arrow move to a row nobody sees, Ctrl+Space open a menu for it. Grown
+// back, the same keys act.
+func TestDetailsGridShowingNoRowRefusesKeys(t *testing.T) {
+	a := newTestApp()
+	db := a.newDetailBrowser()
+	entered := 0
+	db.OnRowEnter = func(int) bool { entered++; return true }
+	db.showRows([]string{"Name"}, [][]string{{"alice"}, {"bob"}}, nil)
+	for _, h := range []int{1, 2, 3, 4} { // the title row, then the grid's 0..3
+		db.SetBounds(0, 0, 60, h)
+		for _, k := range []*tcell.EventKey{paneKey(tcell.KeyEnter), paneKey(tcell.KeyDown),
+			tcell.NewEventKey(tcell.KeyRune, " ", tcell.ModCtrl)} {
+			if db.HandleKey(k) {
+				t.Errorf("grid of height %d claimed %v", db.grid.Bounds().H, k.Name())
+			}
+		}
+		if entered != 0 || db.grid.SelectedRow() != 0 || db.grid.OverlayActive() {
+			t.Fatalf("grid of height %d acted on a hidden row: entered %d, row %d, menu %v",
+				db.grid.Bounds().H, entered, db.grid.SelectedRow(), db.grid.OverlayActive())
+		}
+	}
+	db.SetBounds(0, 0, 60, 5) // one data row shows
+	if !db.HandleKey(paneKey(tcell.KeyEnter)) || entered != 1 {
+		t.Errorf("Enter on a visible row: handled %d times, want once", entered)
+	}
+}
+
+// The composite's folder selector, shrunk until it shows no row, refuses
+// the arrow that would show another folder unseen; grown back, it acts.
+func TestCompositeSelectorShowingNoRowRefusesKeys(t *testing.T) {
+	f := compositeFake(t)
+	f.Database("appdb").On("FROM pg_catalog.pg_constraint co", rowsOf(nil))
+	a, db, _ := showComposite(t, f, nodeData{Type: NodeTable, Schema: "app", Name: "orders"})
+	p := db.objectPane
+	p.setFocus(objectSelector)
+	for h := 30; h > 1 && db.grid.Bounds().H > 3; h-- {
+		db.SetBounds(0, 0, 100, h)
+	}
+	if db.grid.Bounds().H > 3 {
+		t.Fatalf("the selector never shrank below a data row: %v", db.grid.Bounds())
+	}
+	if db.HandleKey(paneKey(tcell.KeyDown)) || p.child.currentNode.data.Type != NodeColumns {
+		t.Fatalf("a selector showing no row moved to %v", p.child.currentNode.data.Type)
+	}
+	db.SetBounds(0, 0, 100, 30)
+	if !db.HandleKey(paneKey(tcell.KeyDown)) {
+		t.Fatal("a visible selector refused Down")
+	}
+	waitComposite(t, a, db)
+	if p.child.currentNode.data.Type != NodeConstraints {
+		t.Errorf("Down showed %v, want Constraints", p.child.currentNode.data.Type)
+	}
 }

@@ -16,7 +16,8 @@ installer, client libraries or separate drivers.
   an encrypted password store, libpq service names, `~/.pgpass`, TLS modes
   (`sslmode`), connection strings and URIs.
 - **Object Explorer** with Group by Schema, filters, a Details pane (with
-  database and table sizes, and a database's space and row charts) and
+  database and table sizes, and a database's space and row charts; under
+  the MC Retro theme, Midnight Commander's `/..` row and `/Folder` names) and
   Properties dialogs for databases, roles, schemas, tables, views,
   materialized views, functions, procedures, sequences, types, extensions,
   tablespaces, foreign data wrappers, event triggers and server settings;

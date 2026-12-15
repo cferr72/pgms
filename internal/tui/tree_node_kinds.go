@@ -47,6 +47,11 @@ func kindOf(t NodeType) nodeKind {
 // "Tables", rather than a concrete PostgreSQL object.
 func isContainerNode(t NodeType) bool { return kindOf(t).class == kindFolder }
 
+// isFixedExplorerFolder reports one of the tree's fixed folders (Tables,
+// Roles, …), which Details decorates as Midnight Commander does a
+// directory; a schema group stands for a named schema and is not one.
+func isFixedExplorerFolder(t NodeType) bool { return isContainerNode(t) && t != NodeSchemaGroup }
+
 // hasChildren reports whether this node type can ever have children.
 func hasChildren(t NodeType) bool {
 	c := kindOf(t).class

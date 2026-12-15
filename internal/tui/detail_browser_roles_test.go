@@ -27,6 +27,10 @@ type roleDetailsServer struct {
 var dependentTypes = []uint32{pgtype.TextOID, pgtype.TextOID, pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID,
 	pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID}
 
+// rolePrivilegeTypes are pgmo's RolePrivileges read's columns.
+var rolePrivilegeTypes = []uint32{pgtype.TextOID, pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
+	pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID}
+
 // dependentRow is one pg_shdepend edge of the role app to catalog's object.
 func dependentRow(catalog string, oid uint32, typ, identity, deptype string) []any {
 	return []any{"app", catalog, oid, typ, identity, deptype, true, "", "", "", ""}
@@ -43,7 +47,7 @@ func newRoleDetailsFake(t *testing.T) (*pgmotest.Fake, *roleDetailsServer) {
 	role := roleRow("app", true)
 	role[14], role[15], role[16], role[17], role[18] = []string{"readers"}, []string{"postgres"}, []bool{false}, []bool{true}, []bool{true}
 	role[19], role[20], role[21], role[22], role[23] = []string{"alice"}, []string{"postgres"}, []bool{true}, []bool{true}, []bool{false}
-	f.On("FROM pg_catalog.pg_roles r", func(pgmotest.Query) pgmotest.Result {
+	f.On("r.rolconnlimit", func(pgmotest.Query) pgmotest.Result {
 		srv.roleReads.Add(1)
 		return pgmotest.Result{Types: roleTypes, Rows: [][]any{role}}
 	})
@@ -59,8 +63,19 @@ func newRoleDetailsFake(t *testing.T) (*pgmotest.Fake, *roleDetailsServer) {
 			dependentRow("pg_namespace", 2200, "schema", "public", "a"),
 			dependentRow("pg_class", 16500, "table", "public.t", "o"),
 			dependentRow("pg_class", 16501, "table", "public.u", "a"),
+			{"app", "pg_class", uint32(16502), "table", "public.v", "r", true, "policy", "own_rows on public.v", "", ""},
 		}}
 	}
+	// What the ACLs record: SELECT on public.u granted to app, which app
+	// passed on to bob; UPDATE of one column; CONNECT on appdb.
+	privileges := rowsOf(rolePrivilegeTypes,
+		[]any{"pg_class", uint32(16501), "table", "public.u", "", "app", "radu", "SELECT", true},
+		[]any{"pg_class", uint32(16501), "table", "public.u", "", "bob", "app", "SELECT", false},
+		[]any{"pg_class", uint32(16501), "table", "public.u", "b", "app", "radu", "UPDATE", false})
+	f.On("pg_parameter_acl", rowsOf(rolePrivilegeTypes,
+		[]any{"pg_database", uint32(16384), "database", "appdb", "", "app", "radu", "CONNECT", false}))
+	f.Database("appdb").On("pg_attribute att", privileges)
+	f.Database("locked").On("pg_attribute att", privileges)
 	// Each database's read runs on its own pool, a Fake of its own.
 	f.Database("appdb").On("WITH RECURSIVE", dependents)
 	f.Database("locked").On("WITH RECURSIVE", dependents)
@@ -108,10 +123,13 @@ func TestRoleDetailsPages(t *testing.T) {
 		{NodeRoleMemberOf, roleMembershipColumns("Role"), []string{"readers|postgres|False|True|True"}, []string{"alice"}},
 		{NodeRoleOwnership, []string{"Database", "Type", "Object"},
 			[]string{"(cluster)|database|appdb", "appdb|table|public.t", "locked|table|public.t"},
-			[]string{"public.u", "pg_default", "schema"}},
-		{NodeRolePrivileges, []string{"Database", "Type", "Object", "Via"},
-			[]string{"(cluster)|tablespace|pg_default|privileges", "appdb|schema|public|privileges", "appdb|table|public.u|privileges"},
-			[]string{"public.t", "database|appdb"}},
+			[]string{"public.u", "public.v", "pg_default", "schema"}},
+		{NodeRolePrivileges, rolePrivilegeColumns,
+			[]string{"(cluster)|database|appdb||CONNECT|app|radu|False",
+				"appdb|table|public.u||SELECT|app|radu|True", "appdb|table|public.u||SELECT|bob|app|False",
+				"appdb|table|public.u|b|UPDATE|app|radu|False", "appdb|table|public.v||policy own_rows on public.v|app||",
+				"locked|table|public.u||SELECT|app|radu|True"},
+			[]string{"public.t", "pg_default"}},
 	} {
 		r := page(tc.typ)
 		text := pageText(r)

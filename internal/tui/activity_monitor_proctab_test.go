@@ -13,6 +13,7 @@ import (
 	"github.com/radix29/pgmo/pgmotest"
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
+	"github.com/radix29/pgms/internal/format"
 )
 
 // amT0 is the fixtures' read time: the reading session's query_start.
@@ -382,5 +383,55 @@ func TestActivityMonitorCloseDropsTheProcessTabs(t *testing.T) {
 	am.Close()
 	if am.procs.grid != nil || am.procs.rows.pids != nil || !am.procs.sampleAt.IsZero() {
 		t.Error("Close kept the Processes tab's grid or rows")
+	}
+}
+
+// Show Value on the query column, on every tab that has one, opens the
+// statement whole in an unconnected SQL query window (gossms's Block sql
+// text); on any other column it stays the grid's popup.
+func TestQueryColumnShowValueOpensSQLPanel(t *testing.T) {
+	const stmt = "SELECT a,\n       b\n  FROM t -- note\n WHERE a = 1"
+	for _, tc := range []struct {
+		tab amTab
+		pt  func(*ActivityMonitor) *amProcTab
+	}{
+		{amTabProcesses, func(am *ActivityMonitor) *amProcTab { return am.procs }},
+		{amTabBlocking, func(am *ActivityMonitor) *amProcTab { return am.blk }},
+		{amTabLocks, func(am *ActivityMonitor) *amProcTab { return am.locks }},
+	} {
+		am := hostedActivityMonitor(t, 320, 30)
+		am.SetActive(true)
+		am.setTab(tc.tab)
+		pt := tc.pt(am)
+		sessions := amSessions()
+		for i := range sessions {
+			sessions[i].Query = stmt
+		}
+		pt.applyResult(procResult{sessions: ptrs(sessions), locks: []*pgmo.Lock{
+			{PID: 101, LockType: "transactionid", Mode: "ShareLock"}}}, nil, amT0)
+		name := amTabLabels[tc.tab]
+		if pt.grid.Row(0) == nil {
+			t.Fatalf("%s: fixture has no rows", name)
+		}
+
+		pt.grid.SetCursorCell(0, pt.grid.ColumnIndex(colRole))
+		pt.grid.ShowValue()
+		if am.app.activeQueryPanel() != nil || !pt.grid.OverlayActive() {
+			t.Errorf("%s: Show Value on role did not stay the grid's popup", name)
+		}
+		pt.grid.DismissOverlay()
+
+		pt.grid.SetCursorCell(0, pt.grid.ColumnIndex(colQuery))
+		pt.grid.ShowValue()
+		qp := am.app.activeQueryPanel()
+		if qp == nil {
+			t.Fatalf("%s: Show Value on query opened no query window", name)
+		}
+		if strings.TrimSpace(qp.editor.Text()) != stmt || qp.lang != format.LangSQL ||
+			qp.conn != nil || qp.Dirty() || qp.Title() != "query.sql" {
+			t.Errorf("%s: panel text %q, lang %v, conn %v, dirty %v, title %q",
+				name, qp.editor.Text(), qp.lang, qp.conn, qp.Dirty(), qp.Title())
+		}
+		am.Close()
 	}
 }

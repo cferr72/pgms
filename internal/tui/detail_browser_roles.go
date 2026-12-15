@@ -33,8 +33,8 @@ func roleDetailsInfo(_ *explorerNode, tab int) string {
 		return "Roles this role was granted directly; no nested membership expansion.\n" +
 			"Inherit and Set are each grant's options (16+); before 16 Inherit is this role's attribute."
 	case 3:
-		return "Objects whose privileges (ACL), initial privileges or policies name this role, as grantee\n" +
-			"or grantor, in every database it appears in. The privileges themselves: the object's Properties."
+		return "Privileges granted to this role or by it, and the policies naming it, in every database it\n" +
+			"appears in and cluster-wide. Explicit grants only: an owner's own rights are on Ownership."
 	case 4:
 		return "Objects this role owns, in every database and cluster-wide (databases, tablespaces):\n" +
 			"what DROP ROLE needs reassigned first (REASSIGN OWNED). A database you cannot connect to shows why."
@@ -64,9 +64,9 @@ func roleDetailsResult(ctx context.Context, sc *dbconn.ServerConn, node *explore
 			r.rows = append(r.rows, roleMembershipRow(m.Role, m))
 		}
 	case NodeRolePrivileges:
-		return roleDependents(ctx, sc, role, true)
+		return rolePrivileges(ctx, sc, role)
 	case NodeRoleOwnership:
-		return roleDependents(ctx, sc, role, false)
+		return roleOwnership(ctx, sc, role)
 	default:
 		r.cols, r.rows = propertyValueColumns, roleGeneralRows(role)
 	}
@@ -122,30 +122,16 @@ func roleMembershipRow(other string, m pgmo.RoleMembership) []string {
 // database, tablespace or parameter).
 const sharedObjectsDatabase = "(cluster)"
 
-// roleDependents is the Privileges page (privileges) or the Ownership page:
-// the objects role's pg_shdepend edges reach, the cluster's shared objects
-// first, then each database's that names it. A database that cannot be read
-// (no CONNECT, datallowconn off, dropped since) is an Unavailable row and
-// leaves the page uncached; the rest is shown.
-func roleDependents(ctx context.Context, sc *dbconn.ServerConn, role *pgmo.Role, privileges bool) *detailResult {
-	r := &detailResult{cols: []string{"Database", "Type", "Object"}}
-	if privileges {
-		r.cols = append(r.cols, "Via")
-	}
-	addr := role.Address()
-	add := func(database string, deps []pgmo.Dependency) {
-		for _, d := range deps {
-			via, ok := roleDependentVia(d.Kind, privileges)
-			if !ok {
-				continue
-			}
-			row := []string{database, d.Type, d.Identity}
-			if privileges {
-				row = append(row, via)
-			}
-			r.rows = append(r.rows, row)
-		}
-	}
+// roleAcross reads a page that spans the cluster: the shared objects'
+// rows (shared), then each database's (perDatabase) for every database
+// role appears in (pg_shdepend: it owns an object there, or an ACL or
+// policy there names it). A database that cannot be read (no CONNECT,
+// datallowconn off, dropped since) is an Unavailable row and leaves the
+// page uncached; the rest is shown.
+func roleAcross(ctx context.Context, sc *dbconn.ServerConn, role *pgmo.Role, cols []string,
+	shared func(context.Context) ([][]string, error),
+	perDatabase func(context.Context, *pgmo.Database) ([][]string, error)) *detailResult {
+	r := &detailResult{cols: cols}
 	// unavailable is a read that failed: its database, why, and no cache.
 	unavailable := func(database string, err error) {
 		r.uncacheable = true
@@ -153,42 +139,92 @@ func roleDependents(ctx context.Context, sc *dbconn.ServerConn, role *pgmo.Role,
 		row[0], row[1], row[2] = database, "Unavailable", displayError(err).Error()
 		r.rows = append(r.rows, row)
 	}
-	shared, err := sc.Server.Dependents(ctx, addr)
-	if err != nil {
-		unavailable(sharedObjectsDatabase, err)
+	add := func(database string, rows [][]string) {
+		for _, row := range rows {
+			r.rows = append(r.rows, append([]string{database}, row...))
+		}
 	}
-	add(sharedObjectsDatabase, shared)
-	databases, err := sc.Server.DependentDatabases(ctx, addr)
+	if rows, err := shared(ctx); err != nil {
+		unavailable(sharedObjectsDatabase, err)
+	} else {
+		add(sharedObjectsDatabase, rows)
+	}
+	databases, err := sc.Server.DependentDatabases(ctx, role.Address())
 	if err != nil {
 		unavailable("(databases)", err)
 		return r
 	}
 	for _, name := range databases {
-		deps, err := sc.Server.DatabaseRef(name).Dependents(ctx, addr)
+		rows, err := perDatabase(ctx, sc.Server.DatabaseRef(name))
 		if err != nil {
 			unavailable(name, err)
 			continue
 		}
-		add(name, deps)
+		add(name, rows)
 	}
 	return r
 }
 
-// roleDependentVia is the Via cell of an edge of kind, and whether it
-// belongs on the page: the Ownership page takes owner edges, the
-// Privileges page the ACL, initial-ACL and policy ones. A tablespace edge
-// (a partitioned table's) names no role and is on neither.
-func roleDependentVia(kind pgmo.DependencyKind, privileges bool) (string, bool) {
-	if !privileges {
-		return "", kind == pgmo.DependencyOwner
+// roleOwnership is the Ownership page: the objects role owns.
+func roleOwnership(ctx context.Context, sc *dbconn.ServerConn, role *pgmo.Role) *detailResult {
+	owned := func(deps []pgmo.Dependency, err error) ([][]string, error) {
+		var rows [][]string
+		for _, d := range deps {
+			if d.Kind == pgmo.DependencyOwner {
+				rows = append(rows, []string{d.Type, d.Identity})
+			}
+		}
+		return rows, err
 	}
-	switch kind {
-	case pgmo.DependencyPrivilege:
-		return "privileges", true
-	case pgmo.DependencyInitialPrivilege:
-		return "initial privileges", true
-	case pgmo.DependencyPolicyRole:
-		return "policy", true
+	addr := role.Address()
+	return roleAcross(ctx, sc, role, []string{"Database", "Type", "Object"},
+		func(ctx context.Context) ([][]string, error) { return owned(sc.Server.Dependents(ctx, addr)) },
+		func(ctx context.Context, d *pgmo.Database) ([][]string, error) { return owned(d.Dependents(ctx, addr)) })
+}
+
+// rolePrivilegeColumns are the Privileges page's.
+var rolePrivilegeColumns = []string{"Database", "Type", "Object", "Column", "Privilege", "Grantee", "Grantor", "Grantable"}
+
+// rolePrivilegeRows are ps as the Privileges page's rows, after the
+// Database cell; PUBLIC is named as GRANT names it.
+func rolePrivilegeRows(ps []pgmo.RolePrivilege) [][]string {
+	rows := make([][]string, len(ps))
+	for i, p := range ps {
+		grantee := p.Grantee
+		if p.IsPublic() {
+			grantee = "PUBLIC"
+		}
+		rows[i] = []string{p.Type, p.Identity, p.Column, string(p.Privilege), grantee, p.Grantor, boolStr(p.Grantable)}
 	}
-	return "", false
+	return rows
+}
+
+// rolePrivileges is the Privileges page: every privilege an ACL records
+// granted to role or by it (pgmo's RolePrivileges), and in each database
+// the row-level security policies naming it, as a "policy" row on the
+// policy's table.
+func rolePrivileges(ctx context.Context, sc *dbconn.ServerConn, role *pgmo.Role) *detailResult {
+	addr := role.Address()
+	return roleAcross(ctx, sc, role, rolePrivilegeColumns,
+		func(ctx context.Context) ([][]string, error) {
+			ps, err := sc.Server.RolePrivileges(ctx, role.Name)
+			return rolePrivilegeRows(ps), err
+		},
+		func(ctx context.Context, d *pgmo.Database) ([][]string, error) {
+			ps, err := d.RolePrivileges(ctx, role.Name)
+			if err != nil {
+				return nil, err
+			}
+			deps, err := d.Dependents(ctx, addr)
+			if err != nil {
+				return nil, err
+			}
+			rows := rolePrivilegeRows(ps)
+			for _, dep := range deps {
+				if dep.Kind == pgmo.DependencyPolicyRole {
+					rows = append(rows, []string{dep.Type, dep.Identity, "", "policy " + dep.Part, role.Name, "", ""})
+				}
+			}
+			return rows, nil
+		})
 }

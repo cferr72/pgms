@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gdamore/tcell/v3"
+
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
 )
@@ -256,6 +258,44 @@ func TestContextMenuItems(t *testing.T) {
 	}
 	if st.login.Loaded {
 		t.Error("the menu's Refresh did not reload the folder it was opened on")
+	}
+}
+
+// A key that opens a node's context menu — Shift+F10, the Menu key,
+// Ctrl+Space — leaves it on its first item, as the grids' Ctrl+Space does:
+// one Down fewer than the items before Refresh reaches it.
+func TestKeyboardContextMenuStartsOnTheFirstItem(t *testing.T) {
+	for _, ev := range []*tcell.EventKey{
+		tcell.NewEventKey(tcell.KeyF10, "", tcell.ModShift),
+		tcell.NewEventKey(tcell.KeyMenu, "", tcell.ModNone),
+		tcell.NewEventKey(tcell.KeyRune, " ", tcell.ModCtrl),
+	} {
+		st := newSelectionTree(t)
+		st.a.explorer.SetBounds(0, 0, 60, 20)
+		st.selectNode(t, st.login)
+		menu := st.a.contextMenu
+		if !st.a.explorer.HandleKey(ev) || !menu.OverlayActive() {
+			t.Fatalf("%s opened no context menu", ev.Name())
+		}
+		selectable := 0
+		for _, it := range menu.Items() {
+			if !it.Divider && (it.Enabled == nil || it.Enabled()) {
+				selectable++
+			}
+		}
+		if !st.login.Loaded {
+			t.Fatal("fixture: the folder starts unloaded")
+		}
+		if last := menu.Items()[len(menu.Items())-1]; last.Label != refreshMenuLabel {
+			t.Fatalf("last item %q, want Refresh", last.Label)
+		}
+		for range selectable - 1 {
+			menu.HandleKey(tcell.NewEventKey(tcell.KeyDown, "", tcell.ModNone))
+		}
+		menu.HandleKey(tcell.NewEventKey(tcell.KeyEnter, "", tcell.ModNone))
+		if st.login.Loaded {
+			t.Errorf("%s: %d Downs from the first item did not reach Refresh", ev.Name(), selectable-1)
+		}
 	}
 }
 

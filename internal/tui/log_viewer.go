@@ -192,8 +192,10 @@ func NewLogViewer(app *App, sc *db.ServerConn) *LogViewer {
 		conn:        sc,
 		filter:      widgets.NewInputField(logFilterLabel, logFilterWidth, false),
 	})
-	// Message takes whatever the other columns leave.
+	// The last column (Message, or Statement / Internal query when shown)
+	// takes whatever the others leave.
 	lv.grid.SetFillLastColumn(true)
+	lv.grid.OnShowValue = lv.showValue
 	lv.buildTools()
 	return lv
 }

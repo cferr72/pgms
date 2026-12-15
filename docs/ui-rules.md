@@ -85,6 +85,31 @@ Added as code lands. Expected first entries:
   keeps the cursor on its row by `RowKey`. Results: typed comparison through
   `OnSortRequest` (`setResultSort`), large sets off the UI goroutine, a tab's
   order cached per result (`SetSortedView`, `ApplySort`, `SetPendingSort`).
+- **A grid showing no data row claims no key** (gossms `f47631a`). Its
+  selected row is hidden; Enter, an arrow or Ctrl+Space would act on what
+  the user cannot see (Details: `refusesHiddenRowKey`, the plain grid and a
+  composite's selector). When its `/..` row still shows, that row takes the
+  focus (`focusParentKeepingCursor`) and Enter there opens the parent. An
+  open popup still takes its keys.
+- **A context menu opened from the keyboard starts on its first item**;
+  one opened by a right-click starts on nothing, the pointer choosing. A
+  grid's cell menu (Ctrl+Space, Shift+F10, the Menu key) does it in tuikit
+  (T10, T11); the Object
+  Explorer's Shift+F10, Menu key and Ctrl+Space in `ObjectExplorer.HandleKey`
+  (`hoverFirstItem`, the tree's opener being shared with the right-click).
+  A new keyboard opener follows suit.
+- **Midnight Commander's look in Details is the palette's, never a theme
+  name check** (gossms `8032d32`, `a894673`). `GridShowParentRow` draws
+  `/..` for a grid with `OnParentClick` (Details' top grid only: a
+  composite's folder list sets it nil); `GridFolderPrefix` prefixes a fixed
+  folder's name and `GridItemText` colours every other row
+  (`detailRowSource`). Decoration is display-only: sorting, copying, Show
+  Value and the rows' objects read the loader's cells. A key or a press
+  elsewhere between two clicks on `/..` resets the pair
+  (`ResetParentClickPair`); a press on an inert `/..` (a server root's)
+  leaves the focus on the tree. A test that
+  drives a grid's keys gives it a visible size first — a panel added to an
+  unlaid-out manager is 0×0.
 
 ### Footer
 
@@ -117,3 +142,16 @@ Added as code lands. Expected first entries:
 - **Object Explorer hides its selection while unfocused**
   (`SetHideInactiveSelection`): the highlight marks where the keys and the
   footer's actions go.
+- **Tab routing keeps panel overlays ahead of the main focus ring**
+  (gossms `a048389`). Tab and Shift+Tab (KeyTab+Shift or Backtab) enter
+  Details at its first/last visible part (`focusTabEntry`; a role's tabs at
+  strip/page) and return to Explorer at the opposite boundary; parts the
+  size leaves undrawn are skipped (`objectDetailPane.tabStops`). A hidden
+  Explorer stays skipped, the SQL editor keeps indent/dedent, and an open
+  panel menu takes even Ctrl+Tab.
+- **Below 20x5 the frame is only a resize hint** (`App.screenTooSmall`,
+  `undersizeHint`), saying when a dialog is waiting. Keys other than Escape
+  and Ctrl+Q do nothing and the clipboard has no target; Escape still
+  reaches the dialog, menu or context menu nobody can see. A mouse press
+  held across the shrink is swallowed to its release
+  (`App.discardMouseGesture`), so it cannot land on what reappears.

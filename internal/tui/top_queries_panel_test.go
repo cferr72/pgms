@@ -10,6 +10,7 @@ import (
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgmotest"
 	"github.com/radix29/pgms/internal/db"
+	"github.com/radix29/pgms/internal/format"
 	"github.com/radix29/pgms/internal/query"
 	"github.com/radix29/tuikit/core"
 )
@@ -262,5 +263,40 @@ func TestTopQueriesNotInstalled(t *testing.T) {
 	}
 	if n := len(app.Queries()); n != 1 || len(p.rows) != 0 || !p.actDisabled(tqActResetAll) {
 		t.Errorf("%d statements, %d rows", n, len(p.rows))
+	}
+}
+
+// Show Value on the Query column opens the statement as
+// pg_stat_statements holds it — not the flattened cell — in an unconnected
+// SQL query window; a hidden statement, and any other column, stay the
+// grid's popup.
+func TestTopQueriesQueryShowValueOpensSQLPanel(t *testing.T) {
+	f, _ := tqFake(t, 160004, true)
+	p := hostedTopQueries(t, f)
+	a := p.app
+	showAt := func(row int, col string) {
+		p.grid.DismissOverlay()
+		p.grid.SetCursorCell(row, p.grid.ColumnIndex(col))
+		p.grid.ShowValue()
+	}
+
+	showAt(0, "Calls")
+	if a.activeQueryPanel() != nil || !p.grid.OverlayActive() {
+		t.Error("Show Value on Calls did not stay the grid's popup")
+	}
+	showAt(2, tqQueryColumn)
+	if a.activeQueryPanel() != nil || !p.grid.OverlayActive() {
+		t.Error("Show Value on a hidden statement did not stay the grid's popup")
+	}
+
+	showAt(0, tqQueryColumn)
+	qp := a.activeQueryPanel()
+	if qp == nil {
+		t.Fatal("Show Value on Query opened no query window")
+	}
+	if strings.TrimSpace(qp.editor.Text()) != "SELECT a FROM t\nWHERE b = $1" || qp.lang != format.LangSQL ||
+		qp.conn != nil || qp.Dirty() || qp.Title() != "Query 42.sql" {
+		t.Errorf("panel text %q, lang %v, conn %v, dirty %v, title %q",
+			qp.editor.Text(), qp.lang, qp.conn, qp.Dirty(), qp.Title())
 	}
 }

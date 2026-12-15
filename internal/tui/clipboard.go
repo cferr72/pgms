@@ -52,6 +52,9 @@ func (a *App) clip() *clipboard.Dispatcher {
 // as a core.ClipboardHost (a query panel: its editor, grid or Messages). nil
 // when nothing focused can participate.
 func (a *App) activeClipboardTarget() clipboardTarget {
+	if a.screenTooSmall() {
+		return nil
+	}
 	// An open dialog owns the clipboard outright: its focused field, or nothing.
 	// Never fall past it to a panel underneath, or Ctrl+X with a dialog open
 	// would cut the selection of the panel behind it. A dialog that isn't a

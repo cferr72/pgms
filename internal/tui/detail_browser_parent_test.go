@@ -1,0 +1,256 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gdamore/tcell/v3"
+	"github.com/radix29/tuikit/controls"
+	"github.com/radix29/tuikit/theme"
+	"github.com/radix29/tuikit/tuikittest"
+)
+
+// ---- MC themes in Details: the /.. row and folder prefixes (gossms
+// 8032d32's detail_browser_drill_test.go) ----
+
+// usePalette makes p the active palette for the test.
+func usePalette(t *testing.T, p theme.Palette) {
+	t.Helper()
+	saved := *theme.Active()
+	t.Cleanup(func() { theme.SetPalette(saved) })
+	theme.SetPalette(p)
+}
+
+// A fixed folder's name takes the palette's prefix and the grid's text
+// colour, every other row the item colour; the cells copied, sorted and
+// read stay the loader's.
+func TestDetailsFixedFolderPrefixFollowsPaletteWithoutChangingData(t *testing.T) {
+	usePalette(t, theme.Default)
+	pane := NewDetailBrowser()
+	pane.SetBounds(0, 0, 100, 20)
+	rows := [][]string{
+		{"Tables", detailFolderValue},
+		{"Views", detailFolderValue},
+		{"Login Roles", detailFolderValue},
+		{"Settings", detailFolderValue},
+		{"Collation", "Folder"},      // a property whose value happens to be "Folder"
+		{"Name", "Tables"},           // a property naming a folder
+		{"Owner", detailFolderValue}, // "Folder", but no folder kind's name
+	}
+	pane.showRows(propertyValueColumns, rows, nil)
+	s := tuikittest.NewScreen(100, 20)
+	custom := theme.Default
+	custom.GridFolderPrefix = ">>"
+	custom.GridItemText = tcell.NewRGBColor(180, 190, 200)
+	retroWithoutPrefix := theme.MCRetro
+	retroWithoutPrefix.GridFolderPrefix = ""
+	for _, c := range []struct {
+		name   string
+		p      theme.Palette
+		prefix string
+	}{
+		{"MC Retro", theme.MCRetro, "/"},
+		{"custom", custom, ">>"},
+		{"MC Retro without prefix", retroWithoutPrefix, ""},
+		{"Default", theme.Default, ""},
+		{"MC", theme.MC, ""},
+		{"MC Retro again", theme.MCRetro, "/"},
+	} {
+		theme.SetPalette(c.p)
+		pane.Draw(s)
+		b := pane.grid.Bounds()
+		// The first data row: under the header and the separator or /..
+		// row (none here: no OnParentClick on a bare browser).
+		top := b.Y + 2
+		for i, row := range rows {
+			prefix := ""
+			if i < 4 {
+				prefix = c.prefix
+			}
+			if got, want := strings.TrimLeft(s.Row(top + i)[b.X:], " "), prefix+row[0]; !strings.HasPrefix(got, want) {
+				t.Errorf("%s: row %d = %q, want it to start %q", c.name, i, got, want)
+			}
+			if got := pane.grid.Row(i)[0]; got != row[0] {
+				t.Errorf("%s: raw row %d = %q, want %q", c.name, i, got, row[0])
+			}
+			want := theme.StyleGridRow().GetForeground()
+			if i >= 4 {
+				want = theme.StyleGridItem().GetForeground()
+			}
+			x := b.X + pane.grid.ColumnWidth(0) + 2 // the Value cell
+			if _, style, _ := s.Get(x, top+i); style.GetForeground() != want {
+				t.Errorf("%s: row %d foreground = %v, want %v", c.name, i, style.GetForeground(), want)
+			}
+		}
+		pane.grid.SetSelectedCell(0, 0)
+		if got := pane.grid.SelectedCellsText(); got != "Tables" {
+			t.Errorf("%s: copy = %q, want the raw Tables", c.name, got)
+		}
+	}
+}
+
+// A list's rows are folders by their objects: a fixed folder is prefixed,
+// an object (a role) is not.
+func TestDetailsFolderPrefixByRowObject(t *testing.T) {
+	usePalette(t, theme.MCRetro)
+	st := newSelectionTree(t)
+	pane := NewDetailBrowser()
+	pane.SetBounds(0, 0, 80, 10)
+	pane.showRows([]string{"Name"}, [][]string{{"Login Roles"}, {"alice"}}, []nodeData{st.login.data, st.alice.data})
+	s := tuikittest.NewScreen(80, 10)
+	pane.Draw(s)
+	top := pane.grid.Bounds().Y + 2
+	if got := s.Row(top); !strings.Contains(got, "/Login Roles") {
+		t.Errorf("folder row %q, want /Login Roles", got)
+	}
+	if got := s.Row(top + 1); strings.Contains(got, "/alice") || !strings.Contains(got, "alice") {
+		t.Errorf("object row %q, want alice unprefixed", got)
+	}
+}
+
+// parentRouterTree is a frame app over newSelectionTree whose Details
+// pane answers from its cache, Login Roles selected: its /.. is Roles.
+func parentRouterTree(t *testing.T) *selectionTree {
+	t.Helper()
+	st := newSelectionTree(t)
+	a := st.a
+	a.setScreen(frameScreen{tuikittest.NewScreen(100, 30)})
+	a.menuBar, a.toolbar = controls.NewMenuBar(), controls.NewToolbar()
+	a.explorerSplit = newVerticalSplitter()
+	a.explorerSplit.SetBounds(0, 1, 100, 28)
+	a.detailBrowser = a.newDetailBrowser()
+	pane := a.detailBrowser
+	for _, n := range []*explorerNode{st.root, st.roles, st.login} {
+		pane.cache[n] = &detailResult{cols: []string{"Name"}, rows: [][]string{{"x"}, {"y"}}}
+	}
+	a.panels.AddPanel(pane)
+	r := a.explorerSplit.SecondRect()
+	a.panels.SetBounds(r.X, r.Y, r.W, r.H)
+	st.selectNode(t, st.login)
+	return st
+}
+
+// Under MC Retro the grid's second line is /..; two clicks on it open the
+// parent, the same as the footer's Up. A click elsewhere between them
+// makes them no double-click.
+func TestDetailsParentRowOpensTheParent(t *testing.T) {
+	usePalette(t, theme.MCRetro)
+	st := parentRouterTree(t)
+	a := st.a
+	a.focusPanels()
+	pane := a.detailBrowser
+	b := pane.grid.Bounds()
+	if !pane.grid.ParentRowAt(b.X+1, b.Y+1) {
+		t.Fatal("no /.. row under MC Retro")
+	}
+	at := time.Unix(1700000000, 0)
+	click := func(x, y int) {
+		ev := tcell.NewEventMouse(x, y, tcell.Button1, tcell.ModNone)
+		ev.SetEventTime(at)
+		a.handleMouse(ev)
+		a.handleMouse(tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone))
+		at = at.Add(time.Millisecond)
+	}
+	click(b.X+1, b.Y+1)
+	// A key between the clicks, taken by the tree, not the grid (which
+	// would reset the pair itself).
+	a.focusExplorer()
+	a.handleKey(key(tcell.KeyRight))
+	click(b.X+1, b.Y+1)
+	if a.explorer.Selected() != st.login {
+		t.Fatal("a key between two clicks still completed the pair")
+	}
+	click(b.X+1, b.Y+1)
+	if a.explorer.Selected() != st.roles {
+		t.Fatalf("two clicks on /.. selected %v, want Roles", a.explorer.Selected().label)
+	}
+}
+
+// Without a palette that asks for it there is no /.. row: the separator
+// stays, and the first data row is where it was.
+func TestDetailsNoParentRowWithoutThePalette(t *testing.T) {
+	usePalette(t, theme.Default)
+	st := parentRouterTree(t)
+	b := st.a.detailBrowser.grid.Bounds()
+	if st.a.detailBrowser.grid.ParentRowAt(b.X+1, b.Y+1) {
+		t.Error("a /.. row under the Default palette")
+	}
+}
+
+// Focus on /.. withholds the remembered row from the object and clipboard
+// actions; Down gives it back.
+func TestDetailsParentFocusWithholdsObjectTargets(t *testing.T) {
+	usePalette(t, theme.MCRetro)
+	st := parentRouterTree(t)
+	a, pane := st.a, st.a.detailBrowser
+	pane.showRows([]string{"Name"}, [][]string{{"alice"}}, []nodeData{st.alice.data})
+	pane.grid.SetSelectedCell(0, 0)
+	if len(pane.selectedRowObjects()) != 1 {
+		t.Fatal("the data row has no object")
+	}
+	pane.HandleKey(key(tcell.KeyUp))
+	if len(pane.selectedRowObjects()) != 0 || len(a.detailMenuItems(pane)) != 0 || pane.grid.SelectedCellsText() != "" {
+		t.Fatal("/.. focused still exposes the remembered row")
+	}
+	pane.HandleKey(key(tcell.KeyDown))
+	if got := pane.selectedRowObjects(); len(got) != 1 || got[0].key() != st.alice.data.key() {
+		t.Fatal("Down did not give the data row back")
+	}
+}
+
+// At a server root /.. leads nowhere: a click on it changes nothing, the
+// focus staying on the tree.
+func TestDetailsInertParentClickKeepsTheExplorerFocus(t *testing.T) {
+	usePalette(t, theme.MCRetro)
+	st := parentRouterTree(t)
+	a, pane := st.a, st.a.detailBrowser
+	st.selectNode(t, st.root)
+	a.focusExplorer()
+	b := pane.grid.Bounds()
+	a.testClickAt(b.X+1, b.Y+1)
+	if a.focus != focusOnExplorer || a.explorer.Selected() != st.root || pane.currentNode != st.root {
+		t.Fatalf("an inert /.. click moved the focus (%v) or the selection (%v)", a.focus, a.explorer.Selected().label)
+	}
+}
+
+// A grid too short for a data row but showing /.. focuses it, keeping the
+// data cursor; Enter there opens the parent, every other key is refused
+// (gossms f47631a with its parent branch).
+func TestDetailsParentOnlyGridTakesEnterToTheParent(t *testing.T) {
+	usePalette(t, theme.MCRetro)
+	st := parentRouterTree(t)
+	a, pane := st.a, st.a.detailBrowser
+	a.focusPanels()
+	pane.grid.SetSelectedCell(1, 0)
+	r := pane.rect
+	pane.SetBounds(r.X, r.Y, r.W, 4) // the title row, then header, /.., status
+	if b := pane.grid.Bounds(); b.H != 3 || !pane.grid.ParentRowAt(b.X+1, b.Y+1) {
+		t.Fatalf("grid %v: want three rows with /.. showing", b)
+	}
+	if pane.HandleKey(key(tcell.KeyDown)) || a.explorer.Selected() != st.login {
+		t.Fatal("a parent-only grid took Down")
+	}
+	if row, _ := pane.grid.CursorCell(); row != 1 {
+		t.Errorf("focusing /.. moved the data cursor to row %d, want 1", row)
+	}
+	if !pane.HandleKey(key(tcell.KeyEnter)) || a.explorer.Selected() != st.roles {
+		t.Fatalf("Enter on a parent-only grid selected %v, want Roles", a.explorer.Selected().label)
+	}
+}
+
+// A composite's summary draws in the item colour, as the grid's ordinary
+// rows do (gossms a894673).
+func TestCompositeSummaryUsesTheItemColour(t *testing.T) {
+	usePalette(t, theme.MCRetro)
+	f := compositeFake(t)
+	a, db, _ := showComposite(t, f, nodeData{Type: NodeTable, Schema: "app", Name: "orders"})
+	p := db.objectPane
+	drainUntil(t, a, func() bool { return propertyValue(p, "Name") != "" }, "the summary")
+	s := tuikittest.NewScreen(100, 30)
+	db.Draw(s)
+	r := p.propsRect
+	if _, style, _ := s.Get(r.X, r.Y); style.GetForeground() != theme.StyleGridItem().GetForeground() {
+		t.Errorf("summary label foreground %v, want the item colour %v", style.GetForeground(), theme.StyleGridItem().GetForeground())
+	}
+}

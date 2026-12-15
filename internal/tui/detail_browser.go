@@ -10,6 +10,7 @@ import (
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/layout"
+	"github.com/radix29/tuikit/theme"
 )
 
 // detail_browser.go is Object Explorer Details (P8.4c), gossms's
@@ -127,6 +128,10 @@ type DetailBrowser struct {
 	// discardMouseGesture swallows the rest of a press held while the
 	// object view came or went: the part that took it is gone.
 	discardMouseGesture bool
+
+	// folderPrefix is the palette's GridFolderPrefix the columns were last
+	// measured with (refreshFolderPrefix).
+	folderPrefix string
 }
 
 // detailResult is a cached or in-flight-result payload for one node.
@@ -637,6 +642,7 @@ func (db *DetailBrowser) DrawContent(s tcell.Screen) {
 		db.objectPane.draw(s)
 		return
 	}
+	db.refreshFolderPrefix()
 	db.grid.SetTrailingSeparator(true)
 	db.grid.Draw(s)
 	db.drawCharts(s)
@@ -679,6 +685,9 @@ func (db *DetailBrowser) HandleKey(ev *tcell.EventKey) bool {
 		db.tooltip = nil
 		return true
 	}
+	if db.refusesHiddenRowKey(ev) {
+		return false
+	}
 	if db.grid.HandleKey(ev) {
 		return true
 	}
@@ -688,6 +697,60 @@ func (db *DetailBrowser) HandleKey(ev *tcell.EventKey) bool {
 		}
 	}
 	return false
+}
+
+// gridShowsNoRows reports a grid too short to show a data row — its
+// header, separator (or /.. row) and status row take every line (tuikit's
+// dataRows is 0) — or one with no width.
+func gridShowsNoRows(g *controls.DataGrid) bool {
+	r := g.Bounds()
+	return r.W <= 0 || r.H <= 3
+}
+
+// refusesHiddenRowKey reports a key the grid must not get because it
+// shows no data row (gossms f47631a): its selected row is hidden, and the
+// key would act on what the user cannot see — Enter open an unseen child,
+// an arrow change which folder a composite shows, Ctrl+Space, Shift+F10 or
+// the Menu key a menu for it. When the /.. row still shows, it takes the focus, keeping the data
+// cursor for when rows show again, and Enter there opens the parent. An
+// open popup still takes its keys.
+func (db *DetailBrowser) refusesHiddenRowKey(ev *tcell.EventKey) bool {
+	if db.grid.OverlayActive() || !gridShowsNoRows(db.grid) {
+		return false
+	}
+	r := db.grid.Bounds()
+	if !db.grid.ParentRowAt(r.X, r.Y+1) {
+		return true
+	}
+	db.focusParentKeepingCursor()
+	return ev.Key() != tcell.KeyEnter || ev.Modifiers() != tcell.ModNone
+}
+
+// focusParentKeepingCursor moves the grid's focus to its /.. row without
+// moving the remembered data cursor (gossms f47631a).
+func (db *DetailBrowser) focusParentKeepingCursor() {
+	if db.grid.SelectedRow() < 0 {
+		return
+	}
+	row, col := db.grid.CursorCell()
+	db.grid.SetSelectedRow(0)
+	db.grid.HandleKey(tcell.NewEventKey(tcell.KeyUp, "", 0))
+	db.grid.SetCursorCell(row, col)
+}
+
+// refreshFolderPrefix re-measures the columns when the palette's folder
+// prefix changed (an Options theme switch): a prefixed name is wider.
+func (db *DetailBrowser) refreshFolderPrefix() {
+	if prefix := theme.Active().GridFolderPrefix; prefix != db.folderPrefix {
+		db.folderPrefix = prefix
+		db.grid.RefreshColumnWidths()
+	}
+}
+
+// inertParentAt reports a press on a /.. row that leads nowhere (a server
+// root's): it does nothing, and does not take the focus from the tree.
+func (db *DetailBrowser) inertParentAt(x, y int) bool {
+	return db.grid.ParentRowAt(x, y) && db.grid.CanNavigateParent != nil && !db.grid.CanNavigateParent()
 }
 
 // dbDragZone names what owns the current mouse gesture.
@@ -747,6 +810,10 @@ func (db *DetailBrowser) HandleMouse(ev *tcell.EventMouse) bool {
 	mx, my := ev.Position()
 	strip := db.chartsRect()
 	if ev.Buttons() == tcell.Button1 {
+		// A press elsewhere breaks a /.. double-click in two.
+		if db.tooltip != nil || strip.Contains(mx, my) || db.refreshRect.Contains(mx, my) {
+			db.grid.ResetParentClickPair()
+		}
 		switch {
 		case db.tooltip != nil:
 			// A showing box is dismissed by the next click wherever it lands,
@@ -805,6 +872,15 @@ func (db *DetailBrowser) FocusedClipboardTarget() core.ClipboardTarget {
 func (a *App) newDetailBrowser() *DetailBrowser {
 	db := NewDetailBrowser()
 	db.OnRefresh = func() { db.RefreshCurrent(a) }
+	// The /.. row above the data (palettes with GridShowParentRow: MC
+	// Retro) opens the node's parent, as the footer's Up does; inert at a
+	// server root (gossms 8032d32).
+	db.grid.CanNavigateParent = func() bool { return a.detailParent(db) != nil }
+	db.grid.OnParentClick = func() {
+		if parent := a.detailParent(db); parent != nil {
+			a.explorer.tree.Select(parent)
+		}
+	}
 	// A double-click navigates into the row's child node, as in SSMS; a row
 	// standing for none shows the clicked cell's value.
 	db.grid.OnRowDoubleClick = func(row int) {

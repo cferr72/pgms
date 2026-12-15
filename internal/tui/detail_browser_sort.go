@@ -1,8 +1,10 @@
 package tui
 
 import (
+	"github.com/gdamore/tcell/v3"
 	dbconn "github.com/radix29/pgms/internal/db"
 	"github.com/radix29/tuikit/controls"
+	"github.com/radix29/tuikit/theme"
 )
 
 // detail_browser_sort.go binds the Object Explorer Details pane's rows to
@@ -54,11 +56,63 @@ func (db *DetailBrowser) showRows(cols []string, rows [][]string, objs []nodeDat
 	pv := isPropertyValueColumns(cols)
 	db.grid.SetView(controls.GridData{
 		Columns:  cols,
-		Rows:     controls.SliceRowSource(rows),
+		Rows:     detailRowSource{SliceRowSource: rows, cols: cols, objs: objs},
 		RowKey:   func(row int) any { return detailRowIDOf(rows, objs, row) },
 		Sortable: !pv, FillLastColumn: pv,
 	})
 }
+
+// detailRowSource is a Details view's rows as the grid draws them: the
+// loader's rows, decorated without being changed (gossms 8032d32). A fixed
+// folder's name takes the palette's GridFolderPrefix (MC Retro's "/") and
+// the grid's own text colour, every other row the item colour, as
+// Midnight Commander tells directories from files. Sorting, copying,
+// Show Value and the rows' objects read the undecorated cells.
+type detailRowSource struct {
+	controls.SliceRowSource
+	cols []string
+	objs []nodeData
+}
+
+// CellPrefix implements controls.CellPrefixSource.
+func (s detailRowSource) CellPrefix(row, col int) string {
+	if col == 0 && s.isFixedFolder(row) {
+		return theme.Active().GridFolderPrefix
+	}
+	return ""
+}
+
+// CellForeground implements controls.CellForegroundSource.
+func (s detailRowSource) CellForeground(row, _ int) tcell.Color {
+	if s.isFixedFolder(row) {
+		return tcell.ColorDefault
+	}
+	return theme.StyleGridItem().GetForeground()
+}
+
+// isFixedFolder reports a row standing for one of the tree's fixed folders:
+// a row object that is one, or a Property/Value row marked "Folder" (a
+// childFolderRows listing) naming a fixed folder kind.
+func (s detailRowSource) isFixedFolder(row int) bool {
+	if len(s.objs) == s.Len() {
+		return isFixedExplorerFolder(s.objs[row].Type)
+	}
+	cells := s.Row(row)
+	if !isPropertyValueColumns(s.cols) || len(cells) < 2 || cells[1] != detailFolderValue {
+		return false
+	}
+	for t, kind := range nodeKinds {
+		if isFixedExplorerFolder(NodeType(t)) && kind.name == cells[0] {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	_ controls.CellPrefixSource     = detailRowSource{}
+	_ controls.CellForegroundSource = detailRowSource{}
+)
 
 // detailRowID is what a list-view row stands for across a reload: its object,
 // for a view whose rows are objects, otherwise its first cell (a name, or a

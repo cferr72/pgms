@@ -135,6 +135,11 @@ type App struct {
 	// tells pointer motion (coalesced in Run) from a press or release.
 	lastButtons tcell.ButtonMask
 
+	// discardMouseGesture swallows the rest of a press that crossed the
+	// too-small screen, so it ends before it can activate controls that
+	// became visible again (gossms a048389).
+	discardMouseGesture bool
+
 	// clipDispatcher moves text between the widgets and the system clipboard;
 	// reach it through App.clip, which builds it.
 	clipDispatcher *clipboard.Dispatcher
@@ -378,10 +383,19 @@ func (a *App) layoutAll() {
 	if a.statusMenu != nil {
 		a.statusMenu.Layout(core.Rect{}, "")
 	}
-	w, h := a.screen.Size()
-	if w < 20 || h < 5 {
+	if a.screenTooSmall() {
+		// A press held across the shrink cannot land on what comes back:
+		// the rest of it is swallowed (handleMouse).
+		a.menuBar.Close()
+		if a.lastButtons&^wheelButtons != tcell.ButtonNone {
+			a.discardMouseGesture = true
+			a.drag.Release()
+			a.gestureOwner.Release()
+			a.routeRelease(core.ReleaseNowhere(tcell.NewEventMouse(0, 0, tcell.ButtonNone, 0)))
+		}
 		return
 	}
+	w, h := a.screen.Size()
 	// The footer is two rows: the status line, then the button row.
 	const menuH, footerH = 1, 2
 	contentH := h - menuH - footerH
@@ -402,14 +416,45 @@ func (a *App) layoutAll() {
 	a.panels.SetBounds(right.X, right.Y, right.W, right.H)
 }
 
+// screenTooSmall reports a terminal below the 20x5 minimum, where draw shows
+// only the resize hint and input is limited to Escape and Ctrl+Q.
+func (a *App) screenTooSmall() bool {
+	if a.screen == nil {
+		return false
+	}
+	w, h := a.screen.Size()
+	return w < 20 || h < 5
+}
+
+// undersizeHint is the text draw shows instead of the UI below the minimum
+// size. An open dialog is not drawn there and gets only Escape (handleKey), so
+// the hint says one is waiting: Ctrl+Q with unsaved work otherwise opens its
+// prompt invisibly and looks like it has done nothing. Escape is the one
+// answer offered because it is always the safe one (cancel, keep everything);
+// Tab/Enter stay blocked rather than acting on buttons nobody can see.
+func (a *App) undersizeHint() string {
+	const hint = "Resize terminal (min 20x5)."
+	if a.modals.Top() != nil {
+		return hint + " A dialog is waiting: Esc cancels it."
+	}
+	return hint
+}
+
 func (a *App) draw() {
 	s := a.screen
-	w, _ := s.Size()
+	w, h := s.Size()
 	s.Clear()
 	// Clear leaves the terminal cursor where it was. An Editor shows it while
 	// it draws active and nothing else ever hides it; whatever is active this
 	// frame shows it again below.
 	s.HideCursor()
+	if a.screenTooSmall() {
+		for y, line := range core.WrapTextLimit(a.undersizeHint(), w, h) {
+			core.DrawTextClipped(s, 0, y, w, theme.StyleStatusBar(), line)
+		}
+		s.Show()
+		return
+	}
 
 	a.menuBar.Draw(s)
 	a.toolbar.Draw(s)

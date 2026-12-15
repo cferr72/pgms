@@ -8,6 +8,14 @@ import (
 
 // handleKey processes keyboard events; returns true to quit.
 func (a *App) handleKey(ev *tcell.EventKey) (quit bool) {
+	// A key between two clicks on Details' /.. row makes them no
+	// double-click (gossms 8032d32).
+	if db := a.detailBrowser; db != nil {
+		db.grid.ResetParentClickPair()
+		if p := db.objectPane; p != nil && p.child != nil {
+			p.child.grid.ResetParentClickPair()
+		}
+	}
 	// Log every key while the diagnostics dialog is open, before anything
 	// consumes it, including clipboard keys and whatever closes the dialog.
 	if kd, ok := builtDialog[*dialogs.KeyDiagnosticsDialog](a); ok && kd.Visible() {
@@ -17,6 +25,13 @@ func (a *App) handleKey(ev *tcell.EventKey) (quit bool) {
 	// Folded once here, not just inside tuikit's widgets: the app's own
 	// dispatch below (Ctrl+C/X/V) matches the KeyCtrlA..Z form.
 	ev = core.NormalizeKey(ev)
+
+	// Below the minimum size only Escape (to a dialog, menu or context menu
+	// nobody can see) and Ctrl+Q get through (gossms a048389).
+	small := a.screenTooSmall()
+	if small && ev.Key() != tcell.KeyEscape && ev.Key() != tcell.KeyCtrlQ {
+		return false
+	}
 
 	// Clipboard shortcuts are handled centrally before dialogs or focus:
 	// SetClipboard/GetClipboard are Screen methods, available only here.
@@ -43,6 +58,13 @@ func (a *App) handleKey(ev *tcell.EventKey) (quit bool) {
 	}
 	if a.menuBar.OverlayActive() {
 		a.menuBar.HandleKey(ev)
+		return false
+	}
+
+	if small {
+		if ev.Key() == tcell.KeyCtrlQ {
+			return a.requestQuit()
+		}
 		return false
 	}
 
@@ -75,7 +97,7 @@ func (a *App) handleKey(ev *tcell.EventKey) (quit bool) {
 // handleGlobalKey runs the app-wide shortcuts that apply whatever has focus,
 // once no overlay or dialog has taken the key. handled is false for a key that
 // is not one, or a modifier variant that falls through to the focused half
-// (Shift+F10, plain Ctrl+Left, plain Backtab).
+// (Shift+F10, plain Ctrl+Left).
 //
 // gossms's bindings, kept to the ones whose action exists; each further one
 // arrives with its action (docs/open-threads.md § P7.4).
@@ -88,7 +110,9 @@ func (a *App) handleGlobalKey(ev *tcell.EventKey) (handled, quit bool) {
 		// Plain F10 opens the menu bar (the OverlayActive check above handles
 		// closing). Shift+F10 is the context menu and falls through.
 		if ev.Modifiers()&tcell.ModShift == 0 {
-			a.menuBar.Open()
+			if a.menuBar.Bounds().W > 0 {
+				a.menuBar.Open()
+			}
 			return true, false
 		}
 	case tcell.KeyCtrlQ:
@@ -129,24 +153,37 @@ func (a *App) handleGlobalKey(ev *tcell.EventKey) (handled, quit bool) {
 	case tcell.KeyCtrlS:
 		a.saveQuery(false)
 		return true, false
-	case tcell.KeyTab:
+	case tcell.KeyTab, tcell.KeyBacktab:
+		// A panel's open popup owns Tab even while Explorer keeps the
+		// underlying focus.
+		if a.panels.OverlayActive() {
+			a.panels.HandleKey(ev)
+			return true, false
+		}
+		// Some terminals send Shift+Tab as Backtab instead of KeyTab+ModShift.
+		reverse := ev.Key() == tcell.KeyBacktab || ev.Modifiers()&tcell.ModShift != 0
 		// tcell has no KeyCtrlTab: Ctrl(+Shift)+Tab arrive as KeyTab with ModCtrl (and
 		// ModShift) on modern-protocol terminals. Elsewhere, including emulators that
 		// reserve Ctrl+Tab, they look like plain Tab; Ctrl+Shift+Right/Left and
 		// Ctrl+0..9 are the reliable alternatives.
 		switch {
-		case ev.Modifiers()&tcell.ModCtrl != 0 && ev.Modifiers()&tcell.ModShift != 0:
+		case ev.Modifiers()&tcell.ModCtrl != 0 && reverse:
 			a.cycleFocusReverse()
 			return true, false
 		case ev.Modifiers()&tcell.ModCtrl != 0:
 			a.cycleFocus()
 			return true, false
 		case a.focus == focusOnExplorer:
+			// Tab enters a panel with parts (Details) at its first, Shift+Tab
+			// at its last (gossms a048389).
 			a.focusPanels()
+			if panel, ok := a.panels.ActivePanel().(interface{ focusTabEntry(bool) }); ok {
+				panel.focusTabEntry(reverse)
+			}
 			return true, false
 		}
-		// Plain Tab goes to the focused panel first, so an editor's indent
-		// wins; only a refusing panel falls back to focusing Explorer.
+		// Tab/Shift+Tab go to the focused panel first, so an editor's
+		// indent/dedent wins; a refusing panel hands focus back to Explorer.
 		if a.panels.HandleKey(ev) {
 			return true, false
 		}
@@ -154,14 +191,6 @@ func (a *App) handleGlobalKey(ev *tcell.EventKey) (handled, quit bool) {
 			a.focusExplorer()
 		}
 		return true, false
-	case tcell.KeyBacktab:
-		// Some terminals send Shift+Tab as Backtab instead of KeyTab+ModShift.
-		// With Ctrl it reverses the focus cycle; plain Backtab falls through
-		// (an editor's Dedent).
-		if ev.Modifiers()&tcell.ModCtrl != 0 {
-			a.cycleFocusReverse()
-			return true, false
-		}
 	case tcell.KeyLeft:
 		// Ctrl+Shift+Left: previous panel. Plain Ctrl+Left falls through
 		// (explorer resize, word jump).
@@ -235,6 +264,38 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		a.gestureOwner.Release()
 	}
 	freshPress := a.buttonPress.Fresh(ev)
+	// Another button, or a fresh press off Details' grid (or with a popup
+	// over it), breaks a /.. double-click in two.
+	if db := a.detailBrowser; db != nil {
+		reset := func(pane *DetailBrowser) {
+			interrupt := ev.Buttons() != tcell.ButtonNone && ev.Buttons() != tcell.Button1
+			if freshPress {
+				overGrid := a.panels.ActivePanel() == db && pane.grid.Bounds().Contains(mx, my)
+				interrupt = interrupt || !overGrid || a.overlaySnapshot() != (overlayStack{})
+			}
+			if interrupt {
+				pane.grid.ResetParentClickPair()
+			}
+		}
+		reset(db)
+		if p := db.objectPane; p != nil && p.child != nil {
+			reset(p.child)
+		}
+	}
+
+	// Below the minimum size nothing is drawn to click. A press held there
+	// is swallowed to its release, even once the terminal grows again, so it
+	// cannot land on what reappears under it (gossms a048389).
+	if a.screenTooSmall() || a.discardMouseGesture {
+		if ev.Buttons() == tcell.ButtonNone {
+			a.discardMouseGesture = false
+			a.drag.Release()
+			a.routeRelease(core.ReleaseNowhere(ev))
+		} else if ev.Buttons()&^wheelButtons != tcell.ButtonNone {
+			a.discardMouseGesture = true
+		}
+		return
+	}
 
 	// An overlay that opened or closed mid-press must not get that button:
 	// ModalDialog.ButtonClicked and ContextMenu.HandleMouse treat the first Button1
@@ -271,7 +332,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		return
 	}
 	// Then the active panel's overlay, by the same rule (layout.OverlayPanel).
-	if core.RouteOverlay(a.panels, ev) {
+	if a.panels.Bounds().W > 0 && core.RouteOverlay(a.panels, ev) {
 		return
 	}
 
@@ -345,7 +406,13 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		return
 	}
 	a.gestureOwner.Arm(ev, ownerPanels)
-	if a.focus != focusOnPanels {
+	// A press on a /.. leading nowhere (a server root's) leaves the focus
+	// where it was (gossms 8032d32).
+	inertParent := false
+	if db := a.detailBrowser; db != nil && a.panels.ActivePanel() == db && ev.Buttons() == tcell.Button1 {
+		inertParent = db.inertParentAt(mx, my)
+	}
+	if a.focus != focusOnPanels && !inertParent {
 		a.focusPanels()
 	}
 	a.panels.HandleMouse(ev)
@@ -409,6 +476,11 @@ func (a *App) routeRelease(ev *tcell.EventMouse) {
 	a.toolbar.HandleMouse(base)
 	a.explorerSplit.HandleMouse(base)
 	a.explorer.HandleMouse(base)
+	// Panels never laid out (a start below the minimum size) take no
+	// position.
+	if a.panels.Bounds().W <= 0 {
+		base = core.ReleaseNowhere(base)
+	}
 	a.panels.HandleMouse(base)
 }
 

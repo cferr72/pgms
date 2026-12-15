@@ -13,6 +13,7 @@ import (
 
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgmo"
+	"github.com/radix29/pgms/internal/format"
 	"github.com/radix29/pgms/internal/query"
 	"github.com/radix29/pgms/internal/tui/gate"
 	"github.com/radix29/tuikit/controls"
@@ -214,8 +215,15 @@ func (pt *amProcTab) newGrid() *controls.DataGrid {
 	g.SetStatusStyle(theme.StyleGridStatus)
 	g.OnCopyRequest = pt.am.app.copyWithStatus
 	g.SetMaxCellWidth(pt.am.app.cfg.MaxCellLength + 2)
-	// Every column is text: a query's text opens in the grid's own popup.
+	// A process's statement (the query column, on every tab that has one)
+	// opens in its own SQL editor pane, connected to nothing: it is there to
+	// read or rework, not to run against the monitored server by accident
+	// (gossms's Block sql text). Every other column is text, left to the
+	// grid's own popup.
 	g.OnShowValue = func(_ int, column, value string) bool {
+		if column == colQuery && strings.TrimSpace(value) != "" {
+			return pt.am.app.openValuePanel(column, format.LangSQL, value)
+		}
 		return pt.am.app.openCellValuePanel(query.KindText, column, value)
 	}
 	g.OnMenuItems = pt.menuItems

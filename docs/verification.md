@@ -85,6 +85,12 @@ pg15: `go test -tags livedb . -run '^TestLiveVersionSweep$' -v -livedb
 'service=pg15'` (pgmo `ARCHITECTURE.md` § Version sweep). A new read fails
 `go test ./...` until the sweep drives it.
 
+A probe on the lab touches throwaway objects only: never `GRANT`/`REVOKE`
+on a shared system object (`pg_default`, a parameter, `template1`). A
+`REVOKE` does not put a NULL ACL back — it leaves an explicit one, which
+the sweep's checks of initdb's defaults then fail on (2026-12-15:
+`pg_default` on pg15/pg18, restored by a guarded catalog `UPDATE`).
+
 ## Config sandbox
 
 A test package that can save config sandboxes `os.UserConfigDir` in

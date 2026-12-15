@@ -13,6 +13,7 @@ import (
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgmotest"
 	"github.com/radix29/pgms/internal/db"
+	"github.com/radix29/pgms/internal/format"
 	"github.com/radix29/tuikit/core"
 )
 
@@ -163,7 +164,7 @@ func TestLogViewerReadsTheCurrentFile(t *testing.T) {
 		got[1] != "some child process output" || got[2] != "database system is ready" {
 		t.Errorf("order %q", got)
 	}
-	if h := logHeaders(lv.columns(), false); !slices.Equal(h, []string{"Time ▼", "Severity", "PID", "User", "Database", "Message"}) {
+	if h := logHeaders(lv.columns(), false); !slices.Equal(h, []string{"Time ▼", "Severity", "PID", "User", "Database", "Message", "Statement"}) {
 		t.Errorf("columns %q", h)
 	}
 	if s := lv.grid.Status(); s != "stderr log cur.log — 3 entries" {
@@ -206,7 +207,7 @@ func TestLogViewerMergesAndFilters(t *testing.T) {
 	if !strings.Contains(lv.grid.Status(), "1 of 2 entries match the filter") {
 		t.Errorf("status %q", lv.grid.Status())
 	}
-	if x := lv.exportText(); !strings.HasPrefix(x, "Time\tFile\tSeverity\tPID\tUser\tDatabase\tMessage\n") || !strings.Contains(x, "\tb.log\tERROR\t2\tradu\tapp\tboom\n") {
+	if x := lv.exportText(); !strings.HasPrefix(x, "Time\tFile\tSeverity\tPID\tUser\tDatabase\tMessage\tStatement\n") || !strings.Contains(x, "\tb.log\tERROR\t2\tradu\tapp\tboom\tselect boom()\n") {
 		t.Errorf("export %q", x)
 	}
 }
@@ -388,5 +389,79 @@ func TestLogViewerToolbarAtAnyWidth(t *testing.T) {
 	}
 	if !sawOverflow {
 		t.Fatal("nothing overflowed at any width, so this proves nothing")
+	}
+}
+
+// Show Value on the Statement and Internal query columns opens the entry's
+// text as logged — not the flattened cell — in an unconnected SQL query
+// window; an entry without one, and any other column, stay the grid's popup.
+// A log with neither has neither column.
+func TestLogViewerStatementShowValueOpensSQLPanel(t *testing.T) {
+	l := newFakeLog()
+	l.add("log/cur.log", logLine(1, 10, "LOG", "database system is ready")+
+		logLine(2, 11, "ERROR", "division by zero")+
+		logLine(2, 11, "STATEMENT", "select 1/0")+
+		"\t  from t -- second line\n"+
+		logLine(3, 12, "ERROR", "relation \"nope\" does not exist")+
+		logLine(3, 12, "QUERY", "select * from nope")+
+		"\t  where true -- second line\n", true)
+	lv := hostedLogViewer(t, l)
+	a := lv.app
+	if len(lv.shown) != 3 {
+		t.Fatalf("fixture: %d entries", len(lv.shown))
+	}
+	// Newest first: the QUERY entry, the STATEMENT entry, the plain one.
+	stmt, internal := lv.shown[1].entry.Statement, lv.shown[0].entry.InternalQuery
+	if !strings.Contains(stmt, "\n") || !strings.Contains(internal, "\n") {
+		t.Fatalf("fixture: statement %q, internal query %q", stmt, internal)
+	}
+	if h := logHeaders(lv.columns(), false); !slices.Equal(h[len(h)-3:], []string{"Message", "Statement", "Internal query"}) {
+		t.Errorf("columns %q", h)
+	}
+	stmtCol, internalCol := lv.grid.ColumnIndex(logColStatement.header), lv.grid.ColumnIndex(logColInternalQuery.header)
+	if stmtCol < 0 || internalCol < 0 {
+		t.Fatalf("Statement column %d, Internal query column %d", stmtCol, internalCol)
+	}
+	showAt := func(row, col int) {
+		lv.grid.DismissOverlay()
+		lv.grid.SetCursorCell(row, col)
+		lv.grid.ShowValue()
+	}
+
+	showAt(1, lv.grid.ColumnIndex(logColMessage.header))
+	if a.activeQueryPanel() != nil || !lv.grid.OverlayActive() {
+		t.Error("Show Value on Message did not stay the grid's popup")
+	}
+	showAt(2, stmtCol)
+	if a.activeQueryPanel() != nil {
+		t.Error("Show Value on an entry without a statement opened a query window")
+	}
+	showAt(1, internalCol)
+	if a.activeQueryPanel() != nil {
+		t.Error("Show Value on an entry without an internal query opened a query window")
+	}
+
+	var prev *QueryPanel
+	for _, c := range []struct {
+		row, col    int
+		want, title string
+	}{{1, stmtCol, stmt, "Statement.sql"}, {0, internalCol, internal, "Internal query.sql"}} {
+		showAt(c.row, c.col)
+		qp := a.activeQueryPanel()
+		if qp == nil || qp == prev {
+			t.Fatalf("Show Value on %s opened no query window", c.title)
+		}
+		if strings.TrimSpace(qp.editor.Text()) != strings.TrimSpace(c.want) || qp.lang != format.LangSQL ||
+			qp.conn != nil || qp.Dirty() || qp.Title() != c.title {
+			t.Errorf("panel text %q, lang %v, conn %v, dirty %v, title %q",
+				qp.editor.Text(), qp.lang, qp.conn, qp.Dirty(), qp.Title())
+		}
+		prev = qp
+	}
+
+	l2 := newFakeLog()
+	l2.add("log/cur.log", logLine(1, 10, "LOG", "database system is ready"), true)
+	if lv := hostedLogViewer(t, l2); lv.grid.ColumnIndex(logColStatement.header) >= 0 || lv.grid.ColumnIndex(logColInternalQuery.header) >= 0 {
+		t.Errorf("a log without statements has a Statement or Internal query column: %q", logHeaders(lv.columns(), false))
 	}
 }

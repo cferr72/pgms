@@ -244,6 +244,8 @@ func (db *DetailBrowser) prepareObjectPane(app *App, node *explorerNode) {
 		if config.folders {
 			p.child = app.newDetailBrowser()
 			p.child.embedded = true
+			// No /.. on the folder list: the selector's is the pane's.
+			p.child.grid.OnParentClick = nil
 			p.child.sorts = db.sorts
 			p.folders = make(map[nodeKey]*explorerNode)
 			p.split = layout.NewStackSplitter("")
@@ -304,6 +306,49 @@ func (p *objectDetailPane) focus(active bool) {
 func (p *objectDetailPane) setFocus(zone objectDetailZone) {
 	p.focused = zone
 	p.focus(p.db.active)
+}
+
+// tabStops lists the parts Tab visits, in order, skipping any the current
+// size leaves undrawn; none for a definition-only view (gossms a048389).
+func (p *objectDetailPane) tabStops() []objectDetailZone {
+	if p.child == nil {
+		return nil
+	}
+	stops := make([]objectDetailZone, 0, 3)
+	// A selector of three rows still shows its /.. row.
+	if r := p.db.grid.Bounds(); r.W > 0 && (r.H > 3 || r.H == 3 && p.db.grid.ParentRowAt(r.X, r.Y+1)) {
+		stops = append(stops, objectSelector)
+	}
+	if p.definition != nil && p.propsRect.W > 0 && p.propsRect.H > 0 {
+		stops = append(stops, objectDefinition)
+	}
+	if !gridShowsNoRows(p.child.grid) {
+		stops = append(stops, objectChild)
+	}
+	return stops
+}
+
+// focusTabEntry lands focus on the view's first visible part (Tab from
+// Object Explorer) or its last (Shift+Tab); a role's tabs enter at their
+// strip or page. A plain list or a definition-only view keeps its one part.
+func (db *DetailBrowser) focusTabEntry(reverse bool) {
+	if p := db.principalPane; p != nil {
+		p.group.FocusEntry(reverse)
+		return
+	}
+	p := db.objectPane
+	if p == nil {
+		return
+	}
+	stops := p.tabStops()
+	if len(stops) == 0 {
+		return
+	}
+	stop := stops[0]
+	if reverse {
+		stop = stops[len(stops)-1]
+	}
+	p.setFocus(stop)
 }
 
 // setDefinition shows text, unless it is what the editor already holds.
@@ -447,8 +492,11 @@ func (p *objectDetailPane) drawProperties(s tcell.Screen) {
 			continue
 		}
 		row := p.properties[i]
-		core.DrawTextClipped(s, r.X, r.Y+y, labelW, style, row[0]+":")
-		core.DrawTextClipped(s, r.X+labelW+1, r.Y+y, max(r.W-labelW-1, 0), style, row[1])
+		// Item text, as the grid's ordinary rows (MC Retro's grey; gossms
+		// a894673): only fixed folders take the grid's own colour.
+		item := theme.StyleGridItem()
+		core.DrawTextClipped(s, r.X, r.Y+y, labelW, item, row[0]+":")
+		core.DrawTextClipped(s, r.X+labelW+1, r.Y+y, max(r.W-labelW-1, 0), item, row[1])
 	}
 }
 
@@ -468,10 +516,16 @@ func drawClipped(s tcell.Screen, r core.Rect, draw func(tcell.Screen)) {
 //
 // A definition-only view declines Tab and Shift+Tab: with nothing else in
 // the panel to move to, they belong to the App's focus cycle. A composite
-// declines Tab from its last part while Object Explorer shows, so the App
-// moves the focus there, and starts again at the selector (gossms 30c4947).
+// declines Tab from its last part and Shift+Tab from its first while Object
+// Explorer shows, so the App moves the focus there; it re-enters through
+// focusTabEntry (gossms 30c4947, a048389).
 func (p *objectDetailPane) handleKey(ev *tcell.EventKey) bool {
 	db := p.db
+	// A key between two clicks on /.. makes them no double-click.
+	db.grid.ResetParentClickPair()
+	if p.child != nil {
+		p.child.grid.ResetParentClickPair()
+	}
 	if p.child != nil && p.child.OverlayActive() {
 		return p.child.HandleKey(ev)
 	}
@@ -485,29 +539,26 @@ func (p *objectDetailPane) handleKey(ev *tcell.EventKey) bool {
 		}
 		return true
 	case tcell.KeyTab, tcell.KeyBacktab:
-		if p.child == nil {
+		stops := p.tabStops()
+		if len(stops) == 0 {
 			return false
 		}
-		zones := []objectDetailZone{objectSelector, objectChild}
-		if p.definition != nil {
-			zones = []objectDetailZone{objectSelector, objectDefinition, objectChild}
-		}
 		i := 0
-		for k, z := range zones {
+		for k, z := range stops {
 			if z == p.focused {
 				i = k
 			}
 		}
-		if ev.Key() == tcell.KeyBacktab {
-			p.setFocus(zones[(i+len(zones)-1)%len(zones)])
-			return true
+		reverse := ev.Key() == tcell.KeyBacktab || ev.Modifiers()&tcell.ModShift != 0
+		exit := !p.app.explorerHidden() &&
+			(reverse && i == 0 || !reverse && i == len(stops)-1)
+		if reverse {
+			i = (i + len(stops) - 1) % len(stops)
+		} else {
+			i = (i + 1) % len(stops)
 		}
-		if i == len(zones)-1 && !p.app.explorerHidden() {
-			p.setFocus(objectSelector)
-			return false
-		}
-		p.setFocus(zones[(i+1)%len(zones)])
-		return true
+		p.setFocus(stops[i])
+		return !exit
 	}
 	if p.focused == objectDefinition {
 		return p.definition.HandleKey(ev)
@@ -518,6 +569,9 @@ func (p *objectDetailPane) handleKey(ev *tcell.EventKey) bool {
 	}
 	if p.focused == objectChild {
 		return p.child.HandleKey(ev)
+	}
+	if db.refusesHiddenRowKey(ev) {
+		return false
 	}
 	return db.grid.HandleKey(ev)
 }
@@ -568,6 +622,15 @@ func (p *objectDetailPane) handleMouse(ev *tcell.EventMouse) bool {
 	}
 	x, y := ev.Position()
 	press := ev.Buttons() == tcell.Button1
+	if press {
+		// A press off a grid breaks a /.. double-click on it in two.
+		if !db.grid.Bounds().Contains(x, y) {
+			db.grid.ResetParentClickPair()
+		}
+		if p.child != nil && !p.child.grid.Bounds().Contains(x, y) {
+			p.child.grid.ResetParentClickPair()
+		}
+	}
 	if press && db.refreshRect.Contains(x, y) {
 		p.gesture.Arm(ev, objectActed)
 		if db.OnRefresh != nil {

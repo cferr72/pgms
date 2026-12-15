@@ -1,6 +1,9 @@
 package tui
 
 import (
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gdamore/tcell/v3"
@@ -161,3 +164,115 @@ func TestCtrlWClosesTheActivePanel(t *testing.T) {
 type pinnedPanel struct{ fakeQueryPanel }
 
 func (*pinnedPanel) Closable() bool { return false }
+
+// entryPanel is a panel with parts that records where Tab entered it.
+type entryPanel struct {
+	activePanel
+	entries []bool
+}
+
+func (p *entryPanel) focusTabEntry(reverse bool) { p.entries = append(p.entries, reverse) }
+
+// Tab from Explorer enters a panel with parts at its first, Shift+Tab (as
+// KeyTab+ModShift or Backtab) at its last (gossms a048389).
+func TestTabFromExplorerEntersAtTheBoundary(t *testing.T) {
+	a := newFrameApp(100, 30)
+	p := &entryPanel{activePanel: activePanel{fakeQueryPanel: fakeQueryPanel{title: "Details"}}}
+	a.panels.SetActiveIndex(a.panels.AddPanel(p))
+	for _, ev := range []*tcell.EventKey{key(tcell.KeyTab), key(tcell.KeyTab, tcell.ModShift), key(tcell.KeyBacktab)} {
+		a.focusExplorer()
+		a.handleKey(ev)
+		if a.focus != focusOnPanels || !p.active {
+			t.Fatalf("%v from Explorer: focus %v, panel active %v", ev.Name(), a.focus, p.active)
+		}
+	}
+	if want := []bool{false, true, true}; !slices.Equal(p.entries, want) {
+		t.Errorf("entries %v, want %v", p.entries, want)
+	}
+	// A panel refusing Shift+Tab hands the focus back to Explorer.
+	a.handleKey(key(tcell.KeyBacktab))
+	if a.focus != focusOnExplorer {
+		t.Errorf("Shift+Tab from a refusing panel left focus on %v", a.focus)
+	}
+}
+
+// Below 20x5 the frame is only the resize hint; keys other than Escape and
+// Ctrl+Q do nothing, and an open dialog is announced and closed by Escape
+// (gossms a048389).
+func TestUndersizeShowsTheHintAndBlocksInput(t *testing.T) {
+	for _, size := range [][2]int{{10, 4}, {19, 30}, {100, 4}} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			a := newFrameApp(100, 30)
+			scr := screenOf(a)
+			n := a.panels.Count()
+			scr.SetSize(size[0], size[1])
+			a.handleEvent(tcell.NewEventResize(size[0], size[1]))
+			for _, ev := range []*tcell.EventKey{key(tcell.KeyTab), key(tcell.KeyF10), key(tcell.KeyCtrlN), key(tcell.KeyF1)} {
+				a.handleKey(ev)
+			}
+			a.modals.Sync()
+			if a.focus != focusOnExplorer || a.menuBar.OverlayActive() || a.panels.Count() != n ||
+				a.modals.Top() != nil || a.activeClipboardTarget() != nil {
+				t.Fatal("an undersize App acted on input it does not show")
+			}
+			a.draw()
+			if !strings.HasPrefix(scr.Row(0), "Resize") || strings.Contains(screenText(scr, size[1]), "Esc") {
+				t.Fatalf("undersize frame:\n%s", screenText(scr, size[1]))
+			}
+
+			scr.SetSize(100, 30)
+			a.handleEvent(tcell.NewEventResize(100, 30))
+			a.handleKey(key(tcell.KeyF1))
+			a.modals.Sync()
+			if a.modals.Top() == nil {
+				t.Fatal("F1 did not open Help once the terminal grew")
+			}
+			scr.SetSize(size[0], size[1])
+			a.handleEvent(tcell.NewEventResize(size[0], size[1]))
+			a.draw()
+			if size[0] >= 19 && !strings.Contains(screenText(scr, size[1]), "Esc") {
+				t.Fatalf("the hint does not say a dialog is waiting:\n%s", screenText(scr, size[1]))
+			}
+			a.handleKey(key(tcell.KeyEscape))
+			a.modals.Sync()
+			if a.modals.Top() != nil {
+				t.Fatal("Escape did not close the dialog nobody can see")
+			}
+			if !a.handleKey(key(tcell.KeyCtrlQ)) {
+				t.Fatal("Ctrl+Q did not quit an undersize App")
+			}
+		})
+	}
+}
+
+// A press held while the terminal is too small is swallowed to its release,
+// even once the terminal grows under it; the next fresh press works.
+func TestUndersizeMouseNeedsAFreshPress(t *testing.T) {
+	a := newFrameApp(100, 30)
+	scr := screenOf(a)
+	scr.SetSize(10, 4)
+	a.handleEvent(tcell.NewEventResize(10, 4))
+	a.handleEvent(tcell.NewEventMouse(1, 0, tcell.Button1, 0))
+	scr.SetSize(100, 30)
+	a.handleEvent(tcell.NewEventResize(100, 30))
+	a.handleEvent(tcell.NewEventMouse(1, 0, tcell.Button1, 0))
+	a.modals.Sync()
+	if a.menuBar.OverlayActive() {
+		t.Fatal("a press held across the resize opened the menu that reappeared under it")
+	}
+	a.handleEvent(tcell.NewEventMouse(1, 0, tcell.ButtonNone, 0))
+	a.handleEvent(tcell.NewEventMouse(1, 0, tcell.Button1, 0))
+	a.handleEvent(tcell.NewEventMouse(1, 0, tcell.ButtonNone, 0))
+	if !a.menuBar.OverlayActive() {
+		t.Fatal("a fresh press on the menu bar did nothing after the gesture ended")
+	}
+}
+
+// screenText joins the first h rows of s.
+func screenText(s interface{ Row(int) string }, h int) string {
+	rows := make([]string, h)
+	for y := range h {
+		rows[y] = s.Row(y)
+	}
+	return strings.Join(rows, "\n")
+}

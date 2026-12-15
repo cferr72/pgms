@@ -68,10 +68,6 @@ yet ported**, in areas pgms has built:
   caption with edition, the last-refresh time and a Refresh icon in the
   panel title (`panel_title.go`); no duplicate server identity in the root
   heading.
-- **MC themes in Details** (`8032d32`): the `/..` parent row (tuikit
-  `DataGrid.OnParentClick`, drawn when the palette sets
-  `GridShowParentRow`), fixed-folder prefixes, an empty listing selecting
-  `/..` (Enter on a child row came with the footer, 2026-12-10).
 - **MC tree branches** (`30e0c2b`, with `9c4c5a4`'s Options tree style):
   connected branches, three-column levels, icon-free roots under MC.
 - **Composite Table and View Details** (`7a4eea0`, `7146fe8`, fixes
@@ -79,26 +75,14 @@ yet ported**, in areas pgms has built:
   table; a read-only definition editor above the columns for a view.
 - **Grid edges from the theme** (`bab00df`, its Details half).
 
-**tuikit/gokit features reviewed 2026-12-10 and not yet adopted** (their
-gossms users are after the baseline):
-
-- **Footer, not ported with it** (gossms `a048389`): Tab/Shift+Tab entering
-  Details at its first or last control and leaving it at the opposite
-  boundary (`focusTabEntry`), and the too-small terminal gating (a "Terminal
-  too small" frame, panel overlays' input held dormant). The footer itself
-  is ported; pgMS's too-small terminal still draws the last layout, minus
-  the footer.
-- **Details item colours** (tuikit `274270c`, gossms `a894673`): goes with
-  the MC themes in Details above.
+**tuikit/gokit features reviewed 2026-12-10 and not yet adopted**: none
+left — the footer's Tab entry and too-small gating (gossms `a048389`) were
+ported 2026-12-15.
 
 **tuikit/gokit features reviewed 2026-12-15 and not yet adopted**
-(`PLAN.md` § Upstream sync log):
-
-- **`GridTabs`/`HeaderBar` tabbed Details** (tuikit `f2b60ef`): gossms's
-  principal Details (User, Login, Database Role, Server Role pages,
-  `e87fac0`). pgMS's Role Details has no tabbed pane yet; it comes with one.
-- **Hidden Details row activation** (gossms `f47631a`'s Details half,
-  `focusParentKeepingCursor`): needs the MC `/..` parent row above.
+(`PLAN.md` § Upstream sync log): none left — the wait hints, the tabbed
+role Details, hidden-row activation and the MC themes in Details were
+ported the same day.
 
 **For later phases** — built from the new baseline, so these come with the
 gossms code they read; listed so none is missed:

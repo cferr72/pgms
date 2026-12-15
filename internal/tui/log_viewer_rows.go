@@ -9,6 +9,7 @@ import (
 
 	"github.com/radix29/gokit/textutil"
 	"github.com/radix29/pgmo"
+	"github.com/radix29/pgms/internal/format"
 	"github.com/radix29/pgms/internal/maintenance"
 )
 
@@ -42,8 +43,17 @@ var (
 	logColPID      = logColumn{header: "PID", export: "PID", optional: true, cell: func(r logRow) string { return logInt(r.entry.PID) }}
 	logColUser     = logColumn{header: "User", export: "User", optional: true, cell: func(r logRow) string { return r.entry.User }}
 	logColDatabase = logColumn{header: "Database", export: "Database", optional: true, cell: func(r logRow) string { return r.entry.Database }}
-	logColMessage  = logColumn{header: "Message", export: "Message", cell: func(r logRow) string { return flattenLogText(r.entry.Message) }}
-	logColFile     = logColumn{header: "File", export: "File", cell: func(r logRow) string { return r.file }}
+	// Statement is the statement an entry was logged for (csvlog's query,
+	// jsonlog's statement), flattened onto one line; Show Value opens it
+	// whole (showValue).
+	logColStatement = logColumn{header: "Statement", export: "Statement", optional: true, cell: func(r logRow) string { return flattenLogText(r.entry.Statement) }}
+	// Internal query is the query run inside the server (a function's, an
+	// extension's) that the entry is about — csvlog's internal_query,
+	// jsonlog's internal_query, stderr's QUERY line — flattened like
+	// Statement and opened whole the same way.
+	logColInternalQuery = logColumn{header: "Internal query", export: "Internal query", optional: true, cell: func(r logRow) string { return flattenLogText(r.entry.InternalQuery) }}
+	logColMessage       = logColumn{header: "Message", export: "Message", cell: func(r logRow) string { return flattenLogText(r.entry.Message) }}
+	logColFile          = logColumn{header: "File", export: "File", cell: func(r logRow) string { return r.file }}
 )
 
 // logGridColumns are the headers of an empty grid.
@@ -52,17 +62,21 @@ var logGridColumns = []string{logColTime.header, logColSeverity.header, logColMe
 // columns are the grid's columns for what was read: the File column only
 // while more than one file is merged (Severity says nothing of which file a
 // row came from), the optional ones only when some entry has a value.
+// Message is last, taking whatever width is left, unless a Statement or
+// Internal query column follows it: those last, so they rather than Message
+// are what a narrow panel squeezes (Message keeps the cell cap; the details
+// pane has it whole).
 func (lv *LogViewer) columns() []logColumn {
 	cols := []logColumn{logColTime}
 	if lv.multiFile() {
 		cols = append(cols, logColFile)
 	}
-	for _, c := range []logColumn{logColSeverity, logColPID, logColUser, logColDatabase} {
+	for _, c := range []logColumn{logColSeverity, logColPID, logColUser, logColDatabase, logColMessage, logColStatement, logColInternalQuery} {
 		if !c.optional || slices.ContainsFunc(lv.entries, func(r logRow) bool { return c.cell(r) != "" }) {
 			cols = append(cols, c)
 		}
 	}
-	return append(cols, logColMessage)
+	return cols
 }
 
 func logHeaders(cols []logColumn, export bool) []string {
@@ -255,4 +269,27 @@ func logInt[T int | int64](n T) string {
 		return ""
 	}
 	return strconv.FormatInt(int64(n), 10)
+}
+
+// showValue is the grid's Show Value: the Statement and Internal query
+// columns open the selected entry's text as logged — not the flattened
+// cell — in a new SQL query window connected to nothing, there to read or
+// rework rather than run against this server by accident (the Activity
+// Monitor's query column). Every other cell is left to the grid's popup.
+func (lv *LogViewer) showValue(_ int, column, _ string) bool {
+	r, ok := lv.selectedLogRow()
+	if !ok {
+		return false
+	}
+	var sql string
+	switch column {
+	case logColStatement.header:
+		sql = r.entry.Statement
+	case logColInternalQuery.header:
+		sql = r.entry.InternalQuery
+	}
+	if strings.TrimSpace(sql) == "" {
+		return false
+	}
+	return lv.app.openValuePanel(column, format.LangSQL, sql)
 }
