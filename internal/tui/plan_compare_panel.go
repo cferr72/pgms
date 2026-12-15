@@ -457,14 +457,24 @@ func (p *PlanComparePanel) layoutChildren() {
 
 // Draw renders the title bar, the pickers and both grids.
 func (p *PlanComparePanel) Draw(s tcell.Screen) {
+	p.DrawContent(s)
+	p.DrawOverlay(s)
+}
+
+// DrawContent is Draw without the overlays (layout.LayeredPanel).
+func (p *PlanComparePanel) DrawContent(s tcell.Screen) {
 	layout.DrawTitleBar(s, p.rect, p.title, p.active, "")
 	p.drawPickers(s)
 	p.split.Draw(s)
 	p.props.Draw(s)
 	p.ops.Draw(s)
-	// Last, over both grids: a cell's context menu or value popup is drawn outside
-	// the grid's own rect, and without this a right-click's menu is invisible while
-	// still eating every key until Escape.
+}
+
+// DrawOverlay draws the grids' popups, last, over both grids: a cell's
+// context menu or value popup is drawn outside the grid's own rect, and
+// without this a right-click's menu is invisible while still eating every
+// key until Escape.
+func (p *PlanComparePanel) DrawOverlay(s tcell.Screen) {
 	p.props.DrawOverlay(s)
 	p.ops.DrawOverlay(s)
 }

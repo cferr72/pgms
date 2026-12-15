@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/radix29/pgmo/pgmotest"
 	dbconn "github.com/radix29/pgms/internal/db"
+	"github.com/radix29/tuikit/controls"
 )
 
 // ---- backfillRows (gossms's detail_browser_backfill_test.go) ----
@@ -163,7 +164,7 @@ func detailsApp(f *pgmotest.Fake) (*App, *DetailBrowser, *dbconn.ServerConn) {
 func column(db *DetailBrowser, col string) []string {
 	c := slices.Index(db.base.cols, col)
 	var out []string
-	for i := range db.perm {
+	for i := range len(db.base.rows) {
 		out = append(out, db.grid.Row(i)[c])
 	}
 	return out
@@ -190,7 +191,7 @@ func TestDatabasesFolderBackfillsSizes(t *testing.T) {
 	folder := &explorerNode{label: "Databases", data: nodeData{Type: NodeDatabases, conn: sc}}
 
 	db.ShowNodeDetails(a, folder)
-	drainUntil(t, a, func() bool { return len(db.perm) == 3 && db.grid.Row(2)[len(db.base.cols)-1] == "N/A" },
+	drainUntil(t, a, func() bool { return len(db.base.rows) == 3 && db.grid.Row(2)[len(db.base.cols)-1] == "N/A" },
 		"the rows, and the refused size")
 	if got := column(db, "Size"); !slices.Equal(got, []string{"", "…", "N/A"}) {
 		t.Errorf("Size while app's read is held = %q, want blank, …, N/A", got)
@@ -278,15 +279,15 @@ func TestFilledViewResortsWhenItsFiguresLand(t *testing.T) {
 		databaseRow("b_big", false, true, -1)))
 	a, db, sc := detailsApp(f)
 	folder := &explorerNode{label: "Databases", data: nodeData{Type: NodeDatabases, conn: sc}}
-	db.sorts[sortKeyOf(folder)] = detailSort{col: "Size", desc: true}
+	db.sorts[sortKeyOf(folder)] = controls.GridSort{Column: "Size", Descending: true}
 
 	db.ShowNodeDetails(a, folder)
 	drainUntil(t, a, func() bool { _, ok := db.cache[folder]; return ok }, "the filled rows to be cached")
 	if got := column(db, "Name"); !slices.Equal(got, []string{"b_big", "a_small", "Template Databases"}) {
 		t.Errorf("rows by Size, descending = %q, want b_big, a_small, then the blank", got)
 	}
-	if o := db.rowObjs; len(o) != 3 || o[0].Name != "b_big" {
-		t.Errorf("row objects = %+v, want them re-sorted with the rows", o)
+	if o, ok := db.rowObject(0); !ok || o.Name != "b_big" {
+		t.Errorf("row 0's object = %+v, want it re-sorted with the rows", o)
 	}
 }
 
@@ -367,7 +368,7 @@ func TestDatabaseRecordAddsSizeAndCharts(t *testing.T) {
 	if got := recordValue(r, "Size"); got != "3.0 MB" {
 		t.Errorf("Size = %q, want the space read's total", got)
 	}
-	if got := chartTitles(r); !slices.Equal(got, []string{"SPACE BY KIND (MB)", "ROWS"}) {
+	if got := chartTitles(r); !slices.Equal(got, []string{"SPACE BY KIND", "ROWS"}) {
 		t.Errorf("charts = %q, want both bars", got)
 	}
 

@@ -154,7 +154,7 @@ func TestDatabaseChartSegments(t *testing.T) {
 	if only := databaseCharts(nil, &pgmo.TupleCounts{Live: 1}); len(only) != 1 || only[0].Title != "ROWS" {
 		t.Errorf("space unread: charts = %+v, want ROWS alone", only)
 	}
-	if only := databaseCharts(&pgmo.DatabaseSpace{Total: 1}, nil); len(only) != 1 || only[0].Title != "SPACE BY KIND (MB)" {
+	if only := databaseCharts(&pgmo.DatabaseSpace{Total: 1}, nil); len(only) != 1 || only[0].Title != "SPACE BY KIND" {
 		t.Errorf("rows unread: charts = %+v, want SPACE BY KIND alone", only)
 	}
 	if none := databaseCharts(nil, nil); len(none) != 0 {
@@ -192,7 +192,7 @@ func TestDetailChartClickPinsTheSegmentValues(t *testing.T) {
 	if tip == nil {
 		t.Fatal("no tooltip pinned by a click on the space bar")
 	}
-	if tip.title != "SPACE BY KIND (MB)" {
+	if tip.title != "SPACE BY KIND" {
 		t.Errorf("tooltip title = %q, want the panel clicked", tip.title)
 	}
 	if len(tip.rows) != 4 {
@@ -424,5 +424,46 @@ func TestDetailChartsGoWithTheirNode(t *testing.T) {
 	}
 	if got := db.grid.Bounds().H; got != 29 {
 		t.Errorf("grid height = %d while Tables loads, want the whole body (29)", got)
+	}
+}
+
+// gossms 77e00e6: DrawReadout right-aligns each value whole, so "786 MB
+// 92.5%" over "8.0 MB  0.9%" lined up the percentages and left the sizes
+// ragged. Both columns are padded: every size ends in the same column.
+func TestDetailChartTooltipAlignsSizes(t *testing.T) {
+	c := detailChart{Title: "SPACE", Format: formatCount, Series: []charts.Series{
+		{Label: "Tables", Values: []float64{12345}},
+		{Label: "Indexes", Values: []float64{8}},
+		{Label: "TOAST", Values: []float64{786}},
+	}}
+	rows := c.tooltipRows()
+	want := []string{"12,345  94.0%", "     8   0.1%", "   786   6.0%"}
+	for i, row := range rows {
+		if row.Value != want[i] {
+			t.Errorf("row %d value = %q, want %q", i, row.Value, want[i])
+		}
+	}
+}
+
+// gossms 77e00e6: the space bar's total carried no unit (charts.FormatValue's
+// bare "786", or "1.2K" for 1,200 MB); it is a whole number with one now.
+func TestFormatSizeShort(t *testing.T) {
+	cases := []struct {
+		mib  float64
+		want string
+	}{
+		{0, "0 MB"},
+		{786.4, "786 MB"},
+		{9800, "9,800 MB"},
+		{10*1024 - 1, "10,239 MB"},
+		{10 * 1024, "10 GB"},
+		{45.4 * 1024, "45 GB"},
+		{10*1024*1024 - 1024, "10,239 GB"},
+		{12 * 1024 * 1024, "12 TB"},
+	}
+	for _, c := range cases {
+		if got := formatSizeShort(c.mib); got != c.want {
+			t.Errorf("formatSizeShort(%v) = %q, want %q", c.mib, got, c.want)
+		}
 	}
 }

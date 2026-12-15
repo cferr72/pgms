@@ -186,8 +186,8 @@ func (db *DetailBrowser) postPartial(app *App, seq int, r *detailResult) {
 func (db *DetailBrowser) cacheOnly(app *App, node *explorerNode, seq int, r *detailResult) {
 	app.postAndWake(func() {
 		db.cacheIfCurrent(node, seq, r)
-		if db.run.Current(seq) && db.sort.col != "" {
-			db.resort()
+		if db.run.Current(seq) && db.base.cols != nil && db.grid.Sort().Column != "" {
+			db.grid.SetSort(db.grid.Sort())
 		}
 	})
 }

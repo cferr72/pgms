@@ -100,6 +100,14 @@ const (
 	// and GroupOf the folder type it groups (groupedFolderTypes).
 	NodeSchemaGroup
 
+	// A role's Details pages after General (detail_browser_principal.go,
+	// gossms's NodeRoleMembers…): never in the tree, each the hidden folder
+	// node one page caches its rows under. Name is the role's.
+	NodeRoleMembers
+	NodeRoleMemberOf
+	NodeRolePrivileges
+	NodeRoleOwnership
+
 	NodeLoading
 	NodeError
 

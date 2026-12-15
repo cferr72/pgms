@@ -27,6 +27,10 @@ type detailChart struct {
 	// has room for the names only, so the figures exist nowhere else on
 	// screen. nil formats with charts.FormatValue.
 	Format func(float64) string
+
+	// TotalFormat renders the bar's total, drawn after it. nil formats with
+	// charts.FormatValue, which carries no unit.
+	TotalFormat func(float64) string
 }
 
 // detailTooltip is the readout a click on a chart pins: every segment of one
@@ -97,6 +101,11 @@ func (db *DetailBrowser) layout() {
 	// numbers it reports.
 	db.tooltip = nil
 	body := db.bodyRect()
+	if db.principalPane != nil {
+		db.grid.SetBounds(body.X, body.Y, 0, 0)
+		db.syncPrincipalPane()
+		return
+	}
 	if db.objectPane != nil {
 		db.objectPane.layout(body)
 		return
@@ -161,17 +170,32 @@ func (c detailChart) tooltipRows() []charts.ReadoutRow {
 			total += v
 		}
 	}
+	// DrawReadout right-aligns each Value whole, so the percentages line up
+	// on their own but the sizes in front of them end wherever the
+	// percentage starts. Both columns are padded to their widest instead.
 	rows := make([]charts.ReadoutRow, 0, len(c.Series))
+	shares := make([]string, 0, len(c.Series))
+	sizeW, shareW := 0, 0
 	for _, ser := range c.Series {
 		v := ser.At(0)
 		if v <= 0 {
 			continue
 		}
-		value := format(v)
+		size, share := format(v), ""
 		if total > 0 {
-			value = fmt.Sprintf("%s  %.1f%%", value, v/total*100)
+			share = fmt.Sprintf("%.1f%%", v/total*100)
 		}
-		rows = append(rows, charts.ReadoutRow{Label: ser.Label, Value: value, Color: ser.Color})
+		sizeW = max(sizeW, core.DisplayWidth(size))
+		shareW = max(shareW, core.DisplayWidth(share))
+		rows = append(rows, charts.ReadoutRow{Label: ser.Label, Value: size, Color: ser.Color})
+		shares = append(shares, share)
+	}
+	for i := range rows {
+		value := core.PadLeft(rows[i].Value, sizeW)
+		if shareW > 0 {
+			value += "  " + core.PadLeft(shares[i], shareW)
+		}
+		rows[i].Value = value
 	}
 	return rows
 }
@@ -212,6 +236,7 @@ func (db *DetailBrowser) drawCharts(s tcell.Screen) {
 			Rows:       detailChartBarH,
 			LegendRows: detailChartLegendH,
 			ShowTotal:  true,
+			Format:     c.TotalFormat,
 		}.Draw(s, charts.DrawPanelTitle(s, panel, c.Title))
 	}
 }
@@ -227,14 +252,28 @@ func detailChartPanels(r core.Rect, n int) (body core.Rect, panels []core.Rect) 
 	return body, core.SplitColumns(body, n, detailChartGutter, detailChartMinPanelW)
 }
 
-// mib is a byte count in MiB, the unit the space bar plots: its total is
-// drawn by charts.FormatValue, whose K/M/G are decimal, so bytes would read
-// "24.8M" beside a tooltip's "23.7 MB".
+// mib is a byte count in MiB, the unit the space bar plots: charts.FormatValue's
+// K/M/G are decimal, so bytes would read "24.8M" beside a tooltip's "23.7 MB".
 const mib = 1 << 20
 
 // formatMiB renders a MiB figure as core.FormatBytes renders its bytes, for
 // the space bar's tooltip.
 func formatMiB(v float64) string { return core.FormatBytes(int64(v*mib + 0.5)) }
+
+// formatSizeShort renders a MiB figure as a whole number in the largest unit
+// that still leaves it two digits or more: "786 MB", "9,800 MB", "45 GB",
+// "12 TB" (gossms's formatSizeShort, 77e00e6). It is the space bar's total,
+// whose width is taken from the bar. Never a fraction: "0.786 GB" reads as a
+// smaller number than it is.
+func formatSizeShort(v float64) string {
+	switch {
+	case v >= 10*1024*1024:
+		return core.FormatThousands(int64(v/(1024*1024)+0.5)) + " TB"
+	case v >= 10*1024:
+		return core.FormatThousands(int64(v/1024+0.5)) + " GB"
+	}
+	return core.FormatThousands(int64(v+0.5)) + " MB"
+}
 
 // formatCount renders a row count with its thousands grouped.
 func formatCount(v float64) string { return core.FormatThousands(int64(v + 0.5)) }
@@ -248,7 +287,7 @@ func databaseCharts(sp *pgmo.DatabaseSpace, rows *pgmo.TupleCounts) []detailChar
 	var cs []detailChart
 	if sp != nil {
 		in := func(b int64) []float64 { return []float64{float64(b) / mib} }
-		cs = append(cs, detailChart{Title: "SPACE BY KIND (MB)", Format: formatMiB, Series: []charts.Series{
+		cs = append(cs, detailChart{Title: "SPACE BY KIND", Format: formatMiB, TotalFormat: formatSizeShort, Series: []charts.Series{
 			{Label: "Tables", Short: "Tbl", Color: blue, Values: in(sp.Tables)},
 			{Label: "Indexes", Short: "Idx", Color: purple, Values: in(sp.Indexes)},
 			{Label: "TOAST", Short: "Tst", Color: cyan, Values: in(sp.TOAST)},

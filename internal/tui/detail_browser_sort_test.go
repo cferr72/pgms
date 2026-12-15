@@ -7,6 +7,7 @@ import (
 
 	"github.com/gdamore/tcell/v3"
 	dbconn "github.com/radix29/pgms/internal/db"
+	"github.com/radix29/tuikit/controls"
 )
 
 // sortTestPane shows a Tables-folder-shaped list on a fresh pane: rows in the
@@ -67,8 +68,8 @@ func TestDetailBrowserHeaderClickSortsRowsAndObjects(t *testing.T) {
 	if got, want := gridColumn(db, 0), []string{"app.delta", "app.beta", "app.Alpha", "app.gamma"}; !slices.Equal(got, want) {
 		t.Fatalf("Row Count descending = %v, want %v", got, want)
 	}
-	for i, o := range db.rowObjs {
-		if "app."+o.Name != db.grid.Row(i)[0] {
+	for i := range len(db.base.rows) {
+		if o, _ := db.rowObject(i); "app."+o.Name != db.grid.Row(i)[0] {
 			t.Errorf("row %d shows %q but its object is %q", i, db.grid.Row(i)[0], o.Name)
 		}
 	}
@@ -95,7 +96,8 @@ func TestDetailBrowserSortKeepsTheCursorOnItsRow(t *testing.T) {
 }
 
 // Cells a progressive loader (P8.4c2) fills in place after the sort reach the
-// sorted view, and a resort takes them out of the placeholders' order.
+// sorted view, and re-applying the order (cacheOnly's) takes them out of the
+// placeholders' order.
 func TestDetailBrowserSortReappliesWhenTheBackfillLands(t *testing.T) {
 	db, rows := sortTestPane(t)
 	clickHeader(db, 1)
@@ -103,7 +105,7 @@ func TestDetailBrowserSortReappliesWhenTheBackfillLands(t *testing.T) {
 	if r := slices.IndexFunc(db.base.rows, func(r []string) bool { return r[0] == "app.gamma" }); db.base.rows[r][1] != "5" {
 		t.Fatal("an in-place cell write did not reach the pane's rows")
 	}
-	db.resort()
+	db.grid.SetSort(db.grid.Sort())
 	if got, want := gridColumn(db, 0), []string{"app.gamma", "app.Alpha", "app.beta", "app.delta"}; !slices.Equal(got, want) {
 		t.Errorf("after the backfill = %v, want %v", got, want)
 	}
@@ -135,8 +137,8 @@ func TestDetailBrowserSortScope(t *testing.T) {
 	dead := &dbconn.ServerConn{}
 	dead.Close() // not connected, so showing the node starts no fetch
 	db.ShowNodeDetails(newTestApp(), &explorerNode{label: "Views", data: nodeData{Type: NodeViews, conn: dead}})
-	if db.sort != (detailSort{}) {
-		t.Errorf("sort = %+v after showing another node, want none", db.sort)
+	if db.grid.Sort() != (controls.GridSort{}) {
+		t.Errorf("sort = %+v after showing another node, want none", db.grid.Sort())
 	}
 }
 
@@ -262,5 +264,53 @@ func TestDetailBrowserRefreshKeepsTheCursorOnItsRow(t *testing.T) {
 	db.ShowNodeDetails(a, other)
 	if row, _ := db.grid.SelectedCell(); row != 0 {
 		t.Errorf("cursor row = %d on another node, want 0", row)
+	}
+}
+
+// gossms e87fac0: the grid's native view sorts the loader's own objects in
+// place of copies; while a Refresh loads, its retained rows take no sort and
+// offer no objects to act on, and the rows that land keep the cursor on the
+// row it was last moved to (during the loading, by a second Refresh) and the
+// dragged column width.
+func TestDetailBrowserNativeViewBorrowsObjectsAndRestoresLatestLoadingCursor(t *testing.T) {
+	a := newTestApp()
+	node, _ := newConnectedNode("Tables")
+	result := func(names ...string) *detailResult {
+		r := &detailResult{cols: []string{"Name", "Rank"}}
+		for i, name := range names {
+			r.rows = append(r.rows, []string{name, strconv.Itoa(i)})
+			r.objs = append(r.objs, nodeData{Type: NodeTable, Schema: "app", Name: name})
+		}
+		return r
+	}
+	pane := NewDetailBrowser()
+	defer pane.close()
+	pane.SetBounds(0, 0, 100, 20)
+	original := result("Beta", "Alpha", "Gamma")
+	pane.cache[node] = original
+	pane.ShowNodeDetails(a, node)
+	pane.grid.SortByColumn(0)
+	if pane.grid.Row(0)[0] != "Alpha" || &pane.rowObjs[0] != &original.objs[0] {
+		t.Fatal("native presentation did not sort borrowed source objects")
+	}
+	pane.grid.SetColumnWidth(0, 30)
+	pane.grid.SetSelectedCell(0, 1)
+	menu := pane.grid.SortMenuItems()
+	pane.RefreshCurrent(a)
+	pane.grid.SetSelectedCell(1, 1) // Beta, selected after loading started.
+	pane.RefreshCurrent(a)
+	menu[1].Action()
+	pane.grid.SortByColumn(0)
+	if pane.grid.Sort().Descending || len(pane.grid.SortMenuItems()) != 0 || len(pane.selectedRowObjects()) != 0 {
+		t.Fatal("retained loading rows remained sortable or actionable")
+	}
+	pane.applyResult(result("Gamma", "Aardvark", "Beta", "Alpha"))
+	row, col := pane.grid.SelectedCell()
+	if row != 2 || col != 1 || pane.grid.Row(row)[0] != "Beta" || pane.grid.ColumnWidth(0) != 30 {
+		t.Fatalf("reload lost latest logical cursor/width: row=%d col=%d", row, col)
+	}
+	pane.grid.SortByColumn(0)
+	if objects := pane.selectedRowObjects(); len(objects) != 1 || objects[0].Name != "Beta" {
+		t.Fatal("native reorder lost the selected object")
 	}
 }

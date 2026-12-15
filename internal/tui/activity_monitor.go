@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/radix29/pgmo"
 	"github.com/radix29/pgms/internal/activity"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/tui/dashboard"
@@ -76,6 +77,11 @@ type ActivityMonitor struct {
 	active bool
 
 	tab amTab
+	// tabs are the offered tabs group's pages stand for, in order; group is
+	// the tab strip, tool row, header and page host (gossms e87fac0). Its
+	// indices are positions in tabs, not amTab values.
+	tabs  []amTab
+	group *controls.TabGroup
 
 	// vp is per tab, so returning to a tab restores its position; viewport
 	// sets the active one's geometry. Each holds its scrollbar drag latches.
@@ -105,24 +111,29 @@ type ActivityMonitor struct {
 	feedConn   *db.ServerConn
 	connecting bool
 
+	// waitDescs are the wait events' descriptions for the grid tabs' hints
+	// (activity_monitor_waits.go), read once from waitDescsOf: with the
+	// first tab read on a server, nil on one before 17.
+	waitDescs   waitDescs
+	waitDescsOf *pgmo.Server
+
 	// owned are connections this panel opened and must close on teardown.
 	owned []*db.ServerConn
 
+	// The group's tab and tool rows, and the showing page's rects (set by
+	// its SetBounds).
 	tabRect     core.Rect
 	toolRect    core.Rect
 	contentRect core.Rect // everything below the toolbar, scrollbars included
-	viewRect    core.Rect // the dashboard viewport, scrollbars excluded
+	viewRect    core.Rect // the dashboard viewport, scrollbars excluded; zero on a grid tab
 
 	// tools is the panel's toolbar row (not App's icon strip). Rate controls
 	// disable only once their collector has started and stopped
 	// (amFeed.stopped): Pause is a preference carried into
 	// startActivityCollector, so a connecting panel keeps them live. Its More
 	// cell holds controls the row is too narrow for.
-	tools      controls.ToolRow
-	toolPrefix string
-	// toolsEnd is the column past the last control (More included); the
-	// collector state fits into what's left.
-	toolsEnd     int
+	tools        controls.ToolRow
+	toolPrefix   string
 	refreshTools controls.ToolRow
 	refreshRect  core.Rect
 	loadingDone  chan struct{}
@@ -146,8 +157,6 @@ type ActivityMonitor struct {
 	// redraws, so a paused dashboard keeps it; refreshTooltip moves it onto its
 	// sample's column each draw.
 	tooltip *charts.Pin
-
-	dragZone core.Gesture[amDragZone]
 }
 
 // amFeed is one dashboard's collector state: rates, Pause, running, last
@@ -278,12 +287,19 @@ func (am *ActivityMonitor) Title() string { return "Activity Monitor" }
 // SetActive implements Activatable.
 func (am *ActivityMonitor) SetActive(v bool) {
 	am.active = v
+	if am.group != nil {
+		am.group.Focus(v)
+	}
 	am.syncLoading()
 }
 
 // Close releases the collector goroutine, the panel's connection and samples.
 func (am *ActivityMonitor) Close() {
 	am.SetActive(false)
+	if am.group != nil {
+		am.group.SetPages(nil)
+		am.tabs = nil
+	}
 	f := &am.act
 	if f.cancel != nil {
 		f.cancel()
@@ -302,6 +318,7 @@ func (am *ActivityMonitor) Close() {
 	}
 	am.owned = nil
 	am.feedConn = nil
+	am.waitDescs, am.waitDescsOf = nil, nil
 	for _, pt := range am.procTabs() {
 		pt.grid = nil
 		pt.rows = procRows{}
@@ -503,21 +520,10 @@ func (am *ActivityMonitor) adopt(sc *db.ServerConn) {
 // SetBounds lays out the shared heading, tab/tool rows and active content.
 func (am *ActivityMonitor) SetBounds(x, y, w, h int) {
 	am.rect = core.Rect{X: x, Y: y, W: w, H: h}
-	am.tabRect = core.Rect{X: x, Y: y + 2, W: w, H: min(max(h-2, 0), 1)}
-	am.toolRect = core.Rect{X: x, Y: y + 3, W: w, H: min(max(h-3, 0), 1)}
-	am.contentRect = core.Rect{X: x, Y: y + 4, W: w, H: max(h-4, 0)}
-
-	// Scrollbars are always present: bars appearing on overflow change the
-	// viewport, which changes overflow, oscillating at certain sizes.
-	am.viewRect = core.Rect{
-		X: am.contentRect.X,
-		Y: am.contentRect.Y,
-		W: max(am.contentRect.W-1, 0),
-		H: max(am.contentRect.H-1, 0),
-	}
-	for _, pt := range am.procTabs() {
-		pt.layout()
-	}
+	// The group places the showing page, which sets contentRect and
+	// viewRect.
+	r := am.tabBar().Rects()
+	am.tabRect, am.toolRect = r.Tabs, r.Tools
 	am.buildTools()
 }
 
@@ -567,23 +573,11 @@ func (am *ActivityMonitor) setTab(t amTab) {
 	}
 	am.tab = t
 	am.tooltip = nil
-	am.buildTools()
+	// The new page takes the content area; the tools follow the tab.
+	am.SetBounds(am.rect.X, am.rect.Y, am.rect.W, am.rect.H)
 	if pt := am.procTab(); pt != nil {
 		pt.activate()
 	}
-}
-
-// stepTab moves d places along visibleTabs, wrapping, so Tab never lands on an
-// undrawn tab.
-func (am *ActivityMonitor) stepTab(d int) {
-	tabs := am.visibleTabs()
-	i := slices.Index(tabs, am.tab)
-	if i < 0 {
-		// The active tab is no longer offered; land on the first visible one.
-		am.setTab(tabs[0])
-		return
-	}
-	am.setTab(tabs[((i+d)%len(tabs)+len(tabs))%len(tabs)])
 }
 
 // feed selects the active dashboard's collector: the one feed, until a tab

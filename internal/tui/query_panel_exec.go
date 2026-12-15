@@ -213,17 +213,27 @@ func (p *QueryPanel) endTransaction(commit bool, then func()) {
 	})
 }
 
-// clearResults empties the results area before a new run, so the previous
-// run's grid, tabs and messages do not look current.
-func (p *QueryPanel) clearResults() {
+// clearResultData releases the result's rows and the views and runs derived
+// from them (the grid's source, the text rendering, the sorts) without
+// touching the tabs or messages (gossms 538d479).
+func (p *QueryPanel) clearResultData() {
 	p.result = nil
-	p.planView = nil
-	p.activeTab = 0
 	p.results.SetData(nil, nil)
-	p.messages.SetText("")
 	p.resultsText.SetText("")
 	p.textRun.Abandon()
 	p.textMemo.key, p.textMemo.lines = textKey{}, nil
+	p.sortRun.Abandon()
+	p.sortRunKey = sortRunKey{}
+	p.sorts = resultSorts{}
+}
+
+// clearResults empties the results area before a new run, so the previous
+// run's grid, tabs and messages do not look current.
+func (p *QueryPanel) clearResults() {
+	p.clearResultData()
+	p.planView = nil
+	p.activeTab = 0
+	p.messages.SetText("")
 	p.messageErrorLines = nil
 	p.messageLines = nil
 	p.messageCols = nil

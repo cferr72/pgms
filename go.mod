@@ -8,11 +8,12 @@ require (
 	github.com/gdamore/tcell/v3 v3.6.0
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/radix29/gokit v0.0.1
+	github.com/radix29/gokit v0.0.2
 	github.com/radix29/gotuipic v0.0.4
-	github.com/radix29/pgmo v0.0.0-00010101000000-000000000000
-	github.com/radix29/tuikit v0.2.0
-	golang.org/x/term v0.48.0
+	github.com/radix29/pgmo v0.0.0-20261213212705-5544d9d1e7a7
+	github.com/radix29/tuikit v0.2.2
+	golang.org/x/image v0.49.0
+	golang.org/x/term v0.49.0
 )
 
 require (
@@ -28,11 +29,10 @@ require (
 	github.com/kylelemons/godebug v1.1.0 // indirect
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
 	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c // indirect
-	golang.org/x/crypto v0.60.0 // indirect
-	golang.org/x/image v0.48.0 // indirect
+	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 )
 
 replace github.com/radix29/gokit => ../gokit

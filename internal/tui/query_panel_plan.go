@@ -72,7 +72,7 @@ func (p *QueryPanel) runEstimatedPlan(text string, origin query.Origin) {
 // a real cancel — res becomes p.result instead, which shows its Messages
 // alone, as a failed Execute does.
 func (p *QueryPanel) setEstimatedPlan(res *query.Result, cancelled bool) {
-	p.result = nil
+	p.clearResultData()
 	p.planView = nil
 	p.showResultsPane()
 

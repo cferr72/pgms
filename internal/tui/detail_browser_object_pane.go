@@ -345,10 +345,10 @@ func (p *objectDetailPane) selectFolder() {
 		return
 	}
 	row := db.grid.SelectedRow()
-	if row < 0 || row >= len(db.rowObjs) {
+	data, ok := db.rowObject(row)
+	if !ok {
 		return
 	}
-	data := db.rowObjs[row]
 	key := data.key()
 	if cur := p.child.currentNode; cur != nil {
 		if cur.data.key() == key {
@@ -412,7 +412,8 @@ func (p *objectDetailPane) draw(s tcell.Screen) {
 			p.drawProperties(s)
 		}
 	}
-	p.child.Draw(s)
+	// The child's popups are the owner's DrawOverlay's.
+	p.child.DrawContent(s)
 }
 
 // drawDivider draws one cell of the │ between the selector and the summary:

@@ -5,7 +5,6 @@ import (
 
 	"github.com/radix29/pgms/internal/tui/dashboard"
 	"github.com/radix29/tuikit/controls"
-	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/widgets"
 )
 
@@ -75,11 +74,12 @@ func (am *ActivityMonitor) buildProcTools(pt *amProcTab) {
 	am.syncLoading()
 }
 
-// layoutTools assigns control rects, collapsing what doesn't fit into "More ▾".
+// layoutTools assigns control rects, collapsing what doesn't fit into "More
+// ▾", and places the title bar's refresh button.
 func (am *ActivityMonitor) layoutTools() {
-	am.toolsEnd = am.tools.Layout(am.toolRect, am.toolPrefix)
-	h := am.header()
-	am.refreshRect = panelRefreshRect(am.rect, h.SampleTime != "" || !h.SampleAt.IsZero())
+	bar := am.tabBar()
+	bar.LayoutTools()
+	am.refreshRect = bar.Header.ActionRect()
 	am.refreshTools.Cells[0].Rect = am.refreshRect
 }
 
@@ -119,26 +119,6 @@ func (am *ActivityMonitor) syncLoading() {
 	}
 	am.loadingDone, am.loadingAt = make(chan struct{}), time.Now()
 	am.app.animateUntil("loading activity monitor", widgets.SpinnerDots3.Interval(), am.loadingDone)
-}
-
-// prefixVisible reports whether the rate selector's label is drawn; "More ▾"
-// replaces it on a narrow row, and they'd otherwise overlap.
-func (am *ActivityMonitor) prefixVisible() bool {
-	return am.tools.PrefixShown(am.toolRect)
-}
-
-// collectionText is the feed's status where the toolbar leaves room for it
-// whole, else nothing.
-func (am *ActivityMonitor) collectionText() string {
-	if am.procTab() != nil {
-		return "" // the grid's status bar carries the tab's
-	}
-	status := am.feed().status
-	avail := am.toolRect.Right() - am.toolsEnd - 1
-	if core.DisplayWidth(status) <= avail {
-		return status
-	}
-	return ""
 }
 
 // header is both dashboards' identification strip, from the connection and

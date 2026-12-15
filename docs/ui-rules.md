@@ -51,6 +51,40 @@ Added as code lands. Expected first entries:
   meets it. A new panel grid, editor or viewport does the same. Property
   sheets need nothing: tuikit's `PropertySheet` frames its forms. Test:
   `TestWorkspaceFrameTracksLayoutAndFocus`.
+- **Panel popups are drawn after the frames are joined** (gossms
+  `f47631a`, tuikit `89b448a`). A panel with floating children (a grid's
+  cell menu or Show Value, a plan view's, the editor's completion)
+  implements `layout.LayeredPanel`: `DrawContent` draws only content,
+  `DrawOverlay` the popups, and the standalone `Draw` calls both. The
+  composite Details pane draws its child the same way. `App.draw` draws
+  `panels.DrawContent`, the explorer splitter, then `panels.DrawOverlay`,
+  once, before the menus. Never repaint a popup to repair frame damage:
+  Show Value dims its backdrop, so a second draw darkens it twice. An open
+  panel popup takes every key, F5 included, even while Object Explorer keeps
+  the focus. Tests: `TestPanelValuePopupComposesAfterWorkspaceFrames`,
+  `TestPanelPopupOwnsKeysAboveExplorerFocus`.
+- **Activity Monitor hosts its tabs as pages of one `TabGroup`** (gossms
+  `e87fac0`, `tabBar`): the process tabs are their own `amProcTab` pages,
+  the dashboards `amCanvasPage`s owning their viewport and pinned tooltip.
+  The group owns page geometry, focus, overlays, the tool row, the header's
+  [⟳] and gesture cancellation (on a tab switch, a resize, a grid's new
+  rows: `OnSourceChanging` → `CancelPageInput`). Tab cycles whole pages
+  (no separate strip stop; a strip press focuses the content). Do not add a
+  second tab or content router beside it. Tests:
+  `activity_monitor_tabs_test.go`. A grid's hover previews
+  (`SetCellTooltips` on every grid tab, gated per column by
+  `CanShowCellTooltip` on Processes: its query alone) need no clearing on a tab switch: hiding a page re-bounds and
+  unfocuses its grid, which drops its preview.
+- **Grids sort natively** (tuikit `SetView`/`SetSortedView`, gossms
+  `e87fac0`, `538d479`). The grid owns the header toggle, the cell menu's
+  Sort items (before the host's `OnMenuItems`) and the permutation; the
+  host keeps what is its own. Details: the per-node order (`OnSortChanged`
+  into `sorts`), the rows' objects in the loader's order, read through
+  `rowObject` (`SourceRow`) — never index `rowObjs` by grid row — and
+  `CanSort` withholding the sort while a Refresh's old rows wait; a Refresh
+  keeps the cursor on its row by `RowKey`. Results: typed comparison through
+  `OnSortRequest` (`setResultSort`), large sets off the UI goroutine, a tab's
+  order cached per result (`SetSortedView`, `ApplySort`, `SetPendingSort`).
 
 ### Footer
 

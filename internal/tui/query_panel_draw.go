@@ -16,6 +16,12 @@ import (
 // Draw renders the connection bar, editor, splitter, results tab bar and
 // the active tab.
 func (p *QueryPanel) Draw(s tcell.Screen) {
+	p.DrawContent(s)
+	p.DrawOverlay(s)
+}
+
+// DrawContent is Draw without the overlays (layout.LayeredPanel).
+func (p *QueryPanel) DrawContent(s tcell.Screen) {
 	layout.DrawTitleBar(s, p.rect, p.connInfoText(), p.editorHasFocus(), "")
 	if p.toolRect.H == 1 {
 		p.layoutSessionTools()
@@ -24,7 +30,6 @@ func (p *QueryPanel) Draw(s tcell.Screen) {
 
 	p.editor.Draw(s)
 	if !p.resultsShown {
-		p.editor.DrawOverlay(s)
 		return
 	}
 	p.splitter.Focus(p.resultsHasFocus())
@@ -40,14 +45,24 @@ func (p *QueryPanel) Draw(s tcell.Screen) {
 	case p.planTabActive():
 		p.planView.Draw(s)
 		p.drawResultsStatus(s)
-		p.planView.DrawOverlay(s)
 	case p.textTabActive():
 		p.resultsText.Draw(s)
 		p.drawResultsStatus(s)
 	default:
 		p.results.SetTrailingSeparator(theme.Active().ShowGridTrailingSeparator)
 		p.results.Draw(s)
-		p.results.DrawOverlay(s)
+	}
+}
+
+// DrawOverlay draws the active results tab's popups, then the editor's.
+func (p *QueryPanel) DrawOverlay(s tcell.Screen) {
+	if p.resultsShown {
+		switch {
+		case p.planTabActive():
+			p.planView.DrawOverlay(s)
+		case !p.onMessagesTab() && !p.textTabActive():
+			p.results.DrawOverlay(s)
+		}
 	}
 	// Last, over the grid's own overlay (tuikit ARCHITECTURE.md § Overlays).
 	p.editor.DrawOverlay(s)

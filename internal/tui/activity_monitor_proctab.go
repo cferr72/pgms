@@ -107,7 +107,10 @@ type amProcTab struct {
 	busy     bool
 	sampleAt time.Time
 
-	rect core.Rect
+	// rect is the tab's page in the panel's group; focused its inner focus,
+	// which the group sets.
+	rect    core.Rect
+	focused bool
 }
 
 // newProcTab creates a tab of kind; nothing reads until first shown.
@@ -154,14 +157,20 @@ func (pt *amProcTab) optionLabel(i int) string {
 
 // OverlayActive implements layout.OverlayPanel: the shown tab's grid has its
 // menu or popup open.
-func (am *ActivityMonitor) OverlayActive() bool {
-	pt := am.procTab()
-	return pt != nil && pt.grid != nil && pt.grid.OverlayActive()
+func (am *ActivityMonitor) OverlayActive() bool { return am.group.OverlayActive() }
+
+// FocusedClipboardTarget implements core.ClipboardHost: the shown grid tab's
+// grid (Ctrl+C copies its selected cells) or its open viewer, else nil.
+func (am *ActivityMonitor) FocusedClipboardTarget() core.ClipboardTarget {
+	return am.group.FocusedClipboardTarget()
 }
 
 // procTab is the showing process tab, nil on a dashboard.
-func (am *ActivityMonitor) procTab() *amProcTab {
-	switch am.tab {
+func (am *ActivityMonitor) procTab() *amProcTab { return am.procTabFor(am.tab) }
+
+// procTabFor is tab's process tab, nil for a dashboard.
+func (am *ActivityMonitor) procTabFor(tab amTab) *amProcTab {
+	switch tab {
 	case amTabProcesses:
 		return am.procs
 	case amTabBlocking:
@@ -183,8 +192,25 @@ func (am *ActivityMonitor) procTabs() []*amProcTab {
 // numbers, clipboard, and Show Value.
 func (pt *amProcTab) newGrid() *controls.DataGrid {
 	g := controls.NewDataGrid()
+	g.Focus(pt.focused)
+	// A held gesture on the old rows ends before new ones go in.
+	g.OnSourceChanging = func() {
+		pt.am.group.CancelPageInput(slices.Index(pt.am.tabs, pt.amTab()))
+	}
 	g.SetCellCursor(true)
 	g.SetRowNumbers(true)
+	// A value clipped in its column previews whole under the pointer
+	// (tuikit's passive cell tooltips): every column on Blocking, Locks and
+	// Progress, as gossms's Block tab; on Processes the query alone, as its
+	// Sessions sql_text (e30c2c2), and the wait_event's lock-wait hint
+	// (activity_monitor_waits.go). Hover only: no focus, selection or input
+	// taken.
+	g.SetCellTooltips(true)
+	if pt.kind == procProcesses {
+		g.CanShowCellTooltip = func(_, col int) bool {
+			return col == g.ColumnIndex(colQuery) || col == g.ColumnIndex(colWaitEvent)
+		}
+	}
 	g.SetStatusStyle(theme.StyleGridStatus)
 	g.OnCopyRequest = pt.am.app.copyWithStatus
 	g.SetMaxCellWidth(pt.am.app.cfg.MaxCellLength + 2)
@@ -398,7 +424,7 @@ func (pt *amProcTab) setStatus(s string) {
 func (pt *amProcTab) activate() {
 	if pt.grid == nil {
 		pt.grid = pt.newGrid()
-		pt.layout()
+		pt.SetBounds(pt.rect.X, pt.rect.Y, pt.rect.W, pt.rect.H)
 		pt.setStatus("")
 	}
 	if pt.sampleAt.IsZero() && !pt.busy {
@@ -424,6 +450,12 @@ type procResult struct {
 	locks    []*pgmo.Lock
 	progress *pgmo.Progress
 	names    relNames
+
+	// descs are the wait events' descriptions, when the read asked for
+	// them: descsOf is the server they were read from (nil descs before
+	// 17), nil when not asked or not read.
+	descs   waitDescs
+	descsOf *pgmo.Server
 }
 
 // view names what the tab reads, for its status line and its goroutine.
@@ -467,10 +499,11 @@ func (pt *amProcTab) refresh() {
 		scope = pgmo.ClientSessions
 	}
 	kind := pt.kind
+	descs := pt.am.waitDescsOf != conn.Server
 	pt.am.app.safegoRepair("reading "+pt.view(), pt.panicRepair, func() {
 		ctx, cancel := context.WithTimeout(conn.Server.Context(), procReadTimeout)
 		defer cancel()
-		res, err := readProcTab(ctx, conn.Server, kind, scope)
+		res, err := readProcTab(ctx, conn.Server, kind, scope, descs)
 		at := time.Now()
 		pt.am.app.postAndWake(func() { pt.applyResult(res, err, at) })
 	})
@@ -479,8 +512,9 @@ func (pt *amProcTab) refresh() {
 // readProcTab is kind's read. Locks and Progress read their view first and
 // the processes after, so a process is there for each row unless it ended
 // in between; then the relations the view left unnamed, in their own
-// databases — one a role may not connect to stays an OID.
-func readProcTab(ctx context.Context, srv *pgmo.Server, kind amProcKind, scope pgmo.SessionScope) (procResult, error) {
+// databases — one a role may not connect to stays an OID; then, when descs
+// asks, the wait events' descriptions.
+func readProcTab(ctx context.Context, srv *pgmo.Server, kind amProcKind, scope pgmo.SessionScope, descs bool) (procResult, error) {
 	var (
 		res  procResult
 		need relNeed
@@ -502,7 +536,25 @@ func readProcTab(ctx context.Context, srv *pgmo.Server, kind amProcKind, scope p
 		return res, err
 	}
 	res.names = nameRelations(ctx, srv, need)
+	if descs {
+		res.descs, res.descsOf = readWaitDescs(ctx, srv)
+	}
 	return res, nil
+}
+
+// readWaitDescs reads srv's wait event descriptions for the hints, and
+// the server they are from: nil descriptions on a server before 17, which
+// refuses the read; a nil server for a read that failed otherwise, to be
+// asked again — the hints are a nicety, not the tab's read.
+func readWaitDescs(ctx context.Context, srv *pgmo.Server) (waitDescs, *pgmo.Server) {
+	ws, err := srv.WaitEvents(ctx)
+	switch {
+	case err == nil:
+		return newWaitDescs(ws), srv
+	case errors.Is(err, pgmo.ErrUnsupportedVersion):
+		return nil, srv
+	}
+	return nil, nil
 }
 
 // nameRelations reads need's names, database by database. A database that
@@ -534,6 +586,9 @@ func (pt *amProcTab) applyResult(res procResult, err error, at time.Time) {
 		return
 	}
 	pt.sampleAt = at
+	if res.descsOf != nil {
+		pt.am.waitDescs, pt.am.waitDescsOf = res.descs, res.descsOf
+	}
 	switch pt.kind {
 	case procBlocking:
 		pt.rows = blockingRows(res.sessions, at)
@@ -555,7 +610,15 @@ func (pt *amProcTab) applyResult(res procResult, err error, at time.Time) {
 	if pt.kind == procProgress && pt.grid.SelectedRow() > 0 {
 		row = min(pt.grid.SelectedRow(), max(len(pt.rows.set.Rows)-1, 0))
 	}
-	pt.grid.SetSourcePreservingView(pt.rows.set.Columns, pt.rows.set)
+	// With its lock waits' hints (activity_monitor_waits.go).
+	var source controls.RowSource = pt.rows.set
+	switch pt.kind {
+	case procProcesses, procBlocking, procProgress:
+		source = sessionWaitHints(pt.rows, res.sessions, pt.am.waitDescs)
+	case procLocks:
+		source = lockWaitHints(pt.rows, res.sessions)
+	}
+	pt.grid.SetSourcePreservingView(pt.rows.set.Columns, source)
 	pt.grid.SetColumnAlignments(pt.rows.aligns)
 	pt.grid.SetSelectedRow(row)
 	pt.setStatus(pt.summary(len(res.sessions)))
@@ -605,23 +668,92 @@ func (pt *amProcTab) summary(read int) string {
 	return fmt.Sprintf("%d process(es)  %s", n, at)
 }
 
-// layout gives the grid the content area; it draws its own status bar.
-func (pt *amProcTab) layout() {
-	pt.rect = pt.am.contentRect
+// amTab is the panel tab pt is.
+func (pt *amProcTab) amTab() amTab {
+	switch pt.kind {
+	case procBlocking:
+		return amTabBlocking
+	case procLocks:
+		return amTabLocks
+	case procProgress:
+		return amTabProgress
+	}
+	return amTabProcesses
+}
+
+// SetBounds gives the grid the tab's page; it draws its own status bar. The
+// showing tab's page is the panel's content area, with no dashboard
+// viewport.
+func (pt *amProcTab) SetBounds(x, y, w, h int) {
+	pt.rect = core.Rect{X: x, Y: y, W: w, H: h}
+	if pt == pt.am.procTab() {
+		pt.am.contentRect = pt.rect
+		pt.am.viewRect = core.Rect{}
+	}
 	if pt.grid != nil {
 		pt.grid.SetBounds(pt.rect.X, pt.rect.Y, pt.rect.W, pt.rect.H)
 	}
 }
 
-// draw renders the grid. The grid's menu and value popup extend outside its
-// rect and must paint over everything, hence a separate call.
-func (pt *amProcTab) draw(s tcell.Screen) {
+// Bounds implements controls.TabContent.
+func (pt *amProcTab) Bounds() core.Rect { return pt.rect }
+
+// Focused implements core.Focusable.
+func (pt *amProcTab) Focused() bool { return pt.focused }
+
+// Focus implements core.Focusable: the group's inner focus, passed to the
+// grid.
+func (pt *amProcTab) Focus(v bool) {
+	pt.focused = v
+	if pt.grid != nil {
+		pt.grid.Focus(v)
+	}
+}
+
+// FocusedClipboardTarget implements core.ClipboardHost; nil (not a typed
+// nil) before the grid exists.
+func (pt *amProcTab) FocusedClipboardTarget() core.ClipboardTarget {
+	if pt.grid == nil {
+		return nil
+	}
+	return pt.grid
+}
+
+// Draw renders the page, then the grid's popups.
+func (pt *amProcTab) Draw(s tcell.Screen) {
+	pt.DrawContent(s)
+	pt.DrawOverlay(s)
+}
+
+// DrawContent renders the grid; its menu and value popup extend outside its
+// rect and must paint over everything, hence DrawOverlay.
+func (pt *amProcTab) DrawContent(s tcell.Screen) {
+	core.FillRect(s, pt.rect, ' ', theme.StylePanel())
 	if pt.grid == nil {
 		return
 	}
-	pt.grid.Focus(pt.am.active)
 	pt.grid.Draw(s)
+}
+
+// DrawOverlay draws the grid's menu and value popup.
+func (pt *amProcTab) DrawOverlay(s tcell.Screen) {
+	if pt.grid == nil {
+		return
+	}
 	pt.grid.DrawOverlay(s)
+}
+
+// OverlayActive implements core.Overlay.
+func (pt *amProcTab) OverlayActive() bool { return pt.grid != nil && pt.grid.OverlayActive() }
+
+// HandleKey implements core.KeyHandler.
+func (pt *amProcTab) HandleKey(ev *tcell.EventKey) bool {
+	return pt.grid != nil && pt.grid.HandleKey(ev)
+}
+
+// HandleMouse implements core.MouseHandler.
+func (pt *amProcTab) HandleMouse(ev *tcell.EventMouse) bool {
+	return pt.grid != nil && pt.grid.HandleMouse(ev)
 }
 
 // procTabsReady activates the showing process tab once the panel's

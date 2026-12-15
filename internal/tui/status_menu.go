@@ -389,10 +389,10 @@ func statusDetailsPropertyTarget(d *DetailBrowser) *explorerNode {
 		return d.currentNode
 	}
 	if len(source.rowObjs) > 0 {
-		if source.rowObjsNode != source.currentNode || row >= len(source.rowObjs) {
+		data, ok := source.rowObject(row)
+		if !ok {
 			return nil
 		}
-		data := source.rowObjs[row]
 		if data.Type == NodeLoading || data.Type == NodeError {
 			return nil
 		}

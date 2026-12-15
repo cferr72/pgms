@@ -426,10 +426,13 @@ func (a *App) draw() {
 		core.DrawTextLine(s, 1, r.Y, r.W-2, statusStyle, a.statusText+a.runningTasksSuffix())
 	}
 	a.drawStatusMenu(s)
-	// After the footer: a panel's floating menus must stay above it.
-	a.panels.Draw(s)
+	a.panels.DrawContent(s)
 	// After both frames: the bar joins the edges they each drew on it.
 	a.explorerSplit.Draw(s)
+	// Then the panels' floating menus and popups, exactly once, over the
+	// finished workspace and the footer (tuikit layout.LayeredPanel, gossms
+	// f47631a): drawn before the join, the bar cut through a popup's border.
+	a.panels.DrawOverlay(s)
 
 	// Overlays last, so the panels and status bar don't paint over the rows the
 	// menu dropdown and context menu extend into.

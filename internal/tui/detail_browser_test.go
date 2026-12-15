@@ -194,7 +194,7 @@ func TestDetailsFollowTheTreeAndTheConnection(t *testing.T) {
 	if a.detailBrowser.currentNode != folder || !strings.HasSuffix(a.detailBrowser.Title(), "— Roles") {
 		t.Fatalf("selecting Roles showed %q", a.detailBrowser.Title())
 	}
-	drainUntil(t, a, func() bool { return len(a.detailBrowser.perm) == 2 }, "the Roles folder's two folders")
+	drainUntil(t, a, func() bool { return len(a.detailBrowser.base.rows) == 2 }, "the Roles folder's two folders")
 	if _, ok := a.detailBrowser.cache[folder]; !ok {
 		t.Fatal("the Roles folder's details were not cached")
 	}
@@ -203,7 +203,7 @@ func TestDetailsFollowTheTreeAndTheConnection(t *testing.T) {
 	if _, ok := a.detailBrowser.cache[folder]; ok || a.detailBrowser.grid.Status() != "Loading..." {
 		t.Error("Refresh of the node shown left its Details as they were")
 	}
-	drainUntil(t, a, func() bool { return len(a.detailBrowser.perm) == 2 }, "the refetched folders")
+	drainUntil(t, a, func() bool { return len(a.detailBrowser.base.rows) == 2 }, "the refetched folders")
 
 	a.disconnect(sc)
 	if a.detailBrowser.currentNode != nil || a.detailBrowser.Title() != detailTitlePrefix || len(a.detailBrowser.cache) != 0 {

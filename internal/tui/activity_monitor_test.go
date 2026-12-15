@@ -60,8 +60,8 @@ func amRune(am *ActivityMonitor, r rune) bool {
 	return am.HandleKey(tcell.NewEventKey(tcell.KeyRune, string(r), tcell.ModNone))
 }
 
-// amClick sends a press and release at one spot; a press without release leaves
-// dragZone armed.
+// amClick sends a press and release at one spot; a press without release keeps
+// the group's gesture held.
 func amClick(am *ActivityMonitor, x, y int) bool {
 	claimed := am.HandleMouse(tcell.NewEventMouse(x, y, tcell.Button1, tcell.ModNone))
 	am.HandleMouse(tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone))
@@ -449,8 +449,8 @@ func TestActivityMonitorCollectorStoppedClearsCollecting(t *testing.T) {
 	if am.act.status != collectionStoppedStatus {
 		t.Errorf("status = %q, want %q for a Run that returned without reporting why", am.act.status, collectionStoppedStatus)
 	}
-	if got := am.collectionText(); got != collectionStoppedStatus {
-		t.Errorf("collector message = %q, want %q", got, collectionStoppedStatus)
+	if row := amRender(am, 100, 30)[am.toolRect.Y]; !strings.Contains(row, collectionStoppedStatus) {
+		t.Errorf("tool row = %q, want the collector message %q", row, collectionStoppedStatus)
 	}
 }
 

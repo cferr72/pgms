@@ -158,14 +158,16 @@ pgms/
 │       ├── gate/            # may this connection be offered this action? privileges and role attributes; fails open
 │       │
 │       ├── activity_monitor.go # Activity Monitor panel (Tools menu, toolbar 📈, a server's context menu, footer Monitor): tabs, the one collector feed (rate, Pause, Retry), its own RoleActivityMonitor connection, layout; showActivityMonitorFor
-│       ├── activity_monitor_draw.go # its title, tab bar, toolbar and the dashboard canvas (cached by amCanvasKey, blitted through a viewport)
+│       ├── activity_monitor_canvas.go # amCanvasPage: History or Sample as a page of the panel's TabGroup — the canvas blitted through its viewport, scrollbars, scrolling keys and wheel, pinning a chart column
+│       ├── activity_monitor_draw.go # its one TabGroup (tabBar: pages, header with the [⟳] button, tool row, collector text) and the dashboard canvas (cached by amCanvasKey)
 │       ├── activity_monitor_history.go # the store → dashboard.HistoryView: series per panel, KPIs, chart and wait colours
-│       ├── activity_monitor_input.go # its keys (Tab, P, R, +/-, I/S, scrolling) and mouse (tabs, toolbar, scrollbars, pinning a chart column, the process grids)
+│       ├── activity_monitor_input.go # its keys (the group's Tab and page keys, then P, R, +/-, I/S/W/A) and mouse (all through the group)
 │       ├── activity_monitor_locks.go # pg_locks and pg_stat_progress_* reads → the Locks and Progress grids' rows, each joined to its process; relations of other databases named (relNames)
 │       ├── activity_monitor_processes.go # a pg_stat_activity read → the Processes and Blocking grids' rows (procRows): NULLs, ages on the server's clock, the blocking tree drawn
-│       ├── activity_monitor_proctab.go # the Processes, Blocking, Locks and Progress tabs (amProcTab, gossms's Sessions/Block): read on show and R, Idle/System, Waiting Only and Auto Refresh switches, Cancel Query / Terminate Session gated on gate.SignalRights
+│       ├── activity_monitor_proctab.go # the Processes, Blocking, Locks and Progress tabs (amProcTab, gossms's Sessions/Block): read on show and R, Idle/System, Waiting Only and Auto Refresh switches, clipped values previewed on hover (Processes: the query), Cancel Query / Terminate Session gated on gate.SignalRights; each a TabGroup page (focus, clipboard, overlays)
 │       ├── activity_monitor_sample.go # the newest sample → dashboard.SampleView: bars, top wait events, busiest databases
-│       ├── activity_monitor_toolbar.go # its rate/Pause/Retry row (a process tab's switches), the title's Refresh, the first-load spinner, header()
+│       ├── activity_monitor_toolbar.go # its rate/Pause/Retry row (a process tab's switches), placed by the group with the title's Refresh; the first-load spinner, header()
+│       ├── activity_monitor_waits.go # the grid tabs' wait hints: a heavyweight-lock wait per event (lockWaits), any other by the server's description (pg_wait_events, read once per server, 17+) and its type (waitTypes); the blockers with their state (hintGridRows, a CellTooltipSource: the wait_event of Processes, Blocking and Progress, an awaited lock's locktype on Locks)
 │       ├── activity_monitor_tooltip.go # a History chart's pinned readout (charts.Pin): bucket times, follow, drop
 │       ├── app.go           # root App: NewApp, Run (event loop, frame coalescing), buildUI, layoutAll, draw, wake queue (postAndWake, drainPending), quit, setStatus/logStatus
 │       ├── app_connections.go # Object Explorer's connections: connectServer (background dial, cancel), rememberConnection, Disconnect, closeConnections; activeServerConn/connOrFirst; connectForActivityMonitor (the panel's own RoleActivityMonitor connection)
@@ -204,9 +206,11 @@ pgms/
 │       ├── detail_browser_module_definition.go # what the object view reads: a function's, procedure's, trigger's or event trigger's CREATE statement, an unreadable one's reason as SQL comments
 │       ├── detail_browser_object_pane.go # its object view: objectDetailConfig per node type — a read-only SQL editor over the whole body in place of the grid, or a composite (a table's, view's, materialized view's): the grid as a folder selector beside the metrics or definition, over an embedded browser listing the selected folder (keys, Tab cycle, mouse, clipboard, unchanged-refresh state)
 │       ├── detail_browser_ops.go # its write path: the grid menu's Delete over the selected rows (selectedRowObjects, one confirmation for a batch, a solo type withheld with a note, gated per row)
+│       ├── detail_browser_principal.go # a role's tabbed Details (gossms e87fac0, tuikit GridTabs): principalDetailPane — one read-only grid per page under the panel's header bar, each page loaded when first shown, cached under a hidden folder node (embeddedFolders), its sort kept
+│       ├── detail_browser_roles.go # a role's pages: General, Members, Member of (Server.RoleByName), Privileges and Ownership (pg_shdepend through Server/Database.Dependents, every database the role appears in)
 │       ├── detail_browser_rows.go # what it shows of each object: nodeDetail (a folder-list row, extra record rows) built by the tree loaders from their listing, detailColumns per folder
 │       ├── detail_browser_runs.go # its fetch lifecycle: detailRuns (latest-only, pending per node), fetch dispatch, panicRepair, the cache write, a filled view's stages (postPartial, cacheOnly)
-│       ├── detail_browser_sort.go # its column sort: header click, the cell menu's Sort items, kept per node across reloads
+│       ├── detail_browser_sort.go # its rows in the grid's native view (DataGrid.SetView: header/menu sort, RowKey across a Refresh), the per-node order and rowObject mapping
 │       ├── detail_browser_table_summary.go # what the composite Table Details shows beside its folders: owner, column count, partitioning, estimated live and dead rows, sizes, last vacuum and analyze
 │       ├── detail_browser_view_summary.go # what the composite View Details shows above its folders: a view's or materialized view's CREATE statement alone (pgmo ScriptViewDefinition)
 │       ├── dialog_common.go # what the hand-rolled (FieldRing) dialogs share: the focusable alias
@@ -257,7 +261,7 @@ pgms/
 │       ├── new_view_dialog.go # New View (columns, check option, security barrier/invoker, the query) and New Materialized View (columns, WITH NO DATA, the query, Storage) — one CREATE — Privileges, Comment
 │       ├── object_explorer.go # Object Explorer pane: explorerNode, the TreeView driven by a controls.TreeModel (rows, Reload, SetChildren, selection survival by nodeKey), roots per connection, node paths
 │       ├── options_dialog.go # Tools > Options (icons, color theme, cell/text lengths, indent, fetch rows, IntelliSense, export) and applyColorTheme
-│       ├── panel_title.go   # a monitor panel's title bar: the server and refresh time (dashboard.DrawMonitorHeader), the [⟳] button and its tint; connectionHeader
+│       ├── panel_title.go   # connectionHeader: a monitor's server and release for its title (dashboard.MonitorHeader, drawn by its TabGroup's HeaderBar)
 │       ├── prop_apply.go    # the Properties OK/Apply/Script Changes pipeline: dirty pages' applies in order, pgmo's statement observer telling which reached the server (those reload), Details staleness; ScriptDialog (the script, copied to the clipboard, until P9's query window)
 │       ├── prop_comment.go  # the Comment page every sheet shows (COMMENT ON; clearing removes it)
 │       ├── prop_dialog.go   # PropDialog: the Properties dialog over tuikit's propsheet.PropertySheet — propPage, show, page loads (latest per page, repair on panic), requireConn
@@ -279,7 +283,7 @@ pgms/
 │       ├── query_panel_export.go # Results To File (the destination asked first, rows streamed to CSV through a temp file committed only by a clean run) and Export Results (the set on screen, in the order shown, to CSV/TSV/JSON/XML; gokit export, kinds by type OID)
 │       ├── query_panel_plan.go # Query > Estimated Execution Plan and Actual Execution Plan (toolbar Est.Plan / Act.Plan): the Execution Plan tab (a planview.PlanView, Expand to a PlanPanel), the prompt before an actual plan of a script that writes
 │       ├── query_panel_session.go # the session settings toolbar under the connection bar (P9.8): Database picker (a new connection — no USE; Use Database on a database node, the active window's database emphasised), search_path and statement_timeout (set_config, set again on the next session), Autocommit off (psql's); the Query menu's items for them
-│       ├── query_panel_sort.go # the results grid's column sort: header click / cell menu, by type OID (integers, floats, numeric exactly, timestamptz by instant, NULL last), display-only permutation, large sets off the UI goroutine
+│       ├── query_panel_sort.go # the results grid's native sort bound to typed comparison (DataGrid.OnSortRequest): by type OID (integers, floats, numeric exactly, timestamptz by instant, NULL last), display-only permutation, large sets off the UI goroutine
 │       ├── query_panel_tabs.go # result tabs: a grid (or text) per set, the Execution Plan, Messages (error lines coloured, Enter/double-click goes to the error's line), alignment by column kind
 │       ├── query_panel_text.go # Results To Text: a set in psql's aligned format (centred headers, numbers right, "+" continuations, "(n rows)"), large sets formatted off the UI goroutine
 │       ├── restore_dialog.go # Restore Database... (a database, the Databases folder): gossms's dialog over the local pg_restore — archive file, target database, --create/--clean/--if-exists, single transaction, jobs, no-owner/no-privileges; the client found async, the rules that grey what pg_restore refuses

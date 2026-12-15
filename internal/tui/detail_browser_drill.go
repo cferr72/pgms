@@ -84,8 +84,8 @@ func (db *DetailBrowser) drillMatch(row int) func(*explorerNode) bool {
 		}
 	}
 	var key *nodeKey
-	if db.rowObjsNode == parent && row < len(db.rowObjs) {
-		key = new(db.rowObjs[row].key())
+	if obj, ok := db.rowObject(row); ok && db.rowObjsNode == parent {
+		key = new(obj.key())
 	}
 	return func(c *explorerNode) bool {
 		if key != nil && c.data.key() == *key {

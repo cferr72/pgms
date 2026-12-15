@@ -270,6 +270,12 @@ func (p *TopQueriesPanel) layoutChildren() {
 
 // Draw renders the panel (Panel interface).
 func (p *TopQueriesPanel) Draw(s tcell.Screen) {
+	p.DrawContent(s)
+	p.DrawOverlay(s)
+}
+
+// DrawContent is Draw without the overlays (layout.LayeredPanel).
+func (p *TopQueriesPanel) DrawContent(s tcell.Screen) {
 	// Every selector is labelled with what it points at, so the rows are laid
 	// out again before each draw (gossms's QueryStorePanel.Draw).
 	p.refreshToolLabels()
@@ -281,8 +287,11 @@ func (p *TopQueriesPanel) Draw(s tcell.Screen) {
 	p.detailSplit.Draw(s)
 	p.grid.Draw(s)
 	p.details.Draw(s)
-	// Last, over both grids: a cell menu or value popup is drawn outside the
-	// grid's own rect.
+}
+
+// DrawOverlay draws the grids' popups, last, over both grids: a cell menu or
+// value popup is drawn outside the grid's own rect.
+func (p *TopQueriesPanel) DrawOverlay(s tcell.Screen) {
 	p.grid.DrawOverlay(s)
 	p.details.DrawOverlay(s)
 }

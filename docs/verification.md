@@ -21,6 +21,10 @@ run it:
   captured text looks. A `;` ending a `send-keys` argument is tmux's
   command separator and never reaches the app: type SQL as
   `send-keys -l 'SELECT 1\;'`. Alt+0 is the footer's Quit.
+  tmux sends `C-Tab` as plain Tab and `C-Space` not at all once a pane
+  has extended keys: send them as CSI-u, `send-keys -l $'\e[9;5u'`
+  (Ctrl+Tab, the focus cycle into the results grid) and `$'\e[32;5u'`
+  (Ctrl+Space, a grid's cell menu).
 - **Database** — a real PostgreSQL cluster from `testing.md`, not a mock.
   Create a throwaway database or schema (`pgms_test_<random>`), exercise the
   real write, drop it — never mutate pre-existing objects, never touch the

@@ -124,3 +124,33 @@ func TestPlanMenuAndToolbar(t *testing.T) {
 		t.Error("still on")
 	}
 }
+
+// gossms 538d479: an estimated plan, planned or failed, releases the previous
+// run's rows, text rendering and sorts instead of keeping them behind the
+// plan.
+func TestSetEstimatedPlanReleasesPreviousResultData(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "success", true: "failure"}[failed], func(t *testing.T) {
+			qp, _ := sortTestQueryPanel(t)
+			res := qp.result
+			qp.results.SortByColumn(0)
+			qp.SetResultsMode(ResultsModeText)
+			qp.SetResultsMode(ResultsModeGrid)
+			if qp.results.SourceRow(0) < 0 || qp.resultsText.Text() == "" || qp.sorts.result != res {
+				t.Fatal("fixture did not retain the old grid, text and sort data")
+			}
+			next := &query.Result{PlanJSON: []byte(planDoc)}
+			if failed {
+				next = &query.Result{Messages: []query.Message{{Text: "ERROR:  boom", IsError: true}}}
+			}
+			qp.setEstimatedPlan(next, false)
+			if qp.results.SourceRow(0) >= 0 || qp.results.Data().Rows != nil {
+				t.Fatal("an estimated-plan result retained the previous hidden grid source")
+			}
+			if qp.resultsText.Text() != "" || qp.textMemo.lines != nil ||
+				qp.sorts.result != nil || len(qp.sorts.byTab) != 0 || qp.sortRunKey.result != nil {
+				t.Fatal("an estimated-plan result retained the previous text or sort data")
+			}
+		})
+	}
+}

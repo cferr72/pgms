@@ -148,6 +148,10 @@ var nodeKinds = [nodeTypeCount]nodeKind{
 	NodeStatistics:          {kindFolder, "Statistics", 0, 0},
 	NodeStatistic:           {kindLeaf, "Statistic", '📊', '▥'},
 	NodeSchemaGroup:         {kindFolder, "Schema Group", 0, 0},
+	NodeRoleMembers:         {kindLeaf, "Role Members", '🎭', '♟'},
+	NodeRoleMemberOf:        {kindLeaf, "Role Membership", '🎭', '♟'},
+	NodeRolePrivileges:      {kindLeaf, "Role Privileges", '🎭', '♟'},
+	NodeRoleOwnership:       {kindLeaf, "Role Ownership", '🎭', '♟'},
 	NodeLoading:             {kindPlaceholder, "Loading", '⏳', '…'},
 	NodeError:               {kindPlaceholder, "Error", '⚠', '✗'},
 }

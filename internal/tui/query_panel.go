@@ -245,8 +245,12 @@ func NewQueryPanel(app *App, title string) *QueryPanel {
 	results.OnShowValue = func(col int, column, value string) bool {
 		return app.openCellValuePanel(p.columnKind(col), column, value)
 	}
-	results.OnHeaderClick = p.sortResultsByColumn
-	results.OnMenuItems = p.resultMenuItems
+	results.OnSortRequest = p.setResultSort
+	results.CanSort = func() bool {
+		_, ok := p.activeResultSet()
+		return ok && p.resultsMode != ResultsModeText
+	}
+	results.OnMenuItems = p.gridExportMenuItems
 	results.OnGridMenuItems = p.gridExportMenuItems
 	p.editor.OnRightClick = func(x, y int) { app.showClipboardMenu(p.editor, x, y) }
 	app.installCompletion(p.editor, func() (*db.ServerConn, string) { return p.conn, p.database }).path = p.sessionPath

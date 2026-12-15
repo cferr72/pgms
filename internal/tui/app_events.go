@@ -50,6 +50,13 @@ func (a *App) handleKey(ev *tcell.EventKey) (quit bool) {
 		return quit
 	}
 
+	// A panel's open popup owns the keyboard even while Object Explorer
+	// keeps the underlying focus (gossms f47631a).
+	if a.panels.OverlayActive() {
+		a.panels.HandleKey(ev)
+		return false
+	}
+
 	// Explorer splitter resize (Ctrl+Left/Right), only with explorer focus so
 	// the editor keeps word jump.
 	if a.focus == focusOnExplorer && a.explorerSplit.HandleKey(ev) {
@@ -98,8 +105,13 @@ func (a *App) handleGlobalKey(ev *tcell.EventKey) (handled, quit bool) {
 		a.newQueryPanel()
 		return true, false
 	case tcell.KeyF5:
-		// Explorer focused: refresh the selection. Otherwise the active panel
-		// sees F5 (a query panel executes on it).
+		// A panel's open popup owns F5 even while Explorer keeps the
+		// underlying focus. Explorer focused: refresh the selection.
+		// Otherwise the active panel sees F5 (a query panel executes on it).
+		if a.panels.OverlayActive() {
+			a.panels.HandleKey(ev)
+			return true, false
+		}
 		if a.focus == focusOnExplorer {
 			a.refreshSelected()
 			return true, false

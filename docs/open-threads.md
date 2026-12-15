@@ -91,6 +91,15 @@ gossms users are after the baseline):
 - **Details item colours** (tuikit `274270c`, gossms `a894673`): goes with
   the MC themes in Details above.
 
+**tuikit/gokit features reviewed 2026-12-15 and not yet adopted**
+(`PLAN.md` § Upstream sync log):
+
+- **`GridTabs`/`HeaderBar` tabbed Details** (tuikit `f2b60ef`): gossms's
+  principal Details (User, Login, Database Role, Server Role pages,
+  `e87fac0`). pgMS's Role Details has no tabbed pane yet; it comes with one.
+- **Hidden Details row activation** (gossms `f47631a`'s Details half,
+  `focusParentKeepingCursor`): needs the MC `/..` parent row above.
+
 **For later phases** — built from the new baseline, so these come with the
 gossms code they read; listed so none is missed:
 

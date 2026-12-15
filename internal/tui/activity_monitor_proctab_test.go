@@ -170,6 +170,11 @@ func TestBlockingRowsDrawsTheTree(t *testing.T) {
 type amProcServer struct {
 	reads      atomic.Int32
 	clientOnly atomic.Bool
+
+	// descReads counts the pg_wait_events reads, answered with waitEvents'
+	// rows (type, name, description; none unless a test sets them first).
+	descReads  atomic.Int32
+	waitEvents [][]any
 }
 
 func newAMProcServer(t *testing.T, ss []pgmo.Session) (*db.ServerConn, *amProcServer) {
@@ -194,6 +199,10 @@ func newAMProcFake(t *testing.T, ss []pgmo.Session) (*pgmotest.Fake, *amProcServ
 			rows[i] = amSessionRow(s)
 		}
 		return pgmotest.Result{Types: amSessionTypes, Rows: rows}
+	})
+	f.On("pg_wait_events", func(pgmotest.Query) pgmotest.Result {
+		srv.descReads.Add(1)
+		return pgmotest.Result{Types: []uint32{pgtype.TextOID, pgtype.TextOID, pgtype.TextOID}, Rows: srv.waitEvents}
 	})
 	return f, srv
 }
