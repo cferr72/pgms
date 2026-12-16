@@ -342,7 +342,9 @@ func (a *App) runMaintenance(sc *db.ServerConn, node *explorerNode, title string
 		default:
 			a.setStatus(done + " finished")
 		}
-		a.afterMaintenance(sc, node, op)
+		// One read of the Details on screen for the Invalidate and the
+		// folder reloads together (gossms 7a4eea0).
+		a.detailBrowser.batchInvalidations(a, func() { a.afterMaintenance(sc, node, op) })
 	})
 }
 

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strconv"
 	"testing"
 
@@ -48,6 +49,60 @@ func TestOptionsApplySwitchesColorTheme(t *testing.T) {
 		if a.cfg.Theme != tc.theme || theme.Active().Background != tc.bg.Background {
 			t.Errorf("apply(%d): Theme = %v, Background = %v", i, a.cfg.Theme, theme.Active().Background)
 		}
+	}
+}
+
+// The Tree style dropdown follows the selected theme: each theme shows its own
+// style (lines for the mc themes, [+] otherwise, until changed), an edit sticks
+// to the theme it was made on, and OK saves every theme's and redraws the tree.
+func TestOptionsTreeStylePerTheme(t *testing.T) {
+	saved := *theme.Active()
+	defer theme.SetPalette(saved)
+	scratchConfigHome(t)
+
+	a := newTestApp()
+	a.cfg.Theme = config.ThemeDark
+	d := NewOptionsDialog(a)
+	d.Show()
+	lines := slices.Index(config.AllTreeStyles(), config.TreeStyleLines)
+	plus := slices.Index(config.AllTreeStyles(), config.TreeStylePlus)
+	if got := d.ddTreeStyle.Selected(); got != plus {
+		t.Fatalf("Dark shows tree style %d, want [+]", got)
+	}
+	// A pick as a key or a click makes it: the selection, then OnChange.
+	pick := func(dd *widgets.DropDown, i int) {
+		dd.SetSelected(i)
+		dd.OnChange(i)
+	}
+	// Pick lines for Dark, then visit mc (its default, lines) and set it to [+].
+	pick(d.ddTreeStyle, lines)
+	pick(d.ddTheme, slices.Index(config.AllColorThemes(), config.ThemeLight))
+	if got := d.ddTreeStyle.Selected(); got != plus {
+		t.Fatalf("Light shows %d, want [+]", got)
+	}
+	pick(d.ddTheme, slices.Index(config.AllColorThemes(), config.ThemeMC))
+	if got := d.ddTreeStyle.Selected(); got != lines {
+		t.Fatalf("mc shows %d, want lines", got)
+	}
+	pick(d.ddTreeStyle, plus)
+	pick(d.ddTheme, slices.Index(config.AllColorThemes(), config.ThemeDark))
+	if got := d.ddTreeStyle.Selected(); got != lines {
+		t.Fatalf("back on Dark shows %d, want the lines picked for it", got)
+	}
+	d.apply()
+	savesInFlight.Wait()
+	if a.cfg.TreeStyleFor(config.ThemeDark) != config.TreeStyleLines ||
+		a.cfg.TreeStyleFor(config.ThemeMC) != config.TreeStylePlus ||
+		a.cfg.TreeStyleFor(config.ThemeLight) != config.TreeStylePlus ||
+		a.cfg.TreeStyleFor(config.ThemeMCRetro) != config.TreeStyleLines {
+		t.Fatalf("saved tree styles = %v", a.cfg.TreeStyles)
+	}
+	if !a.explorer.connectedBranches() {
+		t.Fatalf("Dark with lines: explorer not drawing connected branches")
+	}
+	a.cfg.Theme = config.ThemeMC
+	if a.explorer.connectedBranches() {
+		t.Fatalf("mc with [+]: explorer still drawing connected branches")
 	}
 }
 

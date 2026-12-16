@@ -30,9 +30,9 @@ import (
 //
 // gossms hides the selector of a view with only a Columns folder; a pgms
 // view always has three (explorer_relations.go), so there is no such case.
-// The definition is not highlighted until P9.2's sqledit exists, as the
-// Properties sheets' Definition pages are not, and its wrap waits for P9's
-// Edit > Word Wrap.
+// The definition's wrap waits for P9's Edit > Word Wrap. A write's
+// completion that both invalidates the node and reloads a folder reads the
+// composite once (DetailBrowser.batchInvalidations).
 
 // objectDetailConfig is what an object type's Details view reads.
 type objectDetailConfig struct {

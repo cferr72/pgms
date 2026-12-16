@@ -60,6 +60,14 @@ type DetailBrowser struct {
 	// tell whether to refetch immediately or just drop the cache entry.
 	currentNode *explorerNode
 
+	// invalidationDepth counts the batchInvalidations open around a write's
+	// completion; while it is above zero a refetch of the node on screen is
+	// recorded in invalidatedNode and run once, as the last batch ends
+	// (gossms 7a4eea0): a REINDEX's own Invalidate and its index folder's
+	// reload would otherwise read the composite twice.
+	invalidationDepth int
+	invalidatedNode   *explorerNode
+
 	// cache holds the last successful fetch per node, so reselecting a node
 	// already shown doesn't re-hit the network. Only a Refresh or a fresh node
 	// forces a refetch (a folder reload replaces its children with new
@@ -187,6 +195,8 @@ func NewDetailBrowser() *DetailBrowser {
 	grid := controls.NewDataGrid()
 	grid.SetCellCursor(true)
 	grid.SetFrameEdges(true, true) // flush in the panel frame: docs/ui-rules.md § Panels
+	grid.SetLeadingSeparator(theme.Active().ShowGridLeadingSeparator)
+	grid.SetTrailingSeparator(theme.Active().ShowGridTrailingSeparator)
 	// Numeric columns right-align.
 	grid.SetAutoAlign(listAutoAlign)
 	db := new(DetailBrowser{
@@ -264,6 +274,7 @@ func (db *DetailBrowser) SetActive(v bool) {
 // close stops whatever the browser is loading, an embedded one's included:
 // for a composite's child leaving with its pane.
 func (db *DetailBrowser) close() {
+	db.invalidatedNode = nil
 	db.run.supersede()
 	if db.principalPane != nil {
 		db.principalPane.close()
@@ -290,6 +301,7 @@ func (db *DetailBrowser) ShowNodeDetails(app *App, node *explorerNode) {
 		return
 	}
 	db.run.supersede()
+	db.invalidatedNode = nil
 	prev := db.currentNode
 	db.currentNode = node
 	if db.preparePrincipalPane(app, node) {
@@ -490,7 +502,7 @@ func (db *DetailBrowser) Invalidate(app *App, node *explorerNode) {
 			p.child.InvalidateWhere(app, same)
 			delete(db.cache, db.currentNode)
 			db.run.forget(db.currentNode)
-			db.ShowNodeDetails(app, db.currentNode)
+			db.refetchInvalidated(app, db.currentNode)
 		}
 	}
 	// A role's pages, all of them for the role's own Refresh.
@@ -500,7 +512,7 @@ func (db *DetailBrowser) Invalidate(app *App, node *explorerNode) {
 	delete(db.cache, node)
 	db.run.forget(node)
 	if db.currentNode == node {
-		db.ShowNodeDetails(app, node)
+		db.refetchInvalidated(app, node)
 	}
 }
 
@@ -549,7 +561,57 @@ func (db *DetailBrowser) InvalidateWhere(app *App, match func(*explorerNode) boo
 	if cur := db.currentNode; cur != nil && (match(cur) || folderChanged) {
 		delete(db.cache, cur)
 		db.run.forget(cur)
-		db.ShowNodeDetails(app, cur)
+		db.refetchInvalidated(app, cur)
+	}
+}
+
+// refetchInvalidated shows node again, read afresh — or, inside
+// batchInvalidations, once the batch ends.
+func (db *DetailBrowser) refetchInvalidated(app *App, node *explorerNode) {
+	if db.invalidationDepth > 0 {
+		db.invalidatedNode = node
+		return
+	}
+	db.ShowNodeDetails(app, node)
+}
+
+// batchInvalidations runs action, whose Invalidate and InvalidateWhere
+// calls (a tree reload's included) refetch the node on screen, and a
+// composite's embedded folder, at most once each, after it. Nil-safe:
+// action runs anyway.
+func (db *DetailBrowser) batchInvalidations(app *App, action func()) {
+	if db == nil {
+		action()
+		return
+	}
+	db.invalidationDepth++
+	// The pane action shows may not be the one it ends on: the child its
+	// first invalidation saw is the one whose batch is closed.
+	var child *DetailBrowser
+	if p := db.objectPane; p != nil && p.child != nil {
+		child = p.child
+		child.invalidationDepth++
+	}
+	defer func() {
+		if child != nil {
+			child.endInvalidations(app)
+		}
+		db.endInvalidations(app)
+	}()
+	action()
+}
+
+// endInvalidations closes one batchInvalidations level, running the
+// refetch it held back when it is the last and the node is still shown.
+func (db *DetailBrowser) endInvalidations(app *App) {
+	db.invalidationDepth--
+	if db.invalidationDepth != 0 {
+		return
+	}
+	node := db.invalidatedNode
+	db.invalidatedNode = nil
+	if node != nil && db.currentNode == node {
+		db.ShowNodeDetails(app, node)
 	}
 }
 
@@ -666,7 +728,8 @@ func (db *DetailBrowser) DrawContent(s tcell.Screen) {
 		return
 	}
 	db.refreshFolderPrefix()
-	db.grid.SetTrailingSeparator(true)
+	db.grid.SetLeadingSeparator(theme.Active().ShowGridLeadingSeparator)
+	db.grid.SetTrailingSeparator(theme.Active().ShowGridTrailingSeparator)
 	db.grid.Draw(s)
 	db.drawCharts(s)
 }

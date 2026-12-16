@@ -37,13 +37,6 @@ Items that need nothing the lab lacks (four superuser clusters pg15–pg18, tmux
 `scripts/wintest.sh`). Each is verified in the built binary (`verification.md`);
 delete an item here when done. Order is a suggestion.
 
-- **W3 Grid edges from the theme** (gossms `bab00df`, Details half; the result-grid
-  half comes with it).
-- **W4 MC tree branches** (gossms `30e0c2b`, `9c4c5a4`): connected branches,
-  three-column levels, icon-free roots under MC.
-- **W5 Composite Table and View Details** (gossms `7a4eea0`, `7146fe8`, fixes
-  `30c4947`, `15bcb18`): metrics plus child-family grids for a table; read-only
-  definition editor above the columns for a view.
 - **W6 P9 gossms ports** (§ Upstream drift, "For later phases"): completion
   mechanics (`fa9d965`, `d6a56a3`, `10d1d9f`), active query database in Object
   Explorer (`2874a6f`, `51cd9db`, `660bbca`, `aa2c8c7`, `fbab00c`), current-line
@@ -125,11 +118,6 @@ yet ported**, in areas pgms has built:
   caption with edition, the last-refresh time and a Refresh icon in the
   panel title (`panel_title.go`); no duplicate server identity in the root
   heading.
-- **MC tree branches** (`30e0c2b`, with `9c4c5a4`'s Options tree style):
-  connected branches, three-column levels, icon-free roots under MC.
-- **Composite Table and View Details** (`7a4eea0`, `7146fe8`, fixes
-  `30c4947`, `15bcb18`): metrics plus embedded child-family grids for a
-  table; a read-only definition editor above the columns for a view.
 - **Grid edges from the theme** (`bab00df`, its Details half).
 
 **tuikit/gokit features reviewed 2026-12-10 and not yet adopted**: none
@@ -161,8 +149,7 @@ gossms code they read; listed so none is missed:
   styling and titles (`7db3af8`, `4cbf700`).
 - P12: tree Left goes to the parent (`1d2063c`), gesture routing
   (`38df344`, `f4e617b`), scroll clamp after collapse (`c1cf5cd`),
-  `StyleTreeSelected` (`fbab00c`), partly visible graph tiles (`ecb46e4`),
-  MC tree rendering (`30e0c2b`).
+  `StyleTreeSelected` (`fbab00c`), partly visible graph tiles (`ecb46e4`).
 - P15: Microsoft Store packaging (`a71a4d2`, `50d9512`, `cdf8461`,
   `f8a1bd3`, `44b1146`, `00ba8e0`) only through P15.2.5. (`wintest.sh` env,
   `36c62ca`, ported at P15.1.6.)
@@ -320,7 +307,7 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   definition): the full text is Properties' (P8.5) and Script As's (P10).
   A function's, procedure's, trigger's and event trigger's definition is
   the object view's (`detail_browser_object_pane.go`, gossms `d049b49`); a
-  view's comes with the composite View Details (§ Upstream drift).
+  view's is the composite View Details'.
 - **The object view's definition does not wrap** until P9's Edit > Word
   Wrap (gossms's `toggleWordWrap` sets it on the editor too); it is
   highlighted since P9.2, as are the Properties Definition pages and the

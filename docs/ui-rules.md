@@ -51,6 +51,17 @@ Added as code lands. Expected first entries:
   meets it. A new panel grid, editor or viewport does the same. Property
   sheets need nothing: tuikit's `PropertySheet` frames its forms. Test:
   `TestWorkspaceFrameTracksLayoutAndFocus`.
+  Query results and Details read the palette's `ShowGridLeadingSeparator`/
+  `ShowGridTrailingSeparator` at draw time (MC Retro hides both), so a theme
+  change applies live; the Details leading bar still yields to `SetFrameEdges`.
+- **Tree style is projected, never stored** (gossms `30e0c2b`, `9c4c5a4`).
+  `ObjectExplorer.row` adds the lines style's `/ ` root and `/Folder`
+  decorations and drops icons per icon style; `explorerNode.label` stays
+  what `sameObject` and the SQL see. A change goes through `rebuild`
+  (`RebuildWithConnectedBranches`), which switches the prefix mode and the
+  rows together. Object Explorer and the plan Tree tab share
+  `core.AppendTreePrefix`, not input policies. Test:
+  `explorer_tree_style_test.go`.
 - **Panel popups are drawn after the frames are joined** (gossms
   `f47631a`, tuikit `89b448a`). A panel with floating children (a grid's
   cell menu or Show Value, a plan view's, the editor's completion)

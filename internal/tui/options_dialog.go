@@ -23,6 +23,7 @@ type OptionsDialog struct {
 	app *App
 
 	ddTheme        *widgets.DropDown
+	ddTreeStyle    *widgets.DropDown // config.AllTreeStyles, in that order; ddTheme's theme's
 	ddIconStyle    *widgets.DropDown // config.AllIconStyles, in that order
 	fMaxCellLen    *widgets.InputField
 	fMaxTextLen    *widgets.InputField
@@ -31,6 +32,11 @@ type OptionsDialog struct {
 	cbIntelliSense *widgets.CheckBox
 	cbNeutralize   *widgets.CheckBox
 	fToolsDir      *widgets.InputField // config.ClientToolsDir
+
+	// treeStyles is each theme's tree style as edited so far: ddTreeStyle shows
+	// the one for ddTheme's selection, and apply saves them all. Show fills it
+	// from the config.
+	treeStyles map[config.ColorTheme]config.TreeStyle
 
 	// focusable is the Tab order, top to bottom as sections lays them out;
 	// Tab/Backtab, hit-testing and the clipboard target derive from it, so a new
@@ -52,6 +58,19 @@ func NewOptionsDialog(app *App) *OptionsDialog {
 		themeLabels[i] = config.ColorThemeName(t)
 	}
 	d.ddTheme = widgets.NewDropDown(optionsLabel("Color theme:"), themeLabels, optionsDropDownWidth)
+	d.ddTheme.OnChange = func(int) { d.showTreeStyle() }
+
+	treeStyles := config.AllTreeStyles()
+	treeLabels := make([]string, len(treeStyles))
+	for i, ts := range treeStyles {
+		treeLabels[i] = config.TreeStyleName(ts)
+	}
+	d.ddTreeStyle = widgets.NewDropDown(optionsLabel("Tree style:"), treeLabels, optionsDropDownWidth)
+	d.ddTreeStyle.OnChange = func(i int) {
+		if t, ok := d.selectedTheme(); ok && i >= 0 && i < len(treeStyles) {
+			d.treeStyles[t] = treeStyles[i]
+		}
+	}
 
 	styles := config.AllIconStyles()
 	iconLabels := make([]string, len(styles))
@@ -73,7 +92,7 @@ func NewOptionsDialog(app *App) *OptionsDialog {
 		f.SetInputKind(widgets.InputDigits)
 	}
 	d.focusable = []focusable{
-		d.ddTheme, d.ddIconStyle,
+		d.ddTheme, d.ddTreeStyle, d.ddIconStyle,
 		d.fIndentWidth, d.cbIntelliSense,
 		d.fMaxCellLen, d.fMaxTextLen, d.fMaxFetchRows, d.cbNeutralize,
 		d.fToolsDir,
@@ -102,6 +121,11 @@ func (d *OptionsDialog) Show() {
 			break
 		}
 	}
+	d.treeStyles = make(map[config.ColorTheme]config.TreeStyle)
+	for _, t := range config.AllColorThemes() {
+		d.treeStyles[t] = d.app.cfg.TreeStyleFor(t)
+	}
+	d.showTreeStyle()
 	d.fMaxCellLen.SetValue(strconv.Itoa(d.app.cfg.MaxCellLength))
 	d.fMaxTextLen.SetValue(strconv.Itoa(d.app.cfg.MaxTextColumnLength))
 	d.fIndentWidth.SetValue(strconv.Itoa(d.app.cfg.IndentWidth))
@@ -114,11 +138,35 @@ func (d *OptionsDialog) Show() {
 	d.layout()
 }
 
+// selectedTheme is ddTheme's selection.
+func (d *OptionsDialog) selectedTheme() (config.ColorTheme, bool) {
+	themes := config.AllColorThemes()
+	if i := d.ddTheme.Selected(); i >= 0 && i < len(themes) {
+		return themes[i], true
+	}
+	return 0, false
+}
+
+// showTreeStyle points ddTreeStyle at the selected theme's tree style.
+func (d *OptionsDialog) showTreeStyle() {
+	t, ok := d.selectedTheme()
+	if !ok {
+		return
+	}
+	cur := d.treeStyles[t]
+	for i, ts := range config.AllTreeStyles() {
+		if ts == cur {
+			d.ddTreeStyle.SetSelected(i)
+			return
+		}
+	}
+}
+
 // The Options dialog's geometry. Every labelled control pads its label to
 // optionsLabelWidth, so the input boxes and dropdowns line up in one column.
 const (
 	optionsWidth         = 60
-	optionsHeight        = 22
+	optionsHeight        = 23
 	optionsLabelWidth    = 33 // "Max characters per column (text):", the longest
 	optionsDropDownWidth = 16
 	optionsFieldWidth    = 9
@@ -148,7 +196,7 @@ type optionsSection struct {
 // it, and its control order is the focusable order.
 func (d *OptionsDialog) sections() []optionsSection {
 	return []optionsSection{
-		{"Appearance", []optionsControl{d.ddTheme, d.ddIconStyle}},
+		{"Appearance", []optionsControl{d.ddTheme, d.ddTreeStyle, d.ddIconStyle}},
 		{"Query Editor", []optionsControl{d.fIndentWidth, d.cbIntelliSense}},
 		{"Results", []optionsControl{d.fMaxCellLen, d.fMaxTextLen, d.fMaxFetchRows, d.cbNeutralize}},
 		{"Client Tools (pg_dump, pg_restore, pg_dumpall)", []optionsControl{d.fToolsDir}},
@@ -209,7 +257,7 @@ func (d *OptionsDialog) Draw(s tcell.Screen) {
 // dropDowns are the dialog's dropdowns, top to bottom. Their open lists overlap
 // the controls below them, so Draw paints them last.
 func (d *OptionsDialog) dropDowns() []*widgets.DropDown {
-	return []*widgets.DropDown{d.ddTheme, d.ddIconStyle}
+	return []*widgets.DropDown{d.ddTheme, d.ddTreeStyle, d.ddIconStyle}
 }
 
 // HandleKey processes keyboard events through the focus ring. An open
@@ -252,7 +300,8 @@ type editorIndentHost interface{ SetEditorIndentWidth(n int) }
 // apply commits every setting to the config and persists it. The theme needs
 // only the palette swapped: every style is read from it at draw time. The
 // icon style is read by Object Explorer's rows, rebuilt here so the change
-// shows at once.
+// shows at once; so is each theme's tree style, which the rebuild switches
+// once the theme is set.
 //
 // The indent size needs one step the others don't: the rest are read from
 // cfg where used, but the width lives in each Editor, so it is pushed into
@@ -262,12 +311,15 @@ func (d *OptionsDialog) apply() {
 	styles := config.AllIconStyles()
 	if i := d.ddIconStyle.Selected(); i >= 0 && i < len(styles) {
 		d.app.cfg.IconStyle = styles[i]
-		d.app.explorer.rebuild()
 	}
-	if themes := config.AllColorThemes(); d.ddTheme.Selected() >= 0 && d.ddTheme.Selected() < len(themes) {
-		d.app.cfg.Theme = themes[d.ddTheme.Selected()]
+	if t, ok := d.selectedTheme(); ok {
+		d.app.cfg.Theme = t
 		applyColorTheme(d.app.screen, d.app.cfg.Theme)
 	}
+	for t, ts := range d.treeStyles {
+		d.app.cfg.SetTreeStyle(t, ts)
+	}
+	d.app.explorer.rebuild()
 	if n, err := strconv.Atoi(d.fMaxCellLen.Value()); err == nil && n > 0 {
 		d.app.cfg.MaxCellLength = n
 	} else {

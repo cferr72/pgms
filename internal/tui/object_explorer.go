@@ -93,10 +93,13 @@ func NewObjectExplorer(app *App) *ObjectExplorer {
 	// Its right border is the explorer | panels splitter bar (newVerticalSplitter),
 	// whose drag takes every press on it: the scrollbar can't live there.
 	oe.view.SetInsetScrollbar(true)
+	// Tools > Options > Tree style: mc-style branches or [+] expanders, per
+	// theme (gossms 30e0c2b, 9c4c5a4).
+	oe.view.SetConnectedBranches(oe.connectedBranches())
 	oe.tree = controls.NewTreeModel[*explorerNode](oe.view)
 	oe.tree.Row = oe.row
 	oe.tree.Placeholder = func(*explorerNode) controls.TreeNode {
-		return controls.TreeNode{Label: "Loading...", Icon: nodeIcon(nodeData{Type: NodeLoading}, oe.app.cfg.IconStyle, false)}
+		return controls.TreeNode{Label: "Loading...", Icon: oe.icon(nodeData{Type: NodeLoading}, false)}
 	}
 	oe.tree.Load = app.loadChildren
 	oe.tree.Same = sameObject
@@ -167,7 +170,26 @@ func (oe *ObjectExplorer) AddRoot(sc *db.ServerConn) *explorerNode {
 
 // rebuild projects the tree into the TreeView and puts the selection back
 // (controls.TreeModel.Rebuild): after anything that changes what a row shows.
-func (oe *ObjectExplorer) rebuild() { oe.tree.Rebuild() }
+func (oe *ObjectExplorer) rebuild() {
+	oe.tree.RebuildWithConnectedBranches(oe.connectedBranches())
+}
+
+// connectedBranches reports whether the current theme draws the tree in the
+// lines style.
+func (oe *ObjectExplorer) connectedBranches() bool {
+	return oe.app.cfg.TreeStyleFor(oe.app.cfg.Theme) == config.TreeStyleLines
+}
+
+// icon is the row's icon: in the lines style only Emoji keeps every icon, and
+// Symbols keeps the objects' glyphs; the rest draw none.
+func (oe *ObjectExplorer) icon(data nodeData, expanded bool) rune {
+	style := oe.app.cfg.IconStyle
+	if oe.connectedBranches() && style != config.IconStyleEmoji &&
+		(style != config.IconStyleSymbols || isFixedExplorerFolder(data.Type)) {
+		return 0
+	}
+	return nodeIcon(data, style, expanded)
+}
 
 // ExpandNode expands n and fetches its children if not loaded: the path a
 // click on the expander glyph takes. A connect uses it to open the new server
@@ -387,14 +409,26 @@ func (oe *ObjectExplorer) row(n *explorerNode, depth int) controls.TreeNode {
 		current = activeDatabase(oe.app.activeQueryPanel(), resolveConn(n), n.data.DBName)
 	}
 	style := oe.app.cfg.IconStyle
-	icon := nodeIcon(n.data, style, n.Expanded)
+	hasKids := hasChildren(n.data.Type)
+	icon := oe.icon(n.data, n.Expanded)
+	// The lines style's "/" decorations are display only, as the profile
+	// name is: n.label stays what sameObject and the SQL see.
+	if oe.connectedBranches() {
+		if depth == 0 && n.data.Type == NodeServer {
+			label = "/ " + label
+			icon = 0
+		} else if (style == config.IconStyleSymbols && isFixedExplorerFolder(n.data.Type)) ||
+			(style == config.IconStylePortable && hasKids) {
+			label = "/" + label
+		}
+	}
 	return controls.TreeNode{
 		Label:    label,
 		Icon:     icon,
 		IconText: nodeIconText(icon, style),
 		Dim:      n.data.dimmed(),
 		Emphasis: current,
-		HasKids:  hasChildren(n.data.Type),
+		HasKids:  hasKids,
 	}
 }
 

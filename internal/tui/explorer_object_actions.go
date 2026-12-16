@@ -239,7 +239,7 @@ func (a *App) runDeletes(sc *db.ServerConn, objs []nodeData, ops []*objectOp, ca
 		// listing them is worse than the failure. A cancelled one does too: the
 		// cancel can reach the server after the interrupted drop committed.
 		if done > 0 || err == nil || cancelled {
-			after()
+			a.detailBrowser.batchInvalidations(a, after)
 		}
 	})
 }

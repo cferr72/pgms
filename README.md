@@ -15,7 +15,12 @@ installer, client libraries or separate drivers.
 - **Connect** to PostgreSQL 15 and later: saved connections with history and
   an encrypted password store, libpq service names, `~/.pgpass`, TLS modes
   (`sslmode`), connection strings and URIs.
-- **Object Explorer** with Group by Schema, filters, a Details pane (with
+- **Object Explorer** drawn in either of two tree styles, picked per color
+  theme in Tools > Options > Tree style: **[+]** expanders (Dark and Light's
+  default) or **lines**, Midnight Commander's connected branches (mc and
+  mc - retro's default) with `/ Profile (server)` roots, `/Folder` names
+  and a click on a branch's connector to expand or collapse it. Group by
+  Schema, filters, a Details pane (with
   database and table sizes, and a database's space and row charts; under
   the MC Retro theme, Midnight Commander's `/..` row and `/Folder` names) and
   Properties dialogs for databases, roles, schemas, tables, views,

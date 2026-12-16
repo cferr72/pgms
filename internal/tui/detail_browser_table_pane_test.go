@@ -268,6 +268,54 @@ func TestCompositeFollowsItsFolders(t *testing.T) {
 	}
 }
 
+// A write's completion that both invalidates the table on screen and
+// reloads one of its folders (a REINDEX: afterMaintenance) reads the
+// composite once, after it, inside batchInvalidations (gossms 7a4eea0).
+func TestCompositeBatchesInvalidations(t *testing.T) {
+	f := compositeFake(t)
+	a, db, node := showComposite(t, f, nodeData{Type: NodeTable, Schema: "app", Name: "orders"})
+	a.detailBrowser = db
+	p := db.objectPane
+	columns := p.child.currentNode
+	const sizes = "FROM pg_catalog.pg_class c WHERE c.oid = $1"
+	reads := func() int {
+		n := 0
+		for _, q := range f.Database("appdb").Queries() {
+			if strings.Contains(q.Text, sizes) {
+				n++
+			}
+		}
+		return n
+	}
+	drainUntil(t, a, func() bool { return reads() == 1 }, "the first metrics")
+
+	db.batchInvalidations(a, func() {
+		db.Invalidate(a, node)
+		a.explorer.ReloadFolders(node.data.conn, sameFolderAs(columns))
+		if !db.run.Idle() || !p.child.run.Idle() {
+			t.Error("an invalidation inside the batch started a read")
+		}
+	})
+	if db.invalidationDepth != 0 || p.child.invalidationDepth != 0 || db.invalidatedNode != nil {
+		t.Errorf("batch left depth %d/%d, pending %v", db.invalidationDepth, p.child.invalidationDepth, db.invalidatedNode)
+	}
+	waitComposite(t, a, db)
+	drainUntil(t, a, func() bool { return db.cache[node] != nil }, "the refetched metrics")
+	if got := reads(); got != 2 {
+		t.Errorf("metrics read %d times, want 2: one after the batch", got)
+	}
+	if db.objectPane != p || p.child.currentNode != columns {
+		t.Error("the batch replaced the composite or moved its folder")
+	}
+
+	// Nil-safe: a nil pane still runs the action.
+	ran := false
+	(*DetailBrowser)(nil).batchInvalidations(a, func() { ran = true })
+	if !ran {
+		t.Error("a nil pane's batch skipped its action")
+	}
+}
+
 // A failed folder read shows its error in the selector and the summary and
 // empties the child; a node of the same connection disconnected says so.
 func TestCompositeShowsItsFailure(t *testing.T) {
