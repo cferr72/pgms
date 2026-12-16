@@ -528,15 +528,22 @@ func TestNotInstalled(t *testing.T) {
 // folder, at none.
 func TestDbFolderDialogFromASchemaGroup(t *testing.T) {
 	a := newTestApp()
-	sc := unprobed(t)
+	sc, f := opFake(t)
+	// A showing's prefetch reads schemas, sequences and roles; the test waits
+	// for it so no read is in flight when the fake closes.
+	f.On("FROM pg_catalog.pg_roles r", pgmotest.Rows())
+	f.On("FROM pg_catalog.pg_class c", pgmotest.Rows())
+	f.On("FROM pg_catalog.pg_namespace n", rowsOf(schemaTypes, schemaRow("app")))
 	group := folderNode(sc, NodeSchemaGroup)
 	group.data.GroupOf, group.data.Schema = NodeSequences, "app"
 	d := a.newSequenceDialog()
 	d.show(sc, group)
+	loaded(t, a, &d.newObjectDialog)
 	if d.folder != NodeSequences || d.schema != "app" || d.dbName != pgmotest.DefaultDatabase {
 		t.Errorf("from a group: folder %s, schema %q, database %q", nodeTypeName(d.folder), d.schema, d.dbName)
 	}
 	d.show(sc, folderNode(sc, NodeSequences))
+	loaded(t, a, &d.newObjectDialog)
 	if d.folder != NodeSequences || d.schema != "" {
 		t.Errorf("from the folder: folder %s, schema %q", nodeTypeName(d.folder), d.schema)
 	}

@@ -31,6 +31,66 @@ goSSMS's SQL Server-specific server-tenant discovery; guest/resource tenants may
 an explicit override. No CLI dependency or disk cache was needed.
 This does not complete the broader P16.2 authentication roadmap.
 
+## Work list: doable with the current lab (2026-12-16)
+
+Items that need nothing the lab lacks (four superuser clusters pg15–pg18, tmux,
+`scripts/wintest.sh`). Each is verified in the built binary (`verification.md`);
+delete an item here when done. Order is a suggestion.
+
+- **W2 Details pane titles** (gossms `4cbf700`): connection caption with edition,
+  last-refresh time and Refresh icon in the panel title (`panel_title.go`); no
+  duplicate server identity in the root heading.
+- **W3 Grid edges from the theme** (gossms `bab00df`, Details half; the result-grid
+  half comes with it).
+- **W4 MC tree branches** (gossms `30e0c2b`, `9c4c5a4`): connected branches,
+  three-column levels, icon-free roots under MC.
+- **W5 Composite Table and View Details** (gossms `7a4eea0`, `7146fe8`, fixes
+  `30c4947`, `15bcb18`): metrics plus child-family grids for a table; read-only
+  definition editor above the columns for a view.
+- **W6 P9 gossms ports** (§ Upstream drift, "For later phases"): completion
+  mechanics (`fa9d965`, `d6a56a3`, `10d1d9f`), active query database in Object
+  Explorer (`2874a6f`, `51cd9db`, `660bbca`, `aa2c8c7`, `fbab00c`), current-line
+  highlight (`1d2063c`), SQL input keeping line endings (`56a219c`), opening `.sql`
+  files from the command line (`808eb11`, `42bdeb2`), picture brightness/contrast
+  and gotuipic v0.0.3 (`abe5a4c`, `c6ab6cf`, `e2e6913`).
+- **W7 P11/P12 gossms ports** (same list): chart tooltips via `charts.Pin`
+  (`7be40cb`), scrollbar drags (`38df344`), column widths kept (`8a7c238`), one
+  refresh control (`bcdf7f4`, `ff18f68`), header styling (`7db3af8`), tree Left to
+  parent (`1d2063c`), gesture routing (`f4e617b`), scroll clamp (`c1cf5cd`),
+  partly visible graph tiles (`ecb46e4`).
+- **W8 Script Changes in a query window** (§ P9.4, P8.5a): open in a query tab on
+  the dialog's connection/database as gossms's `openQueryWithText`; retire
+  `ScriptDialog`, update its three callers.
+- **W9 Foreign servers and user mappings** as tree nodes under the wrapper
+  (§ P8.1; pgmo `ForeignServers`, `UserMappings`), then their scripting
+  (§ P10.1) and delete.
+- **W10 Sizes** for materialized views, indexes and schemas (§ P8.4c): pgmo
+  per-index and per-schema reads first, then the Details columns.
+- **W11 Publication and subscription detail** (§ P14.3): tables, column lists,
+  row filters (`Publication.Tables`, `Subscription.Tables`) as child folders or
+  Properties pages.
+- **W12 Fragmentation page** (§ P8.5c): index Properties page from pgstattuple
+  (`Database.BTreeIndexStats`).
+- **W13 Top Queries interval view** (§ P11.5): difference two reads in P11.1's
+  store for window views and a per-query history chart.
+- **W14 Cheaper query-panel completion** (§ P9.3): prefix cache resuming from the
+  last `;` before an edit, if a large script shows the cost.
+- **W15 P16 command line** (P16.1/P16.2; every gossms `internal/cli` commit:
+  safety classification, parameters, output escaping, response-file encodings);
+  includes `pgms profile test` (§ P7.5).
+- **W16 tuikit changes (announce first, note impact on gossms, record in
+  `PLAN.md` § tuikit changes)**: `TypedConfirmDialog` option for DROP DATABASE
+  WITH (FORCE) (§ P8.7a); per-row lock in `ToggleGridRow` (§ P8.6, P8.7b); RadioBox
+  ↑/↓ stepping (§ P8.7c).
+- **W17 Smaller known gaps**: Windows-safe Validate command line quoting
+  (§ P13.4); Backup/Restore extra switches (§ P13.3/P13.4); Max fetch rows inside a
+  transaction (§ P9.5); user type names in `ColumnTypes` (§ P9.5).
+
+Not on this list (needs more than the lab has, or the author): a physical standby
+(P14.3), `verify-full`, non-superuser live runs, `track_io_timing`, `pgbench`,
+packaging keys and the v0.1.0 tag (P15.2), macOS/Store installs, the Entra MFA
+acceptance above.
+
 ## Version support: the policy
 
 The floor is **PostgreSQL 15** (`PLAN.md` D2), the oldest lab cluster. Every
@@ -689,14 +749,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **Naming opens a pool per database** with unnamed relations, kept until
   pgmo evicts it; those idle connections show on Processes with Idle
   Sessions on, as the monitor's own application name.
-- **`internal/tui` flakes, found at P11.5**: about one full package run in
-  fifteen fails `TestDbFolderDialogFromASchemaGroup` or
-  `TestEmbeddedDrillFindsTheTreeFolder`. The first's `d.show` starts the
-  dialog's async schema read (`new_sequence_dialog.go`) on a fake with no
-  `pg_namespace` rule, and pgmotest fails the test when that read lands
-  before it ends ("no rule answers query … pg_namespace"); the second is
-  likely the same shape. A rule for the read (or waiting for it) fixes
-  each; not done in P11.5.
 
 ## P11.5 Top Queries: what it leaves out
 

@@ -329,8 +329,10 @@ func TestEmbeddedDrillFindsTheTreeFolder(t *testing.T) {
 	}
 	drainUntil(t, a, func() bool {
 		_, known := sc.CachedDatabasePrivileges("appdb")
-		return known
-	}, "the database privilege probe")
+		// The drill's selection reloads the Details pane; no read may be in
+		// flight when the fake closes.
+		return known && db.run.Idle() && (db.objectPane == nil || db.objectPane.child == nil || db.objectPane.child.run.Idle())
+	}, "the database privilege probe and the Details reload")
 }
 
 // A grid too short to show a data row claims no key (gossms f47631a's
