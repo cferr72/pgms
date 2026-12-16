@@ -14,13 +14,15 @@ transaction wrapper are PostgreSQL's.
 **This document grows per phase.** It states only what is implemented. Today
 (P16.1, W15) the commands are `version`, `help`, `agent guide/schema/context`,
 `profile list/show/test`, `server info`, `server log`, `server config
-list/get`, `db list/info/space/table-sizes`, `query classify/run/parse` and
+list/get`, `db list/info/space/table-sizes`, `object
+list/search/describe/definition`, `query classify/run/parse` and
 `plan estimated/actual`; the formats `text`, `json`,
-`jsonl`, `csv`, `tsv` and `markdown`. `profile test`, the `server` and `db`
-commands, `query run`, `query parse`, the `plan` commands, `agent context`
-and `agent guide` given a connection connect; nothing else does. gossms's
-other groups (`object`, `script`, `data`, `monitor`, `security`, `job`,
-`maint`), the writing `db` commands (`db set`, `db create/drop`, scoped
+`jsonl`, `csv`, `tsv` and `markdown`. `profile test`, the `server`, `db`
+and `object` commands, `query run`, `query parse`, the `plan` commands,
+`agent context` and `agent guide` given a connection connect; nothing else
+does. `object dependencies/indexes/stats`, gossms's other groups
+(`script`, `data`, `monitor`, `security`, `job`, `maint`), the writing
+`db` commands (`db set`, `db create/drop`, scoped
 configurations), `server config set/reset`, `agent context`'s
 `--target-database`, and `query run`'s `--max-rows-affected` are later work
 (`docs/open-threads.md`); gossms's `--continue-on-error`, `--statistics`,
@@ -419,8 +421,8 @@ CLI_SCHEMA: 1.0
 - A record prints as `KEY: value` lines; the key is the JSON key in
   `UPPER_SNAKE` (`cliSchema` → `CLI_SCHEMA`). A null value prints `KEY:`, as
   an empty one does.
-- A multi-line record value (gossms's `object definition`; no pgms command
-  has one yet) is not a `KEY:` line: it follows the record as its own
+- A multi-line record value (`object definition`'s `definition`, the only
+  one) is not a `KEY:` line: it follows the record as its own
   section, `=== DEFINITION (n lines) ===` and then exactly n lines.
 - A result set is `=== RESULT n (r rows, truncated: no) ===` (or `r of t rows,
   truncated: yes`); a command that returns several fixed sets names each,
@@ -637,6 +639,8 @@ second Ctrl+C kills the process.
 | `server config list` / `server config get <name>...` | read | § Server |
 | `db list` / `db info <name>` | read | § Databases |
 | `db space <name>\|--all` / `db table-sizes <name>` | read | § Databases |
+| `object list` / `object search <text>` | read | § Objects |
+| `object describe <object>` / `object definition <object>` | read | § Objects |
 | `query classify` | read | Classifies a script without connecting (§ Safety) |
 | `query run` | read | Runs a script, gated by `--allow` on what it does (§ Running SQL); `--param` binds `$n` (§ Parameters) |
 | `query parse` | read | Record: `valid`, `statementCount` (statements the server checked), `detectedClass`; each error a `SQL_ERROR` with its script line (§ Checking SQL) |
@@ -803,6 +807,106 @@ the server on each call.
 - Not ported: gossms's `db files` (PostgreSQL keeps a directory per
   tablespace, not files a database lists) and `db log-usage` (the WAL is
   the cluster's, not a database's).
+
+## Objects
+
+The `object` group is gossms's discovery commands over the connection's
+database (the profile's, or `-d`; the header's `DATABASE` names it — there
+is no per-command database argument). They read pgmo's object search
+(`Database.Search`, `SearchDefinitions`, `SearchColumns`) and each family's
+read. Every role reads the catalog whole, so nothing is left out for want
+of a privilege; a read the server refuses is `PERMISSION_DENIED` (exit
+`9`).
+
+- **Kinds** (`--type`, and every `type` column and field): `table`
+  (partitioned ones and partitions too), `view`, `materialized_view`,
+  `foreign_table`, `sequence`, `function`, `procedure`, `aggregate`,
+  `trigger`, `type` (enum, composite, range, base — a table's row type and
+  the array types are left out), `domain`, `schema` (listing only).
+  gossms's `synonym` has no counterpart.
+- **Object names.** `<object>` is `schema.name`, or `name` alone when one
+  object has it (looked up in every schema, the system ones included:
+  `pg_class` is `pg_catalog.pg_class`), or `database.schema.name` when the
+  database is the connection's (else a usage error naming `-d`: PostgreSQL
+  has no cross-database reference). Each part folds as the server folds
+  an identifier — unquoted ASCII lower-cased, `"Quoted"` kept as is —
+  never compared case-insensitively. A routine's overload is picked by its
+  argument types, `name(int, text)`, resolved by the server
+  (`to_regtype`: `int` is `integer`, an unqualified user type found on the
+  search_path); a trigger, named per table, by `trigger ON
+  [schema.]table`, as `DROP TRIGGER` spells it. `identity` (below) is
+  accepted back as written. `--type` narrows to one kind when a name is
+  another kind's too (a range type and its constructor functions). Two or
+  more matches are `USAGE_ERROR` (exit `2`) listing each `kind identity`
+  with how to pick one; none is `NOT_FOUND` (exit `8`) with up to five
+  user objects whose names contain it, case ignored (`orders` suggests
+  `"Orders"`), equal-but-for-case first. More than three parts, an empty
+  part, an unclosed quote or argument list is `USAGE_ERROR`.
+- **`object list`**, one row per object by kind (in `--type`'s order),
+  schema, name: `schema` (NULL for a schema row), `name`, `type`,
+  `identity` (`pg_identify_object`'s, schema-qualified whatever the
+  search_path: `app.total(integer,pg_catalog.date)`, `audit on
+  app."Orders"`), `table` (a trigger's), `is_system`, `extension` (the
+  extension it belongs to). `--type` takes a list; `--schema` (equal) and
+  `--name` (contains) fold as an identifier, no wildcards — a schema row
+  matches either by its own name. Objects in the system schemas
+  (`pg_catalog`, `information_schema`, `pg_toast`) and those schemas only
+  with `--include-system`.
+- **`object search <text> [--in name|definition|column]`**: `name`
+  (default) — the objects `object list` lists, schemas aside, whose name
+  contains the text folded as an identifier; `definition` — views,
+  materialized views, functions and procedures whose definition contains
+  the text **as written, case included** (a view's query as
+  `pg_get_viewdef` renders it, a routine's body; a C or internal function
+  has none); `column` — the columns of tables, views, materialized views
+  and foreign tables whose name contains the text folded, adding `column`,
+  `column_number`, `data_type`. `%` and `_` are literal. Rows: `schema`,
+  `name`, `type`, then `identity` and `table`, or the column's. System
+  schemas only with `--include-system`. Empty text is `USAGE_ERROR`.
+- **`object describe <object> [--type <kind>]`**, a record: `schema`,
+  `name`, `type`, `identity`, `oid`, `owner` (not a trigger's),
+  `isSystem`, `extension`, `comment`, then per kind — table
+  `partitioned`, `persistence`, `rowEstimate` (`reltuples`, NULL before
+  the first ANALYZE), `partitionKey`, `partitionBound`, `inherits`,
+  `tablespace`, `rowSecurity`, `forceRowSecurity`; view `checkOption`,
+  `securityBarrier`, `securityInvoker`; materialized view `populated`,
+  `rowEstimate`, `tablespace`; foreign table `server`, `options`,
+  `partitionBound`, `inherits`; sequence `dataType`, `startValue`,
+  `increment`, `minValue`, `maxValue`, `cache`, `isCycling`, `ownedBy`,
+  `isIdentity`; function `language`, `returns`, `volatility`, `strict`,
+  `securityDefiner`, `leakproof`, `parallel`, `settings`; procedure
+  `language`, `securityDefiner`, `settings`; aggregate `returns`,
+  `transitionFunction`, `stateType`, `finalFunction`, `combineFunction`,
+  `parallel`; trigger `table`, `timing`, `events`, `updateColumns`,
+  `level`, `function`, `enabled`, `isConstraint`, `hasCondition`,
+  `inherited`; type `kind`, and `labels` (enum) or `subtype`,
+  `multirange` (range); domain `baseType`, `notNull`, `default`,
+  `collation`. Named sets — table: `columns`, `constraints`, `indexes`,
+  `triggers`; view: `columns`, `triggers`; materialized view: `columns`,
+  `indexes`; foreign table: `columns`; function, procedure, aggregate:
+  `parameters`; composite type: `attributes`; domain: `constraints`.
+  `columns`: `number`, `name`, `data_type`, `not_null`, `default`,
+  `identity` (`ALWAYS`, `BY DEFAULT`), `generated` (the expression,
+  `STORED` or `VIRTUAL` marked), `collation` (when not the type's),
+  `primary_key`, `comment`. `constraints`: `name`, `type` (`PRIMARY KEY`,
+  `UNIQUE`, `FOREIGN KEY`, `CHECK`, `EXCLUDE`, and from 18 `NOT NULL`),
+  `columns`, `references` (`schema.table (cols)`), `on_delete`,
+  `on_update`, `definition`, `validated`, `deferrable`. `indexes`: `name`,
+  `method`, `unique`, `primary_key`, `key_columns`, `included_columns`,
+  `predicate`, `constraint`, `valid`, `definition`. `triggers`: `name`,
+  `timing`, `events`, `level`, `function`, `enabled`. `parameters`:
+  `ordinal`, `name`, `mode` (`IN`, `OUT`, `INOUT`, `VARIADIC`, `TABLE`),
+  `data_type`, `default`. gossms's `created`/`modified` have no
+  counterpart (the catalog keeps no dates), nor its hidden-definition
+  warnings. Types and expressions are rendered as the session's
+  search_path shows them, as psql's `\d` does.
+- **`object definition <object> [--type <kind>]`**, a record: `schema`,
+  `name`, `type`, `identity`, `definition` (verbatim, § `text`) — a view's
+  or materialized view's query (`pg_get_viewdef`), a function's or
+  procedure's `CREATE OR REPLACE` (`pg_get_functiondef`), a trigger's
+  `CREATE TRIGGER` (`pg_get_triggerdef`). The server's rendering, not the
+  text as typed: PostgreSQL keeps a view parsed. Any other kind is
+  `USAGE_ERROR` (exit `2`).
 
 ## Running SQL
 

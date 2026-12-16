@@ -33,9 +33,10 @@ type contextFake struct {
 	paths                            []any   // data directory, config file, hba file
 	held                             []string
 	settings                         [][]any
-	sizes                            map[string]int64   // pg_database_size by name; absent is 42501
-	space                            map[string][]any   // SpaceByKind's row, read in the named database
-	tableSizes                       map[string][][]any // TableSizes' rows, read in the named database
+	sizes                            map[string]int64     // pg_database_size by name; absent is 42501
+	space                            map[string][]any     // SpaceByKind's row, read in the named database
+	tableSizes                       map[string][][]any   // TableSizes' rows, read in the named database
+	extra                            func(*pgmotest.Fake) // a test's own responders
 }
 
 func newContextFake() *contextFake {
@@ -122,6 +123,9 @@ func (c *contextFake) server(t *testing.T) *pgmotest.Fake {
 			return pgmotest.Result{Types: []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID,
 				pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID}, Rows: rows}
 		})
+	}
+	if c.extra != nil {
+		c.extra(f)
 	}
 	return f
 }

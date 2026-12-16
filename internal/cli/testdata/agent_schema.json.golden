@@ -247,6 +247,10 @@
       "summary": "List databases, show one database's properties, its space by kind and its largest tables"
     },
     {
+      "name": "object",
+      "summary": "List, find and describe the objects in the connection's database"
+    },
+    {
       "name": "query",
       "summary": "Run, parse and classify SQL"
     },
@@ -328,6 +332,7 @@
             "profile",
             "server",
             "db",
+            "object",
             "query",
             "plan"
           ],
@@ -2042,6 +2047,675 @@
         "pgms db table-sizes -p dev appdb",
         "pgms db table-sizes -p dev appdb --top 10 --sort-by rows",
         "pgms db table-sizes -p dev appdb --schema sales --top 0 --unit kb -o json"
+      ]
+    },
+    {
+      "path": "object list",
+      "summary": "List objects: tables, views, materialized views, foreign tables, sequences, functions, procedures, aggregates, triggers, types, domains, schemas",
+      "description": "One row per object of the connection's database (-d, or the profile's), by kind as --type lists them, then schema and name. identity is the object as PostgreSQL identifies it, schema-qualified, a routine with its argument types and a trigger with its table — what the other object commands take. --schema keeps the one schema and --name the names containing the text, each folded as PostgreSQL folds an identifier (unquoted lower-cased, \"Quoted\" kept) — no wildcards. Objects in the system schemas (pg_catalog, information_schema, pg_toast) and those schemas only with --include-system. extension names the extension an object belongs to. A type is an enum, composite, range or base type: a table's row type and the array types are left out.",
+      "operationClass": "read",
+      "arguments": [],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--type",
+          "short": null,
+          "type": "list",
+          "enum": [
+            "table",
+            "view",
+            "materialized_view",
+            "foreign_table",
+            "sequence",
+            "function",
+            "procedure",
+            "aggregate",
+            "trigger",
+            "type",
+            "domain",
+            "schema"
+          ],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Only these kinds (default: all)"
+        },
+        {
+          "name": "--schema",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Only objects in this schema (folded as an identifier)"
+        },
+        {
+          "name": "--name",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Only names containing this text (folded as an identifier)"
+        },
+        {
+          "name": "--include-system",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-include-system",
+          "env": null,
+          "help": "Also list the system schemas and their objects"
+        }
+      ],
+      "examples": [
+        "pgms object list -p dev --type table --schema sales",
+        "pgms object list -p dev --type function,procedure --name order -o json",
+        "pgms object list -p dev --type view --schema pg_catalog --name stat --include-system"
+      ]
+    },
+    {
+      "path": "object search",
+      "summary": "Find objects by name, by text in their definition, or by column name",
+      "description": "Looks in the connection's database for <text>, outside the system schemas unless --include-system. --in name (default) finds the objects object list lists, schemas aside, whose name contains the text, folded as an identifier (unquoted lower-cased, \"Quoted\" kept). --in definition finds the views, materialized views, functions and procedures whose definition contains the text as written, case and all — a view's query as the server renders it, a routine's body (a C or internal function has none). --in column finds the columns of tables, views, materialized views and foreign tables whose name contains the text, folded as an identifier, adding the column and its data type to each row. % and _ are literal.",
+      "operationClass": "read",
+      "arguments": [
+        {
+          "name": "text",
+          "help": "The text to find",
+          "format": null,
+          "required": true,
+          "repeat": false
+        }
+      ],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--in",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "name",
+            "definition",
+            "column"
+          ],
+          "default": "name",
+          "negation": null,
+          "env": null,
+          "help": "Where to look"
+        },
+        {
+          "name": "--include-system",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-include-system",
+          "env": null,
+          "help": "Also search the system schemas"
+        }
+      ],
+      "examples": [
+        "pgms object search -p dev customer",
+        "pgms object search -p dev customer_id --in column",
+        "pgms object search -p dev \"now()\" --in definition -o json"
+      ]
+    },
+    {
+      "path": "object describe",
+      "summary": "Describe one object: columns, constraints, indexes and triggers, a routine's parameters, a type's or sequence's facts",
+      "description": "A record — schema, name, type, identity, oid, owner, isSystem, extension, comment, then what the kind adds — and the sets that kind has. A table: sets columns, constraints, indexes, triggers. A view: columns, triggers; a materialized view: columns, indexes; a foreign table: columns. A function, procedure or aggregate: parameters. A composite type: attributes; a domain: constraints. A trigger, sequence, enum or range type is the record alone. The name is looked up in the system schemas too (pg_catalog.pg_class). Names in definitions and types are as the session's search_path shows them, as psql's \\d shows them.",
+      "operationClass": "read",
+      "arguments": [
+        {
+          "name": "object",
+          "help": "The object: schema.name, or a name alone when one schema has it; f(int, text) for a routine's overload, trg ON schema.table for a trigger",
+          "format": "schema.name",
+          "required": true,
+          "repeat": false
+        }
+      ],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--type",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "table",
+            "view",
+            "materialized_view",
+            "foreign_table",
+            "sequence",
+            "function",
+            "procedure",
+            "aggregate",
+            "trigger",
+            "type",
+            "domain"
+          ],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "The object's kind, when the name is another kind's too"
+        }
+      ],
+      "examples": [
+        "pgms object describe -p dev sales.orders",
+        "pgms object describe -p dev sales.orders -o json",
+        "pgms object describe -p dev \"sales.total(int, date)\"",
+        "pgms object describe -p dev \"audit ON sales.orders\""
+      ]
+    },
+    {
+      "path": "object definition",
+      "summary": "Show the SQL of a view, materialized view, function, procedure or trigger",
+      "description": "A record — schema, name, type, identity — and the definition as the server renders it: a view's or materialized view's query (pg_get_viewdef), a routine's CREATE OR REPLACE statement (pg_get_functiondef), a trigger's CREATE TRIGGER (pg_get_triggerdef). Text prints it after the record under an === DEFINITION (n lines) === marker, line breaks kept, and --max-col-width does not cut it; JSON gives it as one string. Any other kind is a usage error: pgms script object (not yet ported) scripts the rest. Names inside it are as the session's search_path shows them.",
+      "operationClass": "read",
+      "arguments": [
+        {
+          "name": "object",
+          "help": "The object: schema.name, or a name alone when one schema has it; f(int, text) for a routine's overload, trg ON schema.table for a trigger",
+          "format": "schema.name",
+          "required": true,
+          "repeat": false
+        }
+      ],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--type",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "table",
+            "view",
+            "materialized_view",
+            "foreign_table",
+            "sequence",
+            "function",
+            "procedure",
+            "aggregate",
+            "trigger",
+            "type",
+            "domain"
+          ],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "The object's kind, when the name is another kind's too"
+        }
+      ],
+      "examples": [
+        "pgms object definition -p dev sales.order_totals",
+        "pgms object definition -p dev \"sales.total(int, date)\" -o json"
       ]
     },
     {

@@ -1773,3 +1773,47 @@ W15, gossms's `db list`, `db info`, `db space` and `db table-sizes`
   directory) and `db log-usage` (the WAL is the cluster's). The writing
   commands (`db set`, `db create/drop`, scoped configurations) wait for
   the write gate.
+
+## Command line: the object read group (2026-12-17)
+
+W15, gossms's `object list`, `object search`, `object describe` and
+`object definition` (`docs/cli.md` § Objects).
+
+- **Names fold, never compare case-insensitively.** gossms compares under
+  the catalog collation; PostgreSQL names are exact once folded, so each
+  part of `<object>` and every `--schema`/`--name` goes through
+  `pgsql.SplitIdentifiers`/`FoldIdent`. `--in definition` matches the text
+  as written (pgmo's `SearchDefinitions`): it is SQL text, not a name. Only
+  the NOT_FOUND hint ignores ASCII case, to point `orders` at `"Orders"`.
+- **Overloads by argument types, triggers by table.** A schema holds many
+  routines of one name and triggers are named per table, so a name alone
+  is often ambiguous where gossms's never is. `name(int, text)` resolves
+  each type on the server (pgmo `Database.TypeOIDs`, `to_regtype`: the
+  SQL aliases, an unqualified user type on the search_path, as `DROP
+  FUNCTION` resolves it); `trigger ON [schema.]table` is `DROP TRIGGER`'s
+  spelling. `pg_identify_object`'s identity, which `object list` prints,
+  parses back as either form. `--type` covers the rest (a range type and
+  its constructor functions share a name).
+- **Three parts are database.schema.name** only for the connection's
+  database, as gossms; PostgreSQL refuses any other database in a name
+  too. A three-part trigger table (`trg ON db.schema.table`) likewise.
+- **The kinds are the schema's Object Explorer folders**, read through one
+  pgmo `Search` (one round trip, extension membership and system origin
+  included), plus `schema` from `Schemas`. `synonym` has no counterpart;
+  `materialized_view`, `foreign_table`, `aggregate`, `domain` are
+  PostgreSQL's. The kind words use `_` for pgmo's spaces, as gossms's
+  `system_table`.
+- **Name lookups include the system schemas** (`object describe pg_class`
+  works, as `\d pg_class`); listings and searches leave them out unless
+  `--include-system`, as gossms's `--include-system`.
+- **`object definition` is the server's rendering**: a view is stored
+  parsed, so `pg_get_viewdef` is all there is; a routine's is
+  `pg_get_functiondef`'s `CREATE OR REPLACE`, a trigger's
+  `pg_get_triggerdef`. Aggregates, sequences, types and the rest are
+  refused (gossms refuses tables alike): `script object` is their command.
+- **No hidden-definition warnings**: PostgreSQL shows every role every
+  catalog row and definition, unlike SQL Server's metadata visibility.
+  gossms's `created`/`modified` have no counterpart.
+- **`object search --in column` is pgmo's new `SearchColumns`**, the
+  column criteria folded as a name filter's and the relation filtered by
+  an `ObjectFilter`, gosmo's `SearchColumns` in pgmo's filter idiom.

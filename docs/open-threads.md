@@ -43,13 +43,17 @@ delete an item here when done. Order is a suggestion.
   classify/run/parse` (`--allow`, `--dry-run`, `--transaction`, `--timeout`,
   `--param`), `plan estimated/actual`, the PostgreSQL classifier, `agent
   context` with the guide's environment section and `missing_permissions`,
-  `server info`, `server log`, `server config list/get` and `db
-  list/info/space/table-sizes`. Still to port
+  `server info`, `server log`, `server config list/get`, `db
+  list/info/space/table-sizes` and (2026-12-17) `object
+  list/search/describe/definition`. Still to port
   from gossms's `internal/cli`: `agent context`'s `--target-database`, with
   the first command that needs a privilege in a database it names; `query
   run`'s `--max-rows-affected` (needs the writes' targets checked for
   triggers and cascading foreign keys, as gossms's `checkWriteTargets`);
-  the read groups `object`, `script`,
+  `object dependencies` (over pgmo's `Dependencies`/`Dependents`), `object
+  indexes` (sizes and pgstattuple's bloat for gossms's fragmentation) and
+  `object stats` (pg_statistic_ext and pg_stats for gossms's statistics);
+  the read groups `script`,
   `data`, `monitor`, `security`; the writing groups (`db set`, `db
   create/drop`, `server
   config set/reset` over ALTER SYSTEM and a reload, `maint`, `security
