@@ -145,6 +145,52 @@ func TestRDRoleSummary(t *testing.T) {
 	}
 }
 
+func TestRDNoteReplicationEmptyState(t *testing.T) {
+	at := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	standalone := rdSnapshot{
+		recovery: &pgmo.RecoveryStatus{SampledAt: at},
+	}
+	streaming := rdSnapshot{
+		recovery: &pgmo.RecoveryStatus{InRecovery: true, SampledAt: at},
+		receiver: &pgmo.WALReceiver{Status: "streaming", SenderHost: "primary", SenderPort: 5432},
+	}
+	disconnected := rdSnapshot{
+		recovery: &pgmo.RecoveryStatus{InRecovery: true, SampledAt: at},
+	}
+	cascading := rdSnapshot{
+		recovery: &pgmo.RecoveryStatus{InRecovery: true, SampledAt: at},
+		receiver: &pgmo.WALReceiver{Status: "streaming", SenderHost: "async-standby", SenderPort: 5432},
+	}
+	restricted := rdSnapshot{
+		recovery: &pgmo.RecoveryStatus{InRecovery: true, SampledAt: at},
+		receiver: &pgmo.WALReceiver{DetailsHidden: true},
+	}
+	primaryWithSender := rdSnapshot{
+		recovery: &pgmo.RecoveryStatus{SampledAt: at},
+		senders:  []*pgmo.WALSender{{PID: 101, State: "streaming"}},
+	}
+
+	for _, tc := range []struct {
+		name string
+		snap rdSnapshot
+		want string
+	}{
+		{name: "standalone primary", snap: standalone, want: "Nothing replicates from or to this server: no WAL sender, slot or subscription."},
+		{name: "streaming standby", snap: streaming, want: "Enter on a sender or a subscription goes to its slot; on a slot, to the sender using it."},
+		{name: "disconnected standby", snap: disconnected, want: "Nothing replicates from or to this server: no WAL sender, slot or subscription."},
+		{name: "cascading standby", snap: cascading, want: "Enter on a sender or a subscription goes to its slot; on a slot, to the sender using it."},
+		{name: "restricted role receiver", snap: restricted, want: "The server shows WAL sender and receiver details only to roles with pg_read_all_stats."},
+		{name: "primary with WAL sender", snap: primaryWithSender, want: "Enter on a sender or a subscription goes to its slot; on a slot, to the sender using it."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := rdTestDashboard(t, tc.snap, 120, 40)
+			if got := d.note(); got != tc.want {
+				t.Errorf("note() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // rdSplit sizes sections to their rows when they fit, else shares the
 // room, and drops the later ones when even their least does not fit.
 func TestRDSplit(t *testing.T) {
