@@ -203,7 +203,7 @@ func (d *ReplicationDashboard) note() string {
 		return ""
 	case rdDetailsHidden(d.snap):
 		return "The server shows WAL sender and receiver details only to roles with pg_read_all_stats."
-	case len(d.snap.senders) == 0 && len(d.snap.slots) == 0 && len(d.snap.subs) == 0:
+	case d.snap.receiver == nil && len(d.snap.senders) == 0 && len(d.snap.slots) == 0 && len(d.snap.subs) == 0:
 		return "Nothing replicates from or to this server: no WAL sender, slot or subscription."
 	}
 	return "Enter on a sender or a subscription goes to its slot; on a slot, to the sender using it."
