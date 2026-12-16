@@ -43,6 +43,7 @@ var detailColumns = map[NodeType][]string{
 	NodeTablespaces:       {"Name", "Owner", "Location"},
 	NodeSettings:          {"Name", "Value", "Unit", "Source", "Context", "Pending Restart"},
 	NodeReplicationSlots:  replicationSlotColumns,
+	NodeCronJobs:          cronJobColumns,
 
 	NodeSchemas:             schemaColumns,
 	NodeSystemSchemas:       schemaColumns,
@@ -115,7 +116,12 @@ func (n *explorerNode) detailRow(cols []string) []string {
 // under their column names, then the extra rows.
 func (n *explorerNode) detailProps(cols []string) [][]string {
 	d := n.data
-	rows := [][]string{{"Name", d.Name}}
+	name := d.Name
+	if d.Type == NodeCronJob {
+		// Its Name is its id, a column of its own; a job's name is optional.
+		name = cronJobName(n)
+	}
+	rows := [][]string{{"Name", name}}
 	switch {
 	case d.Table != "" && d.Type != NodeStatistic:
 		rows = append(rows, []string{nodeTypeName(d.Relation), d.Schema + "." + d.Table})

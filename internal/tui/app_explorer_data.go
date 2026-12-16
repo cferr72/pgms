@@ -173,6 +173,9 @@ func (a *App) contextMenuItemsForNode(node *explorerNode) []controls.MenuItem {
 	// Show Dashboard on the replication family (P14.3), its own group as
 	// gossms's Launch Replication Monitor.
 	items = insertBeforeRefresh(items, a.replicationMenuItems(node))
+	// pg_cron's New Job, Enable/Disable, View History and Delete (P14.5),
+	// gossms's Agent menus.
+	items = insertBeforeRefresh(items, a.cronMenuItems(node))
 	items = insertBeforeRefresh(items, a.maintenanceMenuItems(node))
 	items = insertBeforeRefresh(items, a.scriptMenuItems(node))
 	items = insertBeforeRefresh(items, a.objectOpsMenuItems(node))
@@ -217,6 +220,8 @@ func (a *App) propertiesAction(node *explorerNode) func() {
 		return func() { a.showSettingsPropertiesFor(sc, d.Name) }
 	case NodeExtension:
 		return func() { a.showExtensionPropertiesFor(sc, d.DBName, d.Name) }
+	case NodeCronJob:
+		return func() { a.showCronJobPropertiesFor(sc, d.DBName, cronJobID(node), cronJobName(node)) }
 	case NodeSchema:
 		return func() { a.showSchemaPropertiesFor(sc, d.DBName, d.Name) }
 	case NodeSequence:

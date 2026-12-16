@@ -63,7 +63,12 @@ installer, client libraries or separate drivers.
   position, the WAL senders and their lag, the slots and the WAL each holds
   back, the subscription workers and their errors, refreshed every few
   seconds; Enter goes from a sender or a subscription to its slot and back.
-- **pg_cron** jobs where installed.
+- **pg_cron** where installed: the server's pg_cron folder lists the jobs
+  (their schedule, command, database, user and last run in Details) and
+  Job History their runs; New Job..., Enable/Disable Job and Delete Job...
+  schedule, switch and unschedule them, Job Properties changes one
+  (cron.alter_job) and lists its runs, View History reads them into a
+  query window.
 
 The footer is a status line and, like Midnight Commander's function-key bar,
 ten numbered buttons whose actions follow the focused pane (**1Help** and

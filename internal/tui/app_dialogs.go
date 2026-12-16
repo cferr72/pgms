@@ -122,6 +122,7 @@ func (a *App) newTablespaceDialog() *NewTablespaceDialog {
 	return dialogOf(a, NewNewTablespaceDialog)
 }
 func (a *App) newExtensionDialog() *NewExtensionDialog { return dialogOf(a, NewNewExtensionDialog) }
+func (a *App) newCronJobDialog() *NewCronJobDialog     { return dialogOf(a, NewNewCronJobDialog) }
 func (a *App) newTableDialog() *NewTableDialog         { return dialogOf(a, NewNewTableDialog) }
 func (a *App) newViewDialog() *NewViewDialog           { return dialogOf(a, NewNewViewDialog) }
 func (a *App) newMatviewDialog() *NewMatviewDialog     { return dialogOf(a, NewNewMatviewDialog) }

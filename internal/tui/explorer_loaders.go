@@ -13,7 +13,7 @@ import (
 // explorer_loaders.go). The loaders themselves are in explorer_server.go
 // (cluster scope), explorer_objects.go (one database's objects) and
 // explorer_relations.go (a table's, view's… parts), replication's in
-// explorer_replication.go.
+// explorer_replication.go, pg_cron's in explorer_cron.go.
 
 // errNotConnected is returned by fetchChildren when a node's connection has
 // already been closed (or was never resolved) by the time its children are
@@ -77,6 +77,8 @@ var childLoaders = map[NodeType]childLoader{
 	NodeSettings:          loadSettingsChildren,
 	NodeReplication:       loadReplicationChildren,
 	NodeReplicationSlots:  loadReplicationSlotsChildren,
+	NodeCron:              loadCronChildren,
+	NodeCronJobs:          loadCronJobsChildren,
 
 	NodeDatabase:            loadDatabaseChildren,
 	NodeSchemas:             schemasLoader(false),

@@ -188,7 +188,9 @@ func childFolderRows(ctx context.Context, sc *dbconn.ServerConn, node *explorerN
 	}
 	var rows [][]string
 	for _, c := range children {
-		if c.data.Type != NodeError {
+		// Folders only: a leaf among them (pg_cron's Job History) is no
+		// folder, and the tree reaches it.
+		if isContainerNode(c.data.Type) {
 			rows = append(rows, []string{c.label, detailFolderValue})
 		}
 	}

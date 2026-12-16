@@ -197,10 +197,12 @@ pgms/
 │       ├── connect_dialog_history.go # its History pane: saved connections, row labels, Delete and Profile...
 │       ├── connect_dialog_input.go # its keys and mouse: focus ring, tabs, buttons, dropdown overlays, field gestures
 │       ├── device_code_dialog.go # attempt-scoped Entra Device Code prompt: provider URL/code, Copy Code and Cancel Sign-in; no terminal stdout instructions
+│       ├── cron_job_props.go # Job Properties of a pg_cron job (P14.5, gossms's agent_job_props*.go): General (schedule, command, database, user, active through one cron.alter_job; the latest run), History (its runs, the selected one's detail, View Full History)
 │       ├── database_props.go # Database Properties: General (owner, encoding/locale, size), Options (ALLOW_CONNECTIONS, CONNECTION LIMIT, IS_TEMPLATE), Parameters, Privileges, Default Privileges (read-only), Comment
 │       ├── detail_browser.go # Object Explorer Details: the always-present first panel (title bar, [⟳], grid), ShowNodeDetails, the per-node cache, Invalidate/Forget/PurgeConn, View > Object Explorer Details
 │       ├── detail_browser_backfill.go # its slow columns: detailFill (Databases' per-row Size, Tables' one TableSizes read), runFill, backfillRows over fanOut
 │       ├── detail_browser_charts.go # the chart strip under a database's record: SPACE BY KIND and ROWS bars, the pinned readout, the grid/strip split
+│       ├── detail_browser_cron.go # Details of pg_cron (P14.5): the pg_cron folder's record (the scheduler's settings, the role's rights), a job's row and record, Job History's runs
 │       ├── detail_browser_drill.go # its double-click: a row standing for a child selects it in the tree (DrillInto, waiting for the folder's load), childFolderRows
 │       ├── detail_browser_group_schema.go # its Group by Schema views: a grouped folder's schemas counted, a group's objects narrowed from its folder's
 │       ├── detail_browser_loaders.go # what it reads: fetchNodeDetails — the server's record, a folder's list and an object's record from the tree's own loaders re-run (an object's narrowed by its name, detailListing)
@@ -230,6 +232,7 @@ pgms/
 │       ├── explorer_objects.go # a database's folders and their loaders: one schema.name list per family, its System folder first (pgmo's ObjectFilter.System), extension members marked
 │       ├── explorer_relations.go # a table's, view's, materialized view's and foreign table's folders (Columns, Constraints, Indexes, Triggers, Policies, Partitions, Rules, Statistics) and their loaders
 │       ├── explorer_replication.go # replication in Object Explorer (P14.3, read only): the server's Replication folder and its slots, a database's Publications and Subscriptions, their Show Dashboard
+│       ├── explorer_cron.go # pg_cron in Object Explorer (P14.5, gossms's Agent node): the server's pg_cron folder where installed, its Jobs and Job History, the jobs' menus (Enable/Disable, View History, Delete Job..., New Job...)
 │       ├── explorer_server.go # cluster-scope loaders: server folders, Databases (Template Databases first), Roles (Login/Group/System), Tablespaces, Settings
 │       ├── format_document.go # Edit > Format Document (Alt+Shift+F): the selection's lines or the whole text through internal/format, a selection guarded in the whole document, large texts off the UI goroutine (formatRun, abandonStaleFormat)
 │       ├── filter_dialog.go # Filter Settings: a Name (and Schema) row per filterable property, operator dropdown and value field, a value refused when it folds to no name
@@ -246,6 +249,7 @@ pgms/
 │       ├── log_viewer_toolbar.go # its toolbar cells, Rotate's gate (ServerLog.CanRotate), the selectors' labels
 │       ├── maintenance.go   # Object Explorer's Maintenance cascade (database, table, materialized view, index): verbs, gate (owner, database owner, MAINTAIN/pg_maintain on 17+), confirmation with Script, the run behind the progress dialog, server notices shown after
 │       ├── menu.go          # the menu bar (buildMenus), Edit's Undo/Redo, About pgMS
+│       ├── new_cron_job_dialog.go # New Job (pg_cron): name, schedule, command, database, user, active — one cron.schedule or cron.schedule_in_database
 │       ├── new_database_dialog.go # New Database: General (name, owner, template, tablespace, strategy, encoding and locale), Options (connections, Is template) — one CREATE DATABASE — Privileges, Comment
 │       ├── new_extension_dialog.go # New Extension: an extension the database has not installed, its version, schema and CASCADE (the control file's facts shown), Comment; an untrusted one refused to a non-superuser
 │       ├── new_in_schema.go # what the P8.7c New dialogs for an object in a schema share: the prefetch (schemas, pgmo UsedNames, roles), the Name/Schema rows and their check (taken per namespace, CREATE on the schema), typed name lists (SplitIdentifiers), relFolderDialog for a relation's folder

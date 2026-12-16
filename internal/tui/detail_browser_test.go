@@ -387,7 +387,7 @@ func TestDetailCellsMatchTheirColumns(t *testing.T) {
 	}
 	// Every folder listing objects has its columns, its System twin
 	// included; only a folder of folders lists by name.
-	foldersOnly := map[NodeType]bool{NodeRoles: true, NodeReplication: true}
+	foldersOnly := map[NodeType]bool{NodeRoles: true, NodeReplication: true, NodeCron: true}
 	for ft := range childLoaders {
 		if _, ok := detailColumns[ft]; isContainerNode(ft) && !ok && !foldersOnly[ft] {
 			t.Errorf("%s lists objects but has no Details columns", nodeTypeName(ft))

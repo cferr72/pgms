@@ -75,6 +75,10 @@ func fetchNodeDetails(ctx context.Context, sc *dbconn.ServerConn, node, listing 
 	switch {
 	case node.data.Type == NodeServer:
 		return serverDetails(l, node)
+	case node.data.Type == NodeCron:
+		return cronDetails(l, node)
+	case node.data.Type == NodeCronJobHistory:
+		return cronHistoryDetails(l, node)
 	case isContainerNode(node.data.Type):
 		return folderDetails(l, node)
 	case listing != nil:

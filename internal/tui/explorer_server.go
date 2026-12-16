@@ -10,9 +10,14 @@ import (
 // pg_database, pg_authid, pg_tablespace and pg_settings are shared catalogs.
 // Each listing folder reads with its folder filter (explorer_filter.go).
 
-// loadServerChildren is the server node's fixed folders.
+// loadServerChildren is the server node's fixed folders, then pg_cron's
+// where it is installed (explorer_cron.go).
 func loadServerChildren(l loaderCtx, _ *explorerNode) ([]*explorerNode, error) {
-	return l.folders("", NodeDatabases, NodeRoles, NodeTablespaces, NodeSettings, NodeReplication), nil
+	out := l.folders("", NodeDatabases, NodeRoles, NodeTablespaces, NodeSettings, NodeReplication)
+	if cron := cronFolder(l); cron != nil {
+		out = append(out, cron)
+	}
+	return out, nil
 }
 
 // databasesLoader lists the databases: the template ones (datistemplate) when

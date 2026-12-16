@@ -36,7 +36,8 @@ func labels(ns []*explorerNode) []string {
 // The server's folders and a database's are fixed, and each carries the
 // connection and the database every loader below it reads.
 func TestStaticLoadersPropagateDBName(t *testing.T) {
-	_, l := fakeLoader(t)
+	f, l := fakeLoader(t)
+	onCron(f, false)
 	server, err := loadServerChildren(l, nil)
 	if err != nil {
 		t.Fatal(err)

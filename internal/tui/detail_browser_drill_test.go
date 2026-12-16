@@ -164,7 +164,9 @@ func TestARecordsFolderRowNavigatesAndItsPropertiesDont(t *testing.T) {
 // A record lists the node's folders as the tree's loader builds them; a
 // database nobody may connect to has none (its expand is a note).
 func TestChildFolderRowsListsFoldersNotNotes(t *testing.T) {
-	server := childFolderRows(t.Context(), nil, &explorerNode{data: nodeData{Type: NodeServer}})
+	f, l := fakeLoader(t)
+	onCron(f, false)
+	server := childFolderRows(t.Context(), l.sc, &explorerNode{data: nodeData{Type: NodeServer}})
 	if len(server) == 0 || server[0][0] != "Databases" || server[0][1] != detailFolderValue {
 		t.Errorf("server folders = %v, want Databases first, as folder rows", server)
 	}

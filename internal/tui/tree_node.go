@@ -84,6 +84,16 @@ const (
 	NodeReplication
 	NodeReplicationSlots
 	NodeReplicationSlot
+	// NodeCron is the server's pg_cron folder (P14.5), gossms's SQL Server
+	// Agent, listed only where the extension is installed; its DBName is
+	// the database pg_cron lives in. NodeCronJobs lists the jobs, a
+	// NodeCronJob's Name its job id (a job's name is optional and unique
+	// per user only); NodeCronJobHistory is the runs, a leaf whose Details
+	// list them, as gossms's Job History.
+	NodeCron
+	NodeCronJobs
+	NodeCronJob
+	NodeCronJobHistory
 
 	// A relation's folders (P8.2): under a table, view, materialized view or
 	// foreign table, each listing one kind of its parts. The folder carries

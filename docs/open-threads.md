@@ -179,10 +179,16 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P8.1 Object Explorer: what the tree leaves out
 
-- **pg_cron**: in P8.1's list but deferred to P14.5 with the author
-  (2026-12-02), since pgmo has no listing for it yet (P14.4); it lands as
-  a folder on the server node. Publications, Subscriptions and Replication
-  landed with P14.3.
+- **pg_cron** landed with P14.5 as the server's pg_cron folder, and
+  Publications, Subscriptions and Replication with P14.3. A role that may
+  not read `cron.database_name` (neither a superuser nor a member of
+  `pg_read_all_settings`) sees the folder only when connected to pg_cron's
+  database: from any other, nothing tells where the extension is
+  (`Server.Cron` reads the connected one). Its job menus are not gated —
+  pg_cron's EXECUTE grants and row-level security are the server's to
+  refuse — and a job has no Script as or Delete-key path (gossms's Agent
+  jobs have neither). Not driven as a non-superuser in the TUI (pgmo's
+  live tests cover that role).
 - **Relation parts** (P8.2): a table's Constraints leave out its NOT NULL
   constraints (from 18 a named row per such column; the column's label says
   "not null") — Table Properties' Constraints page (P8.5) is where they show.
