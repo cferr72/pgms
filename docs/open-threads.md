@@ -106,7 +106,6 @@ gossms code they read; listed so none is missed:
   (`38df344`, `f4e617b`), scroll clamp after collapse (`c1cf5cd`),
   `StyleTreeSelected` (`fbab00c`), partly visible graph tiles (`ecb46e4`),
   MC tree rendering (`30e0c2b`).
-- P14: shared replication panel headers (`597bb9f`).
 - P15: Microsoft Store packaging (`a71a4d2`, `50d9512`, `cdf8461`,
   `f8a1bd3`, `44b1146`, `00ba8e0`) only through P15.2.5; `wintest.sh` env
   (`36c62ca`).
@@ -180,10 +179,10 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P8.1 Object Explorer: what the tree leaves out
 
-- **Publications, Subscriptions, Replication, pg_cron**: in P8.1's list but
-  deferred to P14.3/P14.5 with the author (2026-12-02), since pgmo has no
-  listing for them yet (P14.1, P14.2, P14.4). Each lands as its folder: the
-  first two among a database's folders, the other two on the server node.
+- **pg_cron**: in P8.1's list but deferred to P14.5 with the author
+  (2026-12-02), since pgmo has no listing for it yet (P14.4); it lands as
+  a folder on the server node. Publications, Subscriptions and Replication
+  landed with P14.3.
 - **Relation parts** (P8.2): a table's Constraints leave out its NOT NULL
   constraints (from 18 a named row per such column; the column's label says
   "not null") — Table Properties' Constraints page (P8.5) is where they show.
@@ -845,6 +844,33 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   sets written, and the list is for restoring from.
 - **The cluster key is the resolved host and port**: a cluster reached by
   two names (`ubusql1` and its IP address) keeps two histories.
+
+## P14.3 Replication: what it leaves out
+
+- **The standby half is unit-tested only**: no lab cluster is a standby
+  (§ Environment), so the dashboard's standby summary (replayed and
+  received positions, replay delay, the WAL receiver) and a standby's
+  synced slots have never been driven live.
+- **A role without pg_read_all_stats** was not driven live: the note
+  saying the server withheld sender details, and the "—" cells, are
+  unit-tested; pgmo's live suite covers the read.
+- **No Properties** on a publication, subscription or slot: Details shows
+  every field pgmo reads. A publication's tables, column lists and row
+  filters (`Publication.Tables`, `PublishedTables`, `Schemas`) and a
+  subscription's tables and their sync state (`Subscription.Tables`) have
+  no node and no page; they would be a publication's and a subscription's
+  Properties pages, or child folders as a table's.
+- **No WAL Senders folder** in the tree: a sender is a process, not a
+  catalog object; its lag is the dashboard's. Nor a cluster-wide
+  Subscriptions folder under Replication (gossms's Local Subscriptions):
+  each database lists its own, and the dashboard lists every one.
+- **Writes** (create or drop a slot, publication or subscription, enable,
+  disable, refresh, skip) are P16.3's deferred family (D4: read-only v1).
+- **The dashboard reads on Object Explorer's connection**, as gossms's
+  Always On dashboard does, not on a connection of its own as Activity
+  Monitor does: seven short reads per tick, every 10 s by default.
+- **No history**: each reading replaces the last; lag over time would be
+  an Activity Monitor–style collector.
 
 ## gokit: two copies until gossms switches
 

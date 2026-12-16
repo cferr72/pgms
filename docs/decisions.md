@@ -1526,3 +1526,30 @@ P13.6.
   elsewhere), Database Properties' Last database backup. A server's View
   Backup History is new: globals belong to no database, so nothing else
   lists them.
+
+## Replication: read only, a database's folders and one dashboard (2026-12-16)
+
+P14.3; D4 keeps v1 read only.
+
+- **Where each object lives in the tree**: a publication is its
+  database's object, and a subscription belongs to the database it applies
+  changes in (subdbid), so both are folders of a database, after Foreign
+  Data Wrappers. Slots are the cluster's: the server's Replication folder,
+  after Settings, holds Replication Slots (gossms hangs Replication after
+  Server Objects). A slot whose WAL is lost or that was invalidated is
+  dimmed; a disabled subscription is dimmed and marked "(Disabled)".
+- **One dashboard per connection, the cluster's**, opened by Show Dashboard
+  (SSMS's label) on any replication node: every view it reads is
+  cluster-wide. gossms's Always On dashboard ported — its refresh loop,
+  rates, pause, deferred readings, gestures and Tab rule — with a section
+  per PostgreSQL view instead of top and bottom grids: WAL senders (time
+  lag as the server measures it, byte lag as the WAL position less the
+  replay position read together), replication slots (retained WAL, safe
+  WAL size, issues worst first), subscription workers (with their error
+  and, on 18, conflict counters). Its header is Activity Monitor's shared
+  monitor header (gossms `597bb9f`).
+- **Drill-down is Enter between the grids**: a sender or a subscription to
+  its slot, a slot to the sender holding it — the slot is what ties a
+  consumer to the WAL it keeps. A slot not on this server (a subscription's
+  on another publisher) or held by a non-sender says so on the status bar.
+

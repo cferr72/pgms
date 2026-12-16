@@ -56,7 +56,14 @@ installer, client libraries or separate drivers.
   machine: View Backup History (a database or a server) lists the backups
   it ran, Restore Database...'s History picks an archive from them, and
   Database Properties shows the last one.
-- **Replication** (read-only) and **pg_cron** jobs where installed.
+- **Replication** (read-only): the server's Replication folder lists the
+  cluster's replication slots, each database its Publications and
+  Subscriptions, with their settings in Details; Show Dashboard on any of
+  them opens the Replication Dashboard — primary or standby and its WAL
+  position, the WAL senders and their lag, the slots and the WAL each holds
+  back, the subscription workers and their errors, refreshed every few
+  seconds; Enter goes from a sender or a subscription to its slot and back.
+- **pg_cron** jobs where installed.
 
 The footer is a status line and, like Midnight Commander's function-key bar,
 ten numbered buttons whose actions follow the focused pane (**1Help** and

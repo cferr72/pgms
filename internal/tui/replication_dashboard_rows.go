@@ -1,0 +1,336 @@
+package tui
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/radix29/pgmo"
+	"github.com/radix29/tuikit/core"
+)
+
+// replication_dashboard_rows.go is the Replication Dashboard's grid rows
+// and the figures derived for them (gossms's ag_dashboard.go "derived
+// metrics" and "grid rows"): pure functions of one reading.
+//
+// Unknown stays "—", never 0: "no lag" and "can't tell" are opposites, as
+// gossms's agDuration has it.
+
+const rdUnknown = "—"
+
+var rdSenderColumns = []string{
+	"PID", "Application", "Client", "State", "Sync", "Sent LSN", "Replay LSN",
+	"Replay lag (WAL)", "Write lag", "Flush lag", "Replay lag", "Slot",
+}
+
+func rdSenderRows(senders []*pgmo.WALSender) [][]string {
+	rows := make([][]string, len(senders))
+	for i, w := range senders {
+		row := []string{strconv.Itoa(w.PID), w.ApplicationName, rdClient(w)}
+		if w.DetailsHidden {
+			// The server withheld State onward (pg_read_all_stats); the
+			// header says why.
+			for range len(rdSenderColumns) - len(row) - 1 {
+				row = append(row, rdUnknown)
+			}
+			rows[i] = append(row, w.SlotName)
+			continue
+		}
+		rows[i] = append(row,
+			w.State, rdSyncText(w), lsnOrUnknown(w.SentLSN), lsnOrUnknown(w.ReplayLSN),
+			rdReplayLagBytes(w), rdLag(w.WriteLag), rdLag(w.FlushLag), rdLag(w.ReplayLag),
+			w.SlotName)
+	}
+	return rows
+}
+
+// rdClient is where the sender streams to: host name (else address) and
+// port, a Unix socket said so.
+func rdClient(w *pgmo.WALSender) string {
+	host := w.ClientHostname
+	if host == "" {
+		host = w.ClientAddr
+	}
+	switch {
+	case w.ClientPort < 0:
+		return "local socket"
+	case host == "":
+		return ""
+	case w.ClientPort == 0:
+		return host
+	}
+	return host + ":" + strconv.Itoa(w.ClientPort)
+}
+
+// rdSyncText is the synchronous state, with the priority when one is
+// assigned.
+func rdSyncText(w *pgmo.WALSender) string {
+	if w.SyncPriority > 0 {
+		return w.SyncState + " (" + strconv.Itoa(w.SyncPriority) + ")"
+	}
+	return w.SyncState
+}
+
+// rdReplayLagBytes is the WAL the consumer has yet to replay (a logical
+// one: to confirm); unknown before it has reported a position.
+func rdReplayLagBytes(w *pgmo.WALSender) string {
+	if w.ReplayLSN == 0 {
+		return rdUnknown
+	}
+	return core.FormatBytes(max(w.ReplayLagBytes(), 0))
+}
+
+// rdLag renders a sender's time lag. pgmo's 0 is both "caught up and
+// idle" (the view's NULL) and no lag, which read the same: nothing to wait
+// for.
+func rdLag(d time.Duration) string {
+	if d <= 0 {
+		return "0s"
+	}
+	if d < time.Second {
+		return strconv.FormatInt(d.Milliseconds(), 10) + "ms"
+	}
+	return rdDuration(d, true)
+}
+
+// lsnOrUnknown is lsnText with "—" for none.
+func lsnOrUnknown(l pgmo.LSN) string {
+	if l == 0 {
+		return rdUnknown
+	}
+	return l.String()
+}
+
+var rdSlotColumns = []string{
+	"Slot", "Type", "Database", "Active", "PID", "WAL status", "Retained WAL", "Safe WAL size",
+	"Restart LSN", "Confirmed flush", "Issues",
+}
+
+func rdSlotRows(slots []*pgmo.ReplicationSlot) [][]string {
+	rows := make([][]string, len(slots))
+	for i, s := range slots {
+		pid := ""
+		if s.ActivePID != 0 {
+			pid = strconv.Itoa(s.ActivePID)
+		}
+		safe := ""
+		if s.RestartLSN != 0 && !replicationSlotLost(s) {
+			safe = safeWALSize(s.SafeWALSize)
+		}
+		rows[i] = []string{
+			s.Name, s.Type, s.Database, boolStr(s.Active), pid, s.WALStatus,
+			orUnknown(retainedWAL(s)), safe, lsnOrUnknown(s.RestartLSN), lsnText(s.ConfirmedFlushLSN),
+			rdSlotIssues(s),
+		}
+	}
+	return rows
+}
+
+// rdSlotIssues names what's wrong with a slot, worst first (gossms's
+// agReplicaIssues): invalidated, its WAL about to go, unused. Empty means
+// healthy.
+func rdSlotIssues(s *pgmo.ReplicationSlot) string {
+	var issues []string
+	switch {
+	case s.InvalidationReason != "":
+		issues = append(issues, "Invalidated: "+s.InvalidationReason)
+	case s.Conflicting:
+		issues = append(issues, "Conflicts with recovery")
+	case s.WALStatus == "lost":
+		issues = append(issues, "WAL removed")
+	case s.WALStatus == "unreserved":
+		issues = append(issues, "WAL due for removal")
+	}
+	if !s.Active && !replicationSlotLost(s) {
+		inactive := "Inactive"
+		if !s.InactiveSince.IsZero() && !s.SampledAt.IsZero() {
+			inactive += " for " + rdDuration(s.SampledAt.Sub(s.InactiveSince), true)
+		}
+		issues = append(issues, inactive+", holding WAL")
+	}
+	return strings.Join(issues, "; ")
+}
+
+var rdSubscriptionColumns = []string{
+	"Database", "Subscription", "Enabled", "Worker", "PID", "Received LSN", "Reported LSN",
+	"Last message", "Apply errors", "Sync errors", "Issues",
+}
+
+func rdSubscriptionRows(subs []rdSubscription) [][]string {
+	rows := make([][]string, len(subs))
+	for i, s := range subs {
+		w := s.worker
+		enabled := rdUnknown
+		if s.sub != nil {
+			enabled = boolStr(s.sub.Enabled)
+		}
+		worker, pid, last := "", "", ""
+		if w.PID != 0 {
+			worker, pid = w.WorkerType, strconv.Itoa(w.PID)
+			if !w.LastMessageReceiptTime.IsZero() && !w.SampledAt.IsZero() {
+				last = rdDuration(w.SampledAt.Sub(w.LastMessageReceiptTime), true) + " ago"
+			}
+		}
+		applyErr, syncErr := rdUnknown, rdUnknown
+		if s.stats != nil {
+			applyErr, syncErr = core.FormatThousands(s.stats.ApplyErrorCount), core.FormatThousands(s.stats.SyncErrorCount)
+		}
+		rows[i] = []string{
+			w.Database, w.Subscription, enabled, worker, pid,
+			lsnText(w.ReceivedLSN), lsnText(w.LatestEndLSN), last, applyErr, syncErr,
+			rdSubscriptionIssues(s),
+		}
+	}
+	return rows
+}
+
+// rdSubscriptionIssues names what's wrong with a subscription row, worst
+// first: no worker for an enabled subscription (it is failing and
+// restarting), then its errors and conflicts.
+func rdSubscriptionIssues(s rdSubscription) string {
+	var issues []string
+	switch {
+	case s.sub != nil && !s.sub.Enabled:
+		issues = append(issues, "Disabled")
+	case s.worker.PID == 0:
+		issues = append(issues, "No worker running")
+	}
+	if st := s.stats; st != nil {
+		if n := st.ApplyErrorCount + st.SyncErrorCount; n > 0 {
+			issues = append(issues, fmt.Sprintf("%s error(s)", core.FormatThousands(n)))
+		}
+		conflicts := st.ConflictInsertExists + st.ConflictUpdateOriginDiffers + st.ConflictUpdateExists +
+			st.ConflictUpdateMissing + st.ConflictDeleteOriginDiffers + st.ConflictDeleteMissing +
+			st.ConflictMultipleUniqueConflicts
+		if conflicts > 0 {
+			issues = append(issues, fmt.Sprintf("%s conflict(s)", core.FormatThousands(conflicts)))
+		}
+	}
+	return strings.Join(issues, "; ")
+}
+
+// orUnknown is s, or "—" for "".
+func orUnknown(s string) string {
+	if s == "" {
+		return rdUnknown
+	}
+	return s
+}
+
+// rdDuration renders a derived time as gossms's agDuration does; known
+// false is "—", never "0s".
+func rdDuration(d time.Duration, known bool) string {
+	if !known {
+		return rdUnknown
+	}
+	d = max(d, 0)
+	switch {
+	case d < time.Second:
+		return "0s"
+	case d < time.Minute:
+		return strconv.FormatInt(int64(d/time.Second), 10) + "s"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm %02ds", int64(d/time.Minute), int64(d/time.Second)%60)
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh %02dm", int64(d/time.Hour), int64(d/time.Minute)%60)
+	default:
+		return fmt.Sprintf("%dd %02dh", int64(d/(24*time.Hour)), int64(d/time.Hour)%24)
+	}
+}
+
+// rdRoleSummary is the header's second line: what the server is and where
+// it is in the WAL, then the counts.
+func rdRoleSummary(s rdSnapshot) string {
+	r := s.recovery
+	var parts []string
+	if r.InRecovery {
+		role := "Standby"
+		if r.ReplayPauseState != "" && r.ReplayPauseState != "not paused" {
+			role += " (replay " + r.ReplayPauseState + ")"
+		}
+		parts = append(parts, "Role: "+role,
+			"Replayed: "+lsnOrUnknown(r.ReplayLSN),
+			"Received: "+lsnOrUnknown(r.ReceiveLSN),
+			"Replay delay: "+rdDuration(r.ReplayDelay(), !r.LastReplayTime.IsZero()),
+			"Receiver: "+rdReceiverText(s.receiver))
+	} else {
+		parts = append(parts, "Role: Primary", "WAL: "+lsnOrUnknown(r.CurrentLSN))
+		// Only while it trails: flushed up to the written position is the
+		// ordinary case and would crowd the counts off the line.
+		if r.FlushLSN != 0 && r.FlushLSN != r.CurrentLSN {
+			parts = append(parts, "Flushed: "+r.FlushLSN.String())
+		}
+	}
+	inactive, lost := 0, 0
+	for _, sl := range s.slots {
+		switch {
+		case replicationSlotLost(sl):
+			lost++
+		case !sl.Active:
+			inactive++
+		}
+	}
+	slots := strconv.Itoa(len(s.slots))
+	var notes []string
+	if inactive > 0 {
+		notes = append(notes, strconv.Itoa(inactive)+" inactive")
+	}
+	if lost > 0 {
+		notes = append(notes, strconv.Itoa(lost)+" lost")
+	}
+	if len(notes) > 0 {
+		slots += " (" + strings.Join(notes, ", ") + ")"
+	}
+	parts = append(parts,
+		"WAL senders: "+strconv.Itoa(len(s.senders)),
+		"Slots: "+slots,
+		"Subscriptions: "+strconv.Itoa(rdDistinctSubscriptions(s.subs)))
+	return strings.Join(parts, "     ")
+}
+
+// rdReceiverText is a standby's WAL receiver: its status and the server it
+// streams from, or that none runs (restoring from an archive, or between
+// attempts).
+func rdReceiverText(w *pgmo.WALReceiver) string {
+	switch {
+	case w == nil:
+		return "not running"
+	case w.DetailsHidden:
+		return "running (details need pg_read_all_stats)"
+	}
+	text := w.Status
+	if w.SenderHost != "" {
+		text += " from " + w.SenderHost
+		if w.SenderPort != 0 {
+			text += ":" + strconv.Itoa(w.SenderPort)
+		}
+	}
+	if w.SlotName != "" {
+		text += ", slot " + w.SlotName
+	}
+	return text
+}
+
+// rdDistinctSubscriptions counts subscriptions, not worker rows.
+func rdDistinctSubscriptions(subs []rdSubscription) int {
+	seen := map[pgmo.OID]bool{}
+	for _, s := range subs {
+		seen[s.worker.SubscriptionOID] = true
+	}
+	return len(seen)
+}
+
+// rdDetailsHidden reports a reading the server withheld sender or receiver
+// details from: the role lacks pg_read_all_stats.
+func rdDetailsHidden(s rdSnapshot) bool {
+	if s.receiver != nil && s.receiver.DetailsHidden {
+		return true
+	}
+	for _, w := range s.senders {
+		if w.DetailsHidden {
+			return true
+		}
+	}
+	return false
+}

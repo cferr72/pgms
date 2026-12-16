@@ -42,6 +42,7 @@ var detailColumns = map[NodeType][]string{
 	NodeSystemRoles:       roleColumns,
 	NodeTablespaces:       {"Name", "Owner", "Location"},
 	NodeSettings:          {"Name", "Value", "Unit", "Source", "Context", "Pending Restart"},
+	NodeReplicationSlots:  replicationSlotColumns,
 
 	NodeSchemas:             schemaColumns,
 	NodeSystemSchemas:       schemaColumns,
@@ -64,6 +65,8 @@ var detailColumns = map[NodeType][]string{
 	NodeExtensions:          {"Name", "Version", "Schema", "Relocatable", "Owner"},
 	NodeEventTriggers:       {"Name", "Event", "Function", "Enabled", "Tags", "Owner"},
 	NodeForeignDataWrappers: {"Name", "Handler", "Validator", "Owner"},
+	NodePublications:        publicationColumns,
+	NodeSubscriptions:       subscriptionColumns,
 
 	NodeColumns:     {"Name", "Data Type", "Nullability", "Default", "Generated", "Collation"},
 	NodeConstraints: {"Name", "Kind", "Columns", "Definition", "Validated", "Deferrable"},

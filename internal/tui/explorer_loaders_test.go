@@ -41,7 +41,7 @@ func TestStaticLoadersPropagateDBName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := labels(server), []string{"Databases", "Roles", "Tablespaces", "Settings"}; !slices.Equal(got, want) {
+	if got, want := labels(server), []string{"Databases", "Roles", "Tablespaces", "Settings", "Replication"}; !slices.Equal(got, want) {
 		t.Errorf("server children = %v, want %v", got, want)
 	}
 
@@ -52,7 +52,7 @@ func TestStaticLoadersPropagateDBName(t *testing.T) {
 	}
 	want := []string{"Schemas", "Tables", "Views", "Materialized Views", "Foreign Tables", "Functions",
 		"Procedures", "Aggregates", "Sequences", "Types", "Domains", "Extensions", "Event Triggers",
-		"Foreign Data Wrappers"}
+		"Foreign Data Wrappers", "Publications", "Subscriptions"}
 	if got := labels(children); !slices.Equal(got, want) {
 		t.Errorf("database children = %v, want %v", got, want)
 	}

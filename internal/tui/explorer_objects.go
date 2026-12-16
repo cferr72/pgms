@@ -26,6 +26,7 @@ var databaseFolders = []NodeType{
 	NodeSchemas, NodeTables, NodeViews, NodeMaterializedViews, NodeForeignTables,
 	NodeFunctions, NodeProcedures, NodeAggregates, NodeSequences, NodeDataTypes,
 	NodeDomains, NodeExtensions, NodeEventTriggers, NodeForeignDataWrappers,
+	NodePublications, NodeSubscriptions,
 }
 
 // loadDatabaseChildren is a database's folders. A database no one may connect

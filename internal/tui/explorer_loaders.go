@@ -12,7 +12,8 @@ import (
 // children, and the machinery every loader shares (gossms's
 // explorer_loaders.go). The loaders themselves are in explorer_server.go
 // (cluster scope), explorer_objects.go (one database's objects) and
-// explorer_relations.go (a table's, view's… parts).
+// explorer_relations.go (a table's, view's… parts), replication's in
+// explorer_replication.go.
 
 // errNotConnected is returned by fetchChildren when a node's connection has
 // already been closed (or was never resolved) by the time its children are
@@ -74,6 +75,8 @@ var childLoaders = map[NodeType]childLoader{
 	NodeSystemRoles:       rolesLoader(NodeSystemRoles),
 	NodeTablespaces:       loadTablespacesChildren,
 	NodeSettings:          loadSettingsChildren,
+	NodeReplication:       loadReplicationChildren,
+	NodeReplicationSlots:  loadReplicationSlotsChildren,
 
 	NodeDatabase:            loadDatabaseChildren,
 	NodeSchemas:             schemasLoader(false),
@@ -97,6 +100,8 @@ var childLoaders = map[NodeType]childLoader{
 	NodeExtensions:          loadExtensionsChildren,
 	NodeEventTriggers:       loadEventTriggersChildren,
 	NodeForeignDataWrappers: loadForeignDataWrappersChildren,
+	NodePublications:        loadPublicationsChildren,
+	NodeSubscriptions:       loadSubscriptionsChildren,
 
 	NodeTable:            loadRelationChildren,
 	NodeView:             loadRelationChildren,

@@ -443,9 +443,9 @@ reconfigured (D10); tuikit T1–T4 approved, T5/T6 deferred to P11/P12.
 
 ### P14 [both] Replication (read-only) and pg_cron jobs
 
-- [ ] P14.1 [pgmo] Physical replication: `pg_stat_replication`, `pg_replication_slots`, `pg_stat_wal_receiver`, `pg_is_in_recovery`, lag.
-- [ ] P14.2 [pgmo] Logical replication: publications (tables, row filters and column lists — 15+), subscriptions, `pg_stat_subscription`, `pg_stat_subscription_stats`.
-- [ ] P14.3 [pgms] Replication node and dashboard (read-only), drill into slots and lag.
+- [x] P14.1 [pgmo] Physical replication: `pg_stat_replication`, `pg_replication_slots`, `pg_stat_wal_receiver`, `pg_is_in_recovery`, lag. Landed 2026-12-16 in pgmo `replication.go`: `LSN`, `Server.RecoveryStatus`, `WALSenders`, `ReplicationSlots`/`ReplicationSlotByName`, `WALReceiver` (nil when none runs); standby half fake-tested only (no lab standby).
+- [x] P14.2 [pgmo] Logical replication: publications (tables, row filters and column lists — 15+), subscriptions, `pg_stat_subscription`, `pg_stat_subscription_stats`. Landed 2026-12-16 in pgmo `logical_replication.go`: `Publications`/`PublicationByName`/`PublicationRef` with `Tables`/`PublishedTables`/`Schemas`; `Subscriptions` (Server, Database)/`SubscriptionByName`/`SubscriptionRef` with `Tables`; `SubscriptionWorkers`, `SubscriptionStats`. Live-tested with a real same-cluster subscription on pg15–pg18; conninfo hidden from non-superusers, its password masked.
+- [x] P14.3 [pgms] Replication node and dashboard (read-only), drill into slots and lag. Landed 2026-12-16: the server's Replication folder (Replication Slots), a database's Publications and Subscriptions folders with Details rows (`explorer_replication.go`, `detail_browser_replication.go`); Show Dashboard on each opens the Replication Dashboard (`replication_dashboard*.go`, gossms's `ag_dashboard.go` ported with three sections — WAL senders, slots, subscriptions — and the shared monitor header of gossms `597bb9f`), Enter drilling sender/subscription → slot → sender. Driven in tmux on pg18 and pg15 with a same-cluster subscription and an inactive physical slot; the standby half is unit-tested only (no lab standby).
 - [ ] P14.4 [pgmo] pg_cron: detect (`cron` schema, `cron.database_name`), jobs (`cron.job`), runs (`cron.job_run_details`), schedule/unschedule/alter (`cron.schedule`, `cron.alter_job`).
 - [ ] P14.5 [pgms] Jobs node (only where pg_cron is installed — it lives in one database per cluster), job properties, run history grid.
 

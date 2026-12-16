@@ -209,6 +209,7 @@ pgms/
 │       ├── detail_browser_ops.go # its write path: the grid menu's Delete over the selected rows (selectedRowObjects, one confirmation for a batch, a solo type withheld with a note, gated per row)
 │       ├── detail_browser_principal.go # a role's tabbed Details (gossms e87fac0, tuikit GridTabs): principalDetailPane — one read-only grid per page under the panel's header bar, each page loaded when first shown, cached under a hidden folder node (embeddedFolders), its sort kept
 │       ├── detail_browser_roles.go # a role's pages: General, Members, Member of (Server.RoleByName), Privileges (Server/Database.RolePrivileges: every grant to or by it, and the policies naming it) and Ownership (Server/Database.Dependents), across every database the role appears in
+│       ├── detail_browser_replication.go # Details of the replication family (P14.3): a replication slot's, publication's and subscription's row and record
 │       ├── detail_browser_rows.go # what it shows of each object: nodeDetail (a folder-list row, extra record rows) built by the tree loaders from their listing, detailColumns per folder
 │       ├── detail_browser_runs.go # its fetch lifecycle: detailRuns (latest-only, pending per node), fetch dispatch, panicRepair, the cache write, a filled view's stages (postPartial, cacheOnly)
 │       ├── detail_browser_sort.go # its rows in the grid's native view (DataGrid.SetView: header/menu sort, RowKey across a Refresh), the per-node order and rowObject mapping
@@ -228,6 +229,7 @@ pgms/
 │       ├── explorer_object_ops.go # objectOps: per node type, the noun, pgmo's Drop/Rename/SetSchema, the CASCADE checkbox, warnings, typed/solo
 │       ├── explorer_objects.go # a database's folders and their loaders: one schema.name list per family, its System folder first (pgmo's ObjectFilter.System), extension members marked
 │       ├── explorer_relations.go # a table's, view's, materialized view's and foreign table's folders (Columns, Constraints, Indexes, Triggers, Policies, Partitions, Rules, Statistics) and their loaders
+│       ├── explorer_replication.go # replication in Object Explorer (P14.3, read only): the server's Replication folder and its slots, a database's Publications and Subscriptions, their Show Dashboard
 │       ├── explorer_server.go # cluster-scope loaders: server folders, Databases (Template Databases first), Roles (Login/Group/System), Tablespaces, Settings
 │       ├── format_document.go # Edit > Format Document (Alt+Shift+F): the selection's lines or the whole text through internal/format, a selection guarded in the whole document, large texts off the UI goroutine (formatRun, abandonStaleFormat)
 │       ├── filter_dialog.go # Filter Settings: a Name (and Schema) row per filterable property, operator dropdown and value field, a value refused when it folds to no name
@@ -288,6 +290,9 @@ pgms/
 │       ├── query_panel_sort.go # the results grid's native sort bound to typed comparison (DataGrid.OnSortRequest): by type OID (integers, floats, numeric exactly, timestamptz by instant, NULL last), display-only permutation, large sets off the UI goroutine
 │       ├── query_panel_tabs.go # result tabs: a grid (or text) per set, the Execution Plan, Messages (error lines coloured, Enter/double-click goes to the error's line), alignment by column kind
 │       ├── query_panel_text.go # Results To Text: a set in psql's aligned format (centred headers, numbers right, "+" continuations, "(n rows)"), large sets formatted off the UI goroutine
+│       ├── replication_dashboard.go # Replication Dashboard (P14.3, gossms's Always On dashboard): state, the refresh loop and its reads, rows applied in place, Show Dashboard's entry point
+│       ├── replication_dashboard_draw.go # its layout (header, three section grids sized to their rows), drawing, keys, mouse and the Enter drill between senders, slots and subscriptions
+│       ├── replication_dashboard_rows.go # its grid rows and derived figures (lag, retained WAL, issues), the role summary: pure functions of one reading
 │       ├── restore_dialog.go # Restore Database... (a database, the Databases folder): gossms's dialog over the local pg_restore — archive file, target database, --create/--clean/--if-exists, single transaction, jobs, no-owner/no-privileges; the client found async, the rules that grey what pg_restore refuses
 │       ├── restore_dialog_actions.go # the Restore dialog's Browse (a folder's toc.dat), History (the local backup history), Validate (the pg_restore command line), Analyze (pg_restore --list), Start (planRestore: the archive and the server's databases checked, an existing target typed-confirmed, a missing one created) and the run as a Background Task with a percentage over the archive's entries
 │       ├── restore_dialog_draw.go # the Restore dialog's form layout, status line, Backup Information view (header, entries by kind) and progress view

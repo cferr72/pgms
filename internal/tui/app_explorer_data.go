@@ -170,6 +170,9 @@ func (a *App) contextMenuItemsForNode(node *explorerNode) []controls.MenuItem {
 			{Label: "Back Up Database...", Action: func() { a.showBackupDialog(sc, "") }},
 			{Label: "Restore Database...", Action: func() { a.showRestoreDialog(sc, "") }}})
 	}
+	// Show Dashboard on the replication family (P14.3), its own group as
+	// gossms's Launch Replication Monitor.
+	items = insertBeforeRefresh(items, a.replicationMenuItems(node))
 	items = insertBeforeRefresh(items, a.maintenanceMenuItems(node))
 	items = insertBeforeRefresh(items, a.scriptMenuItems(node))
 	items = insertBeforeRefresh(items, a.objectOpsMenuItems(node))

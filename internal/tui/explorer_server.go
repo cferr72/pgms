@@ -12,7 +12,7 @@ import (
 
 // loadServerChildren is the server node's fixed folders.
 func loadServerChildren(l loaderCtx, _ *explorerNode) ([]*explorerNode, error) {
-	return l.folders("", NodeDatabases, NodeRoles, NodeTablespaces, NodeSettings), nil
+	return l.folders("", NodeDatabases, NodeRoles, NodeTablespaces, NodeSettings, NodeReplication), nil
 }
 
 // databasesLoader lists the databases: the template ones (datistemplate) when

@@ -353,6 +353,9 @@ func TestDetailCellsMatchTheirColumns(t *testing.T) {
 		NodeExtensions:          extensionDetail(&pgmo.Extension{}),
 		NodeEventTriggers:       eventTriggerDetail(&pgmo.EventTrigger{}),
 		NodeForeignDataWrappers: foreignDataWrapperDetail(&pgmo.ForeignDataWrapper{}),
+		NodePublications:        publicationDetail(&pgmo.Publication{}),
+		NodeSubscriptions:       subscriptionDetail(&pgmo.Subscription{}),
+		NodeReplicationSlots:    replicationSlotDetail(&pgmo.ReplicationSlot{Type: "logical"}),
 		NodeColumns:             columnDetail(&pgmo.Column{}),
 		NodeConstraints:         constraintDetail(&pgmo.Constraint{}),
 		NodeIndexes:             indexDetail(&pgmo.Index{}),
@@ -384,7 +387,7 @@ func TestDetailCellsMatchTheirColumns(t *testing.T) {
 	}
 	// Every folder listing objects has its columns, its System twin
 	// included; only a folder of folders lists by name.
-	foldersOnly := map[NodeType]bool{NodeRoles: true}
+	foldersOnly := map[NodeType]bool{NodeRoles: true, NodeReplication: true}
 	for ft := range childLoaders {
 		if _, ok := detailColumns[ft]; isContainerNode(ft) && !ok && !foldersOnly[ft] {
 			t.Errorf("%s lists objects but has no Details columns", nodeTypeName(ft))

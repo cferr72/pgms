@@ -59,6 +59,13 @@ const (
 	NodeEventTrigger
 	NodeForeignDataWrappers
 	NodeForeignDataWrapper
+	// NodePublications and NodeSubscriptions are a database's logical
+	// replication (P14.3): its publications, and the subscriptions it
+	// applies changes in (pg_subscription is shared; subdbid says whose).
+	NodePublications
+	NodePublication
+	NodeSubscriptions
+	NodeSubscription
 	NodeRoles
 	NodeLoginRoles
 	NodeGroupRoles
@@ -71,6 +78,12 @@ const (
 	NodeTablespace
 	NodeSettings
 	NodeSetting
+	// NodeReplication is the server's Replication folder (P14.3), as gossms
+	// hangs its after Server Objects; NodeReplicationSlots lists the
+	// cluster's slots, physical and logical. Read only.
+	NodeReplication
+	NodeReplicationSlots
+	NodeReplicationSlot
 
 	// A relation's folders (P8.2): under a table, view, materialized view or
 	// foreign table, each listing one kind of its parts. The folder carries

@@ -1,0 +1,152 @@
+package tui
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/radix29/pgmo"
+	"github.com/radix29/tuikit/core"
+)
+
+// detail_browser_replication.go is what Object Explorer Details shows of the
+// replication family (P14.3; gossms's detail_browser_replication.go): a
+// replication slot's, publication's and subscription's row and record, from
+// the listings explorer_replication.go reads.
+
+var (
+	replicationSlotColumns = []string{"Name", "Slot Type", "Database", "Plugin", "Active", "WAL Status", "Retained WAL"}
+	publicationColumns     = []string{"Name", "Owner", "All Tables", "Publishes", "Via Partition Root"}
+	subscriptionColumns    = []string{"Name", "Owner", "Enabled", "Publications", "Slot", "Streaming", "Two-Phase"}
+)
+
+// lsnText renders a WAL position; "" for none (pgmo's 0).
+func lsnText(l pgmo.LSN) string {
+	if l == 0 {
+		return ""
+	}
+	return l.String()
+}
+
+// retainedWAL renders the WAL a slot holds back; "" without a restart
+// position, where it holds none.
+func retainedWAL(s *pgmo.ReplicationSlot) string {
+	if s.RestartLSN == 0 {
+		return ""
+	}
+	return core.FormatBytes(max(s.RetainedBytes(), 0))
+}
+
+// safeWALSize renders safe_wal_size: -1 is no limit (or a lost slot, which
+// WAL Status already says).
+func safeWALSize(n int64) string {
+	if n < 0 {
+		return "Unlimited"
+	}
+	return core.FormatBytes(n)
+}
+
+func replicationSlotDetail(s *pgmo.ReplicationSlot) *nodeDetail {
+	extra := [][]string{{"Temporary", boolStr(s.Temporary)}}
+	add := func(name, value string) {
+		if value != "" {
+			extra = append(extra, []string{name, value})
+		}
+	}
+	if s.ActivePID != 0 {
+		add("Active PID", strconv.Itoa(s.ActivePID))
+	}
+	add("Restart LSN", lsnText(s.RestartLSN))
+	add("Confirmed Flush LSN", lsnText(s.ConfirmedFlushLSN))
+	add("Current LSN", lsnText(s.CurrentLSN))
+	if s.RestartLSN != 0 {
+		add("Safe WAL Size", safeWALSize(s.SafeWALSize))
+	}
+	if s.Xmin != 0 {
+		add("Xmin", strconv.FormatUint(uint64(s.Xmin), 10))
+	}
+	if s.CatalogXmin != 0 {
+		add("Catalog Xmin", strconv.FormatUint(uint64(s.CatalogXmin), 10))
+	}
+	if s.Type == "logical" {
+		extra = append(extra, []string{"Two-Phase", boolStr(s.TwoPhase)})
+		add("Two-Phase At", lsnText(s.TwoPhaseAt))
+		extra = append(extra, []string{"Failover", boolStr(s.Failover)})
+	}
+	if s.Synced {
+		extra = append(extra, []string{"Synced", boolStr(true)})
+	}
+	add("Inactive Since", formatTime(s.InactiveSince))
+	if s.Conflicting {
+		extra = append(extra, []string{"Conflicting", boolStr(true)})
+	}
+	add("Invalidation Reason", s.InvalidationReason)
+	return &nodeDetail{
+		cells: []string{s.Name, s.Type, s.Database, s.Plugin, boolStr(s.Active), s.WALStatus, retainedWAL(s)},
+		extra: extra,
+	}
+}
+
+// publishedOperations is a publication's publish option, as WITH (publish
+// = …) writes it.
+func publishedOperations(p *pgmo.Publication) string {
+	var ops []string
+	for _, op := range []struct {
+		on   bool
+		name string
+	}{{p.Insert, "insert"}, {p.Update, "update"}, {p.Delete, "delete"}, {p.Truncate, "truncate"}} {
+		if op.on {
+			ops = append(ops, op.name)
+		}
+	}
+	return strings.Join(ops, ", ")
+}
+
+func publicationDetail(p *pgmo.Publication) *nodeDetail {
+	var extra [][]string
+	if p.GeneratedColumns != "" {
+		extra = append(extra, []string{"Generated Columns", p.GeneratedColumns})
+	}
+	return &nodeDetail{
+		cells: []string{p.Name, p.Owner, boolStr(p.AllTables), publishedOperations(p), boolStr(p.ViaRoot)},
+		extra: withCommon(extra, "", p.Comment),
+	}
+}
+
+// subscriptionConnInfo renders the publisher's connection string, which
+// only a superuser may read (pgmo masks its password).
+func subscriptionConnInfo(s *pgmo.Subscription) string {
+	if s.ConnInfoHidden {
+		return "N/A (superuser only)"
+	}
+	return s.ConnInfo
+}
+
+func subscriptionDetail(s *pgmo.Subscription) *nodeDetail {
+	extra := [][]string{
+		{"Connection", subscriptionConnInfo(s)},
+		{"Synchronous Commit", s.SynchronousCommit},
+		{"Binary", boolStr(s.Binary)},
+		{"Disable On Error", boolStr(s.DisableOnError)},
+	}
+	if s.SkipLSN != 0 {
+		extra = append(extra, []string{"Skip LSN", s.SkipLSN.String()})
+	}
+	// 16's options; OriginFilter is "" before, where none of them exists.
+	if s.OriginFilter != "" {
+		extra = append(extra,
+			[]string{"Origin", s.OriginFilter},
+			[]string{"Password Required", boolStr(s.PasswordRequired)},
+			[]string{"Run As Owner", boolStr(s.RunAsOwner)})
+	}
+	if s.Failover {
+		extra = append(extra, []string{"Failover", boolStr(true)})
+	}
+	slot := s.SlotName
+	if slot == "" {
+		slot = "NONE"
+	}
+	return &nodeDetail{
+		cells: []string{s.Name, s.Owner, boolStr(s.Enabled), strings.Join(s.Publications, ", "), slot, s.Streaming, s.TwoPhaseState},
+		extra: withCommon(extra, "", s.Comment),
+	}
+}

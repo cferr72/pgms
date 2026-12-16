@@ -105,7 +105,7 @@ func filterProps(t NodeType) []filterProp {
 	// A schema's name is its schema: pgmo compares both against nspname, so
 	// a Schema row would only repeat Name.
 	case NodeSchemas, NodeSystemSchemas,
-		NodeEventTriggers, NodeForeignDataWrappers,
+		NodeEventTriggers, NodeForeignDataWrappers, NodePublications, NodeSubscriptions,
 		NodeDatabases, NodeTemplateDatabases,
 		NodeLoginRoles, NodeGroupRoles, NodeSystemRoles,
 		NodeTablespaces, NodeSettings:
