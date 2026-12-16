@@ -252,7 +252,7 @@ func rdRoleSummary(s rdSnapshot) string {
 		parts = append(parts, "Role: "+role,
 			"Replayed: "+lsnOrUnknown(r.ReplayLSN),
 			"Received: "+lsnOrUnknown(r.ReceiveLSN),
-			"Replay delay: "+rdDuration(r.ReplayDelay(), !r.LastReplayTime.IsZero()),
+			"Last replayed txn age: "+rdDuration(r.ReplayDelay(), !r.LastReplayTime.IsZero()),
 			"Receiver: "+rdReceiverText(s.receiver))
 	} else {
 		parts = append(parts, "Role: Primary", "WAL: "+lsnOrUnknown(r.CurrentLSN))
