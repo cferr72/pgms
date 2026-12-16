@@ -1443,3 +1443,41 @@ P13.3.
   name, each passed as its own argument: pg_dump folds and matches them
   (psql's rules), so the dialog does not.
 
+## Restore dialog: gossms's dialog over pg_restore, the target created or recreated, refusals greyed (2026-12-16)
+
+P13.4.
+
+- **gossms's Restore Database, ported**: the option form, Analyze's Backup
+  Information view, the in-place progress view of a Background Task (Hide
+  keeps it running; Cancel Restore; Close), Validate (the pg_restore
+  command line, no password), an unedited target following the analyzed
+  backup, an existing database behind retyping its first four characters.
+  Dropped with RESTORE: msdb's history, the backup sets, file relocation,
+  recovery state, point in time, tail-log backup.
+- **The archive is on this machine** (pg_restore reads it where it runs):
+  Browse is the local file dialog, and a directory-format dump is picked by
+  its toc.dat, which stands for the folder. Its format is read from its
+  first bytes before anything runs, so a plain SQL script is refused with
+  where to run it (psql, a query window) rather than with pg_restore's
+  error.
+- **A missing target is created by pgMS, from template0**, after a Yes/No:
+  pg_restore without `--create` needs the database to exist, and template1's
+  own additions would collide with the archive's. `--create` is the way to
+  keep the dumped database's name, encoding and locale: the target field is
+  greyed to the archive's name, pg_restore connects to postgres (else
+  template1), an existing database is refused without `--clean`, and the
+  database pgMS's own connection is on is refused (it cannot be dropped);
+  pgMS's idle connections to it are released first.
+- **pg_restore's refusals are the form's rules**: `--if-exists` greyed
+  without `--clean`; a single transaction greyed with `--create`, and for a
+  pg_restore 17+ into a server before 17 (its `SET transaction_timeout`
+  fails there, and a single transaction stops at it); jobs forced to 1 in a
+  single transaction; jobs over a tar archive said at Start.
+- **Progress is a percentage of the archive's entries**: `--verbose` lines
+  announcing an entry restored (created, data loaded, a sequence set) over
+  the `--list` count, capped at 99 until pg_restore exits; the latest line
+  is the task's message (Backup's throttle).
+- **pg_restore goes on past a failed statement**; its exit status then fails
+  the restore with its first error. The one exception is the
+  `transaction_timeout` error of a v17+ client on an older server, listed
+  as a warning when it is the only kind.

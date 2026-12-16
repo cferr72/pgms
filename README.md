@@ -44,7 +44,11 @@ installer, client libraries or separate drivers.
   Database... dumps a database to this machine in any of pg_dump's formats
   (custom, directory with parallel jobs, tar, plain SQL), schema or data
   only, limited to schemas and tables, compressed with gzip, lz4 or zstd,
-  as a Background Task whose progress is pg_dump's own.
+  as a Background Task whose progress is pg_dump's own;
+  Restore Database... reads an archive (custom, directory or tar) with
+  `pg_restore --list`, then restores it into an existing database, a new one,
+  or with `--create` the dumped database itself — clean, if-exists, single
+  transaction, parallel jobs, without owners or privileges.
 - **Replication** (read-only) and **pg_cron** jobs where installed.
 
 The footer is a status line and, like Midnight Commander's function-key bar,

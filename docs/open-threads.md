@@ -806,6 +806,21 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **The last folder is the session's**: P13.6's local history is where a
   remembered folder would live across sessions.
 
+## P13.4 Restore dialog: what it leaves out
+
+- **No selective restore**: no entry picker over the `--list` (`--use-list`),
+  no `--schema`/`--table`/`--section`, no `--data-only`/`--schema-only`.
+- **No `--role`, `--no-comments`, `--disable-triggers`, `--no-tablespaces`**
+  or other pg_restore switches: the plan named the ones here.
+- **A database pgMS creates takes the server's defaults** (encoding, locale,
+  owner = the connected role): `--create` is the way to keep the dumped
+  database's.
+- **Other sessions on a `--create --clean` target are not terminated**:
+  pgMS releases its own idle connections; another session makes
+  pg_restore's DROP DATABASE fail, which is the failure shown.
+- **The percentage is approximate**: a few entries (an ACL, the encoding)
+  print no step line, so a run can jump from below 100.
+
 ## gokit: two copies until gossms switches
 
 gokit (D11) was extracted from gossms `765e0891e2a3`; gossms still has its own
