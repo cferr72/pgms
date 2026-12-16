@@ -145,6 +145,10 @@ func (a *App) showAbout() {
 		{Key: "Author", Value: "Radu Colceriu"},
 		{Key: "Repository", Value: "github.com/radix29/pgms"},
 
+		dialogs.PropertySection("Contributors"),
+		{Key: "Jovan Popovic", Value: "https://github.com/jovanpop-msft"},
+		{Key: "Claudio Ferrari", Value: "https://github.com/cferr72"},
+
 		dialogs.PropertySection("License"),
 		{Key: "License", Value: version.License},
 		{Key: "Copyright", Value: version.Copyright},
