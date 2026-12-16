@@ -154,19 +154,21 @@ func TestServerConfigGetUnknown(t *testing.T) {
 	}
 }
 
-// missing_permissions lists pg_read_all_settings for a role known not to
-// hold it, and nothing for one that does or whose capabilities are unknown.
+// missing_permissions lists pg_read_all_settings and pg_monitor for a role
+// known not to hold them, and nothing for one that does or whose
+// capabilities are unknown.
 func TestAgentContextMissingPermissions(t *testing.T) {
 	rows := func(c *contextFake) [][]any {
 		_, env := runContext(t, c, "agent", "context", "-p", "dev", "-o", "json")
 		return contextSet(t, env, "missing_permissions")
 	}
 	got := rows(newContextFake())
-	if len(got) != 1 || got[0][0] != "pg_read_all_settings (role)" || got[0][1] != "cluster" {
+	if len(got) != 2 || got[0][0] != "pg_read_all_settings (role)" || got[0][1] != "cluster" ||
+		got[1][0] != "pg_monitor (role)" || got[1][2] != "server log" {
 		t.Errorf("missing_permissions %v", got)
 	}
 	c := newContextFake()
-	c.held = append(c.held, "pg_read_all_settings")
+	c.held = append(c.held, "pg_read_all_settings", "pg_monitor")
 	if got := rows(c); len(got) != 0 {
 		t.Errorf("held, still listed: %v", got)
 	}

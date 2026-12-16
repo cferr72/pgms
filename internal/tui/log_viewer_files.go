@@ -99,7 +99,7 @@ func (lv *LogViewer) logFileLabel(f *pgmo.LogFile) string {
 	if !f.Modified.IsZero() {
 		label += "  " + maintenance.Size(f.Size) + ", " + formatTime(f.Modified)
 	}
-	if lv.info != nil && isCurrentLogFile(lv.info, f) {
+	if lv.info != nil && lv.info.IsCurrent(f) {
 		label += "  (current)"
 	}
 	return label

@@ -52,13 +52,10 @@ const (
 )
 
 // logFormats are the file formats the panel offers, in the order its Format
-// selector lists them; logFormatPreference the order the first read picks
-// one in: csvlog and jsonlog carry every field of an entry, stderr only what
+// selector lists them. The first read picks pgmo's ServerLog.PreferredFormat:
+// csvlog and jsonlog carry every field of an entry, stderr only what
 // log_line_prefix writes.
-var (
-	logFormats          = []pgmo.LogFormat{pgmo.LogStderr, pgmo.LogCSV, pgmo.LogJSON}
-	logFormatPreference = []pgmo.LogFormat{pgmo.LogCSV, pgmo.LogJSON, pgmo.LogStderr}
-)
+var logFormats = []pgmo.LogFormat{pgmo.LogStderr, pgmo.LogCSV, pgmo.LogJSON}
 
 // logRow is one entry together with the file it was read from, which a
 // merged grid has to name (File column, details pane). at is what it sorts
@@ -110,7 +107,7 @@ type LogViewer struct {
 
 	// format is the file format the selectors address: the one whose files
 	// the file selector lists. formatSet reports it chosen — by the user or
-	// by the first read (logFormatPreference among the formats written).
+	// by the first read (ServerLog.PreferredFormat).
 	format    pgmo.LogFormat
 	formatSet bool
 

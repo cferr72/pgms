@@ -1709,3 +1709,36 @@ Server).
   `--target-database` waits for a database-scoped need.
 - **No `server memory`, no `server volumes`**: SQL Server's DMVs have no
   PostgreSQL counterpart a role can read through SQL.
+
+## Command line: server log (2026-12-16)
+
+W15, gossms's `server log` over pgmo's server log reader (P6.4; `docs/cli.md`
+§ Server log), sharing the Server Log viewer's choices (§ Server Log
+viewer).
+
+- **Read and filtered here, not on the server**: `xp_readerrorlog`
+  searched server-side; `pg_read_binary_file` returns bytes. So `--search`
+  is not capped at two strings (every one given must match, as gossms's
+  two), and it looks where the viewer's Filter looks. Only a file's last
+  16 MB is read, as the viewer does, with a warning — a whole unrotated
+  log could be gigabytes.
+- **`--log-format` takes `--agent`'s place**: the collector writes the
+  same entries once per format, so the choice is the files, not a log.
+  The default is pgmo's `ServerLog.PreferredFormat` (csvlog, jsonlog,
+  stderr: the richest written now), which the viewer uses too — moved into
+  pgmo with `IsCurrent`, `CurrentFile` and `CurrentFiles` so both share
+  them. `--archive n` is the format's n-th file, the one written now 0.
+- **Times carry their zone**: the log writes log_timezone's, so an entry's
+  time shows with its offset (gossms's had none to show), and `--since`
+  without a zone is read in log_timezone; with one (`Z`, `+01:00`), as
+  given. A zoneless `--since` when this system lacks log_timezone's zone
+  data is refused rather than guessed.
+- **More columns than gossms's three**: SQLSTATE, role, database,
+  application, detail, hint, context and statement are what an agent
+  needs to act on an error; csvlog and jsonlog carry them.
+- **Collector off is `UNSUPPORTED`** (exit 11), pgmo's `Available`
+  message naming the fix; the access checks are said before reading
+  (`PERMISSION_DENIED`), as the viewer says them.
+- **`missing_permissions` gains `pg_monitor`** for listing the directory;
+  the EXECUTE grants reading also needs are not probed by `agent context`,
+  and its effect text says so.

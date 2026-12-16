@@ -165,13 +165,13 @@ func readServerLog(app *App, ctx context.Context, sc *db.ServerConn, format pgmo
 	} else {
 		// pg_monitor before 17, or EXECUTE granted on the read functions
 		// alone: the current files are what can be named.
-		r.files = currentLogFiles(sc, info)
+		r.files = info.CurrentFiles()
 	}
 	if !formatSet {
-		r.format = preferredLogFormat(info, r.files)
+		r.format = info.PreferredFormat(r.files)
 	}
 	if len(r.sel) == 0 {
-		cur := currentLogFile(info, r.files, r.format)
+		cur := info.CurrentFile(r.files, r.format)
 		if cur == nil {
 			r.err = fmt.Errorf("the log directory holds no %s file (log_destination = %q)", r.format, info.Destination)
 			return r
@@ -185,7 +185,7 @@ func readServerLog(app *App, ctx context.Context, sc *db.ServerConn, format pgmo
 	r.rows, r.errs, r.clips, r.tail = readLogFiles(app, ctx, info, files, r.sel)
 	// Follow continues the newest file selected (sel is newest first), and
 	// only while the collector writes it.
-	if r.tail != nil && !isCurrentLogFile(info, files[0]) {
+	if r.tail != nil && !info.IsCurrent(files[0]) {
 		r.tail = nil
 	}
 	return r
@@ -204,72 +204,9 @@ func logAccessError(info *pgmo.ServerLog) error {
 	return nil
 }
 
-// currentLogFiles are the files the collector writes now, as handles: the
-// listing a role that may name them but not list the directory gets.
-func currentLogFiles(sc *db.ServerConn, info *pgmo.ServerLog) []*pgmo.LogFile {
-	var out []*pgmo.LogFile
-	for _, f := range logFormats {
-		if p := info.Current[f]; p != "" {
-			lf := sc.Server.LogFileRef(p)
-			lf.Current = true
-			out = append(out, lf)
-		}
-	}
-	return out
-}
-
-// preferredLogFormat is the format the first read shows: the first of
-// logFormatPreference the collector writes now, else the first any listed
-// file has, else stderr.
-func preferredLogFormat(info *pgmo.ServerLog, files []*pgmo.LogFile) pgmo.LogFormat {
-	for _, f := range logFormatPreference {
-		if info.Current[f] != "" {
-			return f
-		}
-	}
-	for _, f := range logFormatPreference {
-		if slices.ContainsFunc(files, func(lf *pgmo.LogFile) bool { return lf.Format == f }) {
-			return f
-		}
-	}
-	return pgmo.LogStderr
-}
-
-// currentLogFile is the file of format the collector writes now, or the
-// newest of format listed when it names none (the format is no longer
-// written, or the role may not ask); nil when the directory has none.
-func currentLogFile(info *pgmo.ServerLog, files []*pgmo.LogFile, format pgmo.LogFormat) *pgmo.LogFile {
-	var newest *pgmo.LogFile
-	for _, f := range files {
-		if f.Format != format {
-			continue
-		}
-		if isCurrentLogFile(info, f) {
-			return f
-		}
-		if newest == nil {
-			newest = f
-		}
-	}
-	return newest
-}
-
-// isCurrentLogFile reports f as the file the collector writes now in its
-// format: as listed, or as pg_current_logfile names it.
-func isCurrentLogFile(info *pgmo.ServerLog, f *pgmo.LogFile) bool {
-	if f == nil {
-		return false
-	}
-	if f.Current {
-		return true
-	}
-	cur := info.Current[f.Format]
-	return cur != "" && (cur == f.Path || path.Base(cur) == f.Name)
-}
-
-// isCurrentName is isCurrentLogFile for a listed file's name.
+// isCurrentName is ServerLog.IsCurrent for a listed file's name.
 func (lv *LogViewer) isCurrentName(name string) bool {
-	return lv.info != nil && isCurrentLogFile(lv.info, logFileNamed(lv.files, name))
+	return lv.info != nil && lv.info.IsCurrent(logFileNamed(lv.files, name))
 }
 
 // logFileNamed is the listed file called name, or nil.
@@ -353,7 +290,7 @@ func readLogFile(ctx context.Context, info *pgmo.ServerLog, f *pgmo.LogFile) (*l
 		clip = &logClip{file: f.Name, size: c.FileSize}
 	}
 	t := &logTail{file: f, parser: p, atEOL: true}
-	rows, err := t.readFrom(ctx, c, !isCurrentLogFile(info, f))
+	rows, err := t.readFrom(ctx, c, !info.IsCurrent(f))
 	return t, rows, clip, err
 }
 

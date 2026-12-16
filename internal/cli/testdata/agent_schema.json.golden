@@ -236,7 +236,7 @@
     },
     {
       "name": "server",
-      "summary": "Show the server's facts and list its configuration parameters"
+      "summary": "Show the server's facts and log, and list its configuration parameters"
     },
     {
       "name": "server config",
@@ -914,6 +914,191 @@
       "examples": [
         "pgms server info -p dev",
         "pgms server info -p dev -o json"
+      ]
+    },
+    {
+      "path": "server log",
+      "summary": "Show the server log's latest entries, filtered by text and time",
+      "description": "One row per log entry, oldest first, read from the logging collector's files (pg_read_binary_file) and parsed here: time (in log_timezone, with its offset), severity, sqlstate, pid, user, database, application, message, detail, hint, context, statement — NULL where the entry has none (the stderr format has only what log_line_prefix writes). --search keeps the entries holding the text, ignoring case, in the severity, SQLSTATE, a message, the statement, the role, database, application, process type or PID; given several times, all must match. --since keeps the entries from that moment on, YYYY-MM-DD[THH:MM[:SS]], read in log_timezone unless a zone follows (Z, +01:00). --lines keeps the last that many matching entries (default 100, 0 for every one). --log-format picks the files (stderr, csvlog, jsonlog; default the richest written now: csvlog, then jsonlog, then stderr) and --archive the file: 0 (the default) the one written now, 1 the one before it, and so on, one file per run. Only the last 16 MB of a file is read; a warning says when the file is longer. The record names the file read. Without the logging collector the log goes where SQL cannot read it: exit 11. Listing the log directory needs a superuser or pg_monitor (before 17, naming the current file too), and reading a file a superuser or EXECUTE on pg_read_binary_file and pg_stat_file: without them, exit 9. A file that does not exist is exit 8.",
+      "operationClass": "read",
+      "arguments": [],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--lines",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 100,
+          "negation": null,
+          "env": null,
+          "help": "Keep the last this many matching entries; 0 for every one"
+        },
+        {
+          "name": "--search",
+          "short": null,
+          "type": "repeat",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Only entries holding this text (ignoring case); repeat it and all must match"
+        },
+        {
+          "name": "--since",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Only entries from this time on: YYYY-MM-DD[THH:MM[:SS]], in log_timezone unless a zone follows"
+        },
+        {
+          "name": "--archive",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 0,
+          "negation": null,
+          "env": null,
+          "help": "Read this file of the format: 0 the one written now, 1 the one before it, and so on"
+        },
+        {
+          "name": "--log-format",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "stderr",
+            "csvlog",
+            "jsonlog"
+          ],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "The files to read; default the richest written now (csvlog, jsonlog, stderr)"
+        }
+      ],
+      "examples": [
+        "pgms server log --lines 50 -p dev",
+        "pgms server log --search error --search orders --since 2026-12-01 -p dev",
+        "pgms server log --log-format stderr --archive 1 --lines 0 -p dev -o json"
       ]
     },
     {

@@ -13,13 +13,13 @@ transaction wrapper are PostgreSQL's.
 
 **This document grows per phase.** It states only what is implemented. Today
 (P16.1, W15) the commands are `version`, `help`, `agent guide/schema/context`,
-`profile list/show/test`, `server info`, `server config list/get`, `query
-classify/run/parse` and `plan estimated/actual`; the formats `text`, `json`,
+`profile list/show/test`, `server info`, `server log`, `server config
+list/get`, `query classify/run/parse` and `plan estimated/actual`; the formats `text`, `json`,
 `jsonl`, `csv`, `tsv` and `markdown`. `profile test`, the `server` commands,
 `query run`, `query parse`, the `plan` commands, `agent context` and `agent
 guide` given a connection connect; nothing else does. gossms's other groups
 (`db`, `object`, `script`, `data`, `monitor`, `security`, `job`, `maint`),
-`server log` and `server config set/reset`, `agent context`'s
+`server config set/reset`, `agent context`'s
 `--target-database`, and `query run`'s `--max-rows-affected` are later work
 (`docs/open-threads.md`); gossms's `--continue-on-error`, `--statistics`,
 `plan cached`, `server memory` and `server volumes` are not ported.
@@ -238,9 +238,11 @@ Named sets:
   were not read, or for a database created since.
 - `missing_permissions` — `permission`, `scope` (`cluster`), `commands`,
   `effect`: each privilege a command needs beyond connecting that the role
-  is known to lack. Today one row: `pg_read_all_settings (role)`, for
+  is known to lack. Today two rows: `pg_read_all_settings (role)`, for
   `server info` (the file paths) and `server config list/get` (the
-  superuser-only parameters). A superuser holds it; a role whose
+  superuser-only parameters); `pg_monitor (role)`, for `server log`
+  (listing the log directory; the EXECUTE grants reading a file also
+  needs are not probed). A superuser holds both; a role whose
   capabilities were not probed lists nothing, since "not probed" is not "not
   held".
 - `profiles` — `name`, `server`, `database`, `max_allow`: the saved profiles,
@@ -609,8 +611,8 @@ and `outFile` naming the path.
 | 130 | `CANCELLED` | Ctrl+C or SIGINT |
 
 All are defined now so a caller's handling never depends on the phase it met;
-today's commands produce neither 10 (`PARTIAL`: no `--continue-on-error`)
-nor 11 (`UNSUPPORTED`). The table is `output.ExitCodes`, the one
+today's commands never produce 10 (`PARTIAL`: no `--continue-on-error`);
+11 (`UNSUPPORTED`) is `server log` without the logging collector. The table is `output.ExitCodes`, the one
 place a code's number is spelled.
 
 **Ctrl+C** (also on Windows) cancels the running command's context: the result
@@ -626,6 +628,7 @@ second Ctrl+C kills the process.
 | `agent guide` / `agent schema` / `agent context` | read | § Agent guide, § Agent schema, § Agent context |
 | `profile list/show/test` | read | § Profiles |
 | `server info` | read | § Server |
+| `server log` | read | Record: the file read; one row per entry, oldest first (§ Server log) |
 | `server config list` / `server config get <name>...` | read | § Server |
 | `query classify` | read | Classifies a script without connecting (§ Safety) |
 | `query run` | read | Runs a script, gated by `--allow` on what it does (§ Running SQL); `--param` binds `$n` (§ Parameters) |
@@ -690,6 +693,51 @@ matches one (`timezone` is `TimeZone`). An unknown one is `NOT_FOUND` (exit
 role that cannot see the superuser-only ones, that it may be one of them.
 gossms's aliases (`maxdop`) and CPU/memory context are SQL Server's and are
 not ported: PostgreSQL's names are already the short ones.
+
+### Server log
+
+`server log` reads the logging collector's files (pgmo `ServerLog`,
+`LogFiles`, `LogFile.Read`, `LogParser`) — gossms's `server log` over
+PostgreSQL's log, as the Server Log viewer reads it. It reads one file,
+its last 16 MB at most (a warning says when the file is longer), and
+filters here: `xp_readerrorlog` searched on the server,
+`pg_read_binary_file` only returns bytes.
+
+- **Which file.** `--log-format stderr|csvlog|jsonlog` picks the files —
+  the collector writes the same entries once per format in
+  `log_destination` — default the richest written now (csvlog, jsonlog,
+  then stderr). `--archive n` (default 0) is that format's file: 0 the one
+  written now, 1 the one before it, and so on. A format with no file, or
+  an archive past the last, is `NOT_FOUND`, the hint naming the range.
+- **Record**: `file` (its name in the log directory), `logFormat`,
+  `current` (the collector writes it now), `fileSize`, `readFrom` (the
+  offset the read began at, 0 for the whole file), `logTimeZone`
+  (log_timezone), `matched` (the entries the filters kept, before
+  `--lines`).
+- **Set**, one row per entry, oldest first: `time` (in log_timezone, to
+  the millisecond, with its offset: `2026-12-16 10:00:00.000+01:00`, UTC
+  as `Z`), `severity`, `sqlstate`, `pid`, `user`, `database`,
+  `application`, `message`, `detail`, `hint`, `context`, `statement` —
+  NULL where the entry has none. The stderr format has only what
+  `log_line_prefix` writes (no SQLSTATE without `%e`).
+- **`--search <text>`** (repeatable) keeps the entries holding the text,
+  ignoring case, in the severity, SQLSTATE, a message, detail, hint,
+  context, the statement or internal query, the role, database,
+  application, process type or PID; given several times, all must match.
+  **`--since <time>`** keeps the entries from that moment on:
+  `YYYY-MM-DD[THH:MM[:SS]]` (a space may stand for the `T`), read in
+  log_timezone, or with a zone (`Z`, `+01:00`) as given. A line the server
+  did not format (a child process's) goes with the entry before it.
+  **`--lines n`** (default 100, `0` every one) keeps the last n matching.
+- **Access**, checked before reading: without the logging collector the
+  log goes to the server's stderr, which SQL cannot read — `UNSUPPORTED`,
+  exit 11. Listing the directory needs a superuser or `pg_monitor`
+  (`pg_ls_logdir`); without it a role that may name the current files
+  (`pg_current_logfile`: `pg_monitor` from 17) reads `--archive 0` only.
+  Reading needs a superuser, or EXECUTE on `pg_read_binary_file` and
+  `pg_stat_file`. Each refusal is `PERMISSION_DENIED`, exit 9. A file
+  removed between the listing and the read is `NOT_FOUND`.
+- gossms's `--agent` (SQL Server Agent's log) has no counterpart.
 
 ## Running SQL
 
