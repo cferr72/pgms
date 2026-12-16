@@ -40,6 +40,9 @@ type sqlCompletion struct {
 	// an empty answer falls back to the catalog's.
 	path func() []string
 	buf  []rune
+	// spans finds the cursor's statement without lexing the script from
+	// the top on every keystroke (W14). Live across calls, never reset.
+	spans sqlparse.SpanCache
 }
 
 // installCompletion makes ed complete names of database on sc, returning
@@ -111,7 +114,8 @@ func (c *sqlCompletion) positionAt(req editor.CompletionRequest) (*completionPos
 	c.buf = sqlparse.FlattenLinesInto(c.buf, req.Lines)
 	buf := c.buf
 	upTo := sqlparse.OffsetForCursor(req.Lines, req.Row, req.Col)
-	start, end := sqltext.StatementSpan(buf, upTo)
+	rev := sqlparse.TextRevision{Doc: req.Text.Doc, Version: req.Text.Version, DirtyFrom: req.Text.DirtyFrom}
+	start, end := c.spans.Span(req.Lines, buf, upTo, rev)
 	pre := sqlparse.Tokenize(buf, start, upTo)
 	pos := &completionPosition{buf: buf, upTo: upTo}
 	forward := upTo

@@ -34,4 +34,5 @@
 //   - token.go — Tokenize, Token, FlattenLinesInto, OffsetForCursor
 //   - scope.go — Cursor (CursorAt), Clause (CurrentClause)
 //   - query.go — Query, FromRef, SelectItem, CTE, Scope (ScopeAt)
+//   - span_cache.go — SpanCache, TextRevision: StatementSpan resumed per keystroke
 package sqlparse

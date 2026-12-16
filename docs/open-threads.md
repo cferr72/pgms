@@ -37,8 +37,6 @@ Items that need nothing the lab lacks (four superuser clusters pg15–pg18, tmux
 `scripts/wintest.sh`). Each is verified in the built binary (`verification.md`);
 delete an item here when done. Order is a suggestion.
 
-- **W14 Cheaper query-panel completion** (§ P9.3): prefix cache resuming from the
-  last `;` before an edit, if a large script shows the cost.
 - **W15 P16 command line** (P16.1/P16.2; every gossms `internal/cli` commit:
   safety classification, parameters, output escaping, response-file encodings);
   includes `pgms profile test` (§ P7.5).
@@ -511,10 +509,12 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   View query and New Function/Procedure body editors, all through
   `App.installCompletion`. The object view and Properties Definition pages
   are read-only and get none.
-- **Per-keystroke cost** is the script's prefix: `StatementSpan` lexes from
-  the top. goSSMS's `PrefixCache`/`BatchCache` (resume from the last `;`
-  before an edit) waits until a large script in the query panel shows the
-  need.
+- **Per-keystroke cost** is the cursor's statement plus a copy of the
+  script: `sqlparse.SpanCache` (W14, gossms's `PrefixCache` without "GO")
+  resumes from the last `;` before both the cursor and the edit; 0.13 ms on a
+  5000-statement script against 2.4 ms lexing from the top. Still O(script):
+  flattening the lines (`FlattenLinesInto`) on each call. A keystroke that
+  bumps the version twice (typing over a selection) costs one cold scan.
 - **Ctrl+R reloads in the query panel only** (P9.4); a dialog opened after
   a change reloads on its own.
 - **Not resolved**: a PL/pgSQL body's own variables and its `DECLARE`d
