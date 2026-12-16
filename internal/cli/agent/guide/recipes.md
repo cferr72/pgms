@@ -42,6 +42,16 @@ statement PostgreSQL refuses in a transaction block (`VACUUM`,
 `CREATE INDEX CONCURRENTLY`, `CREATE DATABASE`), is refused under
 `--transaction` (exit 7). `nextval` is not undone by a rollback.
 
+### Pass values as parameters
+
+```bash
+pgms query run -p dev --file by-id.sql --param 1=42:int4 --param 2=2026-01-01:date -o json
+```
+
+`--param n=value:type` binds `$n` of a one-statement script: never paste a
+value into the SQL. Every `$n` the statement uses needs its `--param`.
+Write dates `YYYY-MM-DD`; bind `money` as `numeric` and cast.
+
 ### Export a large result
 
 ```bash

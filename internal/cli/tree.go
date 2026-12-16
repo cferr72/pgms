@@ -82,18 +82,21 @@ func newCommandTree(d cmd.Deps) *spec.Tree {
 				"group topics are generated from the command tree; the rules and recipes are hand-written. It is " +
 				"printed outside the envelope: markdown by default, plain lines with -o text, and a JSON document " +
 				"of the same sections with -o json; any other format is refused. --brief is the condensed version " +
-				"for a system prompt.",
-			Options: []spec.Option{
+				"for a system prompt. With a profile (or --server, or --service) it connects and adds \"Your " +
+				"environment\", the answer `pgms agent context` gives for the same connection, as the last section.",
+			// The connection options add `agent context`'s answer as the last
+			// section, "Your environment".
+			Options: append([]spec.Option{
 				{Name: "brief", Type: spec.TypeBool,
 					Help: "The condensed guide for a system prompt: no recipes, the short form of each section"},
 				// Enum filled in below, once the groups are in the tree.
 				{Name: "topic", Type: spec.TypeEnum,
 					Help: "One section, or one command group's commands in full detail"},
-			},
+			}, cmd.ConnectOptions()...),
 			Class: spec.ClassRead,
 			Examples: []string{
 				"pgms agent guide",
-				"pgms agent guide --brief",
+				"pgms agent guide --brief -p dev",
 				"pgms agent guide --topic rules",
 				"pgms agent guide --topic query -o json",
 			},
@@ -119,7 +122,8 @@ func newCommandTree(d cmd.Deps) *spec.Tree {
 			},
 		},
 	}
-	// pgms's other groups (agent context, server, db, object, plan,
+	tree.Commands = append(tree.Commands, cmd.AgentContextCommand(d))
+	// pgms's other groups (server, db, object, plan,
 	// script, data, monitor, security, job, maint) are pgms's later work
 	// (docs/open-threads.md).
 	tree.Commands = append(tree.Commands, cmd.ProfileCommands(d)...)

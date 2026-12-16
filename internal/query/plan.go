@@ -111,7 +111,8 @@ func (s *Session) explainStatement(r *run, st sqltext.Statement) stmtOutcome {
 			return stmtFailed
 		}
 	}
-	rr := pc.ExecParams(r.ctx, head+st.Text, nil, nil, nil, nil)
+	values, oids := paramArgs(r.opts.params)
+	rr := pc.ExecParams(r.ctx, head+st.Text, values, oids, nil, nil)
 	var doc []byte
 	for rr.NextRow() {
 		if vals := rr.Values(); len(vals) > 0 {

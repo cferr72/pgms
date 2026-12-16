@@ -1,0 +1,289 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/radix29/pgmo/pgmotest"
+	"github.com/radix29/pgms/internal/cli/cmd"
+	"github.com/radix29/pgms/internal/config"
+	"github.com/radix29/pgms/internal/db"
+)
+
+// contextFake is a pgmotest server answering agent context's four reads:
+// server info, the role's capabilities, the database privileges and the
+// database list. The role is app_reader: CREATEDB, pg_read_all_stats held
+// (pg_monitor defined, not held); CONNECT and TEMPORARY on postgres (the
+// connection's database) but not CREATE; no CONNECT on secret; template0
+// takes no connections.
+type contextFake struct {
+	infoErr, capsErr, privErr, dbErr error
+	dbRows                           [][]any // the database list
+}
+
+func newContextFake() *contextFake {
+	return &contextFake{dbRows: [][]any{
+		databaseRow("postgres", false, true), databaseRow("secret", false, true),
+		databaseRow("template0", true, false), databaseRow("unlisted", false, true)}}
+}
+
+// server is a fresh fake answering from c: each connect gets its own, since
+// the command closes the one it was given.
+func (c *contextFake) server(t *testing.T) *pgmotest.Fake {
+	f := pgmotest.New(t)
+	// failing answers err when the test has set it, else r.
+	failing := func(err *error, r pgmotest.Responder) pgmotest.Responder {
+		return func(q pgmotest.Query) pgmotest.Result {
+			if *err != nil {
+				return pgmotest.Result{Err: *err}
+			}
+			return r(q)
+		}
+	}
+	start := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	// pgmo's serverInfoQuery, in its SELECT order.
+	f.On("pg_postmaster_start_time", failing(&c.infoErr, func(pgmotest.Query) pgmotest.Result {
+		return pgmotest.Result{Types: []uint32{pgtype.Int4OID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID,
+			pgtype.Int4OID, pgtype.Int4OID, pgtype.TimestamptzOID, pgtype.TimestamptzOID, pgtype.TextOID,
+			pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID,
+			pgtype.BoolOID}, Rows: [][]any{{int32(180001), "18.1", "PostgreSQL 18.1 on x86_64", false,
+			int32(100), int32(3), start, start, "18/main", "UTF8", true, nil, nil, nil, []string{}, false}}}
+	}))
+	// pgmo's capabilitiesQuery: role, five attributes, the defined and the
+	// held predefined roles, every role with its usage, admin and superuser.
+	f.On("pg_has_role", failing(&c.capsErr, pgmotest.Rows([]any{"app_reader", false, false, true, false, false,
+		[]string{"pg_monitor", "pg_read_all_stats"}, []string{"pg_read_all_stats"},
+		[]string{"app_reader"}, []bool{true}, []bool{false}, []bool{false}})))
+	// pgmo's databasePrivilegesQuery: name, CREATE, CONNECT, TEMPORARY,
+	// datallowconn, invalid.
+	f.On("has_database_privilege", failing(&c.privErr, pgmotest.Rows(
+		[]any{"postgres", false, true, true, true, false},
+		[]any{"secret", false, false, true, true, false},
+		[]any{"template0", false, true, false, false, false})))
+	f.On("JOIN pg_catalog.pg_tablespace t", failing(&c.dbErr, func(pgmotest.Query) pgmotest.Result {
+		return pgmotest.Result{Types: databaseTypes, Rows: c.dbRows}
+	}))
+	return f
+}
+
+var databaseTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
+	pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
+	pgtype.BoolOID, pgtype.BoolOID, pgtype.Int4OID, pgtype.TextOID,
+	pgtype.TextArrayOID, pgtype.BoolOID,
+	pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.BoolArrayOID,
+	pgtype.TextOID}
+
+// databaseRow is pg_database's row for name in pgmo's databaseSelect order,
+// its ACL never set.
+func databaseRow(name string, template, allowConn bool) []any {
+	return []any{uint32(16390), name, "postgres", "UTF8", "c", "C.UTF-8", "C.UTF-8", "", "", "",
+		template, allowConn, int32(-1), "pg_default", nil, true,
+		[]string{""}, []string{"postgres"}, []string{"CONNECT"}, []bool{false}, ""}
+}
+
+// deps is the query harness's dependencies with Connect over the fake.
+func (c *contextFake) deps(t *testing.T, h *queryHarness) cmd.Deps {
+	d := h.deps(t)
+	d.Connect = func(context.Context, config.Connection, db.Role) (*db.ServerConn, error) {
+		return &db.ServerConn{Server: c.server(t).Server()}, nil
+	}
+	return d
+}
+
+// contextSet is the named result set's rows, as JSON decoded them.
+func contextSet(t *testing.T, env map[string]any, name string) [][]any {
+	t.Helper()
+	for _, s := range env["resultSets"].([]any) {
+		s := s.(map[string]any)
+		if s["name"] == name {
+			var rows [][]any
+			for _, r := range s["rows"].([]any) {
+				rows = append(rows, r.([]any))
+			}
+			return rows
+		}
+	}
+	t.Fatalf("no set %q in %v", name, env["resultSets"])
+	return nil
+}
+
+func runContext(t *testing.T, c *contextFake, argv ...string) (runResult, map[string]any) {
+	t.Helper()
+	h := newQueryHarness(t)
+	r := runTree(t, context.Background(), newCommandTree(c.deps(t, h)), argv...)
+	if r.exit != 0 {
+		t.Fatalf("exit %d\n%s%s", r.exit, r.stdout, r.stderr)
+	}
+	return r, envelope(t, r.stdout)
+}
+
+func TestAgentContext(t *testing.T) {
+	_, env := runContext(t, newContextFake(), "agent", "context", "-p", "dev", "-o", "json")
+	data := env["data"].(map[string]any)
+	for k, want := range map[string]any{
+		"profile": "dev", "serverVersion": "PostgreSQL 18", "majorVersion": "18", "inRecovery": "false",
+		"managedService": "", "role": "app_reader", "isSuperuser": "false", "roleAttributes": "CREATEDB",
+		"predefinedRoles": "pg_read_all_stats", "database": "postgres", "databasePrivileges": "CONNECT, TEMPORARY",
+		"defaultAllow": "read", "maxAllow": "write", "maxAllowSource": "profile",
+	} {
+		if data[k] != want {
+			t.Errorf("%s = %v, want %v", k, data[k], want)
+		}
+	}
+
+	var dbs []string
+	for _, r := range contextSet(t, env, "databases") {
+		dbs = append(dbs, fmt.Sprint(r))
+	}
+	// unlisted: created after the privileges were read, so nothing is known.
+	want := "[postgres true false true false]; [secret false false true false]; " +
+		"[template0 false false false true]; [unlisted <nil> <nil> <nil> false]"
+	if got := strings.Join(dbs, "; "); got != want {
+		t.Errorf("databases:\n%s\nwant:\n%s", got, want)
+	}
+
+	var profiles []string
+	for _, r := range contextSet(t, env, "profiles") {
+		profiles = append(profiles, fmt.Sprint(r))
+	}
+	if got := strings.Join(profiles, "; "); got != "[dev db1:5433 app write]" {
+		t.Errorf("profiles: %s", got)
+	}
+}
+
+// A read that fails answers nothing: what it would have said is null, with a
+// warning, and the record still comes back, exit 0.
+func TestAgentContextFailedReads(t *testing.T) {
+	c := newContextFake()
+	c.infoErr, c.capsErr, c.privErr = errors.New("boom"), errors.New("boom"), errors.New("boom")
+	_, env := runContext(t, c, "agent", "context", "-p", "dev", "-o", "json")
+	data := env["data"].(map[string]any)
+	for _, k := range []string{"inRecovery", "managedService", "isSuperuser", "roleAttributes", "predefinedRoles",
+		"databasePrivileges"} {
+		if data[k] != nil {
+			t.Errorf("%s = %v, want null", k, data[k])
+		}
+	}
+	for _, r := range contextSet(t, env, "databases") {
+		if r[1] != nil {
+			t.Errorf("accessible %v without privileges read, want null: %v", r[1], r)
+		}
+	}
+	if w := env["warnings"].([]any); len(w) != 3 {
+		t.Errorf("warnings %v, want three (details, capabilities, privileges)", w)
+	}
+
+	c = newContextFake()
+	c.dbErr = errors.New("boom")
+	_, env = runContext(t, c, "agent", "context", "-p", "dev", "-o", "json")
+	if rows := contextSet(t, env, "databases"); len(rows) != 0 {
+		t.Errorf("databases from a failed read: %v", rows)
+	}
+}
+
+// Ad hoc: no profile, no ceiling but --allow; the saved profiles are still
+// listed.
+func TestAgentContextAdHoc(t *testing.T) {
+	_, env := runContext(t, newContextFake(), "agent", "context", "--server", "db9", "-o", "json")
+	data := env["data"].(map[string]any)
+	if data["profile"] != nil || data["maxAllow"] != "admin" || !strings.HasPrefix(data["maxAllowSource"].(string), "none") {
+		t.Errorf("profile %v, maxAllow %v (%v)", data["profile"], data["maxAllow"], data["maxAllowSource"])
+	}
+	if rows := contextSet(t, env, "profiles"); len(rows) != 1 {
+		t.Errorf("profiles %v", rows)
+	}
+}
+
+func TestAgentGuideEnvironment(t *testing.T) {
+	c := newContextFake()
+	h := newQueryHarness(t)
+	tree := newCommandTree(c.deps(t, h))
+
+	r := runTree(t, context.Background(), tree, "agent", "guide", "--brief", "-p", "dev")
+	if r.exit != 0 {
+		t.Fatalf("exit %d\n%s%s", r.exit, r.stdout, r.stderr)
+	}
+	_, env, ok := strings.Cut(r.stdout, "\n## Your environment (profile: dev)\n")
+	if !ok {
+		t.Fatalf("no environment section:\n%s", r.stdout)
+	}
+	for _, want := range []string{"- role: app_reader", "- maxAllow: write", "### databases",
+		"| secret | false | false | true | false |", "### profiles"} {
+		if !strings.Contains(env, want) {
+			t.Errorf("environment lacks %q:\n%s", want, env)
+		}
+	}
+	if strings.Contains(env, "\n## ") {
+		t.Errorf("environment is not the last section:\n%s", env)
+	}
+
+	// JSON: the last section, and a topic keeps it.
+	r = runTree(t, context.Background(), tree, "agent", "guide", "--topic", "rules", "-p", "dev", "-o", "json")
+	var g struct{ Sections []struct{ ID, Title string } }
+	if err := json.Unmarshal([]byte(r.stdout), &g); err != nil || r.exit != 0 {
+		t.Fatalf("exit %d, %v\n%s", r.exit, err, r.stdout)
+	}
+	if len(g.Sections) != 2 || g.Sections[0].ID != "rules" || g.Sections[1].ID != "environment" {
+		t.Errorf("sections %+v, want rules then environment", g.Sections)
+	}
+
+	// --service alone connects too.
+	r = runTree(t, context.Background(), tree, "agent", "guide", "--brief", "--service", "pg18")
+	if r.exit != 0 || !strings.Contains(r.stdout, "\n## Your environment\n") {
+		t.Errorf("guide with --service: exit %d, environment present %v", r.exit, strings.Contains(r.stdout, "Your environment"))
+	}
+
+	// No connection option: the guide never connects.
+	h = newQueryHarness(t)
+	d := h.deps(t)
+	d.Connect = nil
+	r = runTree(t, context.Background(), newCommandTree(d), "agent", "guide", "--brief")
+	if r.exit != 0 || strings.Contains(r.stdout, "Your environment") {
+		t.Errorf("guide without -p: exit %d, environment present %v", r.exit, strings.Contains(r.stdout, "Your environment"))
+	}
+}
+
+// A brief environment shows each table's first rows and counts the rest.
+func TestAgentGuideEnvironmentBriefCapsTables(t *testing.T) {
+	c := newContextFake()
+	c.dbRows = nil
+	for i := range 20 {
+		c.dbRows = append(c.dbRows, databaseRow(fmt.Sprintf("extra%02d", i), false, true))
+	}
+	h := newQueryHarness(t)
+	tree := newCommandTree(c.deps(t, h))
+	r := runTree(t, context.Background(), tree, "agent", "guide", "--brief", "-p", "dev")
+	if !strings.Contains(r.stdout, "5 more: `pgms agent context`") {
+		t.Errorf("brief environment does not cap 20 databases at 15:\n%s", r.stdout)
+	}
+	r = runTree(t, context.Background(), tree, "agent", "guide", "--topic", "rules", "-p", "dev")
+	if strings.Contains(r.stdout, "more: `pgms agent context`") || !strings.Contains(r.stdout, "extra19") {
+		t.Errorf("full environment capped its tables:\n%s", r.stdout)
+	}
+}
+
+// A connection that fails still prints the guide; the section names the
+// error and the exit code is the error's.
+func TestAgentGuideEnvironmentConnectFails(t *testing.T) {
+	h := newQueryHarness(t)
+	d := h.deps(t)
+	d.Connect = func(context.Context, config.Connection, db.Role) (*db.ServerConn, error) {
+		return nil, errors.New("dial tcp: connection refused")
+	}
+	r := runTree(t, context.Background(), newCommandTree(d), "agent", "guide", "--brief", "-p", "dev")
+	if r.exit != 3 {
+		t.Errorf("exit %d, want 3 (CONNECTION_FAILED)\n%s%s", r.exit, r.stdout, r.stderr)
+	}
+	if !strings.Contains(r.stdout, "## Rules you must follow") || !strings.Contains(r.stdout, "Not available: `CONNECTION_FAILED`") {
+		t.Errorf("guide or error section missing:\n%s", r.stdout)
+	}
+	if !strings.HasPrefix(r.stderr, "pgms: CONNECTION_FAILED: ") {
+		t.Errorf("stderr %q", r.stderr)
+	}
+}

@@ -32,6 +32,8 @@ type runOptions struct {
 	manualCommit bool
 	// plan is the plan the run captures (plan.go).
 	plan planMode
+	// params are WithParams's, bound to the script's one statement.
+	params []Param
 }
 
 // WithProgress reports the rows read into prog. Rows streamed to a RowSink
@@ -170,6 +172,10 @@ func (s *Session) execute(ctx context.Context, script string, sink RowSink, opts
 	defer s.detach()
 
 	stmts := sqltext.SplitStatements(script)
+	if len(r.opts.params) > 0 && len(stmts) != 1 {
+		res.addError(errParamsNeedOneStatement.Error())
+		return res
+	}
 	for i, st := range stmts {
 		if ctx.Err() != nil {
 			break
@@ -240,7 +246,8 @@ func (s *Session) runStatement(r *run, st sqltext.Statement) stmtOutcome {
 			return stmtFailed
 		}
 	}
-	rr := s.conn.PgConn().ExecParams(ctx, st.Text, nil, nil, nil, nil)
+	values, oids := paramArgs(r.opts.params)
+	rr := s.conn.PgConn().ExecParams(ctx, st.Text, values, oids, nil, nil)
 	cut := false
 	var sinkErr error
 	if fields := rr.FieldDescriptions(); len(fields) > 0 {

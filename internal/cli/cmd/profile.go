@@ -3,9 +3,9 @@
 // output.Result; it formats nothing and chooses no exit code beyond the
 // *output.Error it returns.
 //
-// Ported from gossms internal/cli/cmd (7fbc13e): the profile group, and the
-// query group's classify and run. The other groups are pgms's later work
-// (docs/open-threads.md).
+// Ported from gossms internal/cli/cmd (7fbc13e): agent context, the profile
+// group, and the query group's classify and run. The other groups are pgms's
+// later work (docs/open-threads.md).
 package cmd
 
 import (

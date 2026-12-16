@@ -108,7 +108,7 @@ func run(ctx context.Context, tree *spec.Tree, argv []string, env Env) int {
 		return showHelp(env, tree, format, cmd.Name(), target)
 	}
 	if cmd == guideCommand(tree) {
-		return showGuide(env, tree, format, o, inv)
+		return showGuide(ctx, env, tree, format, o, inv)
 	}
 	if cmd == schemaCommand(tree) {
 		return showSchema(env, tree, format, o, inv)

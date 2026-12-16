@@ -32,6 +32,17 @@ type fakeSession struct {
 	endErr  error
 	closed  bool
 	onBegin func() query.Result // Execute("BEGIN")'s answer
+	types   map[string]query.ParamType
+	opts    int // options ExecuteToSink was given
+}
+
+// ParamTypes answers from types; a name not in it is no type.
+func (s *fakeSession) ParamTypes(_ context.Context, names []string) ([]query.ParamType, error) {
+	out := make([]query.ParamType, len(names))
+	for i, n := range names {
+		out[i] = s.types[n]
+	}
+	return out, nil
 }
 
 func (s *fakeSession) Execute(_ context.Context, script string, _ ...query.Option) *query.Result {
@@ -43,8 +54,9 @@ func (s *fakeSession) Execute(_ context.Context, script string, _ ...query.Optio
 	return &query.Result{Tx: query.TxActive}
 }
 
-func (s *fakeSession) ExecuteToSink(_ context.Context, script string, sink query.RowSink, _ ...query.Option) *query.Result {
+func (s *fakeSession) ExecuteToSink(_ context.Context, script string, sink query.RowSink, opts ...query.Option) *query.Result {
 	s.sent = append(s.sent, script)
+	s.opts = len(opts)
 	for _, rows := range s.sets {
 		oids := s.oids
 		if oids == nil {
@@ -342,5 +354,57 @@ func TestRowsOnlyFormatsSummaryOnStderr(t *testing.T) {
 	r := h.run(t, "", "query", "run", "-p", "dev", "--sql", "SELECT 1, '=x'", "-o", "csv", "--csv-neutralize-formulas")
 	if r.exit != 0 || r.stdout != "a,b\n1,'=x\n" || !strings.Contains(r.stderr, "STATUS: OK") {
 		t.Errorf("exit %d\nstdout %q\nstderr %q", r.exit, r.stdout, r.stderr)
+	}
+}
+
+func TestQueryRunParams(t *testing.T) {
+	const stmt = "SELECT * FROM t WHERE id = $1 AND d >= $2"
+	for _, tc := range []struct {
+		name   string
+		sql    string
+		params []string
+		exit   int
+		want   string
+		sent   bool
+	}{
+		{"bound", stmt, []string{"1=42:int4", "$2=2026-01-02 10:00:00.5+01:timestamptz"}, 0, "", true},
+		{"no equals", stmt, []string{"42:int4"}, 2, "no '='", false},
+		{"no type", stmt, []string{"1=42"}, 2, "no ':type'", false},
+		{"bad number", stmt, []string{"0=1:int4"}, 2, "not a parameter number", false},
+		{"typmod", stmt, []string{"1=1:numeric(9,2)", "2=2026-01-02:date"}, 2, "no length, precision or scale", false},
+		{"twice", stmt, []string{"1=1:int4", "$1=2:int4"}, 2, "$1 given more than once", false},
+		{"two statements", "SELECT $1; SELECT 2", []string{"1=1:int4"}, 2, "one statement; this one has 2", false},
+		{"unused", "SELECT $1", []string{"1=1:int4", "2=1:int4"}, 2, "$2 is not in the script", false},
+		{"missing", stmt, []string{"1=1:int4"}, 2, "uses $2 but no --param", false},
+		{"in a literal", "SELECT '$2', $1", []string{"1=1:int4"}, 0, "", true},
+		{"unknown type", "SELECT $1", []string{"1=1:nope"}, 8, `type "nope" does not exist`, false},
+		{"DateStyle date", stmt, []string{"1=1:int4", "2=01/02/2026:date"}, 2, `"01/02/2026" is read by the session's DateStyle`, false},
+		{"date array", "SELECT $1", []string{"1={2026-01-02,02.01.2026}:date[]"}, 2, `"02.01.2026"`, false},
+		{"money", "SELECT $1", []string{"1=12.50:money"}, 2, "lc_monetary", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newQueryHarness(t)
+			h.sess.types = map[string]query.ParamType{
+				"int4":        {OID: 23, Name: "integer"},
+				"date":        {OID: 1082, Name: "date", Dates: true},
+				"date[]":      {OID: 1182, Name: "date[]", Dates: true},
+				"timestamptz": {OID: 1184, Name: "timestamp with time zone", Dates: true},
+				"money":       {OID: 790, Name: "money", Money: true},
+			}
+			argv := []string{"query", "run", "-p", "dev", "--sql", tc.sql}
+			for _, p := range tc.params {
+				argv = append(argv, "--param", p)
+			}
+			r := h.run(t, "", argv...)
+			if r.exit != tc.exit || !strings.Contains(r.stdout, tc.want) {
+				t.Fatalf("exit %d, want %d and %q\n%s", r.exit, tc.exit, tc.want, r.stdout)
+			}
+			if sent := len(h.sess.sent) > 0; sent != tc.sent || (sent && h.sess.opts != 1) {
+				t.Errorf("sent %q with %d options", h.sess.sent, h.sess.opts)
+			}
+			if b, _ := os.ReadFile(h.audit); strings.Contains(string(b), "42:int4") {
+				t.Errorf("audit holds a parameter value: %s", b)
+			}
+		})
 	}
 }

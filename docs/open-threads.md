@@ -40,10 +40,14 @@ delete an item here when done. Order is a suggestion.
 - **W15 P16 command line, the rest** (P16.1). Landed 2026-12-16: the
   framework (`cli.Main`, spec, args, output, audit, help, `agent
   guide/schema`), `version`, `profile list/show/test`, `query classify/run`
-  (`--allow`, `--dry-run`, `--transaction`, `--timeout`) and the PostgreSQL
-  classifier (`docs/cli.md`). Still to port from gossms's `internal/cli`:
-  `agent context` and the guide's environment section; `query run`'s
-  `--param` (bound `$n` parameters), `--max-rows-affected` (needs the
+  (`--allow`, `--dry-run`, `--transaction`, `--timeout`), the PostgreSQL
+  classifier, `agent context` with the guide's environment section, and
+  `query run --param` (bound `$n`, `docs/cli.md` § Parameters). Still to port from gossms's `internal/cli`: `agent
+  context`'s `missing_permissions` set and `--target-database`, with the
+  first command that needs a privilege beyond CONNECT (the `monitor` reads:
+  `pg_read_all_stats`; `server config`: `pg_read_all_settings`) — until
+  then the set would always be empty; `query run`'s
+  `--max-rows-affected` (needs the
   writes' targets checked for triggers and cascading foreign keys, as
   gossms's `checkWriteTargets`) and `query parse` (PREPARE checks only
   SELECT/DML); `plan estimated/actual`; the read groups `server`, `db`,

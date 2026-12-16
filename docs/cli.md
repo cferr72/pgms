@@ -12,14 +12,16 @@ unchanged; the connection options, the safety classifier and the
 transaction wrapper are PostgreSQL's.
 
 **This document grows per phase.** It states only what is implemented. Today
-(P16.1, W15) the commands are `version`, `help`, `agent guide/schema`,
+(P16.1, W15) the commands are `version`, `help`, `agent guide/schema/context`,
 `profile list/show/test` and `query classify/run`; the formats `text`,
-`json`, `jsonl`, `csv`, `tsv` and `markdown`. `profile test` and `query run`
-connect; nothing else does. gossms's other groups (`agent context`, `server`,
-`db`, `object`, `plan`, `script`, `data`, `monitor`, `security`, `job`,
-`maint`) and `query run`'s `--param`, `--max-rows-affected`,
-`--continue-on-error` and `--statistics` and `query parse` are later work
-(`docs/open-threads.md`).
+`json`, `jsonl`, `csv`, `tsv` and `markdown`. `profile test`, `query run`,
+`agent context` and `agent guide` given a connection connect; nothing else
+does. gossms's other groups (`server`, `db`, `object`, `plan`, `script`,
+`data`, `monitor`, `security`, `job`, `maint`), `agent context`'s
+`missing_permissions` and `--target-database`, `query run`'s
+`--max-rows-affected`, and `query parse` are later work
+(`docs/open-threads.md`); gossms's `--continue-on-error` and `--statistics`
+are not ported.
 
 Code: `cmd/pgms/main.go` (mode switch), `internal/cli` (`Main`, help),
 `internal/cli/spec` (the command tree as data), `internal/cli/args` (the
@@ -182,15 +184,62 @@ cached guide can be told stale.
 
 `jsonl`, `csv` and `tsv` are refused (`USAGE_ERROR`).
 
-**Your environment** — gossms's last section, `agent context`'s answer for a
-given profile — is not ported yet: `agent guide` takes no connection
-options (docs/open-threads.md).
+**Your environment.** Given a profile, `--server` or `--service` — on the
+command line or through `PGMS_PROFILE`, `PGMS_SERVER`, `PGMS_SERVICE` — the
+guide takes every connection option, connects, and adds a last section, id
+`environment`, titled `Your environment (profile: <name>)` (`Your
+environment` ad hoc): `agent context`'s answer for the same connection, its
+record as a list and each set as a table (in `--brief`, each table's first 15
+rows and a count of the rest). It is added after a `--topic`'s section too.
+When the context fails the guide still prints, the section names the error
+code, message and hint, the summary line goes to stderr and the exit code is
+the error's — an agent never takes a guide without its environment for one
+with it.
 
 Only the rules and the recipes are prose that can go stale, and
 `TestAgentGuideMentionsParse` renders every topic, brief and full, and fails
 on any backticked `pgms …` or code-block line starting `pgms ` that names
 a missing command or does not parse — so a recipe can name only implemented
 commands.
+
+### Agent context
+
+`pgms agent context [-p <profile>] [connection options]` connects as every
+command will and answers what an agent should know before it acts. Header
+`DATABASE` is the connection's.
+
+Record:
+
+| Key | |
+|---|---|
+| `profile` | The profile; null ad hoc |
+| `address` | Where the connection went, as the header's `SERVER` |
+| `serverVersion`, `majorVersion` | `server_version_num` as `PostgreSQL 18.1`, and `18` (as `profile test`) |
+| `inRecovery` | `pg_is_in_recovery()`: a standby refuses every write |
+| `managedService` | The managed service the server shows the marks of (`rds`, `aurora`, `azure`, `cloudsql`, `alloydb`), empty for none |
+| `role` | `current_user`, the role privileges are checked against |
+| `isSuperuser` | `rolsuper` |
+| `roleAttributes` | Those of `CREATEROLE`, `CREATEDB`, `REPLICATION`, `BYPASSRLS` the role has, comma-separated — as stored, so a superuser may show none and still do all four |
+| `predefinedRoles` | The predefined roles whose privileges the role holds (`pg_monitor`, `pg_read_all_settings`, `pg_read_all_stats`, `pg_signal_backend`, `pg_read_server_files`, `pg_checkpoint`, `pg_maintain` from 17): membership inherited, so a NOINHERIT member reads as not holding it |
+| `database` | The connection's database |
+| `databasePrivileges` | Those of `CREATE`, `CONNECT`, `TEMPORARY` the role holds there |
+| `defaultAllow` | `read` |
+| `maxAllow`, `maxAllowSource` | The ceiling `--allow` cannot pass, and where it comes from: `profile`, `default` (the profile sets none), or ad hoc (`admin`) |
+
+Named sets:
+
+- `databases` — `name`, `accessible` (the role holds CONNECT and the database
+  takes connections: false for `template0`, for one closed by `ALLOW_CONNECTIONS
+  false` and for one an interrupted `DROP DATABASE` left invalid; `pg_hba.conf`
+  and connection limits are not visible, so the server may still refuse),
+  `create`, `temporary`, `is_template`. Every database is listed, whatever the
+  role's privileges; the three privilege columns are NULL when the privileges
+  were not read, or for a database created since.
+- `profiles` — `name`, `server`, `database`, `max_allow`: the saved profiles,
+  read ad hoc too.
+
+A read that fails is a warning, not an error, and what it would have said is
+null (exit `0`).
 
 ### Agent schema
 
@@ -566,10 +615,10 @@ second Ctrl+C kills the process.
 |---|---|---|
 | `version` | read | The `--version` fields keyed for JSON, plus `cliSchema` |
 | `help [<group>] [<command>]` | read | § Help |
-| `agent guide` / `agent schema` | read | § Agent guide, § Agent schema |
+| `agent guide` / `agent schema` / `agent context` | read | § Agent guide, § Agent schema, § Agent context |
 | `profile list/show/test` | read | § Profiles |
 | `query classify` | read | Classifies a script without connecting (§ Safety) |
-| `query run` | read | Runs a script, gated by `--allow` on what it does (§ Running SQL) |
+| `query run` | read | Runs a script, gated by `--allow` on what it does (§ Running SQL); `--param` binds `$n` (§ Parameters) |
 
 ### SQL input
 
@@ -651,6 +700,44 @@ REFRESH`, `ALTER DATABASE … SET TABLESPACE`).
 
 `nextval` and `setval` advance their sequence outside any transaction: a
 rolled-back run that called one warns that the values it took are gone.
+
+### Parameters
+
+`--param n=value:type` (repeatable) binds `$n` of the script as a parameter
+of type `type`, through the extended protocol's Bind, so a value is never
+pasted into the SQL:
+
+```bash
+pgms query run -p dev --file by-id.sql --param 1=42:int4 --param "2=O'Brien:text"
+```
+
+- The number runs to the first `=` (a leading `$` is optional), the type
+  starts after the last `:`, so a value may contain both
+  (`1=2026-01-02 10:00:00+01:timestamptz`).
+- **The script is one statement** — the protocol binds one statement's
+  parameters — and the `$n` it uses (outside literals, comments and quoted
+  identifiers) are exactly the `--param`s given: a missing or an unused one
+  is `USAGE_ERROR`, before connecting. The script is classified as written.
+- The type is any type name SQL accepts (`int4`, `timestamptz`, `text[]`, a
+  domain, `public.my_type`), resolved on the run's session by
+  `to_regtype`, so the search_path the script sees finds it. A name that
+  names no type is `NOT_FOUND` (exit 8), one the server cannot parse
+  `USAGE_ERROR`. **No length, precision or scale**: the server binds a
+  parameter by type alone, so `numeric(9,2)` would round nothing — it is
+  refused offline.
+- The value is the type's text input, read by its input function on the
+  server; a value it refuses is `SQL_ERROR` (`22P02` and the like) and
+  nothing ran. There is no NULL value: write `NULL` in the script.
+- **Dates are ISO 8601**: a type that is or holds (through a domain, array,
+  range, multirange or composite) `date`, `timestamp` or `timestamptz`
+  refuses a value with a numeric date other than `YYYY-MM-DD`
+  (`01/02/2026`, `02.01.2026`, `26-01-02`), since the server reads those by
+  the session's `DateStyle`. A number run after `:` is a time's seconds or
+  zone and is not checked.
+- **`money` is refused**, held in another type too: its input reads
+  separators and the currency sign by `lc_monetary`, so `12.50` can be 1250.
+  Bind `numeric` and cast in the SQL (`$1::numeric::money`).
+- The audit log records each value as `sha256:<hex>` (§ Audit log).
 
 ## Safety
 
@@ -747,8 +834,8 @@ field turns it off (`internal/cli/audit`).
 - `args` is the command line rebuilt from the parse — positional arguments,
   then each option given (on the command line or by its environment
   variable) as `--name=value` — so a response file or a short alias records
-  alike. The options that carry SQL — `--sql` and `--sql-base64` — are
-  recorded as `sha256:<hex>` of their value;
+  alike. The options that carry SQL or values — `--sql`, `--sql-base64` and
+  `--param` — are recorded as `sha256:<hex>` of their value;
   `sqlSha256` is the hash of the script as read (the file's text for
   `--file`, whose path is recorded as given). A password never reaches the
   command line (`--password-env` names a variable; `--password-stdin` reads

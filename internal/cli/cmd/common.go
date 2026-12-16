@@ -17,6 +17,12 @@ func profileOption() spec.Option {
 		Help: "Saved connection profile (pgms profile list); connection options override its values"}
 }
 
+// ConnectOptions is --profile and the connection options: what every command
+// that connects takes.
+func ConnectOptions() []spec.Option {
+	return append([]spec.Option{profileOption()}, connect.Options()...)
+}
+
 // dial resolves and opens the connection inv asks for through profile (empty
 // ad hoc) in cfg. res's header names the target from the start, so a failure
 // says where it failed; once connected, it names the server and database the

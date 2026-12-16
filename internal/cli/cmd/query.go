@@ -94,9 +94,11 @@ func QueryCommands(d Deps) []*spec.Command {
 				"The run stops at the first statement that fails. --transaction rollback runs the whole script in one " +
 				"transaction block and rolls it back, to measure rowsAffected without keeping the change (DDL " +
 				"included: PostgreSQL's is transactional); commit commits it only when every statement succeeded. " +
-				"--dry-run classifies and checks without connecting.",
-			Options: append(append(append(append(sqlInputOptions(), profileOption()), connect.Options()...), runOptions()...),
-				timeoutOption()),
+				"--dry-run classifies and checks without connecting. --param n=value:type binds $n of a one-statement " +
+				"script as a parameter of that type, so a value is never pasted into the SQL; the script is classified " +
+				"as written.",
+			Options: append(append(append(sqlInputOptions(), ConnectOptions()...), runOptions()...),
+				timeoutOption(), paramOption()),
 			Class: spec.ClassRead,
 			Run:   d.queryRun,
 			Examples: []string{
@@ -106,6 +108,7 @@ func QueryCommands(d Deps) []*spec.Command {
 				"pgms query run -p dev --file migrate.sql --allow ddl --transaction commit",
 				"pgms query run -p dev --file fix.sql --allow write --dry-run",
 				"pgms query run -p dev --file big.sql --out-file rows.csv",
+				"pgms query run -p dev --file by-id.sql --param 1=42:int4 --param 2=2026-01-01:date",
 			},
 		},
 	}
@@ -217,6 +220,7 @@ type Session interface {
 	Execute(ctx context.Context, script string, opts ...query.Option) *query.Result
 	ExecuteToSink(ctx context.Context, script string, sink query.RowSink, opts ...query.Option) *query.Result
 	EndTransaction(ctx context.Context, commit bool) error
+	ParamTypes(ctx context.Context, names []string) ([]query.ParamType, error)
 	Close()
 }
 
@@ -330,6 +334,11 @@ func (d Deps) queryRun(ctx context.Context, inv *spec.Invocation) (*output.Resul
 	if err != nil {
 		return nil, err
 	}
+	values, _ := inv.Values[optParam].([]string)
+	params, err := readParams(values, script)
+	if err != nil {
+		return nil, err
+	}
 	sc := safety.Classify(script)
 	inv.Audit.Class = sc.Class
 	cfg, profile, ceiling, err := d.profileCeiling(inv)
@@ -371,6 +380,20 @@ func (d Deps) queryRun(ctx context.Context, inv *spec.Invocation) (*output.Resul
 	defer cancel()
 	timedOut := func() bool { return ctx.Err() == nil && errors.Is(rctx.Err(), context.DeadlineExceeded) }
 
+	var opts []query.Option
+	if params != nil {
+		// The types resolve on the session, under the search_path the
+		// script sees; nothing of the script has been sent yet.
+		bound, err := bindParams(rctx, c.sess, params)
+		if err != nil {
+			if timedOut() {
+				return res, timeoutError(run.timeout)
+			}
+			return res, err
+		}
+		opts = append(opts, query.WithParams(bound))
+	}
+
 	if run.wrapped() {
 		if pre := c.sess.Execute(rctx, "BEGIN"); pre.HasErrors() {
 			collect(res, pre, rctx.Err() != nil)
@@ -381,7 +404,7 @@ func (d Deps) queryRun(ctx context.Context, inv *spec.Invocation) (*output.Resul
 		}
 	}
 
-	qr := c.sess.ExecuteToSink(rctx, script, &rowSink{Sink: inv.Sink})
+	qr := c.sess.ExecuteToSink(rctx, script, &rowSink{Sink: inv.Sink}, opts...)
 	collect(res, qr, rctx.Err() != nil)
 
 	switch {
