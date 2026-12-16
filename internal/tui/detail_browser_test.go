@@ -39,7 +39,7 @@ func TestShowNodeDetailsUsesCache(t *testing.T) {
 	if db.grid.Status() == "Loading..." {
 		t.Error("status = Loading..., want the cached result applied instead of a fresh fetch")
 	}
-	if got, want := db.Title(), detailTitlePrefix+" — cached-node"; got != want {
+	if got, want := db.title, "(unnamed) — cached-node"; got != want {
 		t.Errorf("title = %q, want %q", got, want)
 	}
 }
@@ -191,8 +191,8 @@ func TestDetailsFollowTheTreeAndTheConnection(t *testing.T) {
 	root.Expanded = true
 	a.explorer.rebuild()
 	a.explorer.view.SelectID(folder.ID())
-	if a.detailBrowser.currentNode != folder || !strings.HasSuffix(a.detailBrowser.Title(), "— Roles") {
-		t.Fatalf("selecting Roles showed %q", a.detailBrowser.Title())
+	if a.detailBrowser.currentNode != folder || !strings.HasSuffix(a.detailBrowser.title, "— Roles") || strings.HasPrefix(a.detailBrowser.title, detailTitlePrefix) {
+		t.Fatalf("selecting Roles showed %q", a.detailBrowser.title)
 	}
 	drainUntil(t, a, func() bool { return len(a.detailBrowser.base.rows) == 2 }, "the Roles folder's two folders")
 	if _, ok := a.detailBrowser.cache[folder]; !ok {
@@ -409,5 +409,15 @@ func TestDetailProps(t *testing.T) {
 	stat := &explorerNode{data: nodeData{Type: NodeStatistic, Schema: "other", Name: "s", Table: "orders"}}
 	if got := stat.detailProps(nil); !reflect.DeepEqual(got, [][]string{{"Name", "s"}, {"Schema", "other"}, {"Type", "Statistic"}}) {
 		t.Errorf("statistic record = %q: its schema is its own, not its table's", got)
+	}
+}
+
+// The panel title is the connection caption while the tab label stays fixed;
+// a server root is the caption alone.
+func TestDetailTitleKeepsTabLabelFixed(t *testing.T) {
+	db := NewDetailBrowser()
+	db.title = "prod (PostgreSQL 18.1) — Tables"
+	if got := db.Title(); got != detailTitlePrefix {
+		t.Errorf("tab label = %q, want %q", got, detailTitlePrefix)
 	}
 }

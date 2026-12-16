@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/radix29/pgmo"
 	dbconn "github.com/radix29/pgms/internal/db"
@@ -71,6 +72,7 @@ type principalDetailPane struct {
 	node     *explorerNode
 	load     principalDetailLoader
 	group    *controls.GridTabs
+	loadedAt time.Time // the shown page's read time (title bar)
 	pages    []*principalDetailPage
 	cache    map[*explorerNode]*detailResult
 	attached func() bool
@@ -180,6 +182,7 @@ func (p *principalDetailPane) finish(index, seq int, result *detailResult) {
 // install shows result on page index; one not final says it is partial.
 func (p *principalDetailPane) install(index int, result *detailResult) {
 	page := p.pages[index]
+	p.loadedAt = result.stamp()
 	page.ready = !result.uncacheable && !summaryRetryable(result.err)
 	if result.err != nil {
 		p.group.Grid(index).SetError(displayError(result.err))
@@ -264,7 +267,8 @@ func (db *DetailBrowser) preparePrincipalPane(app *App, node *explorerNode) bool
 func (db *DetailBrowser) syncPrincipalPane() {
 	g := db.principalPane.group
 	g.BarStyle = theme.StyleChartSectionText()
-	g.Header.Left = db.title
+	bar := db.titleBar()
+	g.Header.Left, g.Header.Right, g.Header.RightCaption = bar.Left, bar.Right, bar.RightCaption
 	g.Header.Active = db.active
 	g.Header.ActionDisabled = db.OnRefresh == nil
 	g.Header.OnAction = db.OnRefresh

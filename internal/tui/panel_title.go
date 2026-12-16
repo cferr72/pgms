@@ -3,6 +3,7 @@ package tui
 import (
 	dbconn "github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/tui/dashboard"
+	"github.com/radix29/tuikit/controls"
 )
 
 // connectionHeader names the watched server for a monitor's header: its
@@ -20,4 +21,17 @@ func connectionHeader(app *App, sc *dbconn.ServerConn) dashboard.Header {
 		h.Instance = profile
 	}
 	return h
+}
+
+// titleBar is the Details pane's title: the connection caption, the shown
+// result's read time and the Refresh action.
+func (db *DetailBrowser) titleBar() *controls.HeaderBar {
+	at := db.loadedAt
+	if db.principalPane != nil {
+		at = db.principalPane.loadedAt
+	}
+	bar := dashboard.MonitorHeader(dashboard.Header{Instance: db.title, SampleAt: at})
+	bar.Title, bar.Active = true, db.active
+	bar.ActionLabel, bar.ActionDisabled, bar.OnAction = refreshButtonLabel, db.OnRefresh == nil, db.OnRefresh
+	return bar
 }

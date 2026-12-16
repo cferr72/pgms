@@ -37,9 +37,6 @@ Items that need nothing the lab lacks (four superuser clusters pg15–pg18, tmux
 `scripts/wintest.sh`). Each is verified in the built binary (`verification.md`);
 delete an item here when done. Order is a suggestion.
 
-- **W2 Details pane titles** (gossms `4cbf700`): connection caption with edition,
-  last-refresh time and Refresh icon in the panel title (`panel_title.go`); no
-  duplicate server identity in the root heading.
 - **W3 Grid edges from the theme** (gossms `bab00df`, Details half; the result-grid
   half comes with it).
 - **W4 MC tree branches** (gossms `30e0c2b`, `9c4c5a4`): connected branches,

@@ -3,6 +3,8 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"github.com/radix29/pgms/internal/tui/dashboard"
+	"time"
 
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgmo"
@@ -27,10 +29,13 @@ import (
 // DetailBrowser shows details of the selected Object Explorer node — a Panel
 // wrapping controls.DataGrid with a title bar and the loading logic.
 type DetailBrowser struct {
-	rect   core.Rect
-	title  string
-	grid   *controls.DataGrid
-	active bool
+	rect  core.Rect
+	title string
+	// tabTitle is the fixed tab label; loadedAt the shown result's read time.
+	tabTitle string
+	loadedAt time.Time
+	grid     *controls.DataGrid
+	active   bool
 
 	// OnRefresh runs on a click of the title bar's refresh button. Nil makes
 	// the button a no-op.
@@ -160,6 +165,17 @@ type detailResult struct {
 	// failure, a page with Unavailable rows — that a role page shows but
 	// does not cache (detail_browser_principal.go).
 	uncacheable bool
+
+	// at is when the read landed: the title's refresh time.
+	at time.Time
+}
+
+// stamp is the read time, set the first time the result is shown.
+func (r *detailResult) stamp() time.Time {
+	if r.at.IsZero() {
+		r.at = time.Now()
+	}
+	return r.at
 }
 
 // detailTitlePrefix is the panel's title, and its tab's, before a node is
@@ -174,7 +190,7 @@ func NewDetailBrowser() *DetailBrowser {
 	// Numeric columns right-align.
 	grid.SetAutoAlign(listAutoAlign)
 	db := new(DetailBrowser{
-		title: detailTitlePrefix,
+		title: detailTitlePrefix, tabTitle: detailTitlePrefix,
 		grid:  grid,
 		cache: make(map[*explorerNode]*detailResult),
 		sorts: make(map[nodeSortKey]controls.GridSort),
@@ -211,8 +227,9 @@ func listAutoAlign(columns []string) func(cell string) controls.CellClass {
 	return controls.ClassifyTextCell
 }
 
-// Title returns the panel title (Panel interface).
-func (db *DetailBrowser) Title() string { return db.title }
+// Title returns the fixed tab label (Panel interface); the panel's own title
+// is the connection caption (detailTitle).
+func (db *DetailBrowser) Title() string { return db.tabTitle }
 
 // refreshButtonLabel is drawn at the right end of the title bar and
 // clicking it runs OnRefresh.
@@ -358,6 +375,7 @@ func (db *DetailBrowser) showEmpty() {
 // grid the rows the strip held, and drops the pinned tooltip, which nothing
 // else clears.
 func (db *DetailBrowser) resetForNewNode() {
+	db.loadedAt = time.Time{}
 	db.rowObjs, db.rowObjsNode = nil, nil
 	db.clearRows()
 	db.setCharts(nil)
@@ -365,6 +383,7 @@ func (db *DetailBrowser) resetForNewNode() {
 
 // applyResult renders a completed (cached or freshly finished) result.
 func (db *DetailBrowser) applyResult(r *detailResult) {
+	db.loadedAt = r.stamp()
 	if r.err != nil {
 		db.reload = nil
 		db.setRowObjects(nil, nil)
@@ -429,16 +448,18 @@ func isPropertyValueColumns(cols []string) bool {
 	return len(cols) == 2 && cols[0] == "Property" && cols[1] == "Value"
 }
 
-// detailTitle names node in the pane's title; a server root saved under a
-// profile leads with the profile name, as the tree root shows it.
+// detailTitle names node after the shared connection caption (profile or
+// address, with the release); a server root is the caption alone, as its
+// identity is not repeated.
 func detailTitle(app *App, node *explorerNode) string {
-	label := node.label
-	if node.Parent == nil && node.data.Type == NodeServer && node.data.conn != nil {
-		if profile := app.profileOf(node.data.conn.Opts); profile != "" {
-			label = profile + " (" + label + ")"
+	prefix := detailTitlePrefix
+	if sc := resolveConn(node); sc != nil {
+		prefix = dashboard.ConnectionTitle(connectionHeader(app, sc))
+		if node.Parent == nil && node.data.Type == NodeServer {
+			return prefix
 		}
 	}
-	return fmt.Sprintf("%s — %s", detailTitlePrefix, label)
+	return fmt.Sprintf("%s — %s", prefix, node.label)
 }
 
 // displayError is err as a pane shows it in place of content: a permission
@@ -636,7 +657,9 @@ func (db *DetailBrowser) DrawContent(s tcell.Screen) {
 		return
 	}
 	if !db.embedded {
-		layout.DrawTitleBar(s, db.rect, db.title, db.active, refreshButtonLabel)
+		bar := db.titleBar()
+		bar.SetBounds(db.rect.X, db.rect.Y, db.rect.W, min(db.rect.H, 1))
+		bar.Draw(s)
 	}
 	if db.objectPane != nil {
 		db.objectPane.draw(s)
