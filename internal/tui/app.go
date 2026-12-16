@@ -288,6 +288,7 @@ func (a *App) handleEvent(ev tcell.Event) (quit bool, need frameNeed) {
 	// closed a dialog, and draw() renders straight from modals.Open().
 	a.modals.Sync()
 	a.abandonStaleFormat()
+	a.explorer.syncActiveDatabase()
 	return false, need
 }
 

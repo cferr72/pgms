@@ -73,9 +73,11 @@ func (c *sqlCompletion) keywordItems(list []string, prefix string, all bool) []e
 		}
 		seen[kw] = true
 		items = append(items, editor.CompletionItem{Text: kw, Label: kw, Detail: detailKeyword, AppendSpace: true,
-			// A word may as well be an alias being invented ("FROM orders o"):
-			// Enter keeps its meaning unless the row was chosen.
-			Soft: all && prefix != ""})
+			// With nothing typed ("FROM orders o |") a keyword is Soft: Enter at
+			// the end of a line is a line break. A started word commits on Enter
+			// even where it could be a new alias ("FROM orders wh"): decisions.md,
+			// Enter commits a keyword at an alias position (gossms d6a56a3).
+			Soft: prefix == ""})
 	}
 	return items
 }

@@ -605,6 +605,14 @@ inventory) over one pgmo read, `Database.Catalog`.
   typed); not the server's whole list. Functions in FROM are the
   set- or row-returning ones; routines returning `internal`, `trigger` and
   the other handler pseudo-types are never offered.
+- **Enter commits a keyword at an alias position** (gossms `d6a56a3`,
+  2026-12-16): `FROM orders wh⏎` gives `WHERE `, as Tab does; only the
+  nothing-typed position is Soft for keywords (`FROM orders o ⏎` is a line
+  break). An alias typed without `AS` at the end of a line needs Escape
+  before Enter — gossms's accepted cost, since Enter that commits some
+  keywords and not others read as broken. A name typed in full is Soft,
+  also when the candidate would only add its schema (`FROM leads⏎` with
+  `sales.leads` off the path; gossms `fa9d965`).
 
 ## Query execution: a session per tab, one statement at a time, stop at the first error (2026-12-10)
 

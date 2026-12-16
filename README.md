@@ -30,7 +30,9 @@ installer, client libraries or separate drivers.
   (CASCADE only when ticked), each gated on what the connected role may do.
 - **Query editor** with PostgreSQL highlighting (dollar quotes included),
   completion that follows `search_path`, a session toolbar (database,
-  `search_path`, `statement_timeout`, Autocommit off), Format Document,
+  `search_path`, `statement_timeout`, Autocommit off; the active tab's
+  database drawn bold in Object Explorer, Use Database on a database node
+  to move it there), Format Document,
   results to grid,
   text or file, notices and errors with SQLSTATE, and Show Value for JSON,
   arrays and pictures in `bytea` cells.
@@ -78,6 +80,11 @@ installer, client libraries or separate drivers.
 The footer is a status line and, like Midnight Commander's function-key bar,
 ten numbered buttons whose actions follow the focused pane (**1Help** and
 **10Quit** always; **Alt+1..9** and **Alt+0** press them).
+
+`pgms script.sql` (an existing `.sql` file as the one argument) starts the
+interface with that file open in a query panel; the first server you connect
+to connects it too. On Linux the desktop launcher declares `.sql` files, so
+pgMS is offered under *Open with*.
 
 Keybindings, menus and behaviour follow goSSMS wherever the feature exists in
 both. A command-line mode like goSSMS's is planned after v1.

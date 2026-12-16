@@ -77,6 +77,15 @@ type ObjectExplorer struct {
 	// follow is a rename's or Move to Schema's forwarding address (Follow),
 	// nil when none is pending.
 	follow *followHint
+
+	// contextConn and contextDB are the active query panel's connection and
+	// database as of the last syncActiveDatabase: nil and "" when the active
+	// tab is not a connected query panel. row matches by identity
+	// (onExplorerConnection), but a pointer suffices here: a panel's conn is
+	// only ever replaced by a connect, so every identity change is a new
+	// pointer, and a reconnect under the same identity costs one spare rebuild.
+	contextConn *db.ServerConn
+	contextDB   string
 }
 
 // NewObjectExplorer creates the explorer pane, empty until a connection adds
@@ -170,6 +179,26 @@ func (oe *ObjectExplorer) AddRoot(sc *db.ServerConn) *explorerNode {
 
 // rebuild projects the tree into the TreeView and puts the selection back
 // (controls.TreeModel.Rebuild): after anything that changes what a row shows.
+// syncActiveDatabase rebuilds the tree when the active query panel's
+// connection or database differs from the last call's, so row's emphasis on
+// the active database follows it. App.handleEvent runs it after every event
+// and every drained post — every way that pair changes (tab switch, connect,
+// close, a session's result, changeDatabase) — rather than Draw: state is set
+// in the handler, never in Draw (gossms 660bbca).
+func (oe *ObjectExplorer) syncActiveDatabase() {
+	var conn *db.ServerConn
+	var database string
+	if oe.app.panels != nil {
+		if qp := oe.app.activeQueryPanel(); qp != nil && qp.connected() {
+			conn, database = qp.conn, qp.database
+		}
+	}
+	if conn != oe.contextConn || database != oe.contextDB {
+		oe.contextConn, oe.contextDB = conn, database
+		oe.rebuild()
+	}
+}
+
 func (oe *ObjectExplorer) rebuild() {
 	oe.tree.RebuildWithConnectedBranches(oe.connectedBranches())
 }

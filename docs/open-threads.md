@@ -37,12 +37,6 @@ Items that need nothing the lab lacks (four superuser clusters pg15–pg18, tmux
 `scripts/wintest.sh`). Each is verified in the built binary (`verification.md`);
 delete an item here when done. Order is a suggestion.
 
-- **W6 P9 gossms ports** (§ Upstream drift, "For later phases"): completion
-  mechanics (`fa9d965`, `d6a56a3`, `10d1d9f`), active query database in Object
-  Explorer (`2874a6f`, `51cd9db`, `660bbca`, `aa2c8c7`, `fbab00c`), current-line
-  highlight (`1d2063c`), SQL input keeping line endings (`56a219c`), opening `.sql`
-  files from the command line (`808eb11`, `42bdeb2`), picture brightness/contrast
-  and gotuipic v0.0.3 (`abe5a4c`, `c6ab6cf`, `e2e6913`).
 - **W7 P11/P12 gossms ports** (same list): chart tooltips via `charts.Pin`
   (`7be40cb`), scrollbar drags (`38df344`), column widths kept (`8a7c238`), one
   refresh control (`bcdf7f4`, `ff18f68`), header styling (`7db3af8`), tree Left to
@@ -134,15 +128,9 @@ gossms code they read; listed so none is missed:
 
 - P9 (the executor's `4aae454`, `4326e0e`, `1ca0b10`, reviewed with P9.4,
   are n/a: the session is pgmo's own connection, never a pool checkout,
-  and PostgreSQL has no `GO n`): completion mechanics (`fa9d965`
-  schema-qualified insert of an unqualified candidate, `d6a56a3` Enter at
-  an alias position, `10d1d9f` phases; the T-SQL vocabulary is n/a), the
-  active query database in Object Explorer (`2874a6f`, `51cd9db`, `660bbca`, `aa2c8c7`, `fbab00c`'s
-  `StyleTreeCurrentSelected`), current-line highlight (`1d2063c`), SQL input
-  keeping its line endings (`56a219c`), opening `.sql` files from the
-  command line and the desktop entry (`808eb11`, `42bdeb2`), result-grid
-  edges (`bab00df`), picture brightness/contrast and gotuipic v0.0.3
-  (`abe5a4c`, `c6ab6cf`, `e2e6913`).
+  and PostgreSQL has no `GO n`; the rest of P9's list, work list W6, was
+  closed 2026-12-16, `PLAN.md` § Upstream sync log): result-grid edges
+  (`bab00df`).
 - P11: chart tooltips through `charts.Pin` (`7be40cb`), scrollbar drags
   (`38df344`), column widths kept across column changes (`8a7c238`), one
   refresh control and connection identity (`bcdf7f4`, `ff18f68`), header
@@ -154,7 +142,8 @@ gossms code they read; listed so none is missed:
   `f8a1bd3`, `44b1146`, `00ba8e0`) only through P15.2.5. (`wintest.sh` env,
   `36c62ca`, ported at P15.1.6.)
 - P16: every `internal/cli` commit (safety classification, parameters,
-  output escaping, response-file encodings).
+  output escaping, response-file encodings), `56a219c`'s `readSQL` half
+  included (a script sent as read, its line endings unfolded).
 
 ## P7.2.4 leftovers: what the copied code waits for
 

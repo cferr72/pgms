@@ -172,6 +172,54 @@ func TestUseDatabaseMenuItem(t *testing.T) {
 	}
 }
 
+// The emphasis on the active window's database follows the window in the
+// event loop's post-step, not in a frame: a database change, a tab switch to
+// a disconnected tab and back (gossms 660bbca).
+func TestExplorerActiveDatabaseFollowsWindow(t *testing.T) {
+	a, qp := newQueryApp(t)
+	sc := addTestConn(a, "srv")
+	fakeSession(qp, query.TxIdle)
+	qp.conn.Opts = sc.Opts
+	root := a.explorer.tree.Roots()[0]
+	root.Expanded = true
+	app := &explorerNode{label: "app", data: nodeData{Type: NodeDatabase, Name: "app", DBName: "app", conn: sc}}
+	other := &explorerNode{label: "other", data: nodeData{Type: NodeDatabase, Name: "other", DBName: "other", conn: sc}}
+	// Loads and selections are inert: there is no server behind sc.
+	a.explorer.tree.Load = func(*explorerNode) {}
+	a.explorer.tree.OnSelect = func(*explorerNode) {}
+	a.explorer.tree.OnReselect = func(_, _ *explorerNode) {}
+	a.explorer.SetChildren(root, []*explorerNode{app, other})
+	marked := func(n *explorerNode) bool {
+		a.explorer.tree.Select(n)
+		return a.explorer.view.SelectedNode().Emphasis
+	}
+	settle := func() { a.handleEvent(tcell.NewEventInterrupt(nil)) }
+	settle()
+	if !marked(app) || marked(other) {
+		t.Fatal("the window's database is not marked")
+	}
+	qp.database = "other"
+	a.explorer.Draw(a.screen)
+	if !marked(app) {
+		t.Fatal("Draw alone moved the marker")
+	}
+	settle()
+	if marked(app) || !marked(other) {
+		t.Fatal("a database change did not move the marker")
+	}
+	back := a.panels.ActiveIndex()
+	a.openQueryWithText(nil, "", "")
+	settle()
+	if marked(app) || marked(other) {
+		t.Fatal("a disconnected active tab left a database marked")
+	}
+	a.panels.SetActiveIndex(back)
+	settle()
+	if !marked(other) {
+		t.Fatal("returning to the connected tab did not restore its marker")
+	}
+}
+
 // IntelliSense resolves through the window's own session path once read,
 // the catalog's before.
 func TestCompletionUsesSessionPath(t *testing.T) {

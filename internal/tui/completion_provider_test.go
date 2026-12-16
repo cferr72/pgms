@@ -291,8 +291,20 @@ func TestCompletionKeywords(t *testing.T) {
 		t.Errorf("after a reference = %q", got)
 	}
 	items, _ = complete(t, "SELECT * FROM orders o wh|")
-	if got := itemRows(items); !slices.Equal(got, []string{"WHERE|keyword"}) || !items[0].Soft {
+	if got := itemRows(items); !slices.Equal(got, []string{"WHERE|keyword"}) || items[0].Soft {
 		t.Errorf("after a reference, typed: %q (soft %v)", got, items[0].Soft)
+	}
+	// Enter commits a started keyword at an alias position; with nothing
+	// typed it is a line break (gossms d6a56a3).
+	items, _ = complete(t, "SELECT * FROM orders wh|")
+	if got := itemRows(items); !slices.Contains(got, "WHERE|keyword") {
+		t.Errorf("alias position, typed: %q", got)
+	} else if it, _ := hasLabel(items, "WHERE"); it.Soft {
+		t.Errorf("alias position: WHERE is Soft")
+	}
+	items, _ = complete(t, "SELECT * FROM orders o |")
+	if it, ok := hasLabel(items, "WHERE"); !ok || !it.Soft {
+		t.Errorf("nothing typed: WHERE = %+v", it)
 	}
 	items, _ = complete(t, "DROP TABLE orders |")
 	if len(items) != 0 {
@@ -349,6 +361,16 @@ func TestCompletionExactMatchIsSoft(t *testing.T) {
 	items, _ := complete(t, "SELECT * FROM orders o WHERE o.customer|")
 	if it, ok := hasLabel(items, "customer"); !ok || !it.Soft {
 		t.Errorf("customer = %+v", it)
+	}
+	// Off the path, a bare name typed in full is still Soft though the
+	// candidate inserts it qualified (gossms fa9d965).
+	items, _ = complete(t, "SELECT * FROM leads|")
+	if it, ok := hasLabel(items, "sales.leads"); !ok || it.Text != "sales.leads" || !it.Soft {
+		t.Errorf("leads = %+v", it)
+	}
+	items, _ = complete(t, "SELECT * FROM lead|")
+	if it, ok := hasLabel(items, "sales.leads"); !ok || it.Soft {
+		t.Errorf("lead = %+v", it)
 	}
 }
 

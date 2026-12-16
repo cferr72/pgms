@@ -407,7 +407,8 @@ func sortItems(items []editor.CompletionItem) []editor.CompletionItem {
 
 // softenExactMatches marks Soft every name the typed span already spells:
 // committing it would change nothing, so Enter after a name typed in full
-// ("FROM orders⏎") breaks the line rather than swallow the key. Keywords stay
+// ("FROM orders⏎") breaks the line rather than swallow the key, as does a
+// bare name the candidate would only qualify. Keywords stay
 // as they are: a fully typed one still commits, upper-cased, with its space.
 func softenExactMatches(items []editor.CompletionItem, pos *completionPosition) {
 	typed := string(pos.buf[pos.cur.ReplaceFrom:min(pos.upTo+pos.replaceAfter, len(pos.buf))])
@@ -419,8 +420,17 @@ func softenExactMatches(items []editor.CompletionItem, pos *completionPosition) 
 		if it.Detail == detailKeyword || it.Placeholder || it.CursorOffset != 0 {
 			continue
 		}
-		if it.Text == typed || pgsql.FoldIdent(typed) == pgsql.FoldIdent(it.Text) {
+		if it.Text == typed || pgsql.FoldIdent(typed) == pgsql.FoldIdent(it.Text) || qualifiesTyped(typed, it.Text) {
 			it.Soft = true
 		}
 	}
+}
+
+// qualifiesTyped reports whether text is typed with a qualifier added in
+// front ("sales.leads" for "leads"): a relation off the search_path inserts
+// its schema-qualified name, and a name typed in full still must not swallow
+// Enter just because the commit would add the schema (gossms fa9d965).
+func qualifiesTyped(typed, text string) bool {
+	cut := len(text) - len(typed)
+	return cut > 0 && text[cut-1] == '.' && pgsql.FoldIdent(typed) == pgsql.FoldIdent(text[cut:])
 }
