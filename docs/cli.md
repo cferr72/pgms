@@ -15,12 +15,13 @@ transaction wrapper are PostgreSQL's.
 (P16.1, W15) the commands are `version`, `help`, `agent guide/schema/context`,
 `profile list/show/test`, `server info`, `server log`, `server config
 list/get`, `db list/info/space/table-sizes`, `object
-list/search/describe/definition`, `query classify/run/parse` and
+list/search/describe/definition/dependencies/indexes/stats`, `query
+classify/run/parse` and
 `plan estimated/actual`; the formats `text`, `json`,
 `jsonl`, `csv`, `tsv` and `markdown`. `profile test`, the `server`, `db`
 and `object` commands, `query run`, `query parse`, the `plan` commands,
 `agent context` and `agent guide` given a connection connect; nothing else
-does. `object dependencies/indexes/stats`, gossms's other groups
+does. gossms's other groups
 (`script`, `data`, `monitor`, `security`, `job`, `maint`), the writing
 `db` commands (`db set`, `db create/drop`, scoped
 configurations), `server config set/reset`, `agent context`'s
@@ -226,7 +227,7 @@ Record:
 | `role` | `current_user`, the role privileges are checked against |
 | `isSuperuser` | `rolsuper` |
 | `roleAttributes` | Those of `CREATEROLE`, `CREATEDB`, `REPLICATION`, `BYPASSRLS` the role has, comma-separated — as stored, so a superuser may show none and still do all four |
-| `predefinedRoles` | The predefined roles whose privileges the role holds (`pg_monitor`, `pg_read_all_settings`, `pg_read_all_stats`, `pg_signal_backend`, `pg_read_server_files`, `pg_checkpoint`, `pg_maintain` from 17): membership inherited, so a NOINHERIT member reads as not holding it |
+| `predefinedRoles` | The predefined roles whose privileges the role holds (`pg_monitor`, `pg_read_all_settings`, `pg_read_all_stats`, `pg_signal_backend`, `pg_read_server_files`, `pg_checkpoint`, `pg_stat_scan_tables`, `pg_maintain` from 17): membership inherited, so a NOINHERIT member reads as not holding it |
 | `database` | The connection's database |
 | `databasePrivileges` | Those of `CREATE`, `CONNECT`, `TEMPORARY` the role holds there |
 | `defaultAllow` | `read` |
@@ -243,13 +244,14 @@ Named sets:
   were not read, or for a database created since.
 - `missing_permissions` — `permission`, `scope` (`cluster`), `commands`,
   `effect`: each privilege a command needs beyond connecting that the role
-  is known to lack. Today three rows: `pg_read_all_settings (role)`, for
+  is known to lack. Today four rows: `pg_read_all_settings (role)`, for
   `server info` (the file paths) and `server config list/get` (the
   superuser-only parameters); `pg_read_all_stats (role)`, for `db list`
   and `db info` (the size of a database the role holds no CONNECT on);
   `pg_monitor (role)`, for `server log` (listing the log directory; the
-  EXECUTE grants reading a file also needs are not probed). A superuser
-  holds all three; a role whose
+  EXECUTE grants reading a file also needs are not probed);
+  `pg_stat_scan_tables (role)`, for `object indexes` (`--fragmentation`).
+  A superuser holds all four; a role whose
   capabilities were not probed lists nothing, since "not probed" is not "not
   held".
 - `profiles` — `name`, `server`, `database`, `max_allow`: the saved profiles,
@@ -619,7 +621,8 @@ and `outFile` naming the path.
 
 All are defined now so a caller's handling never depends on the phase it met;
 today's commands never produce 10 (`PARTIAL`: no `--continue-on-error`);
-11 (`UNSUPPORTED`) is `server log` without the logging collector. The table is `output.ExitCodes`, the one
+11 (`UNSUPPORTED`) is `server log` without the logging collector and `object
+indexes --fragmentation` without pgstattuple. The table is `output.ExitCodes`, the one
 place a code's number is spelled.
 
 **Ctrl+C** (also on Windows) cancels the running command's context: the result
@@ -641,6 +644,7 @@ second Ctrl+C kills the process.
 | `db space <name>\|--all` / `db table-sizes <name>` | read | § Databases |
 | `object list` / `object search <text>` | read | § Objects |
 | `object describe <object>` / `object definition <object>` | read | § Objects |
+| `object dependencies <object>` / `object indexes <object>` / `object stats <object>` | read | § Objects |
 | `query classify` | read | Classifies a script without connecting (§ Safety) |
 | `query run` | read | Runs a script, gated by `--allow` on what it does (§ Running SQL); `--param` binds `$n` (§ Parameters) |
 | `query parse` | read | Record: `valid`, `statementCount` (statements the server checked), `detectedClass`; each error a `SQL_ERROR` with its script line (§ Checking SQL) |
@@ -907,6 +911,57 @@ of a privilege; a read the server refuses is `PERMISSION_DENIED` (exit
   `CREATE TRIGGER` (`pg_get_triggerdef`). The server's rendering, not the
   text as typed: PostgreSQL keeps a view parsed. Any other kind is
   `USAGE_ERROR` (exit `2`).
+- **`object dependencies <object> [--direction uses|used-by|both]
+  [--depth n] [--type <kind>]`**, a record — `schema`, `name`, `type`,
+  `identity`, `direction`, `depth` — and the set `dependencies`, one row
+  per edge as `DROP` sees them (pgmo's `Dependencies`/`Dependents`:
+  `pg_depend`, and `pg_shdepend` for roles and tablespaces): `direction`,
+  `level`, `via` (the object at the level before, `identity` form),
+  `type` and `identity` (`pg_identify_object`'s), `kind` (`normal`,
+  `auto`, `internal`, `extension`, `owner`, `privilege`, …), `part` and
+  `via_part` (the piece of each end the edge is recorded on, its type
+  first: `table column sales.orders.id`, `trigger audit on sales.orders`,
+  `rule "_RETURN" on sales.big`). `uses`: what the object depends on;
+  `used-by`: what depends on it; `both` (default) lists `uses` first.
+  `--depth` 1–5 (default 1, else `USAGE_ERROR`) follows the edges out
+  breadth first; an object reached twice is followed once; a role or
+  tablespace is listed, not followed. A view reading three columns is
+  three edges. What the server does not record is not listed: a PL/pgSQL
+  body's references (a SQL-standard `BEGIN ATOMIC` body's are), anything
+  on initdb's objects. Every role reads it all.
+- **`object indexes <object> [--fragmentation] [--unit kb|mb|gb]`** — a
+  table (partitioned too) or materialized view, else `USAGE_ERROR`. The
+  record, then the set `indexes`, by name: `name`, `method`, `unique`,
+  `primary_key`, `constraint` (the one it backs), `key_columns`,
+  `included_columns`, `predicate`, `valid`, `size_<unit>`, then
+  `pg_stat_all_indexes`' counters since the last reset (any role):
+  `scans`, `last_scan` (16 and later; NULL before and for never),
+  `tuples_read`, `tuples_fetched`. A partitioned table's own index has no
+  storage and no counter row: size 0, counters NULL. `--fragmentation`
+  adds each B-tree's `pgstatindex` (it reads every page, so it is off by
+  default): `avg_leaf_density_pct`, `leaf_fragmentation_pct`,
+  `leaf_pages`, `deleted_pages`; NULL for other methods. It needs the
+  `pgstattuple` extension in the database (`UNSUPPORTED`, exit `11`,
+  hinted, without it) and a superuser or `pg_stat_scan_tables`
+  (`PERMISSION_DENIED`, hinted; a `missing_permissions` row).
+- **`object stats <object>`** — a table or materialized view. The record
+  adds `rowEstimate` (`reltuples`, NULL before the first ANALYZE),
+  `lastAnalyze`, `lastAutoanalyze`, `analyzeCount`, `autoanalyzeCount`,
+  `modifiedSinceAnalyze` (`pg_stat_all_tables`). Set `columns`, one row
+  per column and `inherited` value (pgmo's `ColumnStatistics`,
+  `pg_stats`): `number`, `column`, `inherited` (the statistics of the
+  table with its children or partitions — a partitioned table has only
+  those), `null_frac`, `avg_width`, `n_distinct` (above 0 a count, below
+  minus a fraction of the rows), `correlation`, `common_values`,
+  `histogram_bounds` (the lists' lengths), `statistics_target` (-1 the
+  default). Set `statistics`, one row per extended statistics object
+  (`CREATE STATISTICS`; `pg_stats_ext`): `schema`, `name`, `kinds`,
+  `columns` (columns and expressions), `statistics_target`, `built`,
+  `inherited`, `ndistinct` and `dependencies` (as the server prints them,
+  keyed by column number), `common_values`. What the role may not read —
+  a column without SELECT, an object on a table whose owner's role it is
+  not in, anything under row security — and what was never analyzed have
+  the statistics columns NULL, each cause warned with its count.
 
 ## Running SQL
 

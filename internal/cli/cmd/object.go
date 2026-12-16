@@ -60,8 +60,8 @@ func kindOf(searchType string) string { return strings.ReplaceAll(searchType, " 
 // Ported from gossms's object.go, object_describe.go and objectname.go.
 // gossms's synonym kind has no PostgreSQL counterpart; materialized views,
 // foreign tables, aggregates and domains are PostgreSQL's own. object
-// dependencies, indexes and stats are later work (docs/open-threads.md
-// W15).
+// dependencies, indexes and stats are object_dependencies.go's and
+// object_indexes.go's.
 func ObjectCommands(d Deps) []*spec.Command {
 	nameArg := spec.Arg{Name: "object", Required: true, Format: "schema.name",
 		Help: "The object: schema.name, or a name alone when one schema has it; f(int, text) for a routine's " +
@@ -165,6 +165,9 @@ func ObjectCommands(d Deps) []*spec.Command {
 				`pgms object definition -p dev "sales.total(int, date)" -o json`,
 			},
 		},
+		d.objectDependenciesCommand(nameArg, typeOpt),
+		d.objectIndexesCommand(),
+		d.objectStatsCommand(),
 	}
 }
 

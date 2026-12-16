@@ -257,6 +257,13 @@ var permissionNeeds = []permissionNeed{
 			"current file cannot be named either. Reading a file also needs a superuser or EXECUTE on " +
 			"pg_read_binary_file and pg_stat_file, which is not probed here",
 	},
+	{
+		permission: pgStatScanTables + " (role)",
+		roles:      []string{pgStatScanTables},
+		commands:   []string{"object indexes"},
+		effect: "PERMISSION_DENIED: --fragmentation (pgstatindex, which also needs the pgstattuple extension " +
+			"in the database)",
+	},
 }
 
 // missing reports whether the need is known to be unmet by caps.

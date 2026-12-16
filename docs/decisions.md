@@ -1817,3 +1817,52 @@ W15, gossms's `object list`, `object search`, `object describe` and
 - **`object search --in column` is pgmo's new `SearchColumns`**, the
   column criteria folded as a name filter's and the relation filtered by
   an `ObjectFilter`, gosmo's `SearchColumns` in pgmo's filter idiom.
+
+## Command line: object dependencies, indexes and stats (2026-12-17)
+
+W15, gossms's `object dependencies`, `object indexes` and `object stats`
+(`docs/cli.md` § Objects).
+
+- **Dependencies are `DROP`'s graph, folded.** pgmo's `Dependencies` and
+  `Dependents` read `pg_depend`/`pg_shdepend` and fold each edge's piece (a
+  view's `_RETURN` rule, a table's constraint or trigger, a column) into
+  the object a person names, keeping the piece as `part`/`via_part` — so
+  the rows read as View Dependencies' objects, not as catalog rows. One
+  row per edge (a view reading three columns is three), as gosmo's one
+  `Dependency` per edge. gossms's `schema_bound`/`caller_dependent` have
+  no counterpart; `kind` (`normal`, `auto`, `owner`, …) says how the edge
+  binds instead. Roles and tablespaces are listed but never followed: the
+  database's reads refuse a shared object, and a role's dependents are the
+  cluster's. gossms's empty-list VIEW DEFINITION warning has none either:
+  every role reads `pg_depend` whole.
+- **Index usage is `pg_stat_all_indexes`, any role's.** gossms's seeks,
+  scans, lookups and updates are one `idx_scan` here, with
+  `idx_tup_read`/`idx_tup_fetch`; `last_scan` exists from 16 only (NULL
+  before, not an error). No heap row: PostgreSQL has no heap index. A
+  `size_<unit>` column (pgmo's `IndexSizes`, `--unit` as the db commands)
+  is pgms's addition: it is cheap here, and the first question about an
+  index.
+- **`--fragmentation` is a flag over `pgstatindex`.** gossms's enum picks
+  `sys.dm_db_index_physical_stats`'s scan mode; `pgstatindex` has one, a
+  full read of a B-tree, so the option keeps its name and loses the
+  values. It reports leaf density and leaf fragmentation (gossms's page
+  fullness and fragmentation) with leaf and deleted pages; other access
+  methods are NULL. Missing `pgstattuple` is `UNSUPPORTED` and a missing
+  privilege `PERMISSION_DENIED`, each hinted — the command fails, as
+  gossms's does on its DMF: the flag was asked for. pgmo's
+  `ProbedPredefinedRoles` gains `pg_stat_scan_tables` so `agent context`
+  can name it in `missing_permissions`.
+- **Statistics are per column, plus the extended objects.** SQL Server's
+  statistics objects are per index or column set with one histogram each;
+  PostgreSQL keeps `pg_stats` per column and `CREATE STATISTICS` objects
+  for column combinations. So `object stats` has two sets — `columns`
+  (pgmo's new `ColumnStatistics`) and `statistics` (`StatisticsObjects`
+  with the new `ExtendedStatistics`) — and the table's last (auto)analyze
+  and modification count go to the record (`pg_stat_all_tables`), where
+  gossms has them per statistic. Values print at `real` precision
+  (pgmo reads them as `float32`): `-0.15`, not `-0.15000000596046448`.
+- **Hidden reads apart from never analyzed.** `pg_stats` and
+  `pg_stats_ext` silently drop what the role may not read; pgmo starts
+  from the catalog and reports `Visible` with the view's own test, so
+  each NULL row is warned with its cause, as gossms's "no properties"
+  warning — which cannot tell the two apart.
