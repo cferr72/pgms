@@ -13,15 +13,15 @@ transaction wrapper are PostgreSQL's.
 
 **This document grows per phase.** It states only what is implemented. Today
 (P16.1, W15) the commands are `version`, `help`, `agent guide/schema/context`,
-`profile list/show/test` and `query classify/run`; the formats `text`,
-`json`, `jsonl`, `csv`, `tsv` and `markdown`. `profile test`, `query run`,
+`profile list/show/test`, `query classify/run/parse` and `plan
+estimated/actual`; the formats `text`, `json`, `jsonl`, `csv`, `tsv` and
+`markdown`. `profile test`, `query run`, `query parse`, the `plan` commands,
 `agent context` and `agent guide` given a connection connect; nothing else
-does. gossms's other groups (`server`, `db`, `object`, `plan`, `script`,
-`data`, `monitor`, `security`, `job`, `maint`), `agent context`'s
-`missing_permissions` and `--target-database`, `query run`'s
-`--max-rows-affected`, and `query parse` are later work
-(`docs/open-threads.md`); gossms's `--continue-on-error` and `--statistics`
-are not ported.
+does. gossms's other groups (`server`, `db`, `object`, `script`, `data`,
+`monitor`, `security`, `job`, `maint`), `agent context`'s
+`missing_permissions` and `--target-database`, and `query run`'s
+`--max-rows-affected` are later work (`docs/open-threads.md`); gossms's
+`--continue-on-error`, `--statistics` and `plan cached` are not ported.
 
 Code: `cmd/pgms/main.go` (mode switch), `internal/cli` (`Main`, help),
 `internal/cli/spec` (the command tree as data), `internal/cli/args` (the
@@ -130,7 +130,7 @@ close (edit distance ≤ 2), the hint is a did-you-mean: `Did you mean
 | `--csv-neutralize-formulas` | | csv and tsv: prefix `'` to a text cell a spreadsheet would run as a formula (§ `csv` and `tsv`) |
 | `--no-messages` | | Leave out server notices and command tags |
 | `--out-file <path>` | | Write every row to a file; stdout gets the summary |
-| `--force` | | Replace an existing `--out-file` |
+| `--force` | | Replace an existing `--out-file` or `--plan-file` |
 
 The output options are global: every command's answer goes through the same
 limits, so `profile list --max-rows 5` is cut like a query's result
@@ -619,10 +619,13 @@ second Ctrl+C kills the process.
 | `profile list/show/test` | read | § Profiles |
 | `query classify` | read | Classifies a script without connecting (§ Safety) |
 | `query run` | read | Runs a script, gated by `--allow` on what it does (§ Running SQL); `--param` binds `$n` (§ Parameters) |
+| `query parse` | read | Record: `valid`, `statementCount` (statements the server checked), `detectedClass`; each error a `SQL_ERROR` with its script line (§ Checking SQL) |
+| `plan estimated` | read | Record: `planType` (`estimated`), `detectedClass`, `statementCount`, `planJson`/`planText` with those formats, `planFile` when written; named sets per format (§ Execution plans) |
+| `plan actual` | read | Runs the script as `query run` does, each statement EXPLAIN takes under `EXPLAIN ANALYZE` and rolled back. Record as `plan estimated`'s (`planType` `actual`), then a wrapped run's `transaction`; the format's sets, then `result_sets` (§ Execution plans) |
 
 ### SQL input
 
-`query classify` and `query run` take their SQL from exactly one of `--sql`
+Every `query` and `plan` command takes its SQL from exactly one of `--sql`
 (`-Q`, inline), `--file` (`-i`; `-` reads stdin) or `--sql-base64` (Base64 of
 the UTF-8 text, safe from any shell quoting). None, or two, is a usage
 error. A file or stdin is UTF-8, or UTF-16/UTF-32 with a byte-order mark;
@@ -703,9 +706,9 @@ rolled-back run that called one warns that the values it took are gone.
 
 ### Parameters
 
-`--param n=value:type` (repeatable) binds `$n` of the script as a parameter
-of type `type`, through the extended protocol's Bind, so a value is never
-pasted into the SQL:
+`--param n=value:type` (repeatable; `query run`, `plan estimated`, `plan
+actual`) binds `$n` of the script as a parameter of type `type`, through the
+extended protocol's Bind, so a value is never pasted into the SQL:
 
 ```bash
 pgms query run -p dev --file by-id.sql --param 1=42:int4 --param "2=O'Brien:text"
@@ -738,6 +741,115 @@ pgms query run -p dev --file by-id.sql --param 1=42:int4 --param "2=O'Brien:text
   separators and the currency sign by `lc_monetary`, so `12.50` can be 1250.
   Bind `numeric` and cast in the SQL (`$1::numeric::money`).
 - The audit log records each value as `sha256:<hex>` (§ Audit log).
+
+## Checking SQL
+
+`query parse` is gossms's (`SET PARSEONLY ON`) without the mode: PostgreSQL
+has none. Each statement goes to the server as the extended protocol's
+Parse message (with Describe), on the unnamed statement, and is never bound
+or executed. So it needs no `--allow`, and the profile's ceiling does not
+apply; `detectedClass` says what running it would need.
+
+- **What is checked.** The syntax of every statement. A statement the
+  server plans — `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `VALUES`,
+  and the query inside `EXPLAIN`, `CREATE TABLE … AS`, `DECLARE` and `CALL`
+  — also has its names and types resolved, as `PREPARE` does: a missing
+  table or column is an error here, unlike gossms's. Every other statement
+  (`CREATE`, `ALTER`, `SET`, `DO`) is checked for syntax alone: `CREATE
+  TABLE t (a nosuchtype)` passes.
+- **Nothing runs**, so a statement that uses a table the script creates
+  earlier fails (`42P01`); the error's hint says so.
+- **Every statement is checked**, the ones after an error too, so every
+  error comes back in one call, each a `SQL_ERROR` with its script line.
+  A psql meta-command or `COPY … STDIN`, which `query run` refuses, is an
+  error too (§ SQL input).
+- `$n` needs no `--param`: the server infers each parameter's type from
+  where it is used, as for `PREPARE` without types (`SELECT $1` passes, as
+  text).
+
+## Execution plans
+
+PostgreSQL's plans are `EXPLAIN`'s: the query editor's Estimated Execution
+Plan and Include Actual Execution Plan (`docs/decisions.md` § Query window
+plans), on the command's own session. Each statement `EXPLAIN` takes —
+`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `VALUES`, `WITH`, `TABLE`,
+`EXECUTE`, `DECLARE`, `CREATE TABLE … AS` — is explained in a transaction
+that is then rolled back: a block of its own, or a savepoint (`pgms_explain`)
+inside `--transaction`'s. A message names each plan (`Plan 1: SELECT planned,
+not executed.`).
+
+`plan estimated` sends each such statement under `EXPLAIN` and runs
+nothing; every other statement (`CREATE TABLE`, `SET`, `PREPARE`) is
+skipped, with a message. So it needs no `--allow` and the profile's ceiling
+does not apply, whatever the script does; `detectedClass` says what running
+it would need.
+
+- A statement that uses a table the script creates earlier, or a setting a
+  skipped `SET` would have made, is planned without it: the first fails
+  (`42P01`, with a hint), the second plans under the session's defaults.
+- **`--param`** binds `$n` of a one-statement script as `query run` does
+  (§ Parameters): the plan is the one for those values. gossms has none, for
+  a SQL Server reason.
+- The role needs the privileges the statements would: `42501` is
+  `PERMISSION_DENIED`, exit 9.
+- **`--plan-format summary`** (default), three named sets:
+  `statements` — `n`, `leader` (the statement's first keyword), `cost` (the
+  root's total cost), `est_rows` (the root's), `actual_rows` (over every
+  loop), `planning_ms`, `execution_ms`, `warnings` (its nodes'), `text` (one
+  line, cut to 200 characters);
+  `operators` — every node (`--top <n>` keeps the n costliest), highest own
+  estimated cost first across all statements (the plan viewer's ranking,
+  `explain.Plan.Rank`): `stmt`, `node` (its preorder id, the root 0),
+  `operation` (as `EXPLAIN`'s text names it: `Hash Left Join`,
+  `HashAggregate`), `label` (with what it reads: `Index Scan using i on t`),
+  `relation`, `index`, `cost_pct` (its own cost's share of its statement's),
+  `est_rows` (per loop), `actual_rows` (over every loop), `loops`, `own_ms`
+  (its time less its children's), `total_ms` (with them), `parallel`
+  (Parallel Aware), `warnings` (the plan viewer's: most time, worst row
+  estimate, a large sequential scan, a spill), `misestimate` (actual rows
+  per loop more than 10× the estimate, either way; NULL on a node that did
+  not run);
+  `warnings` — `stmt`, `node`, `operation`, `warning`. gossms's
+  `missing_indexes` has no PostgreSQL counterpart. The actual columns are
+  NULL on an estimated plan, and so are `planning_ms` and `execution_ms`
+  (`EXPLAIN` without `ANALYZE` reports neither).
+- **`tree`**: one set, `tree`, every node in preorder statement by
+  statement, with `depth` and `parent` (node id) before the operator columns
+  — a column, since text keeps each row on one line.
+- **`json`**: the plan document as the verbatim field `planJson` — one
+  `EXPLAIN (FORMAT JSON)` array, an entry per statement led by its `Query
+  Text`, as the plan viewer holds it. gossms's `xml`.
+- **`text`**: the verbatim field `planText`, the plan as `EXPLAIN`'s text
+  format writes it, a statement after another.
+- **`--plan-file <path>`** writes the JSON document, UTF-8, exactly as the
+  plan viewer's Save does; the plan viewer opens it. An existing file is
+  `USAGE_ERROR` before connecting unless `--force`. It is written only when
+  the command succeeds; otherwise a warning says it was not.
+- No plan at all (a script of `SET`s) is a warning, `statementCount` 0.
+
+`plan actual` runs the script as `query run` does, and everything `query
+run` checks applies unchanged: the class against `--allow` and the ceiling,
+`--transaction`, `--param`, stop at the first failing statement,
+`--timeout`, `--dry-run` (§ Running SQL, § Transactions). What differs is
+PostgreSQL's:
+
+- **Each statement `EXPLAIN` takes runs under `EXPLAIN (ANALYZE, BUFFERS,
+  TIMING, SUMMARY)` and is rolled back.** It really executes — the plan has
+  its actual rows, loops and times — and what it changed is undone, as the
+  query editor's actual plan is. `EXPLAIN ANALYZE` returns the plan instead
+  of the rows, so the rows are not returned (`query run` is for them), and
+  an explained statement adds nothing to `ROWS_AFFECTED`.
+- **A write still needs `--allow write`**: a trigger or a function it calls
+  can act outside the transaction (`dblink`, a sequence's `nextval`), and the
+  classifier does not trust the rollback.
+- **Every other statement runs as `query run` runs it and keeps its
+  effect** (`CREATE TABLE`, `SET`, `DO`): a `CREATE TEMP TABLE` before the
+  `INSERT` it plans is there; under `--transaction commit` such statements
+  are committed, the explained ones still rolled back. Set `result_sets`,
+  after the format's sets: `n`, `rows`, `columns` (comma-separated), one row
+  per set those statements returned (a `SHOW`).
+- The formats are `plan estimated`'s, the actual columns filled. A failed or
+  timed-out run answers the plans of the statements before it.
 
 ## Safety
 

@@ -34,6 +34,25 @@ type fakeSession struct {
 	onBegin func() query.Result // Execute("BEGIN")'s answer
 	types   map[string]query.ParamType
 	opts    int // options ExecuteToSink was given
+
+	plan     []byte            // PlanJSON of ExplainEstimated and of a script's Execute
+	execSets []query.ResultSet // Sets of a script's Execute
+	parse    query.Result      // Parse's answer
+}
+
+// ExplainEstimated answers result with plan as its PlanJSON.
+func (s *fakeSession) ExplainEstimated(_ context.Context, script string, opts ...query.Option) *query.Result {
+	s.sent = append(s.sent, script)
+	s.opts = len(opts)
+	r := s.result
+	r.PlanJSON = s.plan
+	return &r
+}
+
+func (s *fakeSession) Parse(_ context.Context, script string, _ ...query.Option) *query.Result {
+	s.sent = append(s.sent, script)
+	r := s.parse
+	return &r
 }
 
 // ParamTypes answers from types; a name not in it is no type.
@@ -47,7 +66,13 @@ func (s *fakeSession) ParamTypes(_ context.Context, names []string) ([]query.Par
 
 func (s *fakeSession) Execute(_ context.Context, script string, _ ...query.Option) *query.Result {
 	s.sent = append(s.sent, script)
-	if s.onBegin != nil {
+	switch {
+	case script != "BEGIN":
+		// plan actual's run: its plans and the sets it did not explain.
+		r := s.result
+		r.PlanJSON, r.Sets = s.plan, s.execSets
+		return &r
+	case s.onBegin != nil:
 		r := s.onBegin()
 		return &r
 	}

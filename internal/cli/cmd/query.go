@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -59,7 +60,7 @@ func QueryCommands(d Deps) []*spec.Command {
 	return []*spec.Command{
 		{
 			Path:    []string{"query"},
-			Summary: "Run and classify SQL",
+			Summary: "Run, parse and classify SQL",
 			Description: "The query editor's commands. Every one takes its SQL from exactly one of --sql (-Q), " +
 				"--file (-i; - reads stdin) or --sql-base64. For anything but a one-line query prefer --file - or " +
 				"--sql-base64: no shell can damage them.",
@@ -109,6 +110,24 @@ func QueryCommands(d Deps) []*spec.Command {
 				"pgms query run -p dev --file fix.sql --allow write --dry-run",
 				"pgms query run -p dev --file big.sql --out-file rows.csv",
 				"pgms query run -p dev --file by-id.sql --param 1=42:int4 --param 2=2026-01-01:date",
+			},
+		},
+		{
+			Path:    []string{"query", "parse"},
+			Summary: "Check SQL on the server without running it (the protocol's Parse message)",
+			Description: "Sends each statement to the server as the extended protocol's Parse message and never " +
+				"executes it, so no --allow is needed whatever the script does. Every statement is checked, so every " +
+				"error comes back in one call: SQL_ERROR (exit 5) with its script line. A SELECT, INSERT, UPDATE, " +
+				"DELETE, MERGE or VALUES, and the query inside EXPLAIN, CREATE TABLE ... AS, DECLARE and CALL, also has " +
+				"its names and types resolved, as PREPARE does: a table the script creates earlier does not exist yet, " +
+				"since nothing ran. Other statements (CREATE, ALTER, SET, ...) are checked for syntax only. A psql " +
+				"meta-command or COPY ... STDIN, which query run refuses, is reported as an error.",
+			Options: append(append(sqlInputOptions(), ConnectOptions()...), timeoutOption()),
+			Class:   spec.ClassRead,
+			Run:     d.queryParse,
+			Examples: []string{
+				"pgms query parse -p dev --file fix.sql",
+				"pgms query parse -p dev --file - -o json",
 			},
 		},
 	}
@@ -219,6 +238,8 @@ func blockedError(b *safety.Blocked) *output.Error {
 type Session interface {
 	Execute(ctx context.Context, script string, opts ...query.Option) *query.Result
 	ExecuteToSink(ctx context.Context, script string, sink query.RowSink, opts ...query.Option) *query.Result
+	ExplainEstimated(ctx context.Context, script string, opts ...query.Option) *query.Result
+	Parse(ctx context.Context, script string, opts ...query.Option) *query.Result
 	EndTransaction(ctx context.Context, commit bool) error
 	ParamTypes(ctx context.Context, names []string) ([]query.ParamType, error)
 	Close()
@@ -325,8 +346,32 @@ func timeoutError(d time.Duration) *output.Error {
 		"Raise --timeout (0 is no limit), or narrow the query.")
 }
 
-func (d Deps) queryRun(ctx context.Context, inv *spec.Invocation) (*output.Result, error) {
+// scriptInput is a run's script, read once: the text, its --param
+// values (checked offline; bound once connected) and its classification.
+type scriptInput struct {
+	script string
+	params []param // nil without --param
+	sc     *safety.Script
+}
+
+// readScriptInput reads the SQL input option and --param, where the
+// command has it, and classifies the script as written.
+func readScriptInput(inv *spec.Invocation) (scriptInput, error) {
 	script, err := readSQL(inv)
+	if err != nil {
+		return scriptInput{}, err
+	}
+	in := scriptInput{script: script}
+	values, _ := inv.Values[optParam].([]string)
+	if in.params, err = readParams(values, script); err != nil {
+		return in, err
+	}
+	in.sc = safety.Classify(script)
+	return in, nil
+}
+
+func (d Deps) queryRun(ctx context.Context, inv *spec.Invocation) (*output.Result, error) {
+	in, err := readScriptInput(inv)
 	if err != nil {
 		return nil, err
 	}
@@ -334,16 +379,29 @@ func (d Deps) queryRun(ctx context.Context, inv *spec.Invocation) (*output.Resul
 	if err != nil {
 		return nil, err
 	}
-	values, _ := inv.Values[optParam].([]string)
-	params, err := readParams(values, script)
-	if err != nil {
-		return nil, err
-	}
-	sc := safety.Classify(script)
+	res, _, err := d.runScript(ctx, inv, in, run,
+		func(ctx context.Context, sess Session, script string, opts []query.Option) *query.Result {
+			return sess.ExecuteToSink(ctx, script, &rowSink{Sink: inv.Sink}, opts...)
+		})
+	return res, err
+}
+
+// runExec sends a run's script on sess with opts: query run streams the rows
+// to the command's sink, plan actual captures the plans.
+type runExec func(ctx context.Context, sess Session, script string, opts []query.Option) *query.Result
+
+// runScript is the run query run and plan actual share: the check against
+// --allow and the profile's ceiling before anything connects (answering
+// --dry-run), the session's setup (--param's types, the wrapping
+// transaction), the script through exec, then the timeout, stop-on-error
+// and the transaction's end. qr is exec's result, nil when the script was
+// not sent.
+func (d Deps) runScript(ctx context.Context, inv *spec.Invocation, in scriptInput, run runSettings, exec runExec) (res *output.Result, qr *query.Result, err error) {
+	sc := in.sc
 	inv.Audit.Class = sc.Class
 	cfg, profile, ceiling, err := d.profileCeiling(inv)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	noteTarget(inv, cfg, profile)
 	// The check runs before anything connects: a refused script never reaches
@@ -352,24 +410,25 @@ func (d Deps) queryRun(ctx context.Context, inv *spec.Invocation) (*output.Resul
 	blocked := safety.Check(sc, policy)
 	if blocked == nil && sc.Class != spec.ClassRead {
 		if err := checkAudit(inv); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if run.dryRun {
 		res := classification(sc, policy.Allowed(), blocked)
 		if blocked != nil {
-			return res, blockedError(blocked)
+			return res, nil, blockedError(blocked)
 		}
-		return res, nil
+		return res, nil, nil
 	}
 	if blocked != nil {
-		return blockedResult(blocked)
+		res, err := blockedResult(blocked)
+		return res, nil, err
 	}
 
-	res := &output.Result{}
+	res = &output.Result{}
 	c, err := d.connectSession(ctx, inv, cfg, profile, res)
 	if err != nil {
-		return res, err
+		return res, nil, err
 	}
 	defer c.close()
 	if run.wrapped() && sc.Flags.Has(safety.FlagSequence) {
@@ -381,15 +440,15 @@ func (d Deps) queryRun(ctx context.Context, inv *spec.Invocation) (*output.Resul
 	timedOut := func() bool { return ctx.Err() == nil && errors.Is(rctx.Err(), context.DeadlineExceeded) }
 
 	var opts []query.Option
-	if params != nil {
+	if in.params != nil {
 		// The types resolve on the session, under the search_path the
 		// script sees; nothing of the script has been sent yet.
-		bound, err := bindParams(rctx, c.sess, params)
+		bound, err := bindParams(rctx, c.sess, in.params)
 		if err != nil {
 			if timedOut() {
-				return res, timeoutError(run.timeout)
+				return res, nil, timeoutError(run.timeout)
 			}
-			return res, err
+			return res, nil, err
 		}
 		opts = append(opts, query.WithParams(bound))
 	}
@@ -400,11 +459,11 @@ func (d Deps) queryRun(ctx context.Context, inv *spec.Invocation) (*output.Resul
 			if timedOut() {
 				res.Errors = append([]*output.Error{timeoutError(run.timeout)}, res.Errors...)
 			}
-			return res, nil
+			return res, nil, nil
 		}
 	}
 
-	qr := c.sess.ExecuteToSink(rctx, script, &rowSink{Sink: inv.Sink}, opts...)
+	qr = exec(rctx, c.sess, in.script, opts)
 	collect(res, qr, rctx.Err() != nil)
 
 	switch {
@@ -414,13 +473,13 @@ func (d Deps) queryRun(ctx context.Context, inv *spec.Invocation) (*output.Resul
 		if run.wrapped() {
 			res.Fields = append(res.Fields, output.Field{Key: "transaction", Value: outcomeRolledBack})
 		}
-		return res, nil
+		return res, qr, nil
 	case timedOut():
 		res.Errors = append([]*output.Error{timeoutError(run.timeout)}, res.Errors...)
 		if run.wrapped() {
 			res.Fields = append(res.Fields, output.Field{Key: "transaction", Value: outcomeRolledBack})
 		}
-		return res, nil
+		return res, qr, nil
 	}
 	if !qr.SessionLost && qr.Stopped {
 		res.Warnings = append(res.Warnings, fmt.Sprintf(
@@ -430,7 +489,7 @@ func (d Deps) queryRun(ctx context.Context, inv *spec.Invocation) (*output.Resul
 	if run.wrapped() {
 		endTransaction(ctx, c.sess, qr, run, res)
 	}
-	return res, nil
+	return res, qr, nil
 }
 
 // warnSequenceRollback warns, after a wrapped run that rolled back, that the
@@ -599,4 +658,70 @@ func (s *rowSink) BeginSet(columns []string, oids []uint32) error {
 		}
 	}
 	return s.BeginTypedSet(columns, types, nil)
+}
+
+// undefinedObject are the SQLSTATEs of a name the server did not find:
+// undefined_table, undefined_column, undefined_function, undefined_object,
+// invalid_schema_name. Under query parse and plan estimated nothing runs, so
+// an object the script creates earlier is one of them.
+var undefinedObject = []string{"42P01", "42703", "42883", "42704", "3F000"}
+
+// hintNothingRan gives the errors of a command that runs nothing (query
+// parse, plan estimated) their own hint: a missing name may be one the
+// script creates, and sqlError's hint for a permission is about the
+// classifier, which these commands do not apply.
+func hintNothingRan(res *output.Result, command string) {
+	for _, e := range res.Errors {
+		if e.SQL == nil {
+			continue
+		}
+		switch {
+		case slices.Contains(undefinedObject, e.SQL.SQLState):
+			e.Hint = "Nothing runs under " + command + ", so an object the script creates earlier does not exist yet: " +
+				"create it first, or check the name."
+		case e.Code == output.CodePermissionDenied:
+			e.Hint = command + " needs the privileges the statement itself would: the role lacks one."
+		}
+	}
+}
+
+func (d Deps) queryParse(ctx context.Context, inv *spec.Invocation) (*output.Result, error) {
+	script, err := readSQL(inv)
+	if err != nil {
+		return nil, err
+	}
+	timeout, err := readTimeout(inv)
+	if err != nil {
+		return nil, err
+	}
+	// Nothing runs, so the class is not checked and the profile's ceiling
+	// does not apply.
+	sc := safety.Classify(script)
+	inv.Audit.Class = sc.Class
+	cfg, profile, _, err := d.profileCeiling(inv)
+	if err != nil {
+		return nil, err
+	}
+	noteTarget(inv, cfg, profile)
+	res := &output.Result{}
+	c, err := d.connectSession(ctx, inv, cfg, profile, res)
+	if err != nil {
+		return res, err
+	}
+	defer c.close()
+
+	rctx, cancel := withTimeout(ctx, timeout)
+	defer cancel()
+	qr := c.sess.Parse(rctx, script)
+	collect(res, qr, rctx.Err() != nil)
+	if ctx.Err() == nil && errors.Is(rctx.Err(), context.DeadlineExceeded) {
+		res.Errors = append([]*output.Error{timeoutError(timeout)}, res.Errors...)
+	}
+	hintNothingRan(res, "query parse")
+	res.Fields = []output.Field{
+		{Key: "valid", Value: strconv.FormatBool(len(res.Errors) == 0)},
+		{Key: "statementCount", Value: strconv.Itoa(qr.Statements)},
+		{Key: "detectedClass", Value: string(sc.Class)},
+	}
+	return res, nil
 }

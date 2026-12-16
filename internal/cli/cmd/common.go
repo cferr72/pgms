@@ -2,6 +2,9 @@ package cmd
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
 
 	"github.com/radix29/pgms/internal/cli/connect"
 	"github.com/radix29/pgms/internal/cli/output"
@@ -68,4 +71,29 @@ func checkAudit(inv *spec.Invocation) error {
 			"Nothing was changed: every change is recorded in the audit log first. Make the file (or its directory) writable.")
 	}
 	return nil
+}
+
+// writableFile is the path option opt names, checked as --out-file is: not
+// empty, not a directory, and not an existing file unless --force. "" when
+// opt is not given.
+func writableFile(inv *spec.Invocation, opt string) (string, error) {
+	if !inv.Given[opt] {
+		return "", nil
+	}
+	path := inv.Values[opt].(string)
+	if path == "" {
+		return "", usageError("--"+opt+": empty path", "")
+	}
+	if fi, err := os.Stat(path); err == nil {
+		if fi.IsDir() {
+			return "", usageError(fmt.Sprintf("--%s %s: is a directory", opt, path), "")
+		}
+		if force, _ := inv.Values[optForce].(bool); !force {
+			return "", usageError(fmt.Sprintf("--%s %s: the file exists", opt, path),
+				"Add --force to replace it, or choose another path.")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", usageError(fmt.Sprintf("--%s %s: %v", opt, path, err), "")
+	}
+	return path, nil
 }

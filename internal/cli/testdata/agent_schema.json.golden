@@ -222,7 +222,7 @@
       "default": false,
       "negation": "--no-force",
       "env": null,
-      "help": "Replace an existing --out-file"
+      "help": "Replace an existing --out-file or --plan-file"
     }
   ],
   "groups": [
@@ -236,7 +236,11 @@
     },
     {
       "name": "query",
-      "summary": "Run and classify SQL"
+      "summary": "Run, parse and classify SQL"
+    },
+    {
+      "name": "plan",
+      "summary": "Show execution plans (EXPLAIN)"
     }
   ],
   "commands": [
@@ -310,7 +314,8 @@
             "recipes",
             "agent",
             "profile",
-            "query"
+            "query",
+            "plan"
           ],
           "default": null,
           "negation": null,
@@ -1053,6 +1058,650 @@
         "pgms query run -p dev --file fix.sql --allow write --dry-run",
         "pgms query run -p dev --file big.sql --out-file rows.csv",
         "pgms query run -p dev --file by-id.sql --param 1=42:int4 --param 2=2026-01-01:date"
+      ]
+    },
+    {
+      "path": "query parse",
+      "summary": "Check SQL on the server without running it (the protocol's Parse message)",
+      "description": "Sends each statement to the server as the extended protocol's Parse message and never executes it, so no --allow is needed whatever the script does. Every statement is checked, so every error comes back in one call: SQL_ERROR (exit 5) with its script line. A SELECT, INSERT, UPDATE, DELETE, MERGE or VALUES, and the query inside EXPLAIN, CREATE TABLE ... AS, DECLARE and CALL, also has its names and types resolved, as PREPARE does: a table the script creates earlier does not exist yet, since nothing ran. Other statements (CREATE, ALTER, SET, ...) are checked for syntax only. A psql meta-command or COPY ... STDIN, which query run refuses, is reported as an error.",
+      "operationClass": "read",
+      "arguments": [],
+      "options": [
+        {
+          "name": "--sql",
+          "short": "-Q",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Inline SQL (fine for a short query)"
+        },
+        {
+          "name": "--file",
+          "short": "-i",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "SQL file; - reads stdin. ';' ends a statement, as in psql. UTF-8, or UTF-16 with a byte-order mark"
+        },
+        {
+          "name": "--sql-base64",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "SQL as Base64 of its UTF-8 text, safe from any shell quoting"
+        },
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 60,
+          "negation": null,
+          "env": null,
+          "help": "Seconds the script may run, 0 to 2147483647 (the connect has --connect-timeout); 0 is no limit"
+        }
+      ],
+      "examples": [
+        "pgms query parse -p dev --file fix.sql",
+        "pgms query parse -p dev --file - -o json"
+      ]
+    },
+    {
+      "path": "plan estimated",
+      "summary": "Show the estimated plan of SQL without running it (EXPLAIN)",
+      "description": "Plans each statement EXPLAIN takes (SELECT, INSERT, UPDATE, DELETE, MERGE, VALUES, WITH, TABLE, EXECUTE, DECLARE, CREATE TABLE ... AS) under EXPLAIN, inside a transaction rolled back after, and runs nothing: any other statement (CREATE TABLE, SET, PREPARE) is skipped with a message, so no --allow is needed whatever the script does. Because nothing runs, a statement that uses a table the script creates earlier fails, as in the query editor. The role needs the privileges the statements would (exit 9 without them). --param binds $n of a one-statement script as for query run, so the plan is the one for those values. --plan-format summary (default) answers sets statements (cost, rows), operators (every one, or the --top costliest, by own estimated cost across statements, cost_pct its share of its statement) and warnings; tree is every operator in preorder with its depth; json is the plan document itself, one entry per statement with its Query Text; text is the plan as EXPLAIN's text format writes it. --plan-file writes the JSON document, as the plan viewer's Save does, for the plan viewer to open; an existing file needs --force.",
+      "operationClass": "read",
+      "arguments": [],
+      "options": [
+        {
+          "name": "--sql",
+          "short": "-Q",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Inline SQL (fine for a short query)"
+        },
+        {
+          "name": "--file",
+          "short": "-i",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "SQL file; - reads stdin. ';' ends a statement, as in psql. UTF-8, or UTF-16 with a byte-order mark"
+        },
+        {
+          "name": "--sql-base64",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "SQL as Base64 of its UTF-8 text, safe from any shell quoting"
+        },
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 60,
+          "negation": null,
+          "env": null,
+          "help": "Seconds the script may run, 0 to 2147483647 (the connect has --connect-timeout); 0 is no limit"
+        },
+        {
+          "name": "--param",
+          "short": null,
+          "type": "repeat",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "n=value:type, e.g. 1=42:int4: bind $n as a parameter of that type; one statement only"
+        },
+        {
+          "name": "--plan-format",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "summary",
+            "tree",
+            "json",
+            "text"
+          ],
+          "default": "summary",
+          "negation": null,
+          "env": null,
+          "help": "summary: statements, costliest operators, warnings; tree: every operator; json: the plan document; text: EXPLAIN's text format"
+        },
+        {
+          "name": "--top",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 0,
+          "negation": null,
+          "env": null,
+          "help": "Operators the summary keeps, costliest first; 0 (default) for every one"
+        },
+        {
+          "name": "--plan-file",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Also write the plan document (EXPLAIN's JSON) to this file, as the plan viewer saves it; --force replaces one"
+        }
+      ],
+      "examples": [
+        "pgms plan estimated -p dev --file report.sql",
+        "pgms plan estimated -p dev --file - -o json",
+        "pgms plan estimated -p dev --file report.sql --plan-format tree",
+        "pgms plan estimated -p dev --file by-id.sql --param 1=42:int4",
+        "pgms plan estimated -p dev --file report.sql --plan-format text --plan-file report.json"
+      ]
+    },
+    {
+      "path": "plan actual",
+      "summary": "Run SQL under EXPLAIN ANALYZE and show its actual plan",
+      "description": "Runs the script as query run does — the same --allow check and ceiling, --transaction, --param, stop at the first failing statement, --timeout, --dry-run — but sends each statement EXPLAIN takes under EXPLAIN (ANALYZE, BUFFERS, TIMING, SUMMARY) in a transaction rolled back after (a savepoint inside --transaction's block): the statement really executes, its plan comes back with the actual rows, loops and times, and what it changed is undone. Its rows are not returned (EXPLAIN ANALYZE returns the plan instead). Any other statement (CREATE TABLE, SET, DO) runs as query run runs it and keeps its effect; set result_sets has the columns and row count of each set those return. A write is still classified as one and needs --allow write: a trigger or a function it calls can act outside the transaction, and a sequence keeps the values it took. --plan-format, --top and --plan-file as for plan estimated; the actual columns (actual_rows, loops, own_ms, total_ms, misestimate) are filled. A failed or timed-out run still answers the plans of the statements before it.",
+      "operationClass": "read",
+      "arguments": [],
+      "options": [
+        {
+          "name": "--sql",
+          "short": "-Q",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Inline SQL (fine for a short query)"
+        },
+        {
+          "name": "--file",
+          "short": "-i",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "SQL file; - reads stdin. ';' ends a statement, as in psql. UTF-8, or UTF-16 with a byte-order mark"
+        },
+        {
+          "name": "--sql-base64",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "SQL as Base64 of its UTF-8 text, safe from any shell quoting"
+        },
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--allow",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "read",
+            "write",
+            "ddl",
+            "admin"
+          ],
+          "default": "read",
+          "negation": null,
+          "env": null,
+          "help": "Highest operation class the script may reach; the profile's ceiling (max_allow) caps it"
+        },
+        {
+          "name": "--dry-run",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-dry-run",
+          "env": null,
+          "help": "Classify and check the script as a run would, without connecting or running anything"
+        },
+        {
+          "name": "--transaction",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "auto",
+            "commit",
+            "rollback"
+          ],
+          "default": "auto",
+          "negation": null,
+          "env": null,
+          "help": "auto: each statement commits itself; rollback: run in one transaction block and roll it back; commit: commit it only if every statement succeeded"
+        },
+        {
+          "name": "--timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 60,
+          "negation": null,
+          "env": null,
+          "help": "Seconds the script may run, 0 to 2147483647 (the connect has --connect-timeout); 0 is no limit"
+        },
+        {
+          "name": "--param",
+          "short": null,
+          "type": "repeat",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "n=value:type, e.g. 1=42:int4: bind $n as a parameter of that type; one statement only"
+        },
+        {
+          "name": "--plan-format",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "summary",
+            "tree",
+            "json",
+            "text"
+          ],
+          "default": "summary",
+          "negation": null,
+          "env": null,
+          "help": "summary: statements, costliest operators, warnings; tree: every operator; json: the plan document; text: EXPLAIN's text format"
+        },
+        {
+          "name": "--top",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 0,
+          "negation": null,
+          "env": null,
+          "help": "Operators the summary keeps, costliest first; 0 (default) for every one"
+        },
+        {
+          "name": "--plan-file",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Also write the plan document (EXPLAIN's JSON) to this file, as the plan viewer saves it; --force replaces one"
+        }
+      ],
+      "examples": [
+        "pgms plan actual -p dev --file report.sql",
+        "pgms plan actual -p dev --file fix.sql --allow write",
+        "pgms plan actual -p dev --file by-id.sql --param 1=42:int4 --plan-format tree",
+        "pgms plan actual -p dev --file report.sql --plan-format json --plan-file report.json"
       ]
     }
   ]

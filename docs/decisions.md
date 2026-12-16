@@ -1650,3 +1650,35 @@ W15, P16.1's first slice (`docs/cli.md`).
   `.pgpass` need none on the command line).
 - **Dropped from gossms:** `--continue-on-error` (pgms stops at the first
   error, § Query execution), `--statistics` (no STATISTICS IO/TIME).
+
+## Command line: query parse and plans (2026-12-16)
+
+W15, gossms's `query parse` and `plan` group (`docs/cli.md` § Checking
+SQL, § Execution plans).
+
+- **`query parse` is the protocol's Parse message** (`query.Session.Parse`,
+  pgconn's `Prepare` on the unnamed statement), each statement on its own,
+  every one checked. PostgreSQL has no `SET PARSEONLY`; `PREPARE` takes
+  only SELECT and DML, the Parse message any statement. What it checks
+  differs from gossms's: a planned statement's names and types are
+  resolved too (a missing table is an error), a utility statement's syntax
+  only. A missing object's error gets a hint that nothing ran.
+- **The plans are the query window's** (§ Query window plans):
+  `ExplainEstimated` and `WithActualPlan` on the command's session, each
+  explained statement rolled back. So `plan actual` undoes the writes it
+  measures, where gossms's keeps them unless `--transaction rollback`; it
+  still applies `--allow` as `query run` does (a trigger or function can
+  act outside the transaction), and the statements it does not explain run
+  and keep their effect. Both share `query run`'s `runScript`, as in
+  gossms.
+- **`--plan-format` is summary, tree, json, text**: json is gossms's xml
+  (the document the plan viewer saves; `--plan-file` writes it), text is
+  `EXPLAIN`'s text format, which agents read well. No `missing_indexes`
+  set: PostgreSQL's planner suggests none. Operator columns are
+  PostgreSQL's (`loops`, `own_ms`, `total_ms`, `label`); the ranking and
+  warnings are the plan viewer's (`internal/explain`).
+- **`plan estimated` takes `--param`**: gossms dropped it because SQL
+  Server plans `sp_executesql` as the EXEC alone; PostgreSQL's EXPLAIN binds
+  parameters and plans for their values.
+- **No `plan cached`**: PostgreSQL keeps no plan readable by a handle, and
+  pg_stat_statements stores none.

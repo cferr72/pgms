@@ -52,6 +52,21 @@ pgms query run -p dev --file by-id.sql --param 1=42:int4 --param 2=2026-01-01:da
 value into the SQL. Every `$n` the statement uses needs its `--param`.
 Write dates `YYYY-MM-DD`; bind `money` as `numeric` and cast.
 
+### Tune a slow query
+
+```bash
+pgms query parse -p dev --file slow.sql
+pgms plan estimated -p dev --file slow.sql
+pgms plan estimated -p dev --file by-id.sql --param 1=42:int4 --plan-format text
+pgms plan actual -p dev --file slow.sql -o json
+```
+
+`query parse` and `plan estimated` run nothing and need no `--allow`.
+`plan estimated`'s `operators` set ranks the nodes by own cost; `plan
+actual` executes each statement under `EXPLAIN ANALYZE` and rolls it back,
+adding actual rows, loops and times; `misestimate` flags a row estimate off
+by more than 10×. A write under `plan actual` still needs `--allow write`.
+
 ### Export a large result
 
 ```bash

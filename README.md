@@ -148,7 +148,9 @@ Any argument but `--version` runs one command and exits, never the
 interactive UI: `pgms profile test dev`, `pgms query run -p dev --file
 report.sql -o json`. Profiles are the connections named in the Connect
 dialog (Profile...); a script is classified before it connects and refused
-above `--allow` (read by default) or the profile's ceiling. AI agents start
+above `--allow` (read by default) or the profile's ceiling. `query parse`
+checks a script on the server and `plan estimated`/`plan actual` digest its
+`EXPLAIN` plans, without keeping what they ran. AI agents start
 with `pgms agent guide`. The contract — options, output formats, exit codes,
 the safety classes — is [`docs/cli.md`](docs/cli.md).
 

@@ -39,30 +39,33 @@ delete an item here when done. Order is a suggestion.
 
 - **W15 P16 command line, the rest** (P16.1). Landed 2026-12-16: the
   framework (`cli.Main`, spec, args, output, audit, help, `agent
-  guide/schema`), `version`, `profile list/show/test`, `query classify/run`
-  (`--allow`, `--dry-run`, `--transaction`, `--timeout`), the PostgreSQL
-  classifier, `agent context` with the guide's environment section, and
-  `query run --param` (bound `$n`, `docs/cli.md` § Parameters). Still to port from gossms's `internal/cli`: `agent
-  context`'s `missing_permissions` set and `--target-database`, with the
-  first command that needs a privilege beyond CONNECT (the `monitor` reads:
-  `pg_read_all_stats`; `server config`: `pg_read_all_settings`) — until
-  then the set would always be empty; `query run`'s
-  `--max-rows-affected` (needs the
-  writes' targets checked for triggers and cascading foreign keys, as
-  gossms's `checkWriteTargets`) and `query parse` (PREPARE checks only
-  SELECT/DML); `plan estimated/actual`; the read groups `server`, `db`,
-  `object`, `script`, `data`, `monitor`, `security`; the writing groups
-  (`db set`, `server config set`, `maint`, `security grant/revoke`, cron
-  jobs) with gossms's `write.go` gate and `--confirm`. gossms's
-  `--continue-on-error` and `--statistics` are dropped (pgms stops at the
-  first error, `docs/decisions.md` § Query execution; no STATISTICS IO).
+  guide/schema`), `version`, `profile list/show/test`, `query
+  classify/run/parse` (`--allow`, `--dry-run`, `--transaction`, `--timeout`,
+  `--param`), `plan estimated/actual`, the PostgreSQL classifier and `agent
+  context` with the guide's environment section. Still to port from gossms's
+  `internal/cli`: `agent context`'s `missing_permissions` set and
+  `--target-database`, with the first command that needs a privilege beyond
+  CONNECT (the `monitor` reads: `pg_read_all_stats`; `server config`:
+  `pg_read_all_settings`) — until then the set would always be empty;
+  `query run`'s `--max-rows-affected` (needs the writes' targets checked for
+  triggers and cascading foreign keys, as gossms's `checkWriteTargets`); the
+  read groups `server`, `db`, `object`, `script`, `data`, `monitor`,
+  `security`; the writing groups (`db set`, `server config set`, `maint`,
+  `security grant/revoke`, cron jobs) with gossms's `write.go` gate and
+  `--confirm`. gossms's `--continue-on-error` and `--statistics` are dropped
+  (pgms stops at the first error, `docs/decisions.md` § Query execution; no
+  STATISTICS IO), and `plan cached` (PostgreSQL keeps no plan readable by
+  handle; pg_stat_statements has no plans).
 - **W16 tuikit changes (announce first, note impact on gossms, record in
   `PLAN.md` § tuikit changes)**: `TypedConfirmDialog` option for DROP DATABASE
   WITH (FORCE) (§ P8.7a); per-row lock in `ToggleGridRow` (§ P8.6, P8.7b); RadioBox
   ↑/↓ stepping (§ P8.7c).
 - **W17 Smaller known gaps**: Windows-safe Validate command line quoting
   (§ P13.4); Backup/Restore extra switches (§ P13.3/P13.4); Max fetch rows inside a
-  transaction (§ P9.5); user type names in `ColumnTypes` (§ P9.5).
+  transaction (§ P9.5); user type names in `ColumnTypes` (§ P9.5); a psql meta-command
+  line (`\d`) with no `;` swallows the next statement into its refusal
+  (`sqltext.SplitStatements` has no psql end-of-line rule for it; found
+  2026-12-16 under `query parse`, the executor the same).
 
 Not on this list (needs more than the lab has, or the author): a physical standby
 (P14.3), `verify-full`, non-superuser live runs, `track_io_timing`, `pgbench`,
