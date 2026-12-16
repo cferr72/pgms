@@ -96,7 +96,7 @@ go test ./...                      # test
 gofmt -w .  &&  go vet ./...       # format, vet
 staticcheck ./...  &&  deadcode -test ./...   # must stay clean
 go test -race -count=1 ./internal/<pkg>/...  # a change crossing goroutines
-scripts/wintest.sh [go args]       # Windows run over ssh (once ported from gossms)
+scripts/wintest.sh [go args]       # go on win11cli over ssh (WIN_HOST=win10cli)
 ```
 
 **Green tests are not verification** — drive the built binary in tmux
@@ -147,6 +147,8 @@ PostgreSQL-specific:
   schema-qualify (`pg_catalog.pg_class`).
 - Names match exactly — no case-insensitive fallback; a name the user typed
   goes through `pgsql.FoldIdent` first (`docs/db-rules.md`).
+- Keywords fold in ASCII only, as PostgreSQL's lexer: never test a word
+  for a keyword through `strings.ToUpper` alone (`ın` became `IN`, P15.1.5).
 
 ## Repo hygiene
 

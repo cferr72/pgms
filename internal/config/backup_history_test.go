@@ -56,10 +56,10 @@ func TestBackupHistoryRoundTripThroughTheFile(t *testing.T) {
 	if got := back.For("db1:5432", BackupKindGlobals, ""); len(got) != 1 || got[0].Path != "/g/globals.sql" {
 		t.Errorf("For(db1, globals) = %+v, want the globals script", got)
 	}
-	if got := back.LastDir(BackupKindDatabase); got != "/c" {
+	if got := back.LastDir(BackupKindDatabase); got != filepath.FromSlash("/c") {
 		t.Errorf("LastDir(database) = %q, want the newest dump's folder /c", got)
 	}
-	if got := back.LastDir(BackupKindGlobals); got != "/g" {
+	if got := back.LastDir(BackupKindGlobals); got != filepath.FromSlash("/g") {
 		t.Errorf("LastDir(globals) = %q, want /g", got)
 	}
 	if runtime.GOOS != "windows" {

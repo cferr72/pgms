@@ -107,8 +107,8 @@ gossms code they read; listed so none is missed:
   `StyleTreeSelected` (`fbab00c`), partly visible graph tiles (`ecb46e4`),
   MC tree rendering (`30e0c2b`).
 - P15: Microsoft Store packaging (`a71a4d2`, `50d9512`, `cdf8461`,
-  `f8a1bd3`, `44b1146`, `00ba8e0`) only through P15.2.5; `wintest.sh` env
-  (`36c62ca`).
+  `f8a1bd3`, `44b1146`, `00ba8e0`) only through P15.2.5. (`wintest.sh` env,
+  `36c62ca`, ported at P15.1.6.)
 - P16: every `internal/cli` commit (safety classification, parameters,
   output escaping, response-file encodings).
 
@@ -826,6 +826,11 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   pg_restore's DROP DATABASE fail, which is the failure shown.
 - **The percentage is approximate**: a few entries (an ACL, the encoding)
   print no step line, so a run can jump from below 100.
+- **Validate's command line is POSIX-shell quoted on every platform** (this
+  dialog's, Back Up's and Back Up Globals'): on Windows a path is shown as
+  `'C:\…\app.dump'` and the `--dbname` value's `'\''` escapes do not paste
+  into cmd or PowerShell. Found at P15.1.6; display only — the run passes
+  arguments directly, not through a shell.
 
 ## P13.5 Back Up Globals: what it leaves out
 

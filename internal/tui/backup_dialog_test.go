@@ -272,10 +272,10 @@ func TestBackupDirFallsBackToTheHistory(t *testing.T) {
 		Path: filepath.Join("/dumps", "a.dump")})
 	h.Record(config.BackupRecord{Server: "s:5432", Kind: config.BackupKindGlobals, Format: "plain",
 		Path: filepath.Join("/globals", "g.sql")})
-	if got := backupDir("", config.BackupKindDatabase); got != "/dumps" {
+	if got := backupDir("", config.BackupKindDatabase); got != filepath.FromSlash("/dumps") {
 		t.Errorf("database: %q, want the last dump's folder", got)
 	}
-	if got := backupDir("", config.BackupKindGlobals); got != "/globals" {
+	if got := backupDir("", config.BackupKindGlobals); got != filepath.FromSlash("/globals") {
 		t.Errorf("globals: %q, want the last globals script's folder", got)
 	}
 	if got := backupDir("/session", config.BackupKindDatabase); got != "/session" {

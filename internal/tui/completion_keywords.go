@@ -2,6 +2,7 @@ package tui
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/radix29/tuikit/controls/editor"
 )
@@ -55,6 +56,13 @@ var clauseKeywords = append(append([]string{}, followRefKeywords...),
 func (c *sqlCompletion) keywordItems(list []string, prefix string, all bool) []editor.CompletionItem {
 	if prefix == "" && !all {
 		return nil
+	}
+	// PostgreSQL folds keywords in ASCII only: a prefix with any other rune
+	// ("ı", which strings.ToUpper makes I) starts no keyword.
+	for i := range len(prefix) {
+		if prefix[i] >= utf8.RuneSelf {
+			return nil
+		}
 	}
 	up := strings.ToUpper(prefix)
 	var items []editor.CompletionItem

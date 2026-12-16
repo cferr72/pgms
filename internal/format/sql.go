@@ -143,7 +143,14 @@ func lexSQL(ctx context.Context, src string) (*sqlLexed, error) {
 		}
 		tok := sqlTok{kind: t.Kind, text: text, nl: nl, sp: sp, pos: at, r0: t.Start, r1: t.End}
 		if t.Kind == sqltext.KindWord {
-			tok.up = strings.ToUpper(text)
+			// PostgreSQL folds keywords in ASCII only: "ın" (dotless ı) or
+			// "ſelect" (long s) is an identifier, though strings.ToUpper makes
+			// it IN or SELECT — found by FuzzFormatSQL. A word with a
+			// non-ASCII rune is never a keyword, so it keeps its own text.
+			tok.up = text
+			if isASCII(text) {
+				tok.up = strings.ToUpper(text)
+			}
 		}
 		nl, sp = 0, false
 		if n := len(lx.toks); n > 0 && !tok.sp && joins(&lx.toks[n-1], &tok) {

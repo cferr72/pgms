@@ -25,6 +25,11 @@ run it:
   has extended keys: send them as CSI-u, `send-keys -l $'\e[9;5u'`
   (Ctrl+Tab, the focus cycle into the results grid) and `$'\e[32;5u'`
   (Ctrl+Space, a grid's cell menu).
+  Run it as `XDG_CONFIG_HOME=<tmpdir> ./pgms` so it neither reads nor
+  writes the real config (killing the session is a SIGHUP: pgms saves its
+  unsaved queries under `recovered/` there). The footer is Alt+digit, not
+  F-keys: Alt+2 Connect, Ctrl+N a new query, F9 Connect too. Type the
+  lab's host *names* (`ubusql1`), not IPs — `~/.pgpass` matches by name.
 - **Database** — a real PostgreSQL cluster from `testing.md`, not a mock.
   Create a throwaway database or schema (`pgms_test_<random>`), exercise the
   real write, drop it — never mutate pre-existing objects, never touch the
@@ -57,6 +62,21 @@ in a committed script, or a log. `testing.md` § Method 1 and § Method 2.
 Part of "done", not of a tag: `staticcheck ./...` and `deadcode -test ./...`
 in pgMS; `staticcheck ./...` only in pgmo and tuikit (their `deadcode` output
 is exported surface, kept deliberately).
+Before a tag, and after a change to `_windows.go`/`_unix.go`-style files or
+live tests, also run them with `-tags livedb` and with `GOOS=windows` and
+`GOOS=darwin` — the default run skips those files.
+
+## Windows
+
+After a change touching paths, files, processes, the environment or the
+terminal, and before a tag: `scripts/wintest.sh` (default `go test ./...`;
+any go subcommand, e.g. `scripts/wintest.sh vet ./...`). It copies pgMS and
+the `replace`d siblings (pgmo, tuikit, gokit: tracked and untracked,
+unignored files) to `C:\src` on `win11cli` over ssh and runs go there;
+`WIN_HOST=win10cli` for the Windows 10 box. A test that compares paths
+builds them with `filepath` (`filepath.FromSlash("/b/d")`), and one that
+expects a missing file checks `errors.Is(err, fs.ErrNotExist)`, not the
+message: Windows' separators and error texts differ.
 
 ## Race detector
 
@@ -75,6 +95,11 @@ the same comments, literals, dollar quotes and quoted identifiers). A crasher
 is a bug; its `testdata/fuzz/` file stays as the regression seed.
 
 ## pgmo's live suite
+
+Send a live run's output to a file and grep the file — never pipe `go test`
+into a filter: a filter that exits early (a bad grep argument, `head`)
+orphans the test binary, which dies of SIGPIPE mid-test and skips its
+`t.Cleanup`, leaving its throwaway database behind (P15.1.4).
 
 Run what the change touches: `go test -tags livedb . -run '^(TestLiveA|TestLiveB)$' -livedb 'service=pg15'`,
 then the same on `service=pg18`. `-short` skips tests over 15 s. The full run

@@ -135,7 +135,7 @@ pgms/
 │   ├── plandemo/            # dev harness: hosts the EXPLAIN viewer full-screen against a plan file (not shipped)
 │   └── amdemo/              # dev harness: Activity Monitor dashboards on mock data (not shipped); loadtest.sql, a psql load that moves every panel
 ├── packaging/linux/         # pgms.desktop + hicolor icons for archives, Homebrew and the .deb (P15)
-├── scripts/                 # wintest.sh: run go on win10cli over ssh (P15)
+├── scripts/                 # wintest.sh: run go on win11cli over ssh (P15)
 ├── internal/
 │   ├── config/              # saved connections (JSON in the user config dir /pgms/), profiles, AES-256-GCM password store (pgms.key), libpq service/pgpass lookups (D7), the local backup history (backup_history.json, P13.6)
 │   ├── db/                  # pgmo connection wrapper: config.Connection → pgmo.ConnectionOptions, per-role application_name, Custom Properties, the Connect preview, PasswordSource (D7); capability probe cached per connection over a keyed single-flight (flight.go)

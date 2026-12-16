@@ -59,11 +59,11 @@ func TestViewBackupHistoryOpensRestore(t *testing.T) {
 	if !hd.Visible() || len(hd.rows) != 2 {
 		t.Fatalf("visible %v, %d rows; want this cluster's two backups of app", hd.Visible(), len(hd.rows))
 	}
-	if got := hd.item(0); !strings.HasSuffix(got, "/app.dump") || strings.Contains(got, "missing") ||
+	if got := hd.item(0); !strings.HasSuffix(got, string(filepath.Separator)+"app.dump") || strings.Contains(got, "missing") ||
 		!strings.Contains(got, "4.0 KB") {
 		t.Errorf("newest row %q", got)
 	}
-	if got := hd.item(1); !strings.HasSuffix(got, "/gone.dump") || !strings.Contains(got, "missing") {
+	if got := hd.item(1); !strings.HasSuffix(got, string(filepath.Separator)+"gone.dump") || !strings.Contains(got, "missing") {
 		t.Errorf("a moved file's row %q, want it marked missing", got)
 	}
 	hd.HandleKey(tcell.NewEventKey(tcell.KeyEnter, "", tcell.ModNone))

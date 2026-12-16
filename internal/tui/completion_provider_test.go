@@ -302,6 +302,16 @@ func TestCompletionKeywords(t *testing.T) {
 	if got := itemRows(items); !slices.Contains(got, "IS NULL|keyword") {
 		t.Errorf("expression keywords = %q", got)
 	}
+	// PostgreSQL folds keywords in ASCII only: "ı" (dotless i) and "ſ" (long
+	// s) start identifiers, though strings.ToUpper makes them I and S.
+	for _, text := range []string{"ſel|", "SELECT * FROM orders WHERE customer ı|"} {
+		items, _ = complete(t, text)
+		for _, row := range itemRows(items) {
+			if strings.HasSuffix(row, "|keyword") {
+				t.Errorf("%s offers %s", text, row)
+			}
+		}
+	}
 }
 
 func TestCompletionNothingHere(t *testing.T) {

@@ -171,7 +171,9 @@ func TestRestoreValidateShowsTheCommand(t *testing.T) {
 	d.cbNoOwner.SetChecked(true)
 	d.validate()
 	if d.statusErr || !strings.HasPrefix(d.status, backupValidPrefix+"/fake/pg_restore '--dbname=") ||
-		!strings.Contains(d.status, "dbname=app") || !strings.Contains(d.status, "--no-owner --verbose "+fx.archive) ||
+		!strings.Contains(d.status, "dbname=app") || !strings.Contains(d.status, "--no-owner --verbose ") ||
+		!strings.Contains(d.status, fx.archive) || // shell-quoted on Windows, where it holds backslashes
+
 		strings.Contains(d.status, "s3cret") {
 		t.Errorf("status %q", d.status)
 	}

@@ -31,6 +31,11 @@ func compositeFake(t *testing.T) *pgmotest.Fake {
 	d := f.Database("appdb")
 	d.On("FROM pg_catalog.pg_class c\nJOIN", rowsOf(tableTypes, tableRow("app", "orders", "", false)))
 	d.On("FROM pg_catalog.pg_attribute a", rowsOf(nil))
+	// Down from Columns to Triggers passes Constraints and Indexes; whether
+	// their loads start before the next key supersedes them is scheduling,
+	// so they need answers (unanswered, they failed 1 run in 6 under -race).
+	d.On("FROM pg_catalog.pg_constraint co", rowsOf(nil))
+	d.On("FROM pg_catalog.pg_index i", rowsOf(nil))
 	d.On("FROM pg_catalog.pg_stat_all_tables s", rowsOf(nil))
 	d.On("FROM pg_catalog.pg_class c WHERE c.oid = $1", rowsOf([]uint32{pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID},
 		[]any{int64(8192), int64(16384), int64(24576)}))
@@ -361,7 +366,6 @@ func TestDetailsGridShowingNoRowRefusesKeys(t *testing.T) {
 // the arrow that would show another folder unseen; grown back, it acts.
 func TestCompositeSelectorShowingNoRowRefusesKeys(t *testing.T) {
 	f := compositeFake(t)
-	f.Database("appdb").On("FROM pg_catalog.pg_constraint co", rowsOf(nil))
 	a, db, _ := showComposite(t, f, nodeData{Type: NodeTable, Schema: "app", Name: "orders"})
 	p := db.objectPane
 	p.setFocus(objectSelector)

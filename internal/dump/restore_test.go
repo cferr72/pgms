@@ -3,6 +3,7 @@ package dump
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -109,7 +110,6 @@ func TestDetectFormat(t *testing.T) {
 		{write("a.sql", []byte("--\n-- PostgreSQL database dump\n--\n\tSET x = 1;\r\n")), FormatPlain, "plain SQL"},
 		{write("a.gz", []byte{0x1f, 0x8b, 8, 0}), 0, "not a pg_dump archive"},
 		{empty, 0, "no toc.dat"},
-		{filepath.Join(dir, "nosuch"), 0, "no such file"},
 		{" ", 0, "required"},
 	} {
 		got, err := DetectFormat(tc.path)
@@ -120,6 +120,9 @@ func TestDetectFormat(t *testing.T) {
 			t.Errorf("plain: %v is not ErrPlainScript", err)
 		}
 	}
+	if _, err := DetectFormat(filepath.Join(dir, "nosuch")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("nosuch: %v, want not-exist", err)
+	}
 	if ArchivePath(toc) != dumpDir || ArchivePath(" x.dump ") != "x.dump" {
 		t.Errorf("ArchivePath %q", ArchivePath(toc))
 	}
@@ -129,7 +132,7 @@ func TestRestoreArgs(t *testing.T) {
 	got, err := restoreArgs(RestoreOptions{Path: "/b/d/toc.dat", Create: true, Clean: true, IfExists: true,
 		NoOwner: true, NoPrivileges: true, Jobs: 4})
 	want := []string{"--create", "--clean", "--if-exists", "--no-owner", "--no-privileges", "--jobs=4",
-		"--verbose", "/b/d"}
+		"--verbose", filepath.FromSlash("/b/d")}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("args %q, %v", got, err)
 	}

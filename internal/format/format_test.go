@@ -168,6 +168,8 @@ func TestFormatSQLKeywordCase(t *testing.T) {
 		"set enable_seqscan = off":                      "SET enable_seqscan = off",
 		"set local work_mem to '1MB'":                   "SET LOCAL work_mem TO '1MB'",
 		"select ÿ from t":                               "SELECT ÿ\nFROM t",
+		// PostgreSQL folds keywords in ASCII only: these are identifiers.
+		"select ın, ſelect from t": "SELECT\n    ın\n  , ſelect\nFROM t",
 	} {
 		if got := formatSQLOrFail(t, src, Options{}); got != want {
 			t.Errorf("%q:\ngot  %q\nwant %q", src, got, want)
