@@ -138,10 +138,80 @@ func TestRDRoleSummary(t *testing.T) {
 		receiver: &pgmo.WALReceiver{Status: "streaming", SenderHost: "primary", SenderPort: 5432, SlotName: "standby1"},
 	}
 	got = rdRoleSummary(standby)
-	for _, want := range []string{"Role: Standby (replay paused)", "Replay delay: 5s", "Receiver: streaming from primary:5432, slot standby1"} {
+	for _, want := range []string{"Role: Standby (replay paused)", "Last replayed txn age: 5s", "Receiver: streaming from primary:5432, slot standby1"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("standby summary %q lacks %q", got, want)
 		}
+	}
+}
+
+func TestRDRoleSummaryReplayAge(t *testing.T) {
+	at := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	streaming := &pgmo.WALReceiver{Status: "streaming", SenderHost: "primary", SenderPort: 5432}
+	for _, tc := range []struct {
+		name     string
+		recovery pgmo.RecoveryStatus
+		receiver *pgmo.WALReceiver
+		want     string
+		also     []string
+		absent   string
+	}{
+		{
+			name: "idle standby with no WAL backlog",
+			recovery: pgmo.RecoveryStatus{InRecovery: true, ReceiveLSN: 0x200, ReplayLSN: 0x200,
+				LastReplayTime: at.Add(-time.Hour), SampledAt: at},
+			receiver: streaming,
+			want:     "Last replayed txn age: 1h 00m",
+			also:     []string{"Replayed: 0/200", "Received: 0/200"},
+		},
+		{
+			name: "active standby",
+			recovery: pgmo.RecoveryStatus{InRecovery: true, ReceiveLSN: 0x300, ReplayLSN: 0x300,
+				LastReplayTime: at.Add(-2 * time.Second), SampledAt: at},
+			receiver: streaming,
+			want:     "Last replayed txn age: 2s",
+		},
+		{
+			name: "paused standby with received WAL backlog",
+			recovery: pgmo.RecoveryStatus{InRecovery: true, ReceiveLSN: 0x400, ReplayLSN: 0x300,
+				LastReplayTime: at.Add(-25 * time.Second), SampledAt: at, ReplayPauseState: "paused"},
+			receiver: streaming,
+			want:     "Last replayed txn age: 25s",
+			also:     []string{"Role: Standby (replay paused)", "Replayed: 0/300", "Received: 0/400"},
+		},
+		{
+			name: "disconnected standby",
+			recovery: pgmo.RecoveryStatus{InRecovery: true, ReceiveLSN: 0x300, ReplayLSN: 0x300,
+				LastReplayTime: at.Add(-time.Minute), SampledAt: at},
+			want: "Last replayed txn age: 1m 00s",
+			also: []string{"Receiver: not running"},
+		},
+		{
+			name:     "promoted standby",
+			recovery: pgmo.RecoveryStatus{CurrentLSN: 0x400, LastReplayTime: at.Add(-time.Minute), SampledAt: at},
+			want:     "Role: Primary",
+			absent:   "Last replayed txn age:",
+		},
+		{
+			name:     "unavailable replay timestamp",
+			recovery: pgmo.RecoveryStatus{InRecovery: true, ReceiveLSN: 0x300, ReplayLSN: 0x300, SampledAt: at},
+			want:     "Last replayed txn age: —",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := rdRoleSummary(rdSnapshot{recovery: &tc.recovery, receiver: tc.receiver})
+			if !strings.Contains(got, tc.want) {
+				t.Errorf("summary %q lacks %q", got, tc.want)
+			}
+			for _, want := range tc.also {
+				if !strings.Contains(got, want) {
+					t.Errorf("summary %q lacks %q", got, want)
+				}
+			}
+			if tc.absent != "" && strings.Contains(got, tc.absent) {
+				t.Errorf("summary %q unexpectedly contains %q", got, tc.absent)
+			}
+		})
 	}
 }
 
