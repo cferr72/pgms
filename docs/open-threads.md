@@ -37,9 +37,6 @@ Items that need nothing the lab lacks (four superuser clusters pg15–pg18, tmux
 `scripts/wintest.sh`). Each is verified in the built binary (`verification.md`);
 delete an item here when done. Order is a suggestion.
 
-- **W9 Foreign servers and user mappings** as tree nodes under the wrapper
-  (§ P8.1; pgmo `ForeignServers`, `UserMappings`), then their scripting
-  (§ P10.1) and delete.
 - **W10 Sizes** for materialized views, indexes and schemas (§ P8.4c): pgmo
   per-index and per-schema reads first, then the Details columns.
 - **W11 Publication and subscription detail** (§ P14.3): tables, column lists,
@@ -214,9 +211,14 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   Columns folder reads columns only. Inheritance children (INHERITS, not
   partitions) stay in Tables; the Partitions folder is a partitioned
   table's alone. Functions, sequences, types and the rest are still leaves.
-- **Foreign Data Wrappers** lists the wrappers only; their foreign servers and
-  user mappings (pgmo `ForeignServers`, `UserMappings`) have no node and no
-  plan item. pgAdmin nests them under the wrapper.
+- **Foreign servers and user mappings** have no Properties sheet, no New
+  item and no folder filter (pgmo writes no CREATE/ALTER of either; the
+  listings take no `ObjectFilter`). A server's foreign tables stay in Foreign
+  Tables, not under the server (pgmo has no `ForeignServer.ForeignTables`).
+- **A user mapping's Delete is gated on its server's owner**: DROP USER
+  MAPPING is also the mapped role's own, given USAGE on the server, which
+  the gate does not read — that role sees Delete greyed and runs the
+  statement in a query window.
 - **Settings** is a flat list of names (a pending restart marked) in the
   tree; Details lists values, units, sources and contexts (P8.4c1); they are
   edited in Server Settings (P8.5d), Properties... on the folder or a setting.
@@ -449,8 +451,7 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   object's own; CREATE on the target is the server's to refuse (the gate asks
   only ownership).
 - **No DROP INDEX CONCURRENTLY**, no REASSIGN OWNED / DROP OWNED helper before
-  a role's drop (pgmo has `Database.ReassignOwned`/`DropOwned`), no drop of a
-  foreign server or user mapping (they have no node, § P8.1).
+  a role's drop (pgmo has `Database.ReassignOwned`/`DropOwned`).
 - **One object at a time from the tree** (a single selection), a batch from
   the Details pane; Rename and Move are the tree's alone, as gossms.
 - **Session state keyed by a database's name** (saved folder filters,
@@ -597,7 +598,7 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 ## P10.1 scripting: what it leaves out
 
 - **Families without a tree node** (cast, operator, collation, text search
-  objects, language, foreign server, user mapping) are scripted by pgmo but
+  objects, language) are scripted by pgmo but
   not in the table until Object Explorer lists them.
 - **No ALTER for a foreign table, sequence, type or domain**: PostgreSQL's
   ALTERs there change one property each; the Properties sheets' Script

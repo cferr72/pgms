@@ -812,8 +812,8 @@ P10.1.
   Explorer (P10.2) and later the command line (P16). Families are Object
   Explorer's (database, schema, the database folders, role, tablespace,
   and a relation's constraint, index, trigger, policy, rule and statistics
-  object); a cast, operator, collation, text search object, language,
-  foreign server or user mapping has a pgmo script but no tree node yet.
+  object, foreign server and user mapping); a cast, operator, collation,
+  text search object or language has a pgmo script but no tree node yet.
 - **ALTER is CREATE OR REPLACE**, offered only where PostgreSQL has it
   (view, function, procedure, aggregate, trigger, rule); for any other
   family pgmo's ALTER would write the CREATE again.
@@ -1563,4 +1563,25 @@ P14.3; D4 keeps v1 read only.
   its slot, a slot to the sender holding it — the slot is what ties a
   consumer to the WAL it keeps. A slot not on this server (a subscription's
   on another publisher) or held by a non-sender says so on the status bar.
+
+## Foreign servers and user mappings nest under their wrapper (2026-12-16)
+
+W9.
+
+- **pgAdmin's nesting, through folders**: a wrapper holds a Foreign Servers
+  folder, a server a User Mappings folder, as a table holds Columns — each
+  folder lists through Details with columns and a batch Delete, and the
+  object's own record lists its folder first. A server belongs to one
+  wrapper, so there is no flat Foreign Servers folder of the database.
+- **A user mapping has no name**: its node's Name is the role, `""` for
+  PUBLIC, and Table its server (both in nodeKey); the label, Details and
+  dialogs say `PUBLIC` or the quoted role, the drag and the Delete dialog
+  pgmo's `FOR role SERVER server`. No Rename; Delete has no CASCADE, as
+  DROP USER MAPPING has none.
+- **A password option is masked in Details** (`password=********`), as
+  pgmo's script writes its placeholder: a secret is not put on screen.
+  Options the server withholds read `(hidden)`.
+- **pgmo gained `ForeignServer.Drop`/`Rename` and `UserMapping.Drop`**;
+  internal/scripting the ForeignServer and UserMapping families (CREATE,
+  DROP, DROP And CREATE: PostgreSQL has no CREATE OR REPLACE for either).
 

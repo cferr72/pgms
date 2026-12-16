@@ -59,6 +59,16 @@ const (
 	NodeEventTrigger
 	NodeForeignDataWrappers
 	NodeForeignDataWrapper
+	// A wrapper's Foreign Servers folder and a server's User Mappings
+	// folder (pgAdmin's nesting): each folder carries its wrapper's or
+	// server's name in Name, the User Mappings folder its server's owner in
+	// Owner. A user mapping has no name: Name is its role, "" for PUBLIC,
+	// and Table its server's name, so two servers' mappings of one role
+	// differ in nodeKey.
+	NodeForeignServers
+	NodeForeignServer
+	NodeUserMappings
+	NodeUserMapping
 	// NodePublications and NodeSubscriptions are a database's logical
 	// replication (P14.3): its publications, and the subscriptions it
 	// applies changes in (pg_subscription is shared; subdbid says whose).

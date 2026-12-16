@@ -14,11 +14,19 @@ const variationSelector16 = rune(0xFE0F)
 // nodeIcon returns the icon glyph for a node, in the given icon style.
 // expanded only affects container ("folder") node types, which show a
 // different glyph open vs. closed. style == config.IconStyleNone always
-// returns 0 (no icon), which TreeView's Draw treats as "don't draw one". A
-// NodeSchemaGroup, a folder, is drawn with the schema glyph.
+// returns 0 (no icon), which TreeView's Draw treats as "don't draw one".
+// NodeCron (the "pg_cron" node, gossms's "SQL Server Agent") gets a
+// style-specific clock glyph rather than the generic folder icon its
+// container status would give it, and a NodeSchemaGroup the schema glyph.
 func nodeIcon(d nodeData, style config.IconStyle, expanded bool) rune {
 	if style == config.IconStyleNone {
 		return 0
+	}
+	if d.Type == NodeCron {
+		if style == config.IconStyleEmoji {
+			return '⏱'
+		}
+		return '◷'
 	}
 	if d.Type == NodeSchemaGroup {
 		return objectIcon(NodeSchema, style)
@@ -35,7 +43,7 @@ func nodeIcon(d nodeData, style config.IconStyle, expanded bool) rune {
 func nodeIconText(icon rune, style config.IconStyle) string {
 	if style == config.IconStyleEmoji {
 		switch icon {
-		case '🖥', '🛢', '⚙', '🗄', '🎚', '🏷', '🗝', '🛡', '⚠':
+		case '🖥', '🛢', '⚙', '⏱', '🗄', '🎚', '🏷', '🗝', '🛡', '⚠':
 			return string([]rune{icon, variationSelector16})
 		}
 	}

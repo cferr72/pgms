@@ -65,6 +65,8 @@ var liveFixture = []string{
 	`CREATE FOREIGN DATA WRAPPER w`,
 	`CREATE FOREIGN DATA WRAPPER w2`,
 	`CREATE SERVER srv FOREIGN DATA WRAPPER w2`,
+	`CREATE SERVER srv2 FOREIGN DATA WRAPPER w2 OPTIONS (host 'h')`,
+	`CREATE USER MAPPING FOR PUBLIC SERVER srv OPTIONS (user 'remote')`,
 	`CREATE FOREIGN TABLE app.ft (a integer) SERVER srv`,
 	`CREATE EVENT TRIGGER et ON ddl_command_start EXECUTE FUNCTION app.etf()`,
 }
@@ -150,10 +152,10 @@ func TestLiveScripting(t *testing.T) {
 	obj := func(schema, name string) Target { return Target{DBName: src, Schema: schema, Name: name} }
 	part := func(name string) Target { return Target{DBName: src, Schema: "app", Name: name, TableName: "t"} }
 	fInt := Target{DBName: src, Schema: "app", Name: "f", Args: []pgmo.OID{23}}
+	mapping := Target{DBName: src, TableName: "srv"} // PUBLIC's
 
 	// P10's exit: the CREATE scripts replay into an empty database. A
-	// table's script carries its parts; the foreign server is no family of
-	// its own, so is made by hand.
+	// table's script carries its parts.
 	emptyConn := connect(empty)
 	for _, c := range []struct {
 		f  Family
@@ -168,13 +170,11 @@ func TestLiveScripting(t *testing.T) {
 		{Sequence, obj("app", "seq")}, {Table, obj("app", "t")}, {Table, obj("app", "vt")},
 		{View, obj("app", "v")}, {MaterializedView, obj("app", "m")},
 		{ForeignDataWrapper, obj("", "w")}, {ForeignDataWrapper, obj("", "w2")},
+		{ForeignServer, obj("", "srv")}, {ForeignServer, obj("", "srv2")}, {UserMapping, mapping},
 		{ForeignTable, obj("app", "ft")},
 		{EventTrigger, obj("", "et")},
 	} {
 		text := script(c.f, Create, c.tg)
-		if c.f == ForeignTable {
-			exec(emptyConn, "CREATE SERVER srv FOREIGN DATA WRAPPER w2")
-		}
 		if _, err := emptyConn.Exec(ctx, text); err != nil {
 			t.Errorf("CREATE of %d %+v into the empty database: %v\n%s", c.f, c.tg, err, text)
 		}
@@ -203,7 +203,8 @@ func TestLiveScripting(t *testing.T) {
 		{Function, fInt}, {Aggregate, obj("app", "agg")}, {Procedure, obj("app", "p")},
 		{Sequence, obj("app", "seq")}, {Table, obj("app", "t")},
 		{View, obj("app", "v")}, {MaterializedView, obj("app", "m")},
-		{ForeignDataWrapper, obj("", "w")}, {ForeignTable, obj("app", "ft")},
+		{ForeignDataWrapper, obj("", "w")}, {ForeignServer, obj("", "srv2")}, {UserMapping, mapping},
+		{ForeignTable, obj("app", "ft")},
 		{EventTrigger, obj("", "et")},
 		{Role, Target{Name: role}},
 		{Constraint, part("t_a_check")}, {Index, part("t_a_idx")}, {Trigger, part("t_trg")},
@@ -305,7 +306,7 @@ func TestLiveScripting(t *testing.T) {
 		t.Errorf("DatabaseObjects text does not start with the header:\n%.300s", res.Text)
 	}
 	exec(emptyConn, "DROP EVENT TRIGGER et", "DROP SCHEMA app, s2 CASCADE", "DROP EXTENSION citext",
-		"DROP SERVER srv", "DROP FOREIGN DATA WRAPPER w, w2")
+		"DROP SERVER srv, srv2 CASCADE", "DROP FOREIGN DATA WRAPPER w, w2")
 	if _, err := emptyConn.Exec(ctx, res.Text); err != nil {
 		t.Errorf("DatabaseObjects into the empty database: %v", err)
 	}
@@ -332,7 +333,7 @@ func TestLiveScripting(t *testing.T) {
 		}
 	}
 	exec(emptyConn, "DROP EVENT TRIGGER et", "DROP SCHEMA app, s2 CASCADE", "DROP EXTENSION citext",
-		"DROP SERVER srv", "DROP FOREIGN DATA WRAPPER w, w2")
+		"DROP SERVER srv, srv2 CASCADE", "DROP FOREIGN DATA WRAPPER w, w2")
 	if _, err := emptyConn.Exec(ctx, sub.Text); err != nil {
 		t.Errorf("the subset into the empty database: %v", err)
 	}

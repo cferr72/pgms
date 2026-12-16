@@ -86,7 +86,9 @@ var groupedFolderTypes = map[NodeType]bool{
 func nodeTypeName(t NodeType) string { return kindOf(t).name }
 
 // Tables, views, materialized views and foreign tables are expandable: their
-// folders are relationFolders (explorer_relations.go).
+// folders are relationFolders (explorer_relations.go). A foreign data
+// wrapper and a foreign server are too: Foreign Servers and User Mappings
+// (explorer_objects.go).
 var nodeKinds = [nodeTypeCount]nodeKind{
 	NodeServer:              {kindExpandable, "Server", '🖥', '▤'},
 	NodeDatabases:           {kindFolder, "Databases", 0, 0},
@@ -126,7 +128,11 @@ var nodeKinds = [nodeTypeCount]nodeKind{
 	NodeEventTriggers:       {kindFolder, "Event Triggers", 0, 0},
 	NodeEventTrigger:        {kindLeaf, "Event Trigger", '⚡', '⚡'},
 	NodeForeignDataWrappers: {kindFolder, "Foreign Data Wrappers", 0, 0},
-	NodeForeignDataWrapper:  {kindLeaf, "Foreign Data Wrapper", '🔌', '⊸'},
+	NodeForeignDataWrapper:  {kindExpandable, "Foreign Data Wrapper", '🔌', '⊸'},
+	NodeForeignServers:      {kindFolder, "Foreign Servers", 0, 0},
+	NodeForeignServer:       {kindExpandable, "Foreign Server", '🔗', '⊶'},
+	NodeUserMappings:        {kindFolder, "User Mappings", 0, 0},
+	NodeUserMapping:         {kindLeaf, "User Mapping", '🔑', '↦'},
 	NodePublications:        {kindFolder, "Publications", 0, 0},
 	NodePublication:         {kindLeaf, "Publication", '📣', '⇉'},
 	NodeSubscriptions:       {kindFolder, "Subscriptions", 0, 0},

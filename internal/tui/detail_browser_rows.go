@@ -66,6 +66,8 @@ var detailColumns = map[NodeType][]string{
 	NodeExtensions:          {"Name", "Version", "Schema", "Relocatable", "Owner"},
 	NodeEventTriggers:       {"Name", "Event", "Function", "Enabled", "Tags", "Owner"},
 	NodeForeignDataWrappers: {"Name", "Handler", "Validator", "Owner"},
+	NodeForeignServers:      {"Name", "Server Type", "Version", "Options", "Owner"},
+	NodeUserMappings:        {"Name", "Server", "Options"},
 	NodePublications:        publicationColumns,
 	NodeSubscriptions:       subscriptionColumns,
 
@@ -123,6 +125,9 @@ func (n *explorerNode) detailProps(cols []string) [][]string {
 	}
 	rows := [][]string{{"Name", name}}
 	switch {
+	case d.Type == NodeUserMapping:
+		// No name of its own: its role, and its server's row is a cell.
+		rows[0][1] = userMappingRole(d.Name)
 	case d.Table != "" && d.Type != NodeStatistic:
 		rows = append(rows, []string{nodeTypeName(d.Relation), d.Schema + "." + d.Table})
 	case d.Schema != "":
@@ -581,6 +586,31 @@ func foreignDataWrapperDetail(w *pgmo.ForeignDataWrapper) *nodeDetail {
 		cells: []string{w.Name, qualified(w.Handler), qualified(w.Validator), w.Owner},
 		extra: withCommon(extra, w.Extension, w.Comment),
 	}
+}
+
+func foreignServerDetail(s *pgmo.ForeignServer) *nodeDetail {
+	return &nodeDetail{
+		cells: []string{s.Name, s.Type, s.Version, settingsText(s.Options), s.Owner},
+		extra: withCommon([][]string{{"Foreign Data Wrapper", s.Wrapper}}, s.Extension, s.Comment),
+	}
+}
+
+// userMappingDetail shows a password option's value masked, as pgmo's
+// script writes a placeholder for it: a secret is not put on screen. The
+// options the server withholds from the connected role read "(hidden)".
+func userMappingDetail(m *pgmo.UserMapping) *nodeDetail {
+	options := make([]pgmo.ParameterSetting, len(m.Options))
+	for i, o := range m.Options {
+		if o.Name == "password" {
+			o.Value = "********"
+		}
+		options[i] = o
+	}
+	text := settingsText(options)
+	if m.OptionsHidden {
+		text = "(hidden)"
+	}
+	return &nodeDetail{cells: []string{userMappingRole(m.User), m.Server, text}}
 }
 
 // ---- a relation's parts ----

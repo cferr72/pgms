@@ -44,6 +44,8 @@ func TestScriptMenuItemsPerNodeType(t *testing.T) {
 		NodeExtension:          {"Script Extension as", ddl},
 		NodeEventTrigger:       {"Script Event Trigger as", ddl},
 		NodeForeignDataWrapper: {"Script Foreign Data Wrapper as", ddl},
+		NodeForeignServer:      {"Script Foreign Server as", ddl},
+		NodeUserMapping:        {"Script User Mapping as", ddl},
 		NodeLoginRole:          {"Script Role as", ddl},
 		NodeGroupRole:          {"Script Role as", ddl},
 		NodeTablespace:         {"Script Tablespace as", ddl},

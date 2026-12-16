@@ -46,7 +46,8 @@ func isDraggableNode(t NodeType) bool {
 // caller's to write. A relation's other parts (a column, constraint,
 // trigger, policy, rule) are named only on their relation and drop bare, as
 // do the objects with no schema (a database, schema, role, tablespace,
-// extension, event trigger, foreign data wrapper). A setting drops its name
+// extension, event trigger, foreign data wrapper, foreign server); a user
+// mapping, which has no name, drops FOR role SERVER server. A setting drops its name
 // unquoted, as SET and SHOW take it: its name is matched in any case, and a
 // custom one's dot (cron.database_name) is part of it.
 func explorerDragText(n *explorerNode) string {
@@ -61,6 +62,9 @@ func explorerDragText(n *explorerNode) string {
 		return pgsql.QuoteIdent(d.Schema)
 	case NodeSetting:
 		return d.Name
+	case NodeUserMapping:
+		// No name: its identity, as DROP and ALTER USER MAPPING take it.
+		return userMappingSignature(d)
 	}
 	return pgsql.QuoteIdent(d.Name)
 }

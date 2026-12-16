@@ -353,6 +353,8 @@ func TestDetailCellsMatchTheirColumns(t *testing.T) {
 		NodeExtensions:          extensionDetail(&pgmo.Extension{}),
 		NodeEventTriggers:       eventTriggerDetail(&pgmo.EventTrigger{}),
 		NodeForeignDataWrappers: foreignDataWrapperDetail(&pgmo.ForeignDataWrapper{}),
+		NodeForeignServers:      foreignServerDetail(&pgmo.ForeignServer{}),
+		NodeUserMappings:        userMappingDetail(&pgmo.UserMapping{}),
 		NodePublications:        publicationDetail(&pgmo.Publication{}),
 		NodeSubscriptions:       subscriptionDetail(&pgmo.Subscription{}),
 		NodeReplicationSlots:    replicationSlotDetail(&pgmo.ReplicationSlot{Type: "logical"}),

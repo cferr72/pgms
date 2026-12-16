@@ -54,6 +54,8 @@ func TestVerbOrder(t *testing.T) {
 		{Procedure, slices.Concat(ddlAlter, []Verb{Execute})},
 		{Aggregate, ddlAlter},
 		{Sequence, ddl},
+		{ForeignServer, ddl},
+		{UserMapping, ddl},
 		{Role, ddl},
 		{Tablespace, ddl},
 		{Constraint, ddl},

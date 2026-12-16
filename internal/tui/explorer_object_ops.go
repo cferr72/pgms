@@ -235,6 +235,23 @@ var objectOps = map[NodeType]objectOp{
 			return dbOf(sc, n).ForeignDataWrapperRef(n.Name).Rename(ctx, newName)
 		},
 	},
+	NodeForeignServer: {
+		noun:         "Foreign Server",
+		cascadeLabel: "Also drop its user mappings and foreign tables (CASCADE)",
+		drop: func(ctx context.Context, sc *db.ServerConn, n nodeData, cascade bool) error {
+			return dbOf(sc, n).ForeignServerRef(n.Name).Drop(ctx, dropOpts(cascade))
+		},
+		rename: func(ctx context.Context, sc *db.ServerConn, n nodeData, newName string) error {
+			return dbOf(sc, n).ForeignServerRef(n.Name).Rename(ctx, newName)
+		},
+	},
+	// A user mapping has no name to rename, and nothing depends on it.
+	NodeUserMapping: {
+		noun: "User Mapping",
+		drop: func(ctx context.Context, sc *db.ServerConn, n nodeData, _ bool) error {
+			return dbOf(sc, n).UserMappingRef(n.Table, n.Name).Drop(ctx)
+		},
+	},
 
 	// A relation's parts: named on their relation (nodeData.Table). A
 	// column's rename is ALTER TABLE's on every relation kind; its drop a

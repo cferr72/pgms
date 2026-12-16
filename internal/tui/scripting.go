@@ -66,6 +66,8 @@ var scriptFamilies = map[NodeType]scriptFamily{
 	NodeExtension:          {scripting.Extension, "Extension"},
 	NodeEventTrigger:       {scripting.EventTrigger, "Event Trigger"},
 	NodeForeignDataWrapper: {scripting.ForeignDataWrapper, "Foreign Data Wrapper"},
+	NodeForeignServer:      {scripting.ForeignServer, "Foreign Server"},
+	NodeUserMapping:        {scripting.UserMapping, "User Mapping"},
 
 	// Login and group roles are one object to PostgreSQL.
 	NodeLoginRole:  {scripting.Role, "Role"},
@@ -223,6 +225,9 @@ func (a *App) saveScriptAs(n nodeData, text string) {
 // part after its relation's name.
 func scriptFileName(n nodeData) string {
 	name := core.SafeFileName(n.Name)
+	if n.Type == NodeUserMapping {
+		name = core.SafeFileName(cmp.Or(n.Name, "PUBLIC"))
+	}
 	if n.Table != "" && n.Type != NodeStatistic {
 		name = core.SafeFileName(n.Table) + "." + name
 	}

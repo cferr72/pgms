@@ -32,6 +32,8 @@ func objectDataName(n nodeData) string {
 		return pgsql.QualifiedName(n.Schema, n.Table) + "." + pgsql.QuoteIdent(n.Name)
 	case NodeFunction, NodeProcedure, NodeAggregate:
 		return pgsql.QualifiedName(n.Schema, n.Name) + "(" + n.Args + ")"
+	case NodeUserMapping:
+		return userMappingSignature(n)
 	}
 	if n.Schema != "" {
 		return pgsql.QualifiedName(n.Schema, n.Name)

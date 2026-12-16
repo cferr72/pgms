@@ -34,6 +34,8 @@ const (
 	Extension
 	EventTrigger
 	ForeignDataWrapper
+	ForeignServer
+	UserMapping
 
 	Role
 	Tablespace
@@ -86,7 +88,8 @@ const (
 // in Schema; Schema/Name point at the part itself. A database-scoped family
 // with no schema (an extension, an event trigger, a foreign-data wrapper)
 // leaves Schema empty, and a cluster-wide one (a role, a tablespace) DBName
-// too. A database's own target is DBName alone.
+// too. A database's own target is DBName alone. A user mapping has no name:
+// Name is its role, "" for PUBLIC, and TableName its foreign server.
 type Target struct {
 	DBName    string
 	Schema    string
@@ -263,6 +266,12 @@ var (
 	scriptFDW scriptFn = func(s *pgmo.Scripter, ctx context.Context, t Target) (string, error) {
 		return s.ScriptForeignDataWrapper(ctx, t.Name)
 	}
+	scriptForeignServer scriptFn = func(s *pgmo.Scripter, ctx context.Context, t Target) (string, error) {
+		return s.ScriptForeignServer(ctx, t.Name)
+	}
+	scriptUserMapping scriptFn = func(s *pgmo.Scripter, ctx context.Context, t Target) (string, error) {
+		return s.ScriptUserMapping(ctx, t.TableName, t.Name)
+	}
 
 	scriptConstraint scriptFn = func(s *pgmo.Scripter, ctx context.Context, t Target) (string, error) {
 		return s.ScriptConstraint(ctx, t.Schema, t.TableName, t.Name)
@@ -332,6 +341,10 @@ var families = map[Family][]verbGen{
 	Extension:          ddlVerbs(scriptExtension, false),
 	EventTrigger:       ddlVerbs(scriptEventTrigger, false),
 	ForeignDataWrapper: ddlVerbs(scriptFDW, false),
+	ForeignServer:      ddlVerbs(scriptForeignServer, false),
+	// A password option is written as pgmo's placeholder, which does not
+	// parse until replaced: a secret is never scripted.
+	UserMapping: ddlVerbs(scriptUserMapping, false),
 
 	// A role's password is never readable, so never scripted: pgmo's
 	// script says so in a note for a role that can log in.

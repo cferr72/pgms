@@ -102,6 +102,10 @@ var childLoaders = map[NodeType]childLoader{
 	NodeExtensions:          loadExtensionsChildren,
 	NodeEventTriggers:       loadEventTriggersChildren,
 	NodeForeignDataWrappers: loadForeignDataWrappersChildren,
+	NodeForeignDataWrapper:  loadForeignDataWrapperChildren,
+	NodeForeignServers:      loadForeignServersChildren,
+	NodeForeignServer:       loadForeignServerChildren,
+	NodeUserMappings:        loadUserMappingsChildren,
 	NodePublications:        loadPublicationsChildren,
 	NodeSubscriptions:       loadSubscriptionsChildren,
 

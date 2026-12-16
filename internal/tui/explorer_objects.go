@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/radix29/pgmo"
+	"github.com/radix29/pgmo/pgsql"
 )
 
 // explorer_objects.go is the database-scope half of Object Explorer's
@@ -237,3 +238,66 @@ var loadForeignDataWrappersChildren = familyLoader((*pgmo.Database).ForeignDataW
 		owned(n, w.Owner, w.IsSystem).detail = foreignDataWrapperDetail(w)
 		return n
 	})
+
+// loadForeignDataWrapperChildren is a wrapper's Foreign Servers folder,
+// carrying the wrapper's name.
+func loadForeignDataWrapperChildren(l loaderCtx, node *explorerNode) ([]*explorerNode, error) {
+	f := l.folder(NodeForeignServers, node.data.DBName)
+	f.data.Name = node.data.Name
+	return []*explorerNode{f}, nil
+}
+
+// loadForeignServersChildren lists the servers of the folder's wrapper.
+func loadForeignServersChildren(l loaderCtx, node *explorerNode) ([]*explorerNode, error) {
+	dbName := node.data.DBName
+	return listChildren(
+		func() ([]*pgmo.ForeignServer, error) {
+			return l.database(dbName).ForeignDataWrapperRef(node.data.Name).Servers(l.ctx)
+		},
+		func(s *pgmo.ForeignServer) *explorerNode {
+			n := l.node(memberLabel(s.Name, s.Extension), NodeForeignServer, "", s.Name, dbName)
+			n.data.Extension = s.Extension
+			owned(n, s.Owner, s.IsSystem).detail = foreignServerDetail(s)
+			return n
+		})
+}
+
+// loadForeignServerChildren is a server's User Mappings folder, carrying
+// the server's name and owner: the owner may drop any of its mappings.
+func loadForeignServerChildren(l loaderCtx, node *explorerNode) ([]*explorerNode, error) {
+	f := l.folder(NodeUserMappings, node.data.DBName)
+	f.data.Name, f.data.Owner = node.data.Name, node.data.Owner
+	return []*explorerNode{f}, nil
+}
+
+// loadUserMappingsChildren lists the folder's server's user mappings,
+// PUBLIC's first, each labelled with its role. A mapping's drop is gated on
+// its server's owner.
+func loadUserMappingsChildren(l loaderCtx, node *explorerNode) ([]*explorerNode, error) {
+	dbName, server := node.data.DBName, node.data.Name
+	return listChildren(
+		func() ([]*pgmo.UserMapping, error) {
+			return l.database(dbName).ForeignServerRef(server).UserMappings(l.ctx)
+		},
+		func(m *pgmo.UserMapping) *explorerNode {
+			n := l.node(userMappingRole(m.User), NodeUserMapping, "", m.User, dbName)
+			n.data.Table = m.Server
+			owned(n, node.data.Owner, false).detail = userMappingDetail(m)
+			return n
+		})
+}
+
+// userMappingSignature is a user mapping node's identity as DROP and ALTER
+// USER MAPPING take it: FOR role SERVER server (pgmo's Signature).
+func userMappingSignature(d nodeData) string {
+	return (&pgmo.UserMapping{Server: d.Table, User: d.Name}).Signature()
+}
+
+// userMappingRole is a mapping's role as a statement names it: PUBLIC for
+// "", else the role's name, quoted only when needed.
+func userMappingRole(user string) string {
+	if user == "" {
+		return "PUBLIC"
+	}
+	return pgsql.QuoteIdent(user)
+}

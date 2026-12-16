@@ -88,3 +88,24 @@ func TestNodeIconStyles(t *testing.T) {
 		t.Errorf("Portable setting icon = %q, want '='", got)
 	}
 }
+
+// TestCronIconIsNotFolder checks NodeCron ("pg_cron", gossms's "SQL Server
+// Agent") gets its own distinct glyph rather than the generic folder icon
+// every other container node type falls back to.
+func TestCronIconIsNotFolder(t *testing.T) {
+	for _, style := range []config.IconStyle{config.IconStyleEmoji, config.IconStyleSymbols, config.IconStylePortable} {
+		d := nodeData{Type: NodeCron}
+		want := '◷'
+		if style == config.IconStyleEmoji {
+			want = '⏱'
+		}
+		for _, expanded := range []bool{false, true} {
+			if got := nodeIcon(d, style, expanded); got != want {
+				t.Errorf("nodeIcon(NodeCron, %v, %v) = %q, want %q", style, expanded, got, want)
+			}
+		}
+	}
+	if got := nodeIcon(nodeData{Type: NodeCron}, config.IconStyleNone, false); got != 0 {
+		t.Errorf("nodeIcon(NodeCron, IconStyleNone, false) = %q, want 0 (no icon)", got)
+	}
+}
