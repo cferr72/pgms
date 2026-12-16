@@ -40,7 +40,7 @@ installer, client libraries or separate drivers.
   the server log.
 - **EXPLAIN viewer**: estimated and actual plans as a graph, a tree, JSON and
   text; saved and opened as `.json`, and two plans compared node by node.
-- **Backup and restore** through `pg_dump` and `pg_restore`: Back Up
+- **Backup and restore** through `pg_dump`, `pg_restore` and `pg_dumpall`: Back Up
   Database... dumps a database to this machine in any of pg_dump's formats
   (custom, directory with parallel jobs, tar, plain SQL), schema or data
   only, limited to schemas and tables, compressed with gzip, lz4 or zstd,
@@ -48,7 +48,14 @@ installer, client libraries or separate drivers.
   Restore Database... reads an archive (custom, directory or tar) with
   `pg_restore --list`, then restores it into an existing database, a new one,
   or with `--create` the dumped database itself — clean, if-exists, single
-  transaction, parallel jobs, without owners or privileges.
+  transaction, parallel jobs, without owners or privileges;
+  Back Up Globals... (a server) writes the cluster's roles and tablespaces,
+  which a database's dump leaves out, through `pg_dumpall --globals-only`
+  as an SQL script for psql — with or without role passwords.
+  PostgreSQL keeps no record of these runs, so pgMS keeps its own on this
+  machine: View Backup History (a database or a server) lists the backups
+  it ran, Restore Database...'s History picks an archive from them, and
+  Database Properties shows the last one.
 - **Replication** (read-only) and **pg_cron** jobs where installed.
 
 The footer is a status line and, like Midnight Commander's function-key bar,

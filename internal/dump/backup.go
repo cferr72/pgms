@@ -307,7 +307,19 @@ func (c *Client) Dump(ctx context.Context, co pgmo.ConnectionOptions, server pgm
 	if err != nil {
 		return nil, err
 	}
-	stage, err := stagePath(o)
+	co.Database = dbName
+	return c.runStaged(ctx, co, o.Path, o.Format == FormatDirectory, exists, o.Progress,
+		func(stage string) ([]string, error) { return c.dumpArgs(o, stage) })
+}
+
+// runStaged runs c on co writing path, through a staging file or directory
+// (dir) beside it renamed over it once the tool succeeds — Dump's, and
+// DumpGlobals'. args is the tool's arguments for the staging path; exists
+// says CheckDestination found path (an empty directory, or a file the run
+// replaces). The tool's --verbose lines go to progress.
+func (c *Client) runStaged(ctx context.Context, co pgmo.ConnectionOptions, path string, dir, exists bool,
+	progress func(string), args func(stage string) ([]string, error)) (*DumpResult, error) {
+	stage, err := stagePath(path, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -317,12 +329,11 @@ func (c *Client) Dump(ctx context.Context, co pgmo.ConnectionOptions, server pgm
 			os.RemoveAll(stage)
 		}
 	}()
-	args, err := c.dumpArgs(o, stage)
+	a, err := args(stage)
 	if err != nil {
 		return nil, err
 	}
-	co.Database = dbName
-	cmd, cleanup, err := c.command(ctx, co, args)
+	cmd, cleanup, err := c.command(ctx, co, a)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +346,7 @@ func (c *Client) Dump(ctx context.Context, co pgmo.ConnectionOptions, server pgm
 		return nil, fmt.Errorf("%s: %w", c, err)
 	}
 	res := &DumpResult{}
-	msgs := readVerbose(stderr, PgDump, o.Progress, &res.Warnings)
+	msgs := readVerbose(stderr, c.name(), progress, &res.Warnings)
 	if err := cmd.Wait(); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -345,30 +356,30 @@ func (c *Client) Dump(ctx context.Context, co pgmo.ConnectionOptions, server pgm
 		}
 		return nil, fmt.Errorf("%s: %w", c, err)
 	}
-	if o.Format == FormatDirectory && exists {
+	if dir && exists {
 		// CheckDestination found it empty; Rename does not replace a
 		// directory on every platform.
-		if err := os.Remove(o.Path); err != nil {
+		if err := os.Remove(path); err != nil {
 			return nil, err
 		}
 	}
-	if err := os.Rename(stage, o.Path); err != nil {
+	if err := os.Rename(stage, path); err != nil {
 		return nil, err
 	}
 	committed = true
-	res.Bytes = treeSize(o.Path)
+	res.Bytes = treeSize(path)
 	return res, nil
 }
 
-// stagePath creates the empty file or directory pg_dump writes for o,
-// hidden beside o.Path so the rename over it stays on one filesystem.
-func stagePath(o DumpOptions) (string, error) {
-	dir, base := filepath.Split(o.Path)
+// stagePath creates the empty file, or directory (isDir), a tool writes
+// for path, hidden beside it so the rename over it stays on one filesystem.
+func stagePath(path string, isDir bool) (string, error) {
+	dir, base := filepath.Split(path)
 	if dir == "" {
 		dir = "."
 	}
 	pattern := "." + base + ".*.pgms-partial"
-	if o.Format == FormatDirectory {
+	if isDir {
 		return os.MkdirTemp(dir, pattern)
 	}
 	f, err := os.CreateTemp(dir, pattern)

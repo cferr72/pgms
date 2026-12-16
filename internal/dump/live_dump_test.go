@@ -293,3 +293,64 @@ func TestLiveRestore(t *testing.T) {
 		t.Errorf("--create --clean: %d rows", n)
 	}
 }
+
+// The cluster's globals through the options pgMS connects with: every kind,
+// a script psql would replay; and as a role that is not a superuser (SET
+// ROLE through the connection's options), refused pg_authid unless the
+// passwords are left out.
+func TestLiveDumpGlobals(t *testing.T) {
+	if *livedb == "" {
+		t.Skip("-livedb not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	co := pgmo.ConnectionOptions{ConnString: *livedb}
+	srv, err := pgmo.Connect(ctx, co)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	c, err := Find(ctx, PgDumpAll, "")
+	if err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	for i, o := range []GlobalsOptions{
+		{Globals: GlobalsAll},
+		{Globals: GlobalsRoles, NoRolePasswords: true, NoPrivileges: true},
+		{Globals: GlobalsTablespaces},
+	} {
+		o.Path = filepath.Join(dir, "g"+strconv.Itoa(i)+".sql")
+		var steps []string
+		o.Progress = func(s string) { steps = append(steps, s) }
+		if _, err := c.DumpGlobals(ctx, co, srv.Version(), o); err != nil {
+			t.Fatalf("%+v: %v", o, err)
+		}
+		b, _ := os.ReadFile(o.Path)
+		script := string(b)
+		hasRoles := strings.Contains(script, "CREATE ROLE ")
+		if !strings.Contains(script, "PostgreSQL database cluster dump complete") ||
+			hasRoles != (o.Globals != GlobalsTablespaces) || len(steps) == 0 {
+			t.Errorf("%+v: roles %v, steps %q:\n%.400s", o, hasRoles, steps, script)
+		}
+		if o.NoRolePasswords && strings.Contains(script, "PASSWORD 'SCRAM") {
+			t.Errorf("%+v: a password hash dumped", o)
+		}
+	}
+
+	const role = "pgms_globals_probe"
+	if _, err := srv.Pool().Exec(ctx, "CREATE ROLE "+role+" NOLOGIN"); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Pool().Exec(context.Background(), "DROP ROLE "+role)
+	low := co
+	low.ConnString += " options='-c role=" + role + "'"
+	path := filepath.Join(dir, "low.sql")
+	if _, err := c.DumpGlobals(ctx, low, srv.Version(), GlobalsOptions{Path: path}); err == nil ||
+		!strings.Contains(err.Error(), "back up without them") {
+		t.Errorf("a role not a superuser, with passwords: %v", err)
+	}
+	if _, err := c.DumpGlobals(ctx, low, srv.Version(), GlobalsOptions{Path: path, NoRolePasswords: true}); err != nil {
+		t.Errorf("a role not a superuser, without passwords: %v", err)
+	}
+}

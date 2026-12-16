@@ -1,10 +1,13 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/tuikit/core"
 )
 
@@ -12,7 +15,7 @@ import (
 // (restore_dialog.go) dialogs share (gossms 1613e24866d7, backup_common.go):
 // the status line's wrapping, the progress view's wording (the view is
 // dialogs.DrawTaskProgress), and the throttle on a client tool's progress
-// lines.
+// lines; and the local backup history (P13.6) they write and read.
 
 // wrapMessage lays text out over at most maxLines lines of w columns,
 // clipping the last one with "…" when even that isn't enough. pg_dump's and
@@ -96,4 +99,36 @@ func (p *throttledProgress) stop() {
 	p.mu.Lock()
 	p.stopped = true
 	p.mu.Unlock()
+}
+
+// recordBackup adds a backup that succeeded to the local history
+// (config.Backups, beside config.json) and saves it: PostgreSQL keeps none of
+// pg_dump's runs. Called on the run's goroutine, off the UI's; a failure to
+// save is logged, the backup itself being done.
+func (a *App) recordBackup(r config.BackupRecord) {
+	if abs, err := filepath.Abs(r.Path); err == nil {
+		r.Path = abs
+	}
+	h := config.Backups()
+	err := h.Record(r)
+	if err == nil {
+		err = h.Save()
+	}
+	if err != nil {
+		a.logStatus("backup history: %v", err)
+	}
+}
+
+// backupDir is the folder a generated destination goes in: the session's
+// last backup started of the dialog's kind, else the history's newest of
+// that kind, else the home directory.
+func backupDir(sessionDir, kind string) string {
+	if sessionDir != "" {
+		return sessionDir
+	}
+	if dir := config.Backups().LastDir(kind); dir != "" {
+		return dir
+	}
+	dir, _ := os.UserHomeDir()
+	return dir
 }

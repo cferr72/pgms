@@ -33,6 +33,7 @@ type RestoreDialog struct {
 
 	fFile      *widgets.InputField
 	btnBrowse  *widgets.Button
+	btnHistory *widgets.Button
 	fTarget    *widgets.InputField
 	cbCreate   *widgets.CheckBox
 	cbClean    *widgets.CheckBox
@@ -154,7 +155,8 @@ func (d *RestoreDialog) show(sc *db.ServerConn, dbName string) {
 	d.SetTitle("Restore Database")
 
 	d.btnBrowse = widgets.NewButton("Browse", d.browseFile)
-	d.fFile = widgets.NewInputField("", restoreDialogW-2-2-2-1-d.btnBrowse.Width(), false)
+	d.btnHistory = widgets.NewButton("History", d.pickFromHistory)
+	d.fFile = widgets.NewInputField("", restoreDialogW-2-2-2-1-d.btnBrowse.Width()-1-d.btnHistory.Width(), false)
 	d.fTarget = widgets.NewInputField(restoreLabel("Target database:"), 40, false)
 	d.cbCreate = widgets.NewCheckBox("Create the database as dumped (--create)")
 	d.cbClean = widgets.NewCheckBox("Drop objects before recreating them (--clean)")
@@ -166,7 +168,7 @@ func (d *RestoreDialog) show(sc *db.ServerConn, dbName string) {
 	d.cbNoOwner = widgets.NewCheckBox("Skip ownership: objects owned by you (--no-owner)")
 	d.cbNoPriv = widgets.NewCheckBox("Skip privileges (--no-privileges)")
 	d.focusable = []focusable{
-		d.fFile, d.btnBrowse, d.fTarget, d.cbCreate, d.cbClean, d.cbIfExists, d.cbSingleTx, d.fJobs,
+		d.fFile, d.btnBrowse, d.btnHistory, d.fTarget, d.cbCreate, d.cbClean, d.cbIfExists, d.cbSingleTx, d.fJobs,
 		d.cbNoOwner, d.cbNoPriv,
 	}
 	d.lastAutoTarget, d.savedTarget = dbName, ""

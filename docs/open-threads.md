@@ -803,8 +803,9 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   `--clean`, `--create`, `--exclude-table-data`, `--section`): the plan
   named the ones here; the restore side (P13.4) carries owner and
   privilege choices.
-- **The last folder is the session's**: P13.6's local history is where a
-  remembered folder would live across sessions.
+- **The last folder is the session's, then the history's** (P13.6): a
+  backup that failed is not recorded, so only a success carries its folder
+  to the next session.
 
 ## P13.4 Restore dialog: what it leaves out
 
@@ -820,6 +821,30 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   pg_restore's DROP DATABASE fail, which is the failure shown.
 - **The percentage is approximate**: a few entries (an ACL, the encoding)
   print no step line, so a run can jump from below 100.
+
+## P13.5 Back Up Globals: what it leaves out
+
+- **No restore of a globals script in pgMS**: it is replayed with psql;
+  a query window would need its `\restrict` lines stripped (StripRestrict)
+  and a role that exists already fails its CREATE ROLE.
+- **No `--no-comments`, `--no-security-labels`, `--no-tablespaces`,
+  `--binary-upgrade`** or a roles' filter: the plan named roles and
+  tablespaces.
+- **Not driven as a role that is not a superuser**: the Connect dialog
+  would not open a session with a `role` Custom Property; the forced
+  box is unit-tested over a probed fake, pg_dumpall's refusal live.
+
+## P13.6 Backup history: what it leaves out
+
+- **Only backups pgMS ran on this machine**: a `pg_dump` run elsewhere, or
+  by another pgMS, is not in it; a restore is not recorded (gossms's msdb
+  restorehistory has no counterpart read anywhere either).
+- **No delete or prune** from the list: the file keeps the newest 1000; a
+  missing file stays listed, marked.
+- **Failed and cancelled backups are not recorded**: msdb records only the
+  sets written, and the list is for restoring from.
+- **The cluster key is the resolved host and port**: a cluster reached by
+  two names (`ubusql1` and its IP address) keeps two histories.
 
 ## gokit: two copies until gossms switches
 

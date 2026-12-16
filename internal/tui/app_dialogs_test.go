@@ -61,6 +61,8 @@ func everyDialog(a *App) []Dialog {
 		a.generateScriptsDialog(),
 		a.backupDialog(),
 		a.restoreDialog(),
+		a.globalsDialog(),
+		a.backupHistoryDialog(),
 	}
 }
 

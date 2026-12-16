@@ -1481,3 +1481,48 @@ P13.4.
   the restore with its first error. The one exception is the
   `transaction_timeout` error of a v17+ client on an older server, listed
   as a warning when it is the only kind.
+
+## Back Up Globals: its own dialog on a server, an SQL script, passwords left out for a role that cannot read them (2026-12-16)
+
+P13.5.
+
+- **A dialog of its own on a server's menu**, not a Back Up Database
+  option: globals are the cluster's, not a database's, and pg_dumpall's
+  globals take none of pg_dump's format, jobs, compression or patterns.
+  gossms has no counterpart (SQL Server's logins are in master, which its
+  Back Up Database covers), so it is Back Up Database's dialog cut down —
+  the form, Validate, the progress view, Hide / Cancel Backup / Close.
+- **Always a plain SQL script**, replayed with `psql -f`: pg_dumpall writes
+  no archive format. It goes through Backup's staging file, whose 0600 it
+  keeps — with passwords the script holds every role's hash.
+- **Passwords**: pg_dumpall reads them from pg_authid, which only a
+  superuser can read. A role probed as not one has `--no-role-passwords`
+  checked and greyed; unprobed, the box is the user's, and pg_dumpall's
+  refusal comes back with "back up without them".
+- **Progress is the step**: `--verbose` prints the queries it runs, so
+  the catalog each reads names the step (roles, role settings, role
+  memberships, parameter privileges, tablespaces), said once per change.
+
+## Backup history: gossms's msdb consumers over a local file (2026-12-16)
+
+P13.6.
+
+- **A file of its own beside config.json**, `backup_history.json`, by
+  gossms's `tracked.go` mechanism (an unreadable file write-protected, a
+  corrupt one kept aside, unsaved records replayed under the file lock):
+  history is neither profile nor setting, and a config save would rewrite
+  the password file. 0600: paths and database names are the user's.
+- **Successes only**, as msdb's backupset holds the sets written: the list
+  is for restoring from, and a failed run has no output.
+- **Keyed by the cluster the connection resolved to** (`ServerConn.
+  ClusterKey`, `InstanceKey` of the pool's host and port), not the saved
+  connection: a service and a typed host:port to one cluster share it, and
+  the user who ran it is a field, not part of the key.
+- **gossms's three readers, ported**: View Backup History on a database
+  (gossms opens a query on msdb; here a list whose Restore... opens Restore
+  Database on the archive), the Restore dialog's Backup History source (a
+  History button beside Browse — the form has no row for a source radio —
+  listing every cluster's archives, since a dump is often restored
+  elsewhere), Database Properties' Last database backup. A server's View
+  Backup History is new: globals belong to no database, so nothing else
+  lists them.

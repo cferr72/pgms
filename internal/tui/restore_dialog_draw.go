@@ -33,7 +33,7 @@ func (d *RestoreDialog) Draw(s tcell.Screen) {
 	core.DrawTextClipped(s, lx, d.serverRowY, inner.W-2, st, restoreLabel("Server:")+d.sc.Label())
 	core.DrawText(s, lx, d.fileLabelY, st, "Backup file or folder (on this machine):")
 	for _, w := range []interface{ Draw(tcell.Screen) }{
-		d.fFile, d.btnBrowse, d.fTarget, d.cbCreate, d.cbClean, d.cbIfExists, d.cbSingleTx, d.fJobs,
+		d.fFile, d.btnBrowse, d.btnHistory, d.fTarget, d.cbCreate, d.cbClean, d.cbIfExists, d.cbSingleTx, d.fJobs,
 		d.cbNoOwner, d.cbNoPriv,
 	} {
 		w.Draw(s)
@@ -61,6 +61,7 @@ func (d *RestoreDialog) layoutForm() {
 	row++
 	d.fFile.SetBounds(lx, row)
 	d.btnBrowse.SetBounds(lx+d.fFile.Width()+3, row)
+	d.btnHistory.SetBounds(lx+d.fFile.Width()+3+d.btnBrowse.Width()+1, row)
 	row += 2
 	d.fTarget.SetBounds(lx, row)
 	row += 2

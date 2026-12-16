@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/radix29/pgmo"
+	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/dump"
 	"github.com/radix29/tuikit/core"
@@ -69,8 +69,8 @@ type BackupDialog struct {
 	// confirmedDest is a destination whose overwrite the file dialog has
 	// already confirmed, so Start Backup does not ask twice.
 	confirmedDest string
-	// lastDir is the folder of the last backup started, where the next
-	// generated destination goes; the home directory until then.
+	// lastDir is the folder of the last backup started this session, where
+	// the next generated destination goes (backupDir).
 	lastDir string
 
 	// dbListRun is the Database dropdown's fetch and toolRun the search for
@@ -255,8 +255,8 @@ func (d *BackupDialog) refreshRestingStatus() {
 }
 
 // autoDest is the destination generated for the current choices:
-// "<db>_<yyyymmdd_hhmmss>" in the last backup's folder (the home directory
-// until one ran), with the format's extension — and, for a compressed plain
+// "<db>_<yyyymmdd_hhmmss>" in the last backup's folder (backupDir: this
+// session's, the history's, else the home directory), with the format's extension — and, for a compressed plain
 // script, the compression's.
 func (d *BackupDialog) autoDest() string {
 	dbName := d.ddDatabase.Value()
@@ -279,11 +279,7 @@ func (d *BackupDialog) autoDest() string {
 			name += ".zst"
 		}
 	}
-	dir := d.lastDir
-	if dir == "" {
-		dir, _ = os.UserHomeDir()
-	}
-	return filepath.Join(dir, name)
+	return filepath.Join(backupDir(d.lastDir, config.BackupKindDatabase), name)
 }
 
 // applyFormatRules greys what the format cannot take: Jobs outside the

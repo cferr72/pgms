@@ -140,6 +140,12 @@ func (a *App) contextMenuItemsForNode(node *explorerNode) []controls.MenuItem {
 			{Label: "Activity Monitor", Action: func() { a.showActivityMonitorFor(sc) }},
 			{Label: "Top Queries", Action: func() { a.showTopQueriesFor(sc, "") }},
 			{Label: "Server Log", Action: func() { a.showLogViewerFor(sc) }}})
+		// pg_dumpall's globals (P13.5), its own group: what Back Up Database
+		// leaves out. Ungated, as that is.
+		items = insertBeforeRefresh(items, []controls.MenuItem{
+			{Label: "Back Up Globals...", Action: func() { a.showGlobalsDialog(sc) }},
+			// The cluster's backups by pgMS, its globals' included (P13.6).
+			{Label: "View Backup History", Action: func() { a.showServerBackupHistory(sc) }}})
 	}
 	if node.data.Type == NodeDatabase {
 		// pg_stat_statements read through this database, its statements alone
@@ -152,6 +158,8 @@ func (a *App) contextMenuItemsForNode(node *explorerNode) []controls.MenuItem {
 		items = insertBeforeRefresh(items, []controls.MenuItem{
 			{Label: "Back Up Database...", Action: func() { a.showBackupDialog(sc, dbName) }},
 			{Label: "Restore Database...", Action: func() { a.showRestoreDialog(sc, dbName) }},
+			// gossms's View Backup History, over the local history (P13.6).
+			{Label: "View Backup History", Action: func() { a.showBackupHistoryFor(sc, dbName) }},
 			{Label: "Top Queries", Action: func() { a.showTopQueriesFor(sc, dbName) }}})
 	}
 	if node.data.Type == NodeDatabases {

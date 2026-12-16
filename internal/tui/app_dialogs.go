@@ -143,3 +143,7 @@ func (a *App) generateScriptsDialog() *GenerateScriptsDialog {
 }
 func (a *App) backupDialog() *BackupDialog   { return dialogOf(a, NewBackupDialog) }
 func (a *App) restoreDialog() *RestoreDialog { return dialogOf(a, NewRestoreDialog) }
+func (a *App) globalsDialog() *GlobalsDialog { return dialogOf(a, NewGlobalsDialog) }
+func (a *App) backupHistoryDialog() *BackupHistoryDialog {
+	return dialogOf(a, NewBackupHistoryDialog)
+}

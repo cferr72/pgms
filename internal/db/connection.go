@@ -293,6 +293,21 @@ func (sc *ServerConn) Address() string {
 	return name
 }
 
+// ClusterKey keys the cluster the connection reached: config.InstanceKey of
+// the host and port it resolved to (a service's or the environment's
+// included), so two connections to one cluster share it whatever their
+// fields said. The backup history is kept by it.
+func (sc *ServerConn) ClusterKey() string {
+	host, port := sc.Opts.Host, sc.Opts.Port
+	if sc.Server != nil {
+		if p := sc.Server.Pool(); p != nil {
+			cc := p.Config().ConnConfig
+			host, port = cc.Host, int(cc.Port)
+		}
+	}
+	return config.InstanceKey(host, port)
+}
+
 // resolved is the host[:port] and user the connection resolved to, the
 // fields' own for a nil Server (Label).
 func (sc *ServerConn) resolved() (name, user string) {

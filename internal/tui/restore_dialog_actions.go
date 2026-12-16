@@ -12,6 +12,7 @@ import (
 
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgsql"
+	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/dump"
 )
@@ -31,6 +32,28 @@ func (d *RestoreDialog) browseFile() {
 			d.fFile.SetValue(dump.ArchivePath(path))
 			d.syncForm()
 		})
+}
+
+// pickFromHistory opens the local backup history's archives (P13.6), in
+// place of gossms's Backup History source: Restore... puts the one picked in
+// the form, an unedited target following its database.
+func (d *RestoreDialog) pickFromHistory() {
+	d.app.backupHistoryDialog().show("Restore from Backup History", restorableBackups(), historyDBServer,
+		func(r config.BackupRecord) {
+			if d.Visible() && d.mode == restoreModeForm {
+				d.useArchive(r.Path, r.Database)
+			}
+		})
+}
+
+// useArchive names path in the file field and, unless the user typed their
+// own target, makes dbName ("" to leave it) the target.
+func (d *RestoreDialog) useArchive(path, dbName string) {
+	d.fFile.SetValue(dump.ArchivePath(path))
+	if dbName != "" {
+		d.autoFillTarget(dbName)
+	}
+	d.syncForm()
 }
 
 // targetName is the database the form restores into: the field's name as

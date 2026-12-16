@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/dump"
 	"github.com/radix29/tuikit/core"
@@ -126,7 +128,8 @@ func (d *BackupDialog) startBackup() {
 }
 
 // runBackup switches to the progress view and runs pg_dump as a Background
-// Task, its --verbose lines the task's message.
+// Task, its --verbose lines the task's message; one that succeeds goes into
+// the local backup history (recordBackup).
 func (d *BackupDialog) runBackup(o dump.DumpOptions) {
 	a, sc, c, run, dbName := d.app, d.sc, d.pgDump, d.runDump, d.ddDatabase.Value()
 	if !a.requireConn(sc) {
@@ -144,6 +147,9 @@ func (d *BackupDialog) runBackup(o dump.DumpOptions) {
 	d.btnFocus = 0
 	d.SetTitle("Back Up Database - Progress")
 
+	entry := config.BackupRecord{Server: sc.ClusterKey(), ServerLabel: sc.Address(), Database: dbName,
+		User: sc.User(), Kind: config.BackupKindDatabase, Format: o.Format.String(),
+		Contents: strings.ToLower(backupContents[o.Contents]), Path: o.Path, Client: c.String()}
 	a.safegoRepair("the backup", a.backupRepair(task), func() {
 		p := &throttledProgress{post: func(msg string) { a.tasks.Progress(task, -1, msg) }}
 		tables := 0
@@ -154,8 +160,16 @@ func (d *BackupDialog) runBackup(o dump.DumpOptions) {
 			}
 			p.report(line)
 		}
+		entry.Started = time.Now()
 		res, err := run(ctx, c, sc, dbName, o)
 		p.stop()
+		if err == nil {
+			entry.Finished = time.Now()
+			if res != nil {
+				entry.Bytes = res.Bytes
+			}
+			a.recordBackup(entry)
+		}
 		a.postAndWake(func() {
 			if d.task == task && err == nil {
 				d.taskResult = res

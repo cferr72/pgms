@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/radix29/pgmo"
+	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
@@ -68,6 +69,16 @@ func nonEmptyRows(pairs ...[2]string) []propsheet.Row {
 	return rows
 }
 
+// lastBackupByPgMS is when the newest backup of dbName on sc's cluster in
+// the local history finished, and its format; "Never" without one.
+func lastBackupByPgMS(sc *db.ServerConn, dbName string) string {
+	recs := config.Backups().For(sc.ClusterKey(), config.BackupKindDatabase, dbName)
+	if len(recs) == 0 {
+		return "Never"
+	}
+	return recs[0].Finished.Local().Format("2006-01-02 15:04:05") + " (" + recs[0].Format + ")"
+}
+
 func pageDatabaseGeneral(sc *db.ServerConn, name string) propPage {
 	return propPage{
 		title: "General",
@@ -92,6 +103,9 @@ func pageDatabaseGeneral(sc *db.ServerConn, name string) propPage {
 				owner,
 				propsheet.Static("Size", size),
 				propsheet.Static("Default tablespace", d.Tablespace),
+				// gossms's Last database backup, from msdb there; pgMS's own
+				// history here (P13.6): PostgreSQL records no pg_dump run.
+				propsheet.Static("Last backup by pgMS", lastBackupByPgMS(sc, d.Name)),
 			}
 			if d.IsInvalid() {
 				rows = append(rows, propsheet.Note("A DROP DATABASE was interrupted on this database: nobody can connect to it, and dropping it is all that is left to do."))

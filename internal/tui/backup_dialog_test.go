@@ -19,6 +19,17 @@ import (
 // Back Up Database (P13.3, gossms backup_dialog.go over pg_dump): the menu
 // items, the form's rules, Validate, Start and the progress view.
 
+// scratchBackupHistory points the process-wide backup history at an empty
+// file of the test's own for its duration.
+func scratchBackupHistory(t *testing.T) *config.BackupHistory {
+	t.Helper()
+	prev := config.Backups()
+	h := config.LoadBackupHistoryFrom(filepath.Join(t.TempDir(), "backup_history.json"))
+	config.UseBackupHistory(h)
+	t.Cleanup(func() { config.UseBackupHistory(prev) })
+	return h
+}
+
 // backupFixture is a dialog on a fake connection with pg_dump found (or
 // not, by findErr), generating destinations in a temporary folder at a
 // fixed time; runs records each run's options and returns res, err.
@@ -33,6 +44,7 @@ func backupFixture(t *testing.T, findErr error) (*App, *BackupDialog, *[]dump.Du
 		databaseRow(pgmotest.DefaultDatabase, false, true, -1),
 		databaseRow("template0", true, false, -1),
 		databaseRow("template1", true, true, -1)))
+	scratchBackupHistory(t)
 	a := newTestApp()
 	d := NewBackupDialog(a)
 	d.lastDir = t.TempDir()
@@ -186,6 +198,17 @@ func TestBackupStartRunsATask(t *testing.T) {
 		!slices.Equal(o.ExcludeTables, []string{"*.log_*", "audit.big"}) || o.Path != d.taskDest {
 		t.Errorf("options %+v", o)
 	}
+	// The run is in the local history (P13.6), saved.
+	got := config.Backups().All()
+	if len(got) != 1 {
+		t.Fatalf("history %+v, want the one backup", got)
+	}
+	r := got[0]
+	if r.Kind != config.BackupKindDatabase || r.Database != pgmotest.DefaultDatabase || r.Format != "directory" ||
+		r.Contents != "schema only" || r.Path != o.Path || r.Bytes != 2048 || r.Client != "pg_dump 99.1" ||
+		r.Server == "" || r.Started.IsZero() || r.Finished.Before(r.Started) {
+		t.Errorf("history record %+v", r)
+	}
 	msg, isErr := taskProgressMessage("Backup", d.backupDoneMessage)(d.task)
 	if isErr || msg != "Backup completed successfully: 2.0 KB written. 1 warning(s): circular foreign keys" {
 		t.Errorf("done message %q", msg)
@@ -231,6 +254,32 @@ func TestBackupFailureAndCancel(t *testing.T) {
 	drainUntil(t, a, func() bool { return d.task.Done }, "the cancelled backup")
 	if !d.task.Cancelled {
 		t.Error("not cancelled")
+	}
+	if got := config.Backups().All(); len(got) != 0 {
+		t.Errorf("a failed and a cancelled backup are in the history: %+v", got)
+	}
+}
+
+// A generated destination goes in this session's last folder, else the
+// history's newest backup of the dialog's kind, else the home directory.
+func TestBackupDirFallsBackToTheHistory(t *testing.T) {
+	h := scratchBackupHistory(t)
+	home, _ := os.UserHomeDir()
+	if got := backupDir("", config.BackupKindDatabase); got != home {
+		t.Errorf("no history: %q, want the home directory %q", got, home)
+	}
+	h.Record(config.BackupRecord{Server: "s:5432", Kind: config.BackupKindDatabase, Format: "custom",
+		Path: filepath.Join("/dumps", "a.dump")})
+	h.Record(config.BackupRecord{Server: "s:5432", Kind: config.BackupKindGlobals, Format: "plain",
+		Path: filepath.Join("/globals", "g.sql")})
+	if got := backupDir("", config.BackupKindDatabase); got != "/dumps" {
+		t.Errorf("database: %q, want the last dump's folder", got)
+	}
+	if got := backupDir("", config.BackupKindGlobals); got != "/globals" {
+		t.Errorf("globals: %q, want the last globals script's folder", got)
+	}
+	if got := backupDir("/session", config.BackupKindDatabase); got != "/session" {
+		t.Errorf("session: %q, want this session's folder first", got)
 	}
 }
 
