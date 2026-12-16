@@ -319,6 +319,7 @@ pgms/
 │       ├── status_menu.go   # the footer's ten numbered buttons (Midnight Commander's function-key bar): the focused pane's actions, Alt+1..9/Alt+0, More
 │       ├── top_queries_panel.go # Top Queries (P11.5, gossms's Query Store panel): pg_stat_statements through one database — the orders, state, layout, the chart
 │       ├── top_queries_panel_actions.go # its Show Plan (EXPLAIN of the normalised text, generic on 16+, as JSON), Open in Query Window, Reset Statement/All
+│       ├── top_queries_history.go # its interval view: the readings kept while open, windows as differences of two, the per-statement history series (W13)
 │       ├── top_queries_panel_input.go # its keys, mouse gestures, clipboard; Tools > Top Queries and the context menus' entry (showTopQueriesFor)
 │       ├── top_queries_panel_load.go # its read (StatStatements + Top), the summary line, the details pane's counters
 │       ├── top_queries_panel_toolbar.go # its selector and action rows: labels, gates and reasons, the selectors' menus

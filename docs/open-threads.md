@@ -37,8 +37,6 @@ Items that need nothing the lab lacks (four superuser clusters pg15–pg18, tmux
 `scripts/wintest.sh`). Each is verified in the built binary (`verification.md`);
 delete an item here when done. Order is a suggestion.
 
-- **W13 Top Queries interval view** (§ P11.5): difference two reads in P11.1's
-  store for window views and a per-query history chart.
 - **W14 Cheaper query-panel completion** (§ P9.3): prefix cache resuming from the
   last `;` before an edit, if a large script shows the cost.
 - **W15 P16 command line** (P16.1/P16.2; every gossms `internal/cli` commit:
@@ -704,9 +702,14 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P11.5 Top Queries: what it leaves out
 
-- **No interval view**: the counters are since the last reset; gossms's
-  windows (5 m … 30 d) and its per-query history chart have no source
-  without differencing two reads (P11.1's store could hold them).
+- **A window reaches back only as far as the panel has been open**: the
+  readings (one a minute, thinned to a quarter hour after an hour and four
+  hours after a day, kept 30 days) live in the panel and go with it; a window
+  longer than that says what it covers. No readings between sessions, none of
+  other roles' statements (the server withholds their ids), and a window's
+  rows carry only the differenceable counters (no min/max/stddev, I/O times,
+  JIT). A cluster of thousands of statements keeps hundreds of readings of
+  them in memory.
 - **Show Plan plans as pgMS's login** with the database's default
   `search_path`, not the original session's: an unqualified name the
   original resolved elsewhere fails or plans another relation.

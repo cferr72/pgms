@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"time"
@@ -94,16 +95,31 @@ type TopQueriesPanel struct {
 	// What the toolbar selects: orderIdx and topIdx index tqOrders and
 	// tqTopCounts; allDBs lists every database's statements; topLevel leaves
 	// out those run inside a function.
-	orderIdx int
-	topIdx   int
-	allDBs   bool
-	topLevel bool
+	orderIdx  int
+	windowIdx int
+	topIdx    int
+	allDBs    bool
+	topLevel  bool
 
 	// info is the extension's setup from the last read (nil before one, or
 	// after a failed read); rows the ranking on screen, which the chart, the
 	// details pane and the actions all address.
 	info *pgmo.StatStatements
 	rows []*pgmo.StatementStats
+
+	// hist is every reading taken while the panel was open, and what the
+	// interval view differences (top_queries_history.go). windowed and
+	// winNote describe the rows on screen — the read's window, not the
+	// toolbar's, which can have moved on — and seriesMode plots the selected
+	// statement's history in place of the ranking's bars.
+	hist       tqHistory
+	windowed   bool
+	winNote    string
+	seriesMode bool
+	series     tqSeries
+	// stopSampler ends the background readings; nil until the first read
+	// lands.
+	stopSampler context.CancelFunc
 
 	grid    *controls.DataGrid
 	details *controls.DataGrid
@@ -230,6 +246,9 @@ func (p *TopQueriesPanel) applyFocus() {
 // Close cancels any read or EXPLAIN still out (layout.Disposable); the
 // connection is Object Explorer's.
 func (p *TopQueriesPanel) Close() {
+	if p.stopSampler != nil {
+		p.stopSampler()
+	}
 	p.read.Cancel()
 	p.plan.Cancel()
 }
@@ -305,6 +324,10 @@ func (p *TopQueriesPanel) drawChart(s tcell.Screen) {
 	}
 	pal := theme.Active()
 	core.FillRect(s, r, ' ', theme.StylePanel())
+	if p.seriesMode {
+		p.drawSeriesChart(s, r)
+		return
+	}
 	p.barBuf = tqBars(p.barBuf, p.rows, p.order(), pal.ChartCyan)
 	if len(p.barBuf) == 0 {
 		core.DrawTextClipped(s, r.X+1, r.Y, r.W-2, theme.StylePanel().Foreground(pal.TextDim),
@@ -314,6 +337,37 @@ func (p *TopQueriesPanel) drawChart(s tcell.Screen) {
 	core.DrawTextClipped(s, r.X+1, r.Y, r.W-2, theme.StyleChartAxis(),
 		"Top statements by "+lowerFirst(p.order().label)+" — "+p.order().unit)
 	charts.BarChart{Bars: p.barBuf, ShowValues: true}.Draw(s, core.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 1})
+}
+
+// drawSeriesChart plots the selected statement's history in place of the
+// ranking's bars; a statement with nothing to plot draws its note instead
+// of an empty axis, which reads as "it did nothing".
+func (p *TopQueriesPanel) drawSeriesChart(s tcell.Screen, r core.Rect) {
+	pal := theme.Active()
+	title := "Statement history"
+	if p.series.queryID != 0 {
+		title = fmt.Sprintf("Query %d — %s, per interval", p.series.queryID, lowerFirst(p.order().unit))
+	}
+	core.DrawTextClipped(s, r.X+1, r.Y, r.W-2, theme.StyleChartAxis(), title)
+	if p.series.empty() {
+		core.DrawTextClipped(s, r.X+1, r.Y+1, r.W-2, theme.StylePanel().Foreground(pal.TextDim), p.series.note)
+		return
+	}
+	p.series.chart().Draw(s, core.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 1})
+}
+
+// refreshSeries rebuilds the history chart for the selected statement, when
+// it is shown; from memory, so every cursor move and read may call it.
+func (p *TopQueriesPanel) refreshSeries() {
+	if !p.seriesMode {
+		return
+	}
+	st := p.selected()
+	if st == nil {
+		p.series = tqSeries{note: "Select a statement in the ranking below to plot its history"}
+		return
+	}
+	p.series = p.hist.series(st, p.order(), tqWindows[p.windowIdx].back, theme.Active().ChartCyan)
 }
 
 // tqBarLabelWidth caps a bar's label: its rank and the statement's start.

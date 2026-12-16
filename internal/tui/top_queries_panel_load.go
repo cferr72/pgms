@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -71,7 +72,7 @@ func (p *TopQueriesPanel) load(keepView bool) {
 		Limit:        tqTopCounts[p.topIdx],
 		TopLevelOnly: p.topLevel,
 	}
-	allDBs := p.allDBs
+	allDBs, win := p.allDBs, p.windowIdx > 0
 	// safegoRepair: busy is cleared in the callback, which a panic never
 	// reaches, and both toolbars are gated on it.
 	p.app.safegoRepair("reading pg_stat_statements", func() { p.readPanicked(seq) }, func() {
@@ -80,7 +81,12 @@ func (p *TopQueriesPanel) load(keepView bool) {
 		if err == nil {
 			err = info.Available()
 		}
-		if err == nil {
+		if err == nil && win {
+			// A window differences two readings of every statement of the
+			// cluster, whatever the selectors say: they filter afterwards,
+			// so the history stays valid across them.
+			rows, err = info.Top(ctx, pgmo.TopStatementsOptions{})
+		} else if err == nil {
 			if !allDBs {
 				opts.DatabaseOID = info.DatabaseOID
 			}
@@ -102,7 +108,13 @@ func (p *TopQueriesPanel) load(keepView bool) {
 				}
 				return
 			}
+			if win {
+				rows = p.applyWindow(rows, time.Now())
+			} else {
+				p.windowed, p.winNote = false, ""
+			}
 			p.applyRows(rows, keepView)
+			p.startSampler()
 		})
 	})
 }
@@ -142,7 +154,10 @@ func (p *TopQueriesPanel) summary() string {
 	if p.topLevel {
 		what += ", top level only"
 	}
-	if p.info != nil {
+	if p.windowed {
+		what += " " + p.winNote
+	}
+	if p.info != nil && !p.windowed {
 		if !p.info.StatsReset.IsZero() {
 			what += " · counted since " + p.info.StatsReset.Local().Format(time.DateTime)
 		}
@@ -170,10 +185,16 @@ func (p *TopQueriesPanel) selected() *pgmo.StatementStats {
 // counter. From memory, no read: Top returned them all. resetGrid, not
 // SetData: the columns are the same each time, so a dragged width stays.
 func (p *TopQueriesPanel) showDetails() {
+	p.refreshSeries()
 	st := p.selected()
 	if st == nil {
 		resetGrid(p.details, propertyValueColumns, nil, 0)
 		p.details.SetStatus("No statement selected")
+		return
+	}
+	if p.windowed {
+		resetGrid(p.details, propertyValueColumns, tqWindowDetailRows(st), 0)
+		p.details.SetStatus("Query " + tqQueryID(st) + " — its counters in the window")
 		return
 	}
 	resetGrid(p.details, propertyValueColumns, tqDetailRows(st), 0)
@@ -249,3 +270,111 @@ const tqDetailLabelWidth = 24
 // setStatus writes the panel's one-line state into the ranking grid's
 // status bar, beside the rows it describes.
 func (p *TopQueriesPanel) setStatus(s string) { p.grid.SetStatus(s) }
+
+// tqWindowDetailRows are st's counters over a window: the ones a window can
+// difference. Minimum, maximum and deviation, the JIT, parallel and I/O
+// times are not, and are left out rather than shown as the whole history's.
+func tqWindowDetailRows(st *pgmo.StatementStats) [][]string {
+	ms, n := tqMs, tqCount
+	return [][]string{
+		{"Query ID", tqQueryID(st)},
+		{"Database", tqName(st.Database)},
+		{"Role", tqName(st.Role)},
+		{"Top level", boolStr(st.TopLevel)},
+		{"Calls", n(st.Calls)},
+		{"Rows", n(st.Rows)},
+		{"Total execution ms", ms(st.TotalExecTime)},
+		{"Mean execution ms", ms(st.MeanExecTime)},
+		{"Plans", n(st.Plans)},
+		{"Total planning ms", ms(st.TotalPlanTime)},
+		{"Shared blocks hit / read", n(st.SharedBlocksHit) + " / " + n(st.SharedBlocksRead)},
+		{"Shared dirtied / written", n(st.SharedBlocksDirtied) + " / " + n(st.SharedBlocksWritten)},
+		{"Temp blocks", n(st.TempBlocksRead)},
+		{"WAL records", n(st.WALRecords)},
+		{"WAL bytes", n(st.WALBytes)},
+	}
+}
+
+// applyWindow turns a read of every statement into the ranking of the
+// window the toolbar named: the reading is kept, differenced against the
+// latest one old enough, filtered by the Database and Statements selectors
+// and ranked. It fills winNote with what the rows cover — the window asked
+// for, or how much of it the panel has watched. UI goroutine.
+func (p *TopQueriesPanel) applyWindow(all []*pgmo.StatementStats, at time.Time) []*pgmo.StatementStats {
+	back := tqWindows[p.windowIdx].back
+	cur, hidden := tqSnapOf(at, p.info.StatsReset, all)
+	p.hist.add(cur)
+	p.windowed = true
+	base, covered := p.hist.baseline(cur, back)
+	if base == nil {
+		p.winNote = "· nothing to difference yet: pgMS has taken one reading, the next comes within a minute"
+		return nil
+	}
+	var rows []*pgmo.StatementStats
+	for _, st := range all {
+		k, ok := tqKeyOf(st)
+		if !ok || (!p.allDBs && st.DatabaseOID != p.info.DatabaseOID) || (p.topLevel && !st.TopLevel) {
+			continue
+		}
+		if d, _ := tqInterval(cur, base, k); d.calls > 0 {
+			rows = append(rows, d.stats(st))
+		}
+	}
+	rows = tqRank(rows, p.order(), tqTopCounts[p.topIdx])
+	span := cur.at.Sub(base.at).Round(time.Second)
+	p.winNote = "over the last " + tqWindows[p.windowIdx].label
+	if !covered {
+		p.winNote = fmt.Sprintf("over %s, all pgMS has watched (the %s window needs more time open)",
+			span, tqWindows[p.windowIdx].label)
+	}
+	if hidden > 0 {
+		p.winNote += fmt.Sprintf(" · %d of other roles' statements not followed", hidden)
+	}
+	return rows
+}
+
+// startSampler begins the background readings once the first read has
+// landed: one a minute, of every statement, kept in the history whatever
+// the toolbar shows, so a window has something to look back on. It stops
+// with the panel.
+func (p *TopQueriesPanel) startSampler() {
+	if p.stopSampler != nil || !isConnected(p.conn) {
+		return
+	}
+	ctx, cancel := context.WithCancel(p.conn.Server.Context())
+	p.stopSampler = cancel
+	sc, dbName := p.conn, p.dbName
+	p.app.safego("sampling pg_stat_statements", func() {
+		t := time.NewTicker(tqSampleEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+			rctx, rcancel := context.WithTimeout(ctx, tqReadTimeout)
+			info, err := sc.Server.DatabaseRef(dbName).StatStatements(rctx)
+			var all []*pgmo.StatementStats
+			if err == nil {
+				err = info.Available()
+			}
+			if err == nil {
+				all, err = info.Top(rctx, pgmo.TopStatementsOptions{OmitText: true})
+			}
+			rcancel()
+			if err != nil {
+				continue // the next tick tries again; the panel's own reads report
+			}
+			at := time.Now()
+			p.app.postAndWake(func() {
+				if ctx.Err() != nil {
+					return
+				}
+				cur, _ := tqSnapOf(at, info.StatsReset, all)
+				p.hist.add(cur)
+				p.refreshSeries()
+			})
+		}
+	})
+}

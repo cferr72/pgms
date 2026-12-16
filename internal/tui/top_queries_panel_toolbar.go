@@ -14,6 +14,7 @@ import (
 // for F5.
 const (
 	tqToolOrder = iota
+	tqToolWindow
 	tqToolDatabase
 	tqToolTop
 	tqToolStatements
@@ -26,6 +27,7 @@ const (
 	tqActOpen
 	tqActReset
 	tqActResetAll
+	tqActPlot
 )
 
 // buildTools defines both rows in the order the constants name;
@@ -33,6 +35,7 @@ const (
 func (p *TopQueriesPanel) buildTools() {
 	p.sel.Cells = []controls.ToolCell{
 		{Action: p.showOrderMenu},
+		{Action: p.showWindowMenu},
 		{Action: p.showDatabaseMenu},
 		{Action: p.showTopMenu},
 		{Action: p.showStatementsMenu},
@@ -43,6 +46,7 @@ func (p *TopQueriesPanel) buildTools() {
 		{Label: "Open in Query Window", Action: p.openInQueryWindow},
 		{Label: "Reset Statement...", Action: func() { p.reset(true) }},
 		{Label: "Reset All...", Action: func() { p.reset(false) }},
+		{Label: "Plot History", Action: p.toggleSeriesMode},
 	}
 	p.sel.Disabled, p.sel.Status = p.selDisabled, p.setStatus
 	p.acts.Disabled, p.acts.Reason, p.acts.Status = p.actDisabled, p.actReason, p.setStatus
@@ -54,6 +58,12 @@ func (p *TopQueriesPanel) buildTools() {
 // refreshToolLabels labels each selector with what it points at.
 func (p *TopQueriesPanel) refreshToolLabels() {
 	p.sel.Cells[tqToolOrder].Label = "Order: " + p.order().label + " ▾"
+	p.sel.Cells[tqToolWindow].Label = "Window: " + tqWindows[p.windowIdx].label + " ▾"
+	// What the press does, not what is on screen.
+	p.acts.Cells[tqActPlot].Label = "Plot History"
+	if p.seriesMode {
+		p.acts.Cells[tqActPlot].Label = "Plot Ranking"
+	}
 	db := p.dbName
 	if p.allDBs {
 		db = "All"
@@ -80,6 +90,9 @@ func (p *TopQueriesPanel) actDisabled(i int) bool {
 	if i == tqActResetAll {
 		return p.resetDenied()
 	}
+	if i == tqActPlot {
+		return !p.seriesMode && p.plotRefusal() != ""
+	}
 	st := p.selected()
 	if st == nil {
 		return true
@@ -103,6 +116,9 @@ func (p *TopQueriesPanel) actReason(i int) string {
 	}
 	if i == tqActResetAll {
 		return p.resetDeniedReason()
+	}
+	if i == tqActPlot {
+		return p.plotRefusal()
 	}
 	st := p.selected()
 	if st == nil {
@@ -133,6 +149,12 @@ func (p *TopQueriesPanel) showOrderMenu() {
 	p.popMenu(tqToolOrder, controls.ChoiceItems(tqIndexes(len(tqOrders)), p.orderIdx,
 		func(i int) string { return tqOrders[i].label },
 		func(i int) { p.orderIdx = i; p.Load() }))
+}
+
+func (p *TopQueriesPanel) showWindowMenu() {
+	p.popMenu(tqToolWindow, controls.ChoiceItems(tqIndexes(len(tqWindows)), p.windowIdx,
+		func(i int) string { return tqWindows[i].label },
+		func(i int) { p.windowIdx = i; p.Load() }))
 }
 
 func (p *TopQueriesPanel) showDatabaseMenu() {
@@ -170,4 +192,25 @@ func tqIndexes(n int) []int {
 		idxs[i] = i
 	}
 	return idxs
+}
+
+// plotRefusal is why the history cannot be plotted for the selected
+// statement, "" when it can.
+func (p *TopQueriesPanel) plotRefusal() string {
+	st := p.selected()
+	switch {
+	case st == nil:
+		return "Select a statement in the ranking first"
+	case st.DetailsHidden || st.QueryID == 0:
+		return "The server withholds this statement's query id from your role, so its history cannot be followed"
+	}
+	return ""
+}
+
+// toggleSeriesMode switches the chart between the ranking and the selected
+// statement's history over the Window.
+func (p *TopQueriesPanel) toggleSeriesMode() {
+	p.seriesMode = !p.seriesMode
+	p.series = tqSeries{}
+	p.refreshSeries()
 }

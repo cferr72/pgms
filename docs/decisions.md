@@ -1098,9 +1098,14 @@ statement. What differs is PostgreSQL's:
 
 - **One ranking, not seven reports**: pg_stat_statements has counters
   since a reset, no intervals and no plans. The selectors are Order
-  (pgmo's every `StatementOrder`), Database (the one opened on, or all),
-  Top (10/25/50/100) and Statements (all, or top level only); no window.
-  The counters are cumulative, as the view shows them.
+  (pgmo's every `StatementOrder`), Window, Database (the one opened on, or
+  all), Top (10/25/50/100) and Statements (all, or top level only).
+  Window "Since reset" shows the cumulative counters; the others (5 m …
+  30 d, gossms's) are the difference of the newest reading and the latest
+  one that old, from readings the panel takes itself (one a minute while
+  open, of every statement of the cluster, so the selectors filter
+  afterwards). Plot History plots the selected statement's differences on
+  a uniform axis (W13, 2026-12-16).
 - **Read through one database, per (connection, database)**: the
   extension must be installed in the database read from, and its counters
   are the cluster's. A database node's Top Queries reads through that
