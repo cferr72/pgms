@@ -43,13 +43,15 @@ delete an item here when done. Order is a suggestion.
   classify/run/parse` (`--allow`, `--dry-run`, `--transaction`, `--timeout`,
   `--param`), `plan estimated/actual`, the PostgreSQL classifier, `agent
   context` with the guide's environment section and `missing_permissions`,
-  `server info`, `server log` and `server config list/get`. Still to port
+  `server info`, `server log`, `server config list/get` and `db
+  list/info/space/table-sizes`. Still to port
   from gossms's `internal/cli`: `agent context`'s `--target-database`, with
   the first command that needs a privilege in a database it names; `query
   run`'s `--max-rows-affected` (needs the writes' targets checked for
   triggers and cascading foreign keys, as gossms's `checkWriteTargets`);
-  the read groups `db`, `object`, `script`,
-  `data`, `monitor`, `security`; the writing groups (`db set`, `server
+  the read groups `object`, `script`,
+  `data`, `monitor`, `security`; the writing groups (`db set`, `db
+  create/drop`, `server
   config set/reset` over ALTER SYSTEM and a reload, `maint`, `security
   grant/revoke`, cron jobs) with gossms's `write.go` gate and `--confirm`.
   Each command that needs a privilege beyond CONNECT adds its row to
@@ -58,7 +60,8 @@ delete an item here when done. Order is a suggestion.
   first error, `docs/decisions.md` § Query execution; no STATISTICS IO),
   and `plan cached` (PostgreSQL keeps no plan readable by handle;
   pg_stat_statements has no plans), `server memory` and `server volumes`
-  (SQL Server DMVs; PostgreSQL shows neither through SQL).
+  (SQL Server DMVs; PostgreSQL shows neither through SQL), `db files` and
+  `db log-usage` (no per-database files or log).
 - **W16 tuikit changes (announce first, note impact on gossms, record in
   `PLAN.md` § tuikit changes)**: `TypedConfirmDialog` option for DROP DATABASE
   WITH (FORCE) (§ P8.7a); per-row lock in `ToggleGridRow` (§ P8.6, P8.7b); RadioBox

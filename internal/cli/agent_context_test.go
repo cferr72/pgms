@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/radix29/pgmo/pgmotest"
 	"github.com/radix29/pgms/internal/cli/cmd"
@@ -32,6 +33,9 @@ type contextFake struct {
 	paths                            []any   // data directory, config file, hba file
 	held                             []string
 	settings                         [][]any
+	sizes                            map[string]int64   // pg_database_size by name; absent is 42501
+	space                            map[string][]any   // SpaceByKind's row, read in the named database
+	tableSizes                       map[string][][]any // TableSizes' rows, read in the named database
 }
 
 func newContextFake() *contextFake {
@@ -90,9 +94,35 @@ func (c *contextFake) server(t *testing.T) *pgmotest.Fake {
 		[]any{"postgres", false, true, true, true, false},
 		[]any{"secret", false, false, true, true, false},
 		[]any{"template0", false, true, false, false, false})))
-	f.On("JOIN pg_catalog.pg_tablespace t", failing(&c.dbErr, func(pgmotest.Query) pgmotest.Result {
-		return pgmotest.Result{Types: databaseTypes, Rows: c.dbRows}
+	f.On("JOIN pg_catalog.pg_tablespace t", failing(&c.dbErr, func(q pgmotest.Query) pgmotest.Result {
+		rows := c.dbRows
+		if name, ok := q.Arg(0).(string); ok {
+			rows = nil
+			for _, r := range c.dbRows {
+				if r[1] == name {
+					rows = append(rows, r)
+				}
+			}
+		}
+		return pgmotest.Result{Types: databaseTypes, Rows: rows}
 	}))
+	// pgmo's databaseSizeQuery, by name.
+	f.On("pg_database_size(d.oid)", func(q pgmotest.Query) pgmotest.Result {
+		n, ok := c.sizes[q.Arg(0).(string)]
+		if !ok {
+			return pgmotest.Result{Err: &pgconn.PgError{Code: "42501", Message: "permission denied for database " + q.Arg(0).(string)}}
+		}
+		return pgmotest.Result{Types: []uint32{pgtype.Int8OID}, Rows: [][]any{{n}}}
+	})
+	for name, row := range c.space {
+		f.Database(name).On("pg_database_size(pg_catalog.current_database())", pgmotest.Rows(row))
+	}
+	for name, rows := range c.tableSizes {
+		f.Database(name).On("pg_total_relation_size", func(pgmotest.Query) pgmotest.Result {
+			return pgmotest.Result{Types: []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID,
+				pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID}, Rows: rows}
+		})
+	}
 	return f
 }
 

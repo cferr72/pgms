@@ -244,6 +244,12 @@ var permissionNeeds = []permissionNeed{
 			"parameters hidden, warned (server config list), and NOT_FOUND (server config get)",
 	},
 	{
+		permission: readAllStats + " (role)",
+		roles:      []string{readAllStats},
+		commands:   []string{"db list", "db info"},
+		effect:     "NULL, warned: the size of a database the role holds no CONNECT on",
+	},
+	{
 		permission: "pg_monitor (role)",
 		roles:      []string{"pg_monitor"},
 		commands:   []string{"server log"},

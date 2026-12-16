@@ -123,10 +123,11 @@ func newCommandTree(d cmd.Deps) *spec.Tree {
 		},
 	}
 	tree.Commands = append(tree.Commands, cmd.AgentContextCommand(d))
-	// pgms's other groups (db, object, script, data, monitor, security,
-	// job, maint) are pgms's later work (docs/open-threads.md).
+	// pgms's other groups (object, script, data, monitor, security, job,
+	// maint) are pgms's later work (docs/open-threads.md).
 	tree.Commands = append(tree.Commands, cmd.ProfileCommands(d)...)
 	tree.Commands = append(tree.Commands, cmd.ServerCommands(d)...)
+	tree.Commands = append(tree.Commands, cmd.DBCommands(d)...)
 	tree.Commands = append(tree.Commands, cmd.QueryCommands(d)...)
 	tree.Commands = append(tree.Commands, cmd.PlanCommands(d)...)
 	guideCommand(tree).Options[1].Enum = agent.Topics(tree)

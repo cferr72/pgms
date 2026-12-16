@@ -14,15 +14,18 @@ transaction wrapper are PostgreSQL's.
 **This document grows per phase.** It states only what is implemented. Today
 (P16.1, W15) the commands are `version`, `help`, `agent guide/schema/context`,
 `profile list/show/test`, `server info`, `server log`, `server config
-list/get`, `query classify/run/parse` and `plan estimated/actual`; the formats `text`, `json`,
-`jsonl`, `csv`, `tsv` and `markdown`. `profile test`, the `server` commands,
-`query run`, `query parse`, the `plan` commands, `agent context` and `agent
-guide` given a connection connect; nothing else does. gossms's other groups
-(`db`, `object`, `script`, `data`, `monitor`, `security`, `job`, `maint`),
-`server config set/reset`, `agent context`'s
+list/get`, `db list/info/space/table-sizes`, `query classify/run/parse` and
+`plan estimated/actual`; the formats `text`, `json`,
+`jsonl`, `csv`, `tsv` and `markdown`. `profile test`, the `server` and `db`
+commands, `query run`, `query parse`, the `plan` commands, `agent context`
+and `agent guide` given a connection connect; nothing else does. gossms's
+other groups (`object`, `script`, `data`, `monitor`, `security`, `job`,
+`maint`), the writing `db` commands (`db set`, `db create/drop`, scoped
+configurations), `server config set/reset`, `agent context`'s
 `--target-database`, and `query run`'s `--max-rows-affected` are later work
 (`docs/open-threads.md`); gossms's `--continue-on-error`, `--statistics`,
-`plan cached`, `server memory` and `server volumes` are not ported.
+`plan cached`, `server memory`, `server volumes`, `db files` and `db
+log-usage` are not ported.
 
 Code: `cmd/pgms/main.go` (mode switch), `internal/cli` (`Main`, help),
 `internal/cli/spec` (the command tree as data), `internal/cli/args` (the
@@ -238,11 +241,13 @@ Named sets:
   were not read, or for a database created since.
 - `missing_permissions` — `permission`, `scope` (`cluster`), `commands`,
   `effect`: each privilege a command needs beyond connecting that the role
-  is known to lack. Today two rows: `pg_read_all_settings (role)`, for
+  is known to lack. Today three rows: `pg_read_all_settings (role)`, for
   `server info` (the file paths) and `server config list/get` (the
-  superuser-only parameters); `pg_monitor (role)`, for `server log`
-  (listing the log directory; the EXECUTE grants reading a file also
-  needs are not probed). A superuser holds both; a role whose
+  superuser-only parameters); `pg_read_all_stats (role)`, for `db list`
+  and `db info` (the size of a database the role holds no CONNECT on);
+  `pg_monitor (role)`, for `server log` (listing the log directory; the
+  EXECUTE grants reading a file also needs are not probed). A superuser
+  holds all three; a role whose
   capabilities were not probed lists nothing, since "not probed" is not "not
   held".
 - `profiles` — `name`, `server`, `database`, `max_allow`: the saved profiles,
@@ -630,6 +635,8 @@ second Ctrl+C kills the process.
 | `server info` | read | § Server |
 | `server log` | read | Record: the file read; one row per entry, oldest first (§ Server log) |
 | `server config list` / `server config get <name>...` | read | § Server |
+| `db list` / `db info <name>` | read | § Databases |
+| `db space <name>\|--all` / `db table-sizes <name>` | read | § Databases |
 | `query classify` | read | Classifies a script without connecting (§ Safety) |
 | `query run` | read | Runs a script, gated by `--allow` on what it does (§ Running SQL); `--param` binds `$n` (§ Parameters) |
 | `query parse` | read | Record: `valid`, `statementCount` (statements the server checked), `detectedClass`; each error a `SQL_ERROR` with its script line (§ Checking SQL) |
@@ -738,6 +745,64 @@ filters here: `xp_readerrorlog` searched on the server,
   `pg_stat_file`. Each refusal is `PERMISSION_DENIED`, exit 9. A file
   removed between the listing and the read is `NOT_FOUND`.
 - gossms's `--agent` (SQL Server Agent's log) has no counterpart.
+
+## Databases
+
+The `db` group is gossms's read commands over `pg_database` (pgmo
+`Server.Databases`, `Database.Size`, `SpaceByKind`, `TableSizes`). A
+database name is matched **exactly**, case included, as `--database` and
+libpq match it (`Radu` is not `radu`); not on the server is `NOT_FOUND`
+(exit `8`). Sizes are bytes on disk shown in MB with two decimals; `db
+space` and `db table-sizes` take `--unit kb|mb|gb` (default `mb`; `kb` as
+integers), which the size columns' names end in. Every size is statted by
+the server on each call.
+
+- **`db list`**, one row per database by name: `name`, `oid`, `owner`,
+  `encoding`, `locale_provider` (`libc`, `icu`, `builtin`), `collate`,
+  `ctype`, `locale` (the ICU or builtin locale, NULL under libc),
+  `tablespace`, `connection_limit` (`-1` none), `allow_connections`,
+  `is_template`, `invalid` (an interrupted `DROP DATABASE`: it can only be
+  dropped), `can_connect` (CONNECT held, connections allowed, not invalid;
+  NULL when the privileges were not read), `size_mb`
+  (`pg_database_size`), `comment`. Template databases are left out unless
+  `--include-templates` (gossms's `--include-system`: PostgreSQL has no
+  system databases; its templates are what a listing of the user's
+  databases leaves out). gossms's `--state` has no counterpart.
+- **`db info <name>`**, a record: the list's facts plus `icuRules`,
+  `collationVersion`, `canConnect`, `sizeMb`, then `tablesMb`, `indexesMb`,
+  `toastMb`, `otherMb` (as `db space`'s, read inside the database),
+  `aclDefault` (the ACL was never set and reads as PostgreSQL's default)
+  and `comment`. Named sets `settings` (`name`, `value`: what `ALTER
+  DATABASE … SET` stored for every role) and `privileges` (`grantee`,
+  `privilege`, `grantable`, `grantor`; `PUBLIC` for every role).
+- **`db space <name>|--all`**, one row per database: `total`
+  (`pg_database_size`), `tables` (tables' and materialized views' main
+  data, free space and visibility maps, system catalogs included),
+  `indexes` (every index's, TOAST indexes included), `toast`, `other` (the
+  rest: sequences, files no relation owns; never negative). The cluster's
+  shared catalogs are in no database's figures. Exactly one of `<name>`
+  and `--all` (neither or both is `USAGE_ERROR`).
+- **`db table-sizes <name>`**, one row per table, partitions included,
+  system catalogs and `information_schema` left out: `schema`, `table`,
+  `rows` (the planner's estimate, `reltuples`, NULL before the first
+  VACUUM or ANALYZE — not a count), `total` (`pg_total_relation_size`),
+  `data` (`pg_table_size`: TOAST included), `indexes`
+  (`pg_indexes_size`). A partitioned table's own sizes are 0.
+  `--sort-by total|rows|data|indexes` (largest first, ties by schema and
+  name), `--top n` (default 20, `0` every table), `--schema <name>` (folded
+  as an identifier: `Sales` keeps `sales`, `'"Sales"'` keeps `Sales`).
+- **Access.** `pg_database_size` needs CONNECT on the database or
+  `pg_read_all_stats`: without either, `db list` and `db info` show the
+  size NULL with one warning naming the databases. `db info`'s space, `db
+  space` and `db table-sizes` connect to the database itself (PostgreSQL
+  has no `USE`), so they need it to take connections: under `--all` a
+  database it cannot is a warning; named, it fails — `PERMISSION_DENIED`
+  (exit `9`) without CONNECT, `NOT_FOUND` (exit `8`) for one closed by
+  `ALLOW_CONNECTIONS false` or left invalid (gossms's not-`ONLINE`).
+  `db info` stands with those fields NULL and a warning.
+- Not ported: gossms's `db files` (PostgreSQL keeps a directory per
+  tablespace, not files a database lists) and `db log-usage` (the WAL is
+  the cluster's, not a database's).
 
 ## Running SQL
 

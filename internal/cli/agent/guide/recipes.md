@@ -76,3 +76,17 @@ pgms query run -p dev --file report.sql -o jsonl --max-rows 0 > rows.jsonl
 
 `--out-file` streams every row, unclipped, to the file and prints only the
 summary; the file appears only when the run succeeded.
+
+### Find what uses disk
+
+```bash
+pgms db list -p dev
+pgms db space -p dev --all
+pgms db table-sizes -p dev appdb --top 10
+```
+
+The first lists every database with its size; `db space` splits each into
+tables, indexes, TOAST and the rest; `db table-sizes` ranks the largest
+tables, `rows` being the planner's estimate, not a count. Sizes are in MB;
+`--unit kb` gives integers. A database the role cannot connect to is a
+warning under `--all`, and exit 9 (no CONNECT) or 8 (closed) when named.

@@ -1742,3 +1742,34 @@ viewer).
 - **`missing_permissions` gains `pg_monitor`** for listing the directory;
   the EXECUTE grants reading also needs are not probed by `agent context`,
   and its effect text says so.
+
+## Command line: the db read group (2026-12-16)
+
+W15, gossms's `db list`, `db info`, `db space` and `db table-sizes`
+(`docs/cli.md` § Databases).
+
+- **A database name matches exactly**, as `--database` and libpq match it
+  (and `createdb`/`dropdb`): a database name is a connection parameter, not
+  an identifier in SQL text, so it is not folded. `--schema` is one, and
+  is folded (pgmo's `ObjectFilter` folds it, as `pg_dump -n` and psql do).
+- **`--include-templates` replaces `--include-system`**: PostgreSQL has no
+  system databases; the templates (`datistemplate`) are what a listing of
+  the user's databases leaves out. `--state` is dropped: a database has
+  none. What it has instead — `allow_connections`, `invalid`,
+  `can_connect` — are columns.
+- **Readable means connectable.** gossms's `ONLINE` and user-access checks
+  become ALLOW_CONNECTIONS, invalid and CONNECT
+  (`Server.DatabasePrivileges`), since every read inside a database
+  connects to it. A named database nobody can connect to is `NOT_FOUND`
+  (gossms's not-`ONLINE`), a missing CONNECT `PERMISSION_DENIED`.
+- **`db space` is pgmo's `SpaceByKind`**: total, tables, indexes, TOAST,
+  other — PostgreSQL's split, not `sp_spaceused`'s reserved/unused, which
+  have no counterpart (a relation's files hold no unallocated extents).
+- **`db table-sizes` ranks on `pg_total_relation_size`** and reports the
+  planner's `reltuples` as `rows`, NULL before the first ANALYZE: a count
+  would scan every table. pgmo's `TableSizeRow` gained `RowEstimate` for
+  it, read in the same round trip.
+- **Not ported:** `db files` (no files a database lists; a tablespace is a
+  directory) and `db log-usage` (the WAL is the cluster's). The writing
+  commands (`db set`, `db create/drop`, scoped configurations) wait for
+  the write gate.
