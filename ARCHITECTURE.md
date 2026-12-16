@@ -236,7 +236,7 @@ pgms/
 │       ├── explorer_server.go # cluster-scope loaders: server folders, Databases (Template Databases first), Roles (Login/Group/System), Tablespaces, Settings
 │       ├── format_document.go # Edit > Format Document (Alt+Shift+F): the selection's lines or the whole text through internal/format, a selection guarded in the whole document, large texts off the UI goroutine (formatRun, abandonStaleFormat)
 │       ├── filter_dialog.go # Filter Settings: a Name (and Schema) row per filterable property, operator dropdown and value field, a value refused when it folds to no name
-│       ├── index_props.go   # Index Properties (a table's or materialized view's index): General (method, key, uniqueness, predicate, its CREATE INDEX read-only), Storage (tablespace, ALTER INDEX … SET (…)), Comment; definitionRow
+│       ├── index_props.go   # Index Properties (a table's or materialized view's index): General (method, key, uniqueness, predicate, its CREATE INDEX read-only), Storage (tablespace, ALTER INDEX … SET (…)), Fragmentation (pgstatindex, recommendation, Reindex/Analyze actions via internal/maintenance), Comment; definitionRow
 │       ├── globals_dialog.go # Back Up Globals... (a server, P13.5): pg_dumpall's roles and tablespaces to an SQL script on this machine — contents, without role passwords (forced for a role known not to be a superuser), without privileges; Validate, the run as a Background Task in an in-place progress view
 │       ├── help_dialog.go   # F1 help: the keyboard and mouse reference (helpLines) in a tuikit TextDialog
 │       ├── latest.go        # latest: alias of tuikit's loop.Latest, the latest-only load lifecycle
@@ -297,6 +297,7 @@ pgms/
 │       ├── replication_dashboard.go # Replication Dashboard (P14.3, gossms's Always On dashboard): state, the refresh loop and its reads, rows applied in place, Show Dashboard's entry point
 │       ├── replication_dashboard_draw.go # its layout (header, three section grids sized to their rows), drawing, keys, mouse and the Enter drill between senders, slots and subscriptions
 │       ├── replication_dashboard_rows.go # its grid rows and derived figures (lag, retained WAL, issues), the role summary: pure functions of one reading
+│       ├── replication_props.go # read-only Publication Properties (General, Tables, Filter Rows, Published Tables) and Subscription Properties (General, Tables with sync state), W11
 │       ├── restore_dialog.go # Restore Database... (a database, the Databases folder): gossms's dialog over the local pg_restore — archive file, target database, --create/--clean/--if-exists, single transaction, jobs, no-owner/no-privileges; the client found async, the rules that grey what pg_restore refuses
 │       ├── restore_dialog_actions.go # the Restore dialog's Browse (a folder's toc.dat), History (the local backup history), Validate (the pg_restore command line), Analyze (pg_restore --list), Start (planRestore: the archive and the server's databases checked, an existing target typed-confirmed, a missing one created) and the run as a Background Task with a percentage over the archive's entries
 │       ├── restore_dialog_draw.go # the Restore dialog's form layout, status line, Backup Information view (header, entries by kind) and progress view

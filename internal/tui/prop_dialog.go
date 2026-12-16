@@ -9,6 +9,7 @@ import (
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/tui/gate"
 	"github.com/radix29/tuikit/propsheet"
+	"github.com/radix29/tuikit/widgets"
 )
 
 // prop_dialog.go is the Properties dialog (P8.5a), ported from gossms
@@ -20,9 +21,10 @@ import (
 // The read-only banner (P8.6) is gated inside each page's load (gated), not
 // before it as gossms's requires: ownership needs the owner the load reads.
 //
-// Not ported yet: the renaming page (no sheet renames: Rename is the tree's, P8.7), the planned
-// dialogs and page actions (no sheet needs them). showReloading came with
-// P8.5b's Role and Database sheets.
+// Not ported yet: the renaming page (no sheet renames: Rename is the tree's, P8.7) and the planned
+// dialogs (no sheet needs them). showReloading came with P8.5b's Role and
+// Database sheets; the page actions (asyncStatusButton) with Index
+// Properties' Fragmentation page (W12).
 
 // propFetchTimeout bounds a single property page's load: long enough for a slow
 // server, short enough that a dead connection doesn't leave a page on
@@ -282,6 +284,76 @@ func (d *PropDialog) onLoadPage(page, seq int) {
 			autoAlignFormGrids(form)
 			if d.SetPageForm(page, seq, form) {
 				d.applyFn[page] = apply
+			}
+		})
+	})
+}
+
+// goPageActionOnce runs a page action's fn off the UI goroutine under the
+// showing's context, latched by inFlight so a second press while it runs is
+// refused, then posts onDone with its error — unless the showing ended
+// (current() is no longer sessionCtx). after runs either way: what a write
+// invalidates does not depend on the dialog still being open.
+//
+// Unlike gossms's, no propFetchTimeout: an action is maintenance (REINDEX),
+// which takes as long as it takes — as runMaintenance's noTimeout. Closing
+// the dialog cancels the showing's context, and with it the statement.
+func goPageActionOnce(app *App, what string, inFlight *bool, sessionCtx context.Context, current func() context.Context,
+	fn func(ctx context.Context) error, onDone func(err error), after ...func()) {
+	app.runner().GoOnce(inFlight, what, func() func() {
+		err := fn(sessionCtx)
+		return func() {
+			for _, done := range after {
+				done()
+			}
+			if current() != sessionCtx {
+				return
+			}
+			onDone(err)
+		}
+	})
+}
+
+// asyncStatusButton returns a button that runs fn off the UI goroutine, showing
+// busyText in statusRow while in flight and fn's returned text or "Error: ..." on
+// completion. fn's report, safe from any goroutine, replaces statusRow's text
+// while it runs (a progress sentence). afterWrite invalidates captured object
+// metadata after a real successful or uncertain cancelled write, even if the
+// showing ended.
+func (d *PropDialog) asyncStatusButton(label string, statusRow *propsheet.StaticRow, busyText string,
+	fn func(ctx context.Context, report func(string)) (string, error), afterWrite ...func()) *widgets.Button {
+	var inFlight bool
+	return widgets.NewButton(label, func() {
+		if inFlight {
+			return // statusRow already reads busyText, so this isn't a silent no-op.
+		}
+		statusRow.SetValue(busyText)
+		sessionCtx := d.ctx
+		report := func(text string) {
+			d.app.postAndWake(func() {
+				if inFlight && d.ctx == sessionCtx {
+					statusRow.SetValue(text)
+				}
+			})
+		}
+		var result string
+		var mayHaveWritten bool
+		goPageActionOnce(d.app, "a properties page action", &inFlight, sessionCtx, func() context.Context { return d.ctx }, func(ctx context.Context) error {
+			r, err := fn(ctx, report)
+			result = r
+			mayHaveWritten = !pgmo.Scripting(ctx) && (err == nil || ctx.Err() != nil)
+			return err
+		}, func(err error) {
+			if err != nil {
+				statusRow.SetValue("Error: " + displayError(err).Error())
+				return
+			}
+			statusRow.SetValue(result)
+		}, func() {
+			if mayHaveWritten {
+				for _, done := range afterWrite {
+					done()
+				}
 			}
 		})
 	})

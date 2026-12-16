@@ -37,13 +37,6 @@ Items that need nothing the lab lacks (four superuser clusters pg15–pg18, tmux
 `scripts/wintest.sh`). Each is verified in the built binary (`verification.md`);
 delete an item here when done. Order is a suggestion.
 
-- **W10 Sizes** for materialized views, indexes and schemas (§ P8.4c): pgmo
-  per-index and per-schema reads first, then the Details columns.
-- **W11 Publication and subscription detail** (§ P14.3): tables, column lists,
-  row filters (`Publication.Tables`, `Subscription.Tables`) as child folders or
-  Properties pages.
-- **W12 Fragmentation page** (§ P8.5c): index Properties page from pgstattuple
-  (`Database.BTreeIndexStats`).
 - **W13 Top Queries interval view** (§ P11.5): difference two reads in P11.1's
   store for window views and a per-query history chart.
 - **W14 Cheaper query-panel completion** (§ P9.3): prefix cache resuming from the
@@ -261,10 +254,13 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P8.4c Details pane: what it leaves out
 
-- **Sizes only where P8.4c2 put them**: the Databases and Tables folders'
-  columns and a database's record. Materialized views, indexes, a table's
-  own record and a schema have none yet (pgmo has `Table.Size`,
-  `MaterializedView.Size`; no per-index or per-schema read).
+- **Sizes in folder lists and a database's record only**: the Databases,
+  Schemas, Tables, Materialized Views and Indexes folders' columns (P8.4c2,
+  W10). A table's, materialized view's, schema's or index's own record has
+  none (pgmo has `Table.Size`, `MaterializedView.Size`; the schema and index
+  reads are whole-folder only). A schema's Size sums its tables,
+  materialized views, sequences and TOAST tables with their indexes;
+  `pg_toast`'s repeats the TOAST tables its owners' schemas count.
 - **A partitioned table's size is its own, 0 B**: its rows are in its
   partitions, which the Tables folder does not list (pgmo
   `OPEN-THREADS.md` § databases: summing the tree is a pgmo feature first).
@@ -368,9 +364,15 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   procedure's body are shown read-only; CREATE OR REPLACE is Script As's
   (P10). A routine's arguments, a function's return type and an index's key
   cannot be altered by PostgreSQL at all.
-- **No per-index size and no Fragmentation page**: pgmo has no per-index
-  size read (§ P8.4c); gossms's Fragmentation is pgstattuple's
-  (`Database.BTreeIndexStats`), a page to add.
+- **No per-index size on General or Storage**: pgmo has no per-index size
+  read (§ P8.4c); a B-tree's Fragmentation page shows pgstatindex's, read
+  only with pgstattuple installed.
+- **Fragmentation measures B-trees only** (W12): pgstatindex refuses other
+  methods and partitioned indexes, which get a note. pgstattuple's
+  `pgstathashindex` and `pgstatginindex` are not in pgmo yet. The read is
+  exact (every page), not gossms's SAMPLED; a page load is cut at 30 s
+  like any other. No Script button for the actions: the tree's Maintenance
+  cascade has one.
 - **A foreign table has no sheet**, nor its indexes (it has none), its
   triggers, rules, policies, statistics, aggregates, types, domains: their
   sheets are not in P8.5's list.
@@ -867,12 +869,13 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **A role without pg_read_all_stats** was not driven live: the note
   saying the server withheld sender details, and the "—" cells, are
   unit-tested; pgmo's live suite covers the read.
-- **No Properties** on a publication, subscription or slot: Details shows
-  every field pgmo reads. A publication's tables, column lists and row
-  filters (`Publication.Tables`, `PublishedTables`, `Schemas`) and a
-  subscription's tables and their sync state (`Subscription.Tables`) have
-  no node and no page; they would be a publication's and a subscription's
-  Properties pages, or child folders as a table's.
+- **Properties are read only** and only a publication's and a
+  subscription's (W11): a slot has none, Details shows every field pgmo
+  reads. A publication's and subscription's tables are Properties pages,
+  not child folders, and their leaf Details stays the record, not gossms's
+  list of articles; a publication's comment is shown, not edited. gossms's
+  Snapshot, Subscription Options and publisher-side Subscriptions pages
+  have no PostgreSQL counterpart.
 - **No WAL Senders folder** in the tree: a sender is a process, not a
   catalog object; its lag is the dashboard's. Nor a cluster-wide
   Subscriptions folder under Replication (gossms's Local Subscriptions):

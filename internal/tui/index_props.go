@@ -2,25 +2,31 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgsql"
 	"github.com/radix29/pgms/internal/db"
+	"github.com/radix29/pgms/internal/maintenance"
+	"github.com/radix29/pgms/internal/tui/gate"
 	"github.com/radix29/pgms/internal/tui/sqledit"
 	"github.com/radix29/tuikit/controls/editor"
+	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/propsheet"
 	"github.com/radix29/tuikit/theme"
+	"github.com/radix29/tuikit/widgets"
 )
 
 // index_props.go is Index Properties (P8.5c), after gossms ffa8e8b6afc7
 // (index_props.go): General (what the index is: method, key, uniqueness,
 // predicate, its CREATE INDEX), Storage (the tablespace and the storage
-// parameters, ALTER INDEX … SET (…)) and Comment. gossms's Options page is
-// SQL Server's; PostgreSQL's options are the storage parameters. Its
-// Fragmentation page is pgstattuple's, not ported (docs/open-threads.md). An
-// index's key cannot be altered: CREATE INDEX a new one (P8.7).
+// parameters, ALTER INDEX … SET (…)), Fragmentation (pgstattuple's
+// pgstatindex, W12) and Comment. gossms's Options page is SQL Server's;
+// PostgreSQL's options are the storage parameters. An index's key cannot be
+// altered: CREATE INDEX a new one (P8.7).
 
 // indexRelation is the relation an index is on: a table's or a materialized
 // view's, the two pgmo reads and writes indexes through.
@@ -97,10 +103,11 @@ func (r indexRelation) writes() indexWrites {
 	return d.TableRef(r.schema, r.rel)
 }
 
-func indexPropPages(r indexRelation, name string) []propPage {
+func indexPropPages(d *PropDialog, r indexRelation, name string) []propPage {
 	return []propPage{
 		pageIndexGeneral(r, name),
 		pageIndexStorage(r, name),
+		pageIndexFragmentation(d, r, name),
 		pageIndexComment(r, name),
 	}
 }
@@ -209,6 +216,170 @@ func pageIndexStorage(r indexRelation, name string) propPage {
 	}
 }
 
+// Index Properties' Fragmentation thresholds: a B-tree's leaf pages are
+// built fillfactor full (90 by default), so a density below half is mostly
+// dead space a REINDEX gives back; fragmentation is the share of leaf pages
+// out of physical order, which turns a range scan's reads into seeks.
+const (
+	reindexLeafDensityPct   = 50
+	reindexFragmentationPct = 30
+)
+
+// indexRecommendation is the Fragmentation page's recommendation for s and
+// its reason, by the thresholds above.
+func indexRecommendation(s *pgmo.BTreeIndexStats) (recommendation, reason string) {
+	switch {
+	case s.LeafPages == 0 || math.IsNaN(s.AvgLeafDensity):
+		return "None", "The index has no leaf pages"
+	case s.AvgLeafDensity < reindexLeafDensityPct:
+		return "Reindex", fmt.Sprintf("Leaf density < %d%%", reindexLeafDensityPct)
+	case s.LeafFragmentation > reindexFragmentationPct:
+		return "Reindex", fmt.Sprintf("Leaf fragmentation > %d%%", reindexFragmentationPct)
+	}
+	return "None", "Leaf pages are dense and in order"
+}
+
+// pctText is a pgstatindex percentage: "—" for its NaN (no leaf page).
+func pctText(v float64) string {
+	if math.IsNaN(v) {
+		return "—"
+	}
+	return fmt.Sprintf("%.1f %%", v)
+}
+
+// indexStatsRows are the Fragmentation page's measured rows: pgstatindex's
+// numbers and the recommendation, or the note saying why there are none —
+// an index of another method, a partitioned one, pgstattuple not installed
+// or not permitted. Only another error fails the page.
+func indexStatsRows(ctx context.Context, r indexRelation, i *pgmo.Index, partitioned bool) ([]propsheet.Row, error) {
+	switch {
+	case partitioned:
+		return []propsheet.Row{propsheet.Note("A partitioned index holds no data: each partition's index has its own Fragmentation page.")}, nil
+	case i.Method != "btree":
+		return []propsheet.Row{propsheet.Note(fmt.Sprintf("pgstatindex measures B-tree indexes only; this one is %s.", i.Method))}, nil
+	}
+	s, err := r.sc.Server.DatabaseRef(r.dbName).BTreeIndexStats(ctx, r.schema, i.Name)
+	switch {
+	case errors.Is(err, pgmo.ErrUnsupported):
+		return []propsheet.Row{propsheet.Note("Not measured: the extension pgstattuple is not installed in this database (CREATE EXTENSION pgstattuple).")}, nil
+	case pgmo.IsPermissionDenied(err):
+		return []propsheet.Row{propsheet.Note("Not measured: pgstatindex needs a superuser or pg_stat_scan_tables.")}, nil
+	case err != nil:
+		return nil, err
+	}
+	recommendation, reason := indexRecommendation(s)
+	return []propsheet.Row{
+		propsheet.Section("Current fragmentation"),
+		propsheet.Static("Avg leaf density", pctText(s.AvgLeafDensity)),
+		propsheet.Static("Leaf fragmentation", pctText(s.LeafFragmentation)),
+		propsheet.Static("Index size", core.FormatBytes(s.IndexBytes)),
+		propsheet.Static("Tree level", fmt.Sprint(s.TreeLevel)),
+		propsheet.Static("Leaf pages", fmt.Sprint(s.LeafPages)),
+		propsheet.Static("Internal pages", fmt.Sprint(s.InternalPages)),
+		propsheet.Static("Empty pages", fmt.Sprint(s.EmptyPages)),
+		propsheet.Static("Deleted pages", fmt.Sprint(s.DeletedPages)),
+		propsheet.Section("Maintenance recommendation"),
+		propsheet.Static("Recommendation", recommendation),
+		propsheet.Static("Reason", reason),
+	}, nil
+}
+
+// pageIndexFragmentation is Index Properties' Fragmentation page, after
+// gossms's (index_props.go pageIndexFragmentation): a B-tree's leaf density
+// and fragmentation (pgstattuple's pgstatindex, which reads every page of
+// it — so the page is read only when opened), a recommendation, and
+// Reindex / Reindex Concurrently / Analyze actions that run at once,
+// independent of OK/Cancel/Apply, through internal/maintenance as the
+// tree's Maintenance cascade runs them. gossms's Reorganize has no
+// PostgreSQL counterpart. F5 re-reads the numbers.
+func pageIndexFragmentation(d *PropDialog, r indexRelation, name string) propPage {
+	return propPage{
+		title: "Fragmentation",
+		load: func(ctx context.Context) (*propsheet.Form, propApply, error) {
+			i, parent, err := r.find(ctx, name)
+			if err != nil {
+				return nil, nil, err
+			}
+			rows, err := indexStatsRows(ctx, r, i, parent.partitioned)
+			if err != nil {
+				return nil, nil, err
+			}
+			database, err := r.sc.Server.DatabaseByName(ctx, r.dbName)
+			if err != nil {
+				return nil, nil, err
+			}
+			rows = append(rows, indexActionRows(d, r, name, gate.Target{Owner: parent.owner, Database: r.dbName, DatabaseOwner: database.Owner})...)
+			return propsheet.NewForm(rows...), nil, nil
+		},
+	}
+}
+
+// indexActionRows are the Fragmentation page's actions on index name, each
+// offered while the gate permits it on t (the relation's owner, its
+// database's): REINDEX the maintainer's, ANALYZE of the relation the
+// database owner's too (maintenanceRights). Each runs as the tree's
+// Maintenance cascade runs it (maintenance.Run), its progress in the status
+// row; a finished one stales the Details pane, and a REINDEX reloads the
+// relation's Indexes folder (CONCURRENTLY failing leaves an invalid
+// …_ccnew index there).
+func indexActionRows(d *PropDialog, r indexRelation, name string, t gate.Target) []propsheet.Row {
+	idx := maintenance.Target{Scope: maintenance.ScopeIndex, DBName: r.dbName, Schema: r.schema,
+		Relation: r.rel, Index: name, MaterializedView: r.matview}
+	rel := maintenance.Target{Scope: maintenance.ScopeRelation, DBName: r.dbName, Schema: r.schema,
+		Relation: r.rel, MaterializedView: r.matview}
+	actions := []struct {
+		label, busy string
+		op          maintenance.Op
+	}{
+		{"Reindex", "Reindexing...", maintenance.Op{Command: maintenance.Reindex, Target: idx}},
+		{"Reindex Concurrently", "Reindexing concurrently...", maintenance.Op{Command: maintenance.Reindex, Target: idx, Concurrently: true}},
+		{"Analyze", "Analyzing...", maintenance.Op{Command: maintenance.Analyze, Target: rel}},
+	}
+
+	statusRow := propsheet.Static("Last action", "")
+	facts := gate.FactsOf(r.sc)
+	var btns []*widgets.Button
+	var refused string
+	for _, a := range actions {
+		rights := maintenanceRights(r.sc, a.op.Target, a.op)
+		if !gate.RightsAllow(facts, t, rights...) {
+			if refused == "" {
+				refused = gate.ReadOnlyReason(facts, t, rights...)
+			}
+			continue
+		}
+		after := []func(){d.staleDetails}
+		if a.op.Command == maintenance.Reindex {
+			after = append(after, func() { d.app.explorer.ReloadFolders(r.sc, indexFolderOf(rel)) })
+		}
+		op, done := a.op, maintenanceDone(a.op)
+		btns = append(btns, d.asyncStatusButton(a.label, statusRow, a.busy, func(ctx context.Context, report func(string)) (string, error) {
+			res, err := maintenance.Run(ctx, r.sc.Server, op, maintenance.PollInterval, report)
+			if err != nil {
+				return "", err
+			}
+			if n := len(res.Notices); n > 0 {
+				return fmt.Sprintf("%s finished: %s", done, strings.Join(res.Notices, "; ")), nil
+			}
+			return done + " finished", nil
+		}, after...))
+	}
+
+	rows := []propsheet.Row{propsheet.Section("Actions")}
+	if refused != "" {
+		rows = append(rows, propsheet.Note(refused))
+	}
+	if len(btns) == 0 {
+		return rows
+	}
+	return append(rows,
+		propsheet.Buttons(btns...),
+		statusRow,
+		propsheet.Note("These actions run immediately, independent of OK/Cancel/Apply; closing the dialog cancels one in progress. "+
+			"REINDEX blocks writes to the table while it runs, CONCURRENTLY does not but is slower. Press F5 to refresh this page's numbers afterward."),
+	)
+}
+
 func pageIndexComment(r indexRelation, name string) propPage {
 	return propPage{
 		title: "Comment",
@@ -228,7 +399,8 @@ func pageIndexComment(r indexRelation, name string) propPage {
 
 // showIndexPropertiesFor opens Index Properties for the index name on r.
 func (a *App) showIndexPropertiesFor(r indexRelation, name string) {
-	a.propDialog().show(r.sc, r.dbName, "Index Properties", "Index: "+pgsql.QualifiedName(r.schema, name),
+	d := a.propDialog()
+	d.show(r.sc, r.dbName, "Index Properties", "Index: "+pgsql.QualifiedName(r.schema, name),
 		r.noun()+": "+pgsql.QualifiedName(r.schema, r.rel),
-		func() []propPage { return indexPropPages(r, name) })
+		func() []propPage { return indexPropPages(d, r, name) })
 }

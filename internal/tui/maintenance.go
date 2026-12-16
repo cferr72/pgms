@@ -364,13 +364,18 @@ func (a *App) afterMaintenance(sc *db.ServerConn, node *explorerNode, op mainten
 			a.explorer.ReloadFolders(sc, sameFolderAs(folder))
 		}
 	case t.Scope == maintenance.ScopeRelation && op.Command == maintenance.Reindex:
-		a.explorer.ReloadFolders(sc, func(d nodeData) bool {
-			return d.Type == NodeIndexes && d.DBName == t.DBName && d.Schema == t.Schema && d.Name == t.Relation
-		})
+		a.explorer.ReloadFolders(sc, indexFolderOf(t))
 	case op.Command == maintenance.Refresh:
 		if folder := node.listingParent(); folder != nil {
 			a.explorer.ReloadFolders(sc, sameFolderAs(folder))
 		}
+	}
+}
+
+// indexFolderOf matches the Indexes folder of t's relation.
+func indexFolderOf(t maintenance.Target) func(nodeData) bool {
+	return func(d nodeData) bool {
+		return d.Type == NodeIndexes && d.DBName == t.DBName && d.Schema == t.Schema && d.Name == t.Relation
 	}
 }
 

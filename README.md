@@ -21,11 +21,17 @@ installer, client libraries or separate drivers.
   mc - retro's default) with `/ Profile (server)` roots, `/Folder` names
   and a click on a branch's connector to expand or collapse it. Group by
   Schema, filters, a Details pane (with
-  database and table sizes, and a database's space and row charts; under
+  database, schema, table, materialized view and index sizes, and a
+  database's space and row charts; under
   the MC Retro theme, Midnight Commander's `/..` row and `/Folder` names) and
   Properties dialogs for databases, roles, schemas, tables, views,
-  materialized views, functions, procedures, sequences, types, extensions,
-  tablespaces, foreign data wrappers, event triggers and server settings;
+  materialized views, indexes (a B-tree's Fragmentation page: leaf density
+  and fragmentation from pgstattuple, a recommendation, and Reindex /
+  Reindex Concurrently / Analyze at once), functions, procedures,
+  sequences, types, extensions, tablespaces, foreign data wrappers, event triggers and server settings,
+  and read-only ones for publications (their tables, column lists, row
+  filters and what they publish) and subscriptions (their tables' sync
+  state);
   New, Rename, Move to Schema and Delete on every family that has them
   (CASCADE only when ticked), each gated on what the connected role may do.
 - **Query editor** with PostgreSQL highlighting (dollar quotes included),

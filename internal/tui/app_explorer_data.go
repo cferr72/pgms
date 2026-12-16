@@ -255,6 +255,10 @@ func (a *App) propertiesAction(node *explorerNode) func() {
 		return func() { a.showSettingsPropertiesFor(sc, d.Name) }
 	case NodeExtension:
 		return func() { a.showExtensionPropertiesFor(sc, d.DBName, d.Name) }
+	case NodePublication:
+		return func() { a.showPublicationPropertiesFor(sc, d.DBName, d.Name) }
+	case NodeSubscription:
+		return func() { a.showSubscriptionPropertiesFor(sc, d.DBName, d.Name) }
 	case NodeCronJob:
 		return func() { a.showCronJobPropertiesFor(sc, d.DBName, cronJobID(node), cronJobName(node)) }
 	case NodeSchema:

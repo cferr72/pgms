@@ -398,3 +398,77 @@ func TestDatabaseRecordAddsSizeAndCharts(t *testing.T) {
 		t.Errorf("no space read: charts = %q, want ROWS alone", got)
 	}
 }
+
+// The Schemas folder's Size comes from one SchemaSizes read for the whole
+// folder, under its System half; a schema the read did not return reads N/A.
+func TestSchemasFolderFillsFromOneRead(t *testing.T) {
+	f := pgmotest.New(t)
+	f.On("pg_total_relation_size", rowsOf([]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.Int8OID},
+		[]any{uint32(20000), "app", int64(40960)}))
+	f.On("FROM pg_catalog.pg_namespace n", rowsOf(schemaTypes, schemaRow("app"), schemaRow("late")))
+	a, db, sc := detailsApp(f)
+	folder := &explorerNode{label: "Schemas", data: nodeData{Type: NodeSchemas, DBName: pgmotest.DefaultDatabase, conn: sc}}
+
+	db.ShowNodeDetails(a, folder)
+	drainUntil(t, a, func() bool { _, ok := db.cache[folder]; return ok }, "the filled rows to be cached")
+	if got := column(db, "Size"); !slices.Equal(got, []string{"", "40.0 KB", "N/A"}) {
+		t.Errorf("Size = %q, want blank (System Schemas), 40.0 KB, N/A", got)
+	}
+	var reads []pgmotest.Query
+	for _, q := range f.Queries() {
+		if strings.Contains(q.Text, "pg_total_relation_size") {
+			reads = append(reads, q)
+		}
+	}
+	if len(reads) != 1 {
+		t.Fatalf("%d SchemaSizes reads, want one for the folder", len(reads))
+	}
+}
+
+// An Indexes folder's Size comes from one IndexSizes read on its relation;
+// an index the read did not return reads N/A.
+func TestIndexesFolderFillsFromOneRead(t *testing.T) {
+	f, l := fakeLoader(t)
+	f.On("pg_table_size(i.indexrelid)", rowsOf([]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.Int8OID},
+		[]any{uint32(50001), "orders_pkey", int64(16384)}))
+	f.On(tablesListMatch, rowsOf(tableTypes, tableRow("app", "orders", "", false)))
+	folder := l.folder(NodeIndexes, pgmotest.DefaultDatabase)
+	folder.data.Schema, folder.data.Name, folder.data.Relation = "app", "orders", NodeTable
+
+	cols, fill := sizeColumns(l, folder)
+	if !slices.Equal(cols, []string{"Size"}) || fill == nil || fill.of != NodeIndex || fill.whole == nil {
+		t.Fatalf("cols %v, fill %+v: want Size from one read", cols, fill)
+	}
+	cellsOf, err := fill.whole(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cellsOf(nodeData{Type: NodeIndex, Name: "orders_pkey"}); !slices.Equal(got, []string{"16.0 KB"}) {
+		t.Errorf("orders_pkey = %q, want 16.0 KB", got)
+	}
+	if got := cellsOf(nodeData{Type: NodeIndex, Name: "later"}); got != nil {
+		t.Errorf("an index the read missed = %q, want nil (N/A)", got)
+	}
+}
+
+// The Materialized Views folder's three size columns come from one
+// MaterializedViewSizes read, as the Tables folder's do.
+func TestMaterializedViewsFolderHasSizeColumns(t *testing.T) {
+	f, l := fakeLoader(t)
+	f.On("pg_total_relation_size", rowsOf([]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID},
+		[]any{uint32(1), "app", "totals", int64(8192), int64(16384), int64(24576)}))
+	cols, fill := sizeColumns(l, l.folder(NodeMaterializedViews, pgmotest.DefaultDatabase))
+	if !slices.Equal(cols, tableSizeColumns) || fill == nil || fill.of != NodeMaterializedView || fill.whole == nil {
+		t.Fatalf("cols %v, fill %+v: want the three sizes from one read", cols, fill)
+	}
+	cellsOf, err := fill.whole(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cellsOf(nodeData{Type: NodeMaterializedView, Schema: "app", Name: "totals"}); !slices.Equal(got, []string{"8.0 KB", "16.0 KB", "24.0 KB"}) {
+		t.Errorf("app.totals = %q", got)
+	}
+	if q := f.Queries()[len(f.Queries())-1]; !strings.Contains(q.Text, "c.relkind IN ('m')") {
+		t.Errorf("not the materialized views:\n%s", q.Text)
+	}
+}

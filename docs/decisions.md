@@ -1563,6 +1563,12 @@ P14.3; D4 keeps v1 read only.
   its slot, a slot to the sender holding it — the slot is what ties a
   consumer to the WAL it keeps. A slot not on this server (a subscription's
   on another publisher) or held by a non-sender says so on the status bar.
+- **A publication's and a subscription's members are Properties pages**
+  (W11, gossms's read-only Publication Properties): a publication's
+  General, Tables (the FOR TABLE list with column lists and row filters,
+  and the TABLES IN SCHEMA schemas), Filter Rows and Published Tables (the
+  server's expansion); a subscription's General and Tables (sync state).
+  No child folders: the members are not catalog objects of their own.
 
 ## Foreign servers and user mappings nest under their wrapper (2026-12-16)
 
@@ -1585,3 +1591,23 @@ W9.
   internal/scripting the ForeignServer and UserMapping families (CREATE,
   DROP, DROP And CREATE: PostgreSQL has no CREATE OR REPLACE for either).
 
+## Index Fragmentation: pgstatindex, actions through Maintenance (2026-12-16)
+
+W12, after gossms's Index Properties Fragmentation page.
+
+- **pgstatindex's leaf density and leaf fragmentation stand for
+  sys.dm_db_index_physical_stats**. The recommendation is Reindex when the
+  leaf density is below 50% (a B-tree is built fillfactor full, 90 by
+  default: below half is mostly space a REINDEX gives back) or the leaf
+  fragmentation above 30% (gossms's rebuild threshold); otherwise None.
+  gossms's Reorganize has no PostgreSQL counterpart.
+- **What cannot be measured is a note, not a failed page**: another
+  access method, a partitioned index, pgstattuple not installed or not
+  permitted. The actions stay offered.
+- **The actions are Reindex, Reindex Concurrently and Analyze** (of the
+  relation), run at once through `internal/maintenance` as the tree's
+  cascade runs them, with progress in the page's status row
+  (gossms's `asyncStatusButton`). Each is offered only while the gate
+  permits it (MAINTAIN rights; ANALYZE also the database owner's).
+  Unlike gossms there is no 30 s timeout on an action: a REINDEX takes as
+  long as it takes; closing the dialog cancels it.

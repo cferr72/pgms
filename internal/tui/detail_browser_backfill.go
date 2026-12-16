@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/radix29/pgmo"
 	"github.com/radix29/tuikit/core"
@@ -12,8 +13,10 @@ import (
 // the rest of the row and filled as they land — gossms's
 // detail_browser_backfill.go and its progressive Databases and Tables
 // loaders at 765e0891e2a3. A database's size is one round trip per
-// database (pgmo.Database.Size, fanned out as gossms's are); a table's comes
-// from one read for the whole folder (pgmo.Database.TableSizes).
+// database (pgmo.Database.Size, fanned out as gossms's are); a table's,
+// materialized view's, schema's or index's comes from one read for the whole
+// folder (pgmo.Database.TableSizes, MaterializedViewSizes, SchemaSizes,
+// Table.IndexSizes).
 
 // detailFill is a list view's slow columns: the last width cells of each
 // object row, "…" until its read lands, then the figures, or "N/A" for a
@@ -46,27 +49,95 @@ func sizeColumns(l loaderCtx, folder *explorerNode) ([]string, *detailFill) {
 	case NodeTables, NodeSystemTables:
 		system := t == NodeSystemTables
 		dbName, f := folder.data.DBName, folder.data.Filter.objectFilter(pgmo.ObjectFilter{System: &system})
-		return tableSizeColumns, &detailFill{what: "loading table sizes", of: NodeTable, width: len(tableSizeColumns),
+		return tableSizeColumns, relationSizesFill("loading table sizes", NodeTable,
+			func(ctx context.Context) ([]*pgmo.TableSizeRow, error) {
+				return l.sc.Server.DatabaseRef(dbName).TableSizes(ctx, f)
+			})
+	case NodeMaterializedViews:
+		dbName, f := folder.data.DBName, folder.data.Filter.objectFilter(pgmo.ObjectFilter{})
+		return tableSizeColumns, relationSizesFill("loading materialized view sizes", NodeMaterializedView,
+			func(ctx context.Context) ([]*pgmo.TableSizeRow, error) {
+				return l.sc.Server.DatabaseRef(dbName).MaterializedViewSizes(ctx, f)
+			})
+	case NodeSchemas, NodeSystemSchemas:
+		system := t == NodeSystemSchemas
+		dbName, f := folder.data.DBName, folder.data.Filter.objectFilter(pgmo.ObjectFilter{System: &system})
+		return []string{"Size"}, &detailFill{what: "loading schema sizes", of: NodeSchema, width: 1,
 			whole: func(ctx context.Context) (func(o nodeData) []string, error) {
-				sizes, err := l.sc.Server.DatabaseRef(dbName).TableSizes(ctx, f)
+				sizes, err := l.sc.Server.DatabaseRef(dbName).SchemaSizes(ctx, f)
 				if err != nil {
 					return nil, err
 				}
-				type key struct{ schema, name string }
-				by := make(map[key]pgmo.TableSize, len(sizes))
+				by := make(map[string]int64, len(sizes))
 				for _, s := range sizes {
-					by[key{s.Schema, s.Name}] = s.TableSize
+					by[s.Name] = s.Size
 				}
-				return func(o nodeData) []string {
-					s, ok := by[key{o.Schema, o.Name}]
-					if !ok {
-						return nil // created since the listing: its row stays N/A
-					}
-					return []string{core.FormatBytes(s.Data), core.FormatBytes(s.Indexes), core.FormatBytes(s.Total)}
-				}, nil
+				return sizeCellsOf(by), nil
+			}}
+	case NodeIndexes:
+		return []string{"Size"}, &detailFill{what: "loading index sizes", of: NodeIndex, width: 1,
+			whole: func(ctx context.Context) (func(o nodeData) []string, error) {
+				l := l
+				l.ctx = ctx
+				rel, err := relationOf(l, folder)
+				if err != nil {
+					return nil, err
+				}
+				r, ok := rel.(interface {
+					IndexSizes(context.Context) ([]*pgmo.IndexSize, error)
+				})
+				if !ok {
+					return nil, fmt.Errorf("a %s has no indexes", nodeTypeName(folder.data.Relation))
+				}
+				sizes, err := r.IndexSizes(ctx)
+				if err != nil {
+					return nil, err
+				}
+				by := make(map[string]int64, len(sizes))
+				for _, s := range sizes {
+					by[s.Name] = s.Size
+				}
+				return sizeCellsOf(by), nil
 			}}
 	}
 	return nil, nil
+}
+
+// relationSizesFill is a Tables or Materialized Views folder's fill: read's
+// one round trip for the whole folder, each row's pgmo.TableSize keyed by
+// schema and name.
+func relationSizesFill(what string, of NodeType, read func(ctx context.Context) ([]*pgmo.TableSizeRow, error)) *detailFill {
+	return &detailFill{what: what, of: of, width: len(tableSizeColumns),
+		whole: func(ctx context.Context) (func(o nodeData) []string, error) {
+			sizes, err := read(ctx)
+			if err != nil {
+				return nil, err
+			}
+			type key struct{ schema, name string }
+			by := make(map[key]pgmo.TableSize, len(sizes))
+			for _, s := range sizes {
+				by[key{s.Schema, s.Name}] = s.TableSize
+			}
+			return func(o nodeData) []string {
+				s, ok := by[key{o.Schema, o.Name}]
+				if !ok {
+					return nil // created since the listing: its row stays N/A
+				}
+				return []string{core.FormatBytes(s.Data), core.FormatBytes(s.Indexes), core.FormatBytes(s.Total)}
+			}, nil
+		}}
+}
+
+// sizeCellsOf is a Size column's cells: each row's size in by, by name; nil,
+// so N/A, for an object created since the listing.
+func sizeCellsOf(by map[string]int64) func(o nodeData) []string {
+	return func(o nodeData) []string {
+		n, ok := by[o.Name]
+		if !ok {
+			return nil
+		}
+		return []string{core.FormatBytes(n)}
+	}
 }
 
 // tableSizeColumns are pgmo.TableSize's three figures: the table's own
