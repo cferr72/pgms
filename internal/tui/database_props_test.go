@@ -116,7 +116,7 @@ func TestShowReloadingRunsAfterAWriteOnly(t *testing.T) {
 	drainUntil(t, a, func() bool { return d.PageState(0) == propsheet.PageReady }, "the load")
 	p.row.Edit("x")
 	d.runScript()
-	drainUntil(t, a, func() bool { return !d.Applying() && a.scriptDialog().Visible() }, "the script")
+	drainUntil(t, a, func() bool { return !d.Applying() && a.activeQueryPanel() != nil }, "the script")
 	if runs != 0 {
 		t.Errorf("Script Changes reloaded the tree %d times", runs)
 	}

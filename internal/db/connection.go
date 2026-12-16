@@ -293,6 +293,25 @@ func (sc *ServerConn) Address() string {
 	return name
 }
 
+// ShortAddress is Address for a heading with no saved profile to name it:
+// an Azure Database for PostgreSQL or Fabric HorizonDB host is cut to its
+// first label ("orders" for orders.postgres.database.azure.com), the port
+// kept; any other host — an IP literal, an on-premises name — is Address
+// unchanged. gossms ff18f68's short Azure/Fabric name.
+func (sc *ServerConn) ShortAddress() string {
+	name := sc.Address()
+	host, port, _ := strings.Cut(name, ":")
+	lower := strings.ToLower(host)
+	if !strings.HasSuffix(lower, azureHostSuffix) && !strings.HasSuffix(lower, fabricHostSuffix) {
+		return name
+	}
+	short, _, _ := strings.Cut(host, ".")
+	if port != "" {
+		short += ":" + port
+	}
+	return short
+}
+
 // ClusterKey keys the cluster the connection reached: config.InstanceKey of
 // the host and port it resolved to (a service's or the environment's
 // included), so two connections to one cluster share it whatever their

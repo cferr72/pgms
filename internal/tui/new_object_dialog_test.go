@@ -143,8 +143,8 @@ func TestNewObjectScriptSendsNothing(t *testing.T) {
 	if d.created {
 		t.Error("Script Changes counted as a create")
 	}
-	if !a.scriptDialog().Visible() {
-		t.Error("no script shown")
+	if qp := a.activeQueryPanel(); qp == nil || !strings.Contains(qp.editor.Text(), "CREATE SCHEMA sales") {
+		t.Error("the script did not open in a query window")
 	}
 }
 

@@ -76,7 +76,7 @@ func TestMaintenanceMenuPosition(t *testing.T) {
 	a := newTestApp()
 	sc := addTestConn(a, "srv")
 	n := &explorerNode{label: "m", data: nodeData{Type: NodeMaterializedView, Schema: "app", Name: "m", conn: sc}}
-	want := []string{"New Query", "-", "Maintenance", "-", "Script Materialized View as", "-",
+	want := []string{"New Query", "-", "Select Top 1000 Rows", "-", "Maintenance", "-", "Script Materialized View as", "-",
 		"Rename...", "Move to Schema...", "Delete...", "-", "Refresh", "Properties..."}
 	if got := menuLabels(a.contextMenuItemsForNode(n)); !slices.Equal(got, want) {
 		t.Errorf("materialized view menu = %v, want %v", got, want)
@@ -195,12 +195,11 @@ func TestMaintenanceScriptRunsNothing(t *testing.T) {
 	d.HandleKey(tcell.NewEventKey(tcell.KeyTab, "", tcell.ModNone))
 	d.HandleKey(tcell.NewEventKey(tcell.KeyTab, "", tcell.ModNone))
 	d.HandleKey(tcell.NewEventKey(tcell.KeyEnter, "", tcell.ModNone))
-	var sd *ScriptDialog
-	drainUntil(t, a, func() bool { s, ok := builtDialog[*ScriptDialog](a); sd = s; return ok && s.Visible() }, "the script")
+	drainUntil(t, a, func() bool { return a.activeQueryPanel() != nil }, "the query window")
 	if got := writes(f); len(got) != 0 {
 		t.Errorf("Script sent %q", got)
 	}
-	if text := strings.Join(sd.Rows(), "\n"); !strings.Contains(text, "VACUUM (FULL) app.t") {
+	if text := a.activeQueryPanel().editor.Text(); !strings.Contains(text, "VACUUM (FULL) app.t") {
 		t.Errorf("script = %q", text)
 	}
 }

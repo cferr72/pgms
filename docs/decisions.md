@@ -446,8 +446,11 @@ privileges a kind offers are pgmo's (`SecurableKind.Privileges`), so the
 page and the GRANT it sends cannot disagree.
 
 Script Changes runs the apply closures under `pgmo.WithScript`, as gossms.
-Until P9 brings a query window, the script goes to the clipboard and a
-read-only dialog titled with the database it runs in (PostgreSQL has no USE).
+Until P9 brought a query window, the script went to the clipboard and a
+read-only dialog titled with the database it runs in (PostgreSQL has no USE);
+since 2026-12-16 (W8) it opens in a query window on the dialog's connection
+and database, as gossms's `openQueryWithText` — Properties, New dialogs,
+Delete's and Maintenance's Script alike.
 Which pages reached the server before a failure comes from pgmo's
 `WithStatementObserver`, added for this (after gosmo's; inside
 `InTransaction` it reports only after COMMIT).

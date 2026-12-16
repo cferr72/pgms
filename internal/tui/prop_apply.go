@@ -7,8 +7,6 @@ import (
 	"sync/atomic"
 
 	"github.com/radix29/pgmo"
-	"github.com/radix29/pgms/internal/db"
-	"github.com/radix29/tuikit/dialogs"
 	"github.com/radix29/tuikit/propsheet"
 )
 
@@ -316,67 +314,18 @@ func (d *PropDialog) staleDetails() {
 
 // runScript validates like Apply, then re-runs the apply closures under
 // pgmo.WithScript: the code a real save uses, with every write captured as SQL
-// text. Reads still hit the server; only writes are intercepted.
-//
-// Until P9's query window, the script is copied to the clipboard and shown in a
-// read-only text dialog (showScript); P9 opens it in a query window on this
-// dialog's connection and database instead.
+// text. The result opens in a new query window scoped to this dialog's
+// connection/database. Reads still hit the server; only writes are intercepted.
 func (d *PropDialog) runScript() {
 	d.Commit()
 	scriptCtx, script := pgmo.WithScript(d.ctx)
+	sc, database := d.sc, d.database
 	noChanges := func() { d.SetMessage("No changes to script.", false) }
 	d.runPipeline(scriptCtx, noChanges, func() {
 		if script.Len() == 0 {
 			noChanges()
 			return
 		}
-		d.app.showScript(d.sc, d.database, script.String())
+		d.app.openQueryWithText(sc, database, script.String())
 	})
-}
-
-// showScript hands a generated script to the user: copied to the clipboard and
-// shown, read-only, over the dialog that made it. database is where it runs
-// ("" for a cluster-wide script), named in the title since PostgreSQL has no
-// USE to carry it.
-func (a *App) showScript(sc *db.ServerConn, database, script string) {
-	a.writeClipboard(script)
-	a.setStatus("Script copied to the clipboard")
-	title := "Script Changes"
-	switch {
-	case database != "":
-		title += " — database " + database
-	case sc != nil:
-		title += " — " + sc.Label()
-	}
-	a.scriptDialog().showLines(a, title, strings.Split(strings.TrimRight(script, "\n"), "\n"))
-}
-
-// ScriptDialog shows a generated script read-only (Script Changes until P9's
-// query window): tuikit's TextDialog, rebuilt for each script since its lines
-// are fixed at construction. The slot holds the wrapper, so the dialog stack
-// keeps one registered dialog however many scripts are shown.
-type ScriptDialog struct {
-	*dialogs.TextDialog
-}
-
-// NewScriptDialog creates the (empty) script dialog.
-func NewScriptDialog(*App) *ScriptDialog {
-	return &ScriptDialog{dialogs.NewTextDialog(dialogs.TextDialogSpec{Title: "Script"})}
-}
-
-// showLines replaces the dialog's text with lines under title and shows it. The
-// new TextDialog gets the app's screen here: the stack handed the screen to the
-// one it registered, not to its replacement.
-func (d *ScriptDialog) showLines(a *App, title string, lines []string) {
-	d.TextDialog = dialogs.NewTextDialog(dialogs.TextDialogSpec{
-		Title:     title,
-		Lines:     lines,
-		MinHeight: 12,
-		// Every line is SQL: none is a heading.
-		IsHeading: func(string) bool { return false },
-	})
-	if a.screen != nil {
-		d.SetScreen(a.screen)
-	}
-	d.Show()
 }

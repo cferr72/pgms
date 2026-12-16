@@ -2,9 +2,12 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
+	"github.com/radix29/pgmo/pgsql"
+	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/tuikit/controls"
 )
 
@@ -117,7 +120,8 @@ func (a *App) showContextMenu(node *explorerNode, x, y int) {
 // an open connection, in the node's database), P9.8 Use Database above it
 // on a database, P10.2 Script <Noun> as above Rename / Delete, as gossms
 // has it, P10.4 Maintenance above Script <Noun> as, P11.2 Activity Monitor
-// below a server's New Database. Shared groups are spliced above
+// below a server's New Database, Select Top 1000 Rows below New Query on a
+// relation. Shared groups are spliced above
 // Refresh (insertBeforeRefresh), as SSMS does; which types get one is
 // decided by its own predicate (filterProps), not here.
 func (a *App) contextMenuItemsForNode(node *explorerNode) []controls.MenuItem {
@@ -188,6 +192,11 @@ func (a *App) contextMenuItemsForNode(node *explorerNode) []controls.MenuItem {
 		dbName := node.data.DBName
 		newQuery := controls.MenuItem{Label: "New Query", Action: func() { a.openQueryWithText(sc, dbName, "") }}
 		lead := []controls.MenuItem{newQuery, {Divider: true}}
+		if sel := selectTopMenuItem(a, sc, node.data); sel != nil {
+			// Below New Query, its own group, as gossms's tableMenuItems and
+			// viewMenuItems have it.
+			lead = append(lead, *sel, controls.MenuItem{Divider: true})
+		}
 		if node.data.Type == NodeDatabase {
 			// Above New Query, as gossms's databaseMenuItems has it (P9.8).
 			lead = append([]controls.MenuItem{a.useDatabaseMenuItem(sc, node)}, lead...)
@@ -195,6 +204,32 @@ func (a *App) contextMenuItemsForNode(node *explorerNode) []controls.MenuItem {
 		items = append(lead, items...)
 	}
 	return items
+}
+
+// selectTopRows is how many rows Select Top 1000 Rows reads, as gossms.
+const selectTopRows = 1000
+
+// selectTopMenuItem is a relation's Select Top 1000 Rows, nil for any other
+// node: every column of its first rows, run at once in a new query window on
+// the relation's database. Tables (partitions included), views, materialized
+// views and foreign tables all read with SELECT; PostgreSQL has no TOP, so
+// LIMIT. Ungated, as gossms: what the role cannot read, the server reports.
+func selectTopMenuItem(a *App, sc *db.ServerConn, d nodeData) *controls.MenuItem {
+	switch d.Type {
+	case NodeTable, NodeView, NodeMaterializedView, NodeForeignTable:
+	default:
+		return nil
+	}
+	text := selectTopText(d.Schema, d.Name)
+	dbName := d.DBName
+	return &controls.MenuItem{Label: fmt.Sprintf("Select Top %d Rows", selectTopRows), Action: func() {
+		a.openQueryWithTextAndExecute(sc, dbName, text)
+	}}
+}
+
+// selectTopText is Select Top 1000 Rows' query on schema.name.
+func selectTopText(schema, name string) string {
+	return fmt.Sprintf("SELECT *\nFROM %s\nLIMIT %d", pgsql.QualifiedName(schema, name), selectTopRows)
 }
 
 // propertiesMenuLabel is every node's Properties item.

@@ -99,7 +99,7 @@ func (a *App) connectDialog() *ConnectDialog       { return dialogOf(a, NewConne
 func (a *App) deviceCodeDialog() *DeviceCodeDialog { return dialogOf(a, NewDeviceCodeDialog) }
 func (a *App) filterDialog() *FilterDialog         { return dialogOf(a, NewFilterDialog) }
 func (a *App) propDialog() *PropDialog             { return dialogOf(a, NewPropDialog) }
-func (a *App) scriptDialog() *ScriptDialog         { return dialogOf(a, NewScriptDialog) }
+func (a *App) noticesDialog() *NoticesDialog       { return dialogOf(a, NewNoticesDialog) }
 func (a *App) profileDialog() *ProfileDialog       { return dialogOf(a, appless(NewProfileDialog)) }
 func (a *App) confirmDialog() *dialogs.ConfirmDialog {
 	return dialogOf(a, appless(dialogs.NewConfirmDialog))

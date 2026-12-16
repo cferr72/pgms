@@ -146,13 +146,12 @@ func TestPropDialogFailedApplyReloadsOnlyWhatLanded(t *testing.T) {
 }
 
 // Script Changes runs the same applies under WithScript: the statements land in
-// the script dialog and on the clipboard, nothing is sent, and every edit stays.
+// a new query window, nothing is sent, and every edit stays.
 func TestPropDialogScriptChangesSendsNothing(t *testing.T) {
 	a, d, f := openPages(t, &testPage{title: "a"})
 	d.runScript()
-	sd, built := builtDialog[*ScriptDialog](a)
-	drainUntil(t, a, func() bool { sd, built = builtDialog[*ScriptDialog](a); return built && sd.Visible() }, "the script dialog")
-	if got := strings.Join(sd.Rows(), "\n"); !strings.Contains(got, "COMMENT ON SCHEMA a IS 'edited a';") {
+	drainUntil(t, a, func() bool { return a.activeQueryPanel() != nil }, "the query window")
+	if got := a.activeQueryPanel().editor.Text(); !strings.Contains(got, "COMMENT ON SCHEMA a IS 'edited a';") {
 		t.Errorf("script %q", got)
 	}
 	if got := comments(f); len(got) != 0 {
@@ -160,9 +159,6 @@ func TestPropDialogScriptChangesSendsNothing(t *testing.T) {
 	}
 	if !d.Dirty() {
 		t.Error("Script Changes dropped the edits")
-	}
-	if !strings.Contains(sd.Title(), "database "+pgmotest.DefaultDatabase) {
-		t.Errorf("title %q does not name the database the script runs in", sd.Title())
 	}
 }
 
@@ -174,8 +170,8 @@ func TestPropDialogScriptChangesWithNothingToScript(t *testing.T) {
 	if d.Message() != "No changes to script." {
 		t.Errorf("message %q", d.Message())
 	}
-	if _, built := builtDialog[*ScriptDialog](a); built {
-		t.Error("an empty script opened the script dialog")
+	if a.activeQueryPanel() != nil {
+		t.Error("an empty script opened a query window")
 	}
 }
 
@@ -261,7 +257,7 @@ func TestPropertiesMenuItem(t *testing.T) {
 			[]string{"General", "Privileges", "Default Privileges", "Comment"}},
 		{nodeData{Type: NodeSequence, Schema: "app", Name: "s", DBName: "db"}, "Sequence Properties", "db",
 			[]string{"General", "Privileges", "Comment"}},
-		{nodeData{Type: NodeDatabase, Name: "db", DBName: "db"}, "Database Properties", "",
+		{nodeData{Type: NodeDatabase, Name: "db", DBName: "db"}, "Database Properties", "db",
 			[]string{"General", "Options", "Parameters", "Privileges", "Default Privileges", "Comment"}},
 		{nodeData{Type: NodeLoginRole, Name: "alice"}, "Role Properties", "",
 			[]string{"General", "Member Of", "Members", "Parameters", "Comment"}},

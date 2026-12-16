@@ -405,15 +405,16 @@ func (d *newObjectDialog[P]) runApply(hideOnSuccess bool) {
 	})
 }
 
-// runScript re-runs every page's apply under pgmo.WithScript, showing the
-// collected statements instead of executing them (the create-dialog half of
-// PropDialog.runScript). Reads still reach the server; the applies read
+// runScript re-runs every page's apply under pgmo.WithScript, collecting
+// the statements instead of executing them (the create-dialog half of
+// PropDialog.runScript), opened in a query window on the dialog's connection
+// and database. Reads still reach the server; the applies read
 // nothing, building every statement from what was typed. The script is never
 // empty: the first page's CREATE always collects.
 func (d *newObjectDialog[P]) runScript() {
 	scriptCtx, script := pgmo.WithScript(d.ctx)
 	sc, database := d.sc, d.database
-	d.runPipeline(scriptCtx, func() { d.app.showScript(sc, database, script.String()) })
+	d.runPipeline(scriptCtx, func() { d.app.openQueryWithText(sc, database, script.String()) })
 }
 
 // pageError is a preflight refusal over a field of page rather than the

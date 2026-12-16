@@ -37,14 +37,6 @@ Items that need nothing the lab lacks (four superuser clusters pg15–pg18, tmux
 `scripts/wintest.sh`). Each is verified in the built binary (`verification.md`);
 delete an item here when done. Order is a suggestion.
 
-- **W7 P11/P12 gossms ports** (same list): chart tooltips via `charts.Pin`
-  (`7be40cb`), scrollbar drags (`38df344`), column widths kept (`8a7c238`), one
-  refresh control (`bcdf7f4`, `ff18f68`), header styling (`7db3af8`), tree Left to
-  parent (`1d2063c`), gesture routing (`f4e617b`), scroll clamp (`c1cf5cd`),
-  partly visible graph tiles (`ecb46e4`).
-- **W8 Script Changes in a query window** (§ P9.4, P8.5a): open in a query tab on
-  the dialog's connection/database as gossms's `openQueryWithText`; retire
-  `ScriptDialog`, update its three callers.
 - **W9 Foreign servers and user mappings** as tree nodes under the wrapper
   (§ P8.1; pgmo `ForeignServers`, `UserMappings`), then their scripting
   (§ P10.1) and delete.
@@ -131,13 +123,6 @@ gossms code they read; listed so none is missed:
   and PostgreSQL has no `GO n`; the rest of P9's list, work list W6, was
   closed 2026-12-16, `PLAN.md` § Upstream sync log): result-grid edges
   (`bab00df`).
-- P11: chart tooltips through `charts.Pin` (`7be40cb`), scrollbar drags
-  (`38df344`), column widths kept across column changes (`8a7c238`), one
-  refresh control and connection identity (`bcdf7f4`, `ff18f68`), header
-  styling and titles (`7db3af8`, `4cbf700`).
-- P12: tree Left goes to the parent (`1d2063c`), gesture routing
-  (`38df344`, `f4e617b`), scroll clamp after collapse (`c1cf5cd`),
-  `StyleTreeSelected` (`fbab00c`), partly visible graph tiles (`ecb46e4`).
 - P15: Microsoft Store packaging (`a71a4d2`, `50d9512`, `cdf8461`,
   `f8a1bd3`, `44b1146`, `00ba8e0`) only through P15.2.5. (`wintest.sh` env,
   `36c62ca`, ported at P15.1.6.)
@@ -314,10 +299,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P8.5a Properties framework: what it leaves out
 
-- **Script Changes has no query window to open** (P9): the script is copied
-  to the clipboard and shown read-only (`ScriptDialog`). P9 opens it in a
-  query window on the dialog's connection and database, as gossms's
-  `openQueryWithText`.
 - **No "blocked by session N" on the spinner**: gossms's `watchBlocking`
   finds its own blocked requests by client process id; PostgreSQL has none
   in `pg_stat_activity`, and pgMS cannot yet tell its own backends from
@@ -470,8 +451,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **No DROP INDEX CONCURRENTLY**, no REASSIGN OWNED / DROP OWNED helper before
   a role's drop (pgmo has `Database.ReassignOwned`/`DropOwned`), no drop of a
   foreign server or user mapping (they have no node, § P8.1).
-- **Script shows the statements in the Script Changes dialog** and copies
-  them, until P9's query window (§ P8.5a).
 - **One object at a time from the tree** (a single selection), a batch from
   the Details pane; Rename and Move are the tree's alone, as gossms.
 - **Session state keyed by a database's name** (saved folder filters,
@@ -506,8 +485,8 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   covered by the Script Changes test.
 - **New Extension lists only what the database has not installed**, from
   the server's control files; no extension the server lacks can be named.
-- **Script shows the statements in the Script Changes dialog** (§ P8.5a)
-  until P9's query window; a password is the placeholder there.
+- **Script Changes shows a password as the placeholder** in its query
+  window.
 
 ## P8.7c New dialogs on schemas and relations: what they leave out
 
@@ -559,9 +538,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **A statement that failed after describing its columns** (a cancelled
   `SELECT pg_sleep(…)`, a row-time error) leaves its set as a tab, with
   the rows read before the failure, as goSSMS keeps a partial grid.
-- **Script Changes still goes to the clipboard** (§ P8.5a): opening it in
-  a query window (gossms's `openQueryWithText`) now has its target, but
-  retires `ScriptDialog` and changes three callers; a step of its own.
 - **The database is the connection's**: the toolbar's picker (P9.8)
   opens a new connection; New Query on another database's node opens a tab
   there.

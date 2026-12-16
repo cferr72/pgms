@@ -273,8 +273,9 @@ func (a *App) confirmMaintenance(node *explorerNode, op maintenance.Op) {
 	})
 }
 
-// scriptMaintenance shows the statement op would run, collected through
-// pgmo.WithScript from the same write the Yes would make.
+// scriptMaintenance opens the statement op would run in a query window on its
+// database, collected through pgmo.WithScript from the same write the Yes
+// would make.
 func (a *App) scriptMaintenance(sc *db.ServerConn, op maintenance.Op) {
 	a.safego("scripting maintenance", func() {
 		ctx, cancel := context.WithTimeout(sc.Server.Context(), childFetchTimeout)
@@ -285,7 +286,7 @@ func (a *App) scriptMaintenance(sc *db.ServerConn, op maintenance.Op) {
 				a.setStatus(fmt.Sprintf("Script failed: %v", displayError(err)))
 				return
 			}
-			a.showScript(sc, op.Target.DBName, text)
+			a.openQueryWithText(sc, op.Target.DBName, text)
 		})
 	})
 }
@@ -338,7 +339,7 @@ func (a *App) runMaintenance(sc *db.ServerConn, node *explorerNode, title string
 				noun = "notice"
 			}
 			a.setStatus(fmt.Sprintf("%s finished with %d server %s", done, len(res.Notices), noun))
-			a.scriptDialog().showLines(a, done+" — server notices", res.Notices)
+			a.noticesDialog().showLines(a, done+" — server notices", res.Notices)
 		default:
 			a.setStatus(done + " finished")
 		}
@@ -371,4 +372,34 @@ func (a *App) afterMaintenance(sc *db.ServerConn, node *explorerNode, op mainten
 			a.explorer.ReloadFolders(sc, sameFolderAs(folder))
 		}
 	}
+}
+
+// NoticesDialog shows a finished maintenance run's server notices read-only:
+// tuikit's TextDialog, rebuilt for each run since its lines are fixed at
+// construction. The slot holds the wrapper, so the dialog stack keeps one
+// registered dialog however many runs report.
+type NoticesDialog struct {
+	*dialogs.TextDialog
+}
+
+// NewNoticesDialog creates the (empty) notices dialog.
+func NewNoticesDialog(*App) *NoticesDialog {
+	return &NoticesDialog{dialogs.NewTextDialog(dialogs.TextDialogSpec{Title: "Server notices"})}
+}
+
+// showLines replaces the dialog's text with lines under title and shows it. The
+// new TextDialog gets the app's screen here: the stack handed the screen to the
+// one it registered, not to its replacement.
+func (d *NoticesDialog) showLines(a *App, title string, lines []string) {
+	d.TextDialog = dialogs.NewTextDialog(dialogs.TextDialogSpec{
+		Title:     title,
+		Lines:     lines,
+		MinHeight: 12,
+		// Every line is a server message: none is a heading.
+		IsHeading: func(string) bool { return false },
+	})
+	if a.screen != nil {
+		d.SetScreen(a.screen)
+	}
+	d.Show()
 }

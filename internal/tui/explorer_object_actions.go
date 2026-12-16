@@ -130,7 +130,7 @@ func (a *App) scriptDeletes(sc *db.ServerConn, objs []nodeData, ops []*objectOp,
 			case text == "":
 				a.setStatus("Nothing to script.")
 			default:
-				a.showScript(sc, database, text)
+				a.openQueryWithText(sc, database, text)
 			}
 		})
 	})

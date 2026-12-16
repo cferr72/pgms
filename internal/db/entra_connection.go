@@ -127,11 +127,19 @@ func entraIdentityValue(s string) bool {
 	})
 }
 
+// The DNS suffixes of Azure Database for PostgreSQL and Fabric HorizonDB
+// servers: the hosts an Entra sign-in accepts and whose captions are cut to
+// their first label (ServerConn.ShortAddress).
+const (
+	azureHostSuffix  = ".postgres.database.azure.com"
+	fabricHostSuffix = ".horizondb.fabric.microsoft.com"
+)
+
 func entraHost(host string) (bool, error) {
-	fabric := strings.HasSuffix(host, ".horizondb.fabric.microsoft.com")
-	suffix := ".postgres.database.azure.com"
+	fabric := strings.HasSuffix(host, fabricHostSuffix)
+	suffix := azureHostSuffix
 	if fabric {
-		suffix = ".horizondb.fabric.microsoft.com"
+		suffix = fabricHostSuffix
 	}
 	prefix, ok := strings.CutSuffix(host, suffix)
 	if ok && len(host) <= 253 && (fabric || !strings.Contains(prefix, ".")) {

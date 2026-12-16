@@ -28,6 +28,17 @@ func (p *QueryPanel) Execute() {
 	p.runQuery(p.editor.Text(), query.Origin{})
 }
 
+// executeGenerated runs text, a generated query, once its window has
+// connected (openQueryWithTextAndExecute), and never an edit or selection
+// made while connecting: the user has taken the text over (gossms b7422a4).
+func (p *QueryPanel) executeGenerated(text string) {
+	if p.editor.Text() != text {
+		return
+	}
+	p.editor.CloseCompletion()
+	p.runQuery(text, query.Origin{})
+}
+
 // selectionOrigin is where sel, the editor's selected text, sits in the
 // editor: its top row, and the column each of its lines starts at (the
 // selection's start column on the first, 0 on a stream selection's later

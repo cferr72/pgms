@@ -317,9 +317,10 @@ func pageDatabaseComment(sc *db.ServerConn, name string) propPage {
 
 // showDatabasePropertiesFor opens Database Properties. The Databases and
 // Template Databases folders reload after a write: IS_TEMPLATE moves the
-// database between them, ALLOW_CONNECTIONS dims it.
+// database between them, ALLOW_CONNECTIONS dims it. Script Changes opens in
+// the database itself, as gossms: its Default Privileges run only there.
 func (a *App) showDatabasePropertiesFor(sc *db.ServerConn, name string) {
-	a.propDialog().showReloading(sc, "", "Database Properties", "Database: "+name, sc.Label(),
+	a.propDialog().showReloading(sc, name, "Database Properties", "Database: "+name, sc.Label(),
 		func() []propPage { return databasePropPages(sc, name) },
 		folderOf("", NodeDatabases, NodeTemplateDatabases))
 }

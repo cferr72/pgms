@@ -38,6 +38,17 @@ func (a *App) openQueryWithText(sc *db.ServerConn, database, text string) *Query
 	return a.openQueryWithTextThen(sc, database, text, nil)
 }
 
+// openQueryWithTextAndExecute is openQueryWithText plus a run once the
+// connection lands, for actions like Select Top 1000 Rows that hand the user
+// a result set rather than a query to review (gossms 1613e24866d7,
+// app_panel_actions.go; executeGenerated is gossms b7422a4).
+func (a *App) openQueryWithTextAndExecute(sc *db.ServerConn, database, text string) {
+	var qp *QueryPanel
+	qp = a.openQueryWithTextThen(sc, database, text, func() { qp.executeGenerated(text) })
+	// SetText normalizes tabs before the asynchronous completion uses this snapshot.
+	text = qp.editor.Text()
+}
+
 // openQueryWithTextThen is openQueryWithText with onConnected run once the
 // window's connection lands (connectForQueryPanel): a caller's status
 // message set then is not overwritten by "Connected to …" (gossms

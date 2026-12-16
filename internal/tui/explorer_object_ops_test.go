@@ -131,7 +131,7 @@ func TestObjectOpsMenuPosition(t *testing.T) {
 	a := newTestApp()
 	sc := addTestConn(a, "srv")
 	n := &explorerNode{label: "t", data: nodeData{Type: NodeTable, Schema: "app", Name: "t", conn: sc}}
-	want := []string{"New Query", "-", "Maintenance", "-", "Script Table as", "-", "Rename...", "Move to Schema...", "Delete...", "-", "Refresh", "Properties..."}
+	want := []string{"New Query", "-", "Select Top 1000 Rows", "-", "Maintenance", "-", "Script Table as", "-", "Rename...", "Move to Schema...", "Delete...", "-", "Refresh", "Properties..."}
 	if got := menuLabels(a.contextMenuItemsForNode(n)); !slices.Equal(got, want) {
 		t.Errorf("table menu = %v, want %v", got, want)
 	}
@@ -339,12 +339,11 @@ func TestScriptingADeleteRunsNothing(t *testing.T) {
 	d.HandleKey(tcell.NewEventKey(tcell.KeyTab, "", tcell.ModNone))
 	d.HandleKey(tcell.NewEventKey(tcell.KeyTab, "", tcell.ModNone))
 	d.HandleKey(tcell.NewEventKey(tcell.KeyEnter, "", tcell.ModNone))
-	var sd *ScriptDialog
-	drainUntil(t, a, func() bool { s, ok := builtDialog[*ScriptDialog](a); sd = s; return ok && s.Visible() }, "the script")
+	drainUntil(t, a, func() bool { return a.activeQueryPanel() != nil }, "the query window")
 	if got := writes(f); len(got) != 0 {
 		t.Errorf("Script sent %q", got)
 	}
-	if text := strings.Join(sd.Rows(), "\n"); !strings.Contains(text, "DROP SEQUENCE app.s CASCADE") {
+	if text := a.activeQueryPanel().editor.Text(); !strings.Contains(text, "DROP SEQUENCE app.s CASCADE") {
 		t.Errorf("script = %q", text)
 	}
 }

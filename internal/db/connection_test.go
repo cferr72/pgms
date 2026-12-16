@@ -184,6 +184,26 @@ func TestAddress(t *testing.T) {
 	}
 }
 
+// ShortAddress cuts only an Azure or Fabric host to its first label, the
+// port kept; IP literals and other names stay whole.
+func TestShortAddress(t *testing.T) {
+	for _, tc := range []struct {
+		c    config.Connection
+		want string
+	}{
+		{config.Connection{Host: "orders.postgres.database.azure.com"}, "orders"},
+		{config.Connection{Host: "Orders.Postgres.Database.Azure.com", Port: 6432}, "Orders:6432"},
+		{config.Connection{Host: "abc-123.eastus.horizondb.fabric.microsoft.com"}, "abc-123"},
+		{config.Connection{Host: "db1.example.com"}, "db1.example.com"},
+		{config.Connection{Host: "192.168.1.10", Port: 5433}, "192.168.1.10:5433"},
+		{config.Connection{Service: "pg18"}, "service pg18"},
+	} {
+		if got := (&ServerConn{Opts: tc.c}).ShortAddress(); got != tc.want {
+			t.Errorf("%+v: %q, want %q", tc.c, got, tc.want)
+		}
+	}
+}
+
 func TestCloseMarksClosed(t *testing.T) {
 	sc := &ServerConn{}
 	if !sc.IsOpen() {
