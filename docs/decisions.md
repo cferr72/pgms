@@ -1682,3 +1682,30 @@ SQL, § Execution plans).
   parameters and plans for their values.
 - **No `plan cached`**: PostgreSQL keeps no plan readable by a handle, and
   pg_stat_statements stores none.
+
+## Command line: the server group (2026-12-16)
+
+W15, gossms's `server info` and `server config list/get` (`docs/cli.md` §
+Server).
+
+- **`server config` is `pg_settings`**, gossms's `sp_configure`. Its
+  values are the session's, as the Server Settings sheet's; `default` is
+  `boot_val`. gossms's aliases and CPU/memory context are dropped:
+  PostgreSQL's names are already short, and its memory figures are
+  parameters of the same list.
+- **`--non-default` goes by `source`**, not by value against `boot_val`:
+  it keeps what a file, the command line, a database, a role or a session
+  set, and leaves out `default`, `override` (computed by the server:
+  `wal_buffers`) and `client` (the connection's own `application_name`,
+  `client_encoding`), which are not the server's configuration. A file
+  line that restates the default is still listed: someone set it.
+- **Uptime is on the server's clock**: pgmo's `ServerInfo.ReadTime`
+  (`statement_timestamp()`, added for it) less `StartTime`, as gossms's
+  is measured by SQL Server's own clock.
+- **`missing_permissions` lands with its first need**:
+  `pg_read_all_settings` for the paths and the superuser-only parameters.
+  A need is missing only when the capabilities were probed and the server
+  defines the role; a superuser holds every predefined role.
+  `--target-database` waits for a database-scoped need.
+- **No `server memory`, no `server volumes`**: SQL Server's DMVs have no
+  PostgreSQL counterpart a role can read through SQL.

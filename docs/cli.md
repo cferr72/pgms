@@ -13,15 +13,16 @@ transaction wrapper are PostgreSQL's.
 
 **This document grows per phase.** It states only what is implemented. Today
 (P16.1, W15) the commands are `version`, `help`, `agent guide/schema/context`,
-`profile list/show/test`, `query classify/run/parse` and `plan
-estimated/actual`; the formats `text`, `json`, `jsonl`, `csv`, `tsv` and
-`markdown`. `profile test`, `query run`, `query parse`, the `plan` commands,
-`agent context` and `agent guide` given a connection connect; nothing else
-does. gossms's other groups (`server`, `db`, `object`, `script`, `data`,
-`monitor`, `security`, `job`, `maint`), `agent context`'s
-`missing_permissions` and `--target-database`, and `query run`'s
-`--max-rows-affected` are later work (`docs/open-threads.md`); gossms's
-`--continue-on-error`, `--statistics` and `plan cached` are not ported.
+`profile list/show/test`, `server info`, `server config list/get`, `query
+classify/run/parse` and `plan estimated/actual`; the formats `text`, `json`,
+`jsonl`, `csv`, `tsv` and `markdown`. `profile test`, the `server` commands,
+`query run`, `query parse`, the `plan` commands, `agent context` and `agent
+guide` given a connection connect; nothing else does. gossms's other groups
+(`db`, `object`, `script`, `data`, `monitor`, `security`, `job`, `maint`),
+`server log` and `server config set/reset`, `agent context`'s
+`--target-database`, and `query run`'s `--max-rows-affected` are later work
+(`docs/open-threads.md`); gossms's `--continue-on-error`, `--statistics`,
+`plan cached`, `server memory` and `server volumes` are not ported.
 
 Code: `cmd/pgms/main.go` (mode switch), `internal/cli` (`Main`, help),
 `internal/cli/spec` (the command tree as data), `internal/cli/args` (the
@@ -235,6 +236,13 @@ Named sets:
   `create`, `temporary`, `is_template`. Every database is listed, whatever the
   role's privileges; the three privilege columns are NULL when the privileges
   were not read, or for a database created since.
+- `missing_permissions` — `permission`, `scope` (`cluster`), `commands`,
+  `effect`: each privilege a command needs beyond connecting that the role
+  is known to lack. Today one row: `pg_read_all_settings (role)`, for
+  `server info` (the file paths) and `server config list/get` (the
+  superuser-only parameters). A superuser holds it; a role whose
+  capabilities were not probed lists nothing, since "not probed" is not "not
+  held".
 - `profiles` — `name`, `server`, `database`, `max_allow`: the saved profiles,
   read ad hoc too.
 
@@ -617,6 +625,8 @@ second Ctrl+C kills the process.
 | `help [<group>] [<command>]` | read | § Help |
 | `agent guide` / `agent schema` / `agent context` | read | § Agent guide, § Agent schema, § Agent context |
 | `profile list/show/test` | read | § Profiles |
+| `server info` | read | § Server |
+| `server config list` / `server config get <name>...` | read | § Server |
 | `query classify` | read | Classifies a script without connecting (§ Safety) |
 | `query run` | read | Runs a script, gated by `--allow` on what it does (§ Running SQL); `--param` binds `$n` (§ Parameters) |
 | `query parse` | read | Record: `valid`, `statementCount` (statements the server checked), `detectedClass`; each error a `SQL_ERROR` with its script line (§ Checking SQL) |
@@ -639,6 +649,47 @@ Statements end at `;` by psql's rule (`sqltext.SplitStatements`: outside
 parentheses and a `BEGIN ATOMIC` body); there is no `GO`. `COPY … FROM
 STDIN`, `COPY … TO STDOUT` and psql's meta-commands (`\d`) are refused by the
 executor, as in the query editor.
+
+## Server
+
+`server info` is a record of what the server is (pgmo `Server.Info`):
+`serverVersion` and `majorVersion` as `agent context`'s, `versionString`
+(`server_version`, the packager's suffix kept), `versionNum`, `banner`
+(`version()`), `inRecovery`, `managedService`, `clusterName` (null when not
+set), `encoding`, `dataChecksums`, `maxConnections`,
+`superuserReservedConnections`, `startTime`, `uptimeSeconds` (on the
+server's own clock: `statement_timestamp()` less the start),
+`configLoadTime` (the last reload), and `dataDirectory`, `configFile`,
+`hbaFile` — paths on the server's host. Times are UTC,
+`2026-12-01 08:00:00.000Z`. The paths need a superuser or
+`pg_read_all_settings`: without it they are null with one warning (exit
+`0`). gossms's `server memory` and `server volumes` read SQL Server's DMVs;
+PostgreSQL shows neither through SQL, so they have no counterpart.
+
+`server config list` is `pg_settings` (gossms's `sp_configure` list), one
+row per parameter the role may see, by name: `name`, `value` (this
+session's, in `unit`: `shared_buffers` reads `16384` in `8kB`), `unit`,
+`default` (`boot_val`), `source`, `context`, `type`, `min`, `max`,
+`pending_restart`, `category`. The value is the session's, so one its
+database, role or connection set shows as that, `source` saying so.
+`--name` and `--category` keep the rows containing the text (ASCII letters
+folded, as the server compares names); `--non-default` the rows whose
+`source` is not `default`, `override` (the server's own computed value) or
+`client` (the connection's own: `application_name`); `--pending-restart`
+the rows waiting for a restart. A role neither superuser nor member of
+`pg_read_all_settings` does not see the superuser-only parameters (the file
+locations, `log_directory`, …): a warning says so.
+
+`server config get <name>...` is the list's row for each parameter named,
+in the order given (named twice, shown once), plus `reset_value`, `allowed`
+(`on, off`; an enum's values; a range with its unit), `description`,
+`source_file` and `source_line` (when `source` is `configuration file` and
+the role may see them), `can_alter_system`. A name matches as the server
+matches one (`timezone` is `TimeZone`). An unknown one is `NOT_FOUND` (exit
+`8`), the hint naming up to three parameters that contain it and, for a
+role that cannot see the superuser-only ones, that it may be one of them.
+gossms's aliases (`maxdop`) and CPU/memory context are SQL Server's and are
+not ported: PostgreSQL's names are already the short ones.
 
 ## Running SQL
 

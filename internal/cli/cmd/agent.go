@@ -17,21 +17,20 @@ import (
 // itself in. `agent guide` takes the same connection options and, given one,
 // adds this command's answer as its last section.
 //
-// Ported from gossms's agent.go. gossms's missing_permissions set and
-// --target-database wait for the first pgms command that needs a privilege
-// beyond connecting (docs/open-threads.md W15): the commands pgms has so far
-// need none, so the set would always be empty.
+// Ported from gossms's agent.go. gossms's --target-database waits for the
+// first pgms command that needs a privilege in a database it names
+// (docs/open-threads.md W15): every need so far is cluster-wide.
 func AgentContextCommand(d Deps) *spec.Command {
 	return &spec.Command{
 		Path:    []string{"agent", "context"},
-		Summary: "Show what a profile reaches: server, role, database, ceiling, databases, profiles",
+		Summary: "Show what a profile reaches: server, role, database, ceiling, databases, missing privileges, profiles",
 		Description: "Connects as every command will and reports what an agent should know before it acts: the " +
 			"server's version, whether it is a standby and the managed service it runs on, the role privileges " +
 			"are checked against (current_user) with its attributes and the predefined roles whose privileges " +
 			"it holds, the connection's database and the role's privileges there, the default --allow and the " +
 			"profile's ceiling (max_allow) that caps it, every database with whether the role may connect to " +
-			"it, and the profiles saved on this machine. A read that fails is a warning, and what it would have " +
-			"said is null.",
+			"it, the privileges commands need that the role is known to lack (missing_permissions), and the " +
+			"profiles saved on this machine. A read that fails is a warning, and what it would have said is null.",
 		Options: ConnectOptions(),
 		Class:   spec.ClassRead,
 		Run:     d.agentContext,
@@ -92,9 +91,7 @@ func (d Deps) agentContext(ctx context.Context, inv *spec.Invocation) (*output.R
 	res.Fields = slices.Concat([]output.Field{
 		{Key: "profile", Value: profile, Null: profile == ""},
 		{Key: "address", Value: sc.Address()},
-		{Key: "serverVersion", Value: srv.Version().String()},
-		{Key: "majorVersion", Value: strconv.Itoa(srv.Version().Major())},
-	}, infoFields(info), []output.Field{
+	}, versionFields(srv.Version()), infoFields(info), []output.Field{
 		{Key: "role", Value: role},
 	}, capabilityFields(caps), []output.Field{
 		{Key: "database", Value: database},
@@ -104,7 +101,7 @@ func (d Deps) agentContext(ctx context.Context, inv *spec.Invocation) (*output.R
 		{Key: "maxAllowSource", Value: source},
 	})
 
-	res.Sets = append(res.Sets, contextDatabases(ctx, srv, privs, res))
+	res.Sets = append(res.Sets, contextDatabases(ctx, srv, privs, res), missingPermissions(caps))
 	profiles, err := d.contextProfiles(cfg, profile)
 	if err != nil {
 		res.Warnings = append(res.Warnings, "Profiles were not read: "+err.Error())
@@ -224,3 +221,69 @@ func boolText(b bool) string { return strconv.FormatBool(b) }
 
 // boolCell is a bool column's cell.
 func boolCell(b bool) *string { return ptr(boolText(b)) }
+
+// permissionNeed is one privilege a command needs beyond connecting, for
+// missing_permissions. It is missing when the role's capabilities were
+// probed and it holds none of roles (a superuser holds every one); a role
+// the server does not define leaves it unknown, not missing.
+type permissionNeed struct {
+	permission string
+	roles      []string // predefined roles, holding any: not missing
+	commands   []string // the command paths it affects, as typed
+	effect     string
+}
+
+// permissionNeeds is what the implemented commands need beyond connecting.
+// Every command named here must exist (TestAgentContextNamesOnlyCommands).
+var permissionNeeds = []permissionNeed{
+	{
+		permission: readAllSettings + " (role)",
+		roles:      []string{readAllSettings},
+		commands:   []string{"server info", "server config list", "server config get"},
+		effect: "NULL, warned: the data directory and configuration file paths (server info); superuser-only " +
+			"parameters hidden, warned (server config list), and NOT_FOUND (server config get)",
+	},
+}
+
+// missing reports whether the need is known to be unmet by caps.
+func (n permissionNeed) missing(caps *pgmo.Capabilities) bool {
+	if !caps.Probed() {
+		return false
+	}
+	answered := false
+	for _, r := range n.roles {
+		if caps.InRole(r) {
+			return false
+		}
+		if _, defined := caps.PredefinedRoles[r]; defined {
+			answered = true
+		}
+	}
+	return answered
+}
+
+// missingPermissions is permissionNeeds the role is known to lack. Unprobed
+// capabilities answer nothing, so list nothing.
+func missingPermissions(caps *pgmo.Capabilities) output.Set {
+	set := output.Set{Name: "missing_permissions", Columns: []output.Column{
+		{Name: "permission"}, {Name: "scope"}, {Name: "commands"}, {Name: "effect"},
+	}}
+	for _, n := range permissionNeeds {
+		if n.missing(caps) {
+			set.Rows = append(set.Rows, []*string{ptr(n.permission), ptr("cluster"),
+				ptr(strings.Join(n.commands, ", ")), ptr(n.effect)})
+		}
+	}
+	set.TotalRowCount = len(set.Rows)
+	return set
+}
+
+// PermissionNeedCommands is every command path missing_permissions names,
+// for the test that keeps them real.
+func PermissionNeedCommands() []string {
+	var out []string
+	for _, n := range permissionNeeds {
+		out = append(out, n.commands...)
+	}
+	return out
+}

@@ -4,8 +4,8 @@
 // *output.Error it returns.
 //
 // Ported from gossms internal/cli/cmd (7fbc13e): agent context, the profile
-// group, and the query group's classify and run. The other groups are pgms's
-// later work (docs/open-threads.md).
+// group, the query and plan groups, and the server group's info and config
+// list/get. The other groups are pgms's later work (docs/open-threads.md).
 package cmd
 
 import (

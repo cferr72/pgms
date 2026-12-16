@@ -22,15 +22,23 @@ import (
 // (pg_monitor defined, not held); CONNECT and TEMPORARY on postgres (the
 // connection's database) but not CREATE; no CONNECT on secret; template0
 // takes no connections.
+//
+// The server info read shows no paths (paths nil) unless a test sets them;
+// pg_read_all_settings is defined but not held unless held says so. The
+// settings reads answer from settings (settingRow), by name for one.
 type contextFake struct {
 	infoErr, capsErr, privErr, dbErr error
 	dbRows                           [][]any // the database list
+	paths                            []any   // data directory, config file, hba file
+	held                             []string
+	settings                         [][]any
 }
 
 func newContextFake() *contextFake {
 	return &contextFake{dbRows: [][]any{
 		databaseRow("postgres", false, true), databaseRow("secret", false, true),
-		databaseRow("template0", true, false), databaseRow("unlisted", false, true)}}
+		databaseRow("template0", true, false), databaseRow("unlisted", false, true)},
+		paths: []any{nil, nil, nil}, held: []string{"pg_read_all_stats"}}
 }
 
 // server is a fresh fake answering from c: each connect gets its own, since
@@ -52,14 +60,30 @@ func (c *contextFake) server(t *testing.T) *pgmotest.Fake {
 		return pgmotest.Result{Types: []uint32{pgtype.Int4OID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID,
 			pgtype.Int4OID, pgtype.Int4OID, pgtype.TimestamptzOID, pgtype.TimestamptzOID, pgtype.TextOID,
 			pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID,
-			pgtype.BoolOID}, Rows: [][]any{{int32(180001), "18.1", "PostgreSQL 18.1 on x86_64", false,
-			int32(100), int32(3), start, start, "18/main", "UTF8", true, nil, nil, nil, []string{}, false}}}
+			pgtype.BoolOID, pgtype.TimestamptzOID}, Rows: [][]any{{int32(180001), "18.1", "PostgreSQL 18.1 on x86_64", false,
+			int32(100), int32(3), start, start, "18/main", "UTF8", true, c.paths[0], c.paths[1], c.paths[2],
+			[]string{}, false, start.Add(90 * time.Minute)}}}
 	}))
 	// pgmo's capabilitiesQuery: role, five attributes, the defined and the
 	// held predefined roles, every role with its usage, admin and superuser.
-	f.On("pg_has_role", failing(&c.capsErr, pgmotest.Rows([]any{"app_reader", false, false, true, false, false,
-		[]string{"pg_monitor", "pg_read_all_stats"}, []string{"pg_read_all_stats"},
-		[]string{"app_reader"}, []bool{true}, []bool{false}, []bool{false}})))
+	f.On("pg_has_role", failing(&c.capsErr, func(pgmotest.Query) pgmotest.Result {
+		return pgmotest.Result{Rows: [][]any{{"app_reader", false, false, true, false, false,
+			[]string{"pg_monitor", "pg_read_all_settings", "pg_read_all_stats"}, c.held,
+			[]string{"app_reader"}, []bool{true}, []bool{false}, []bool{false}}}}
+	}))
+	// pgmo's settingSelect: the list, or one name ($1, folded).
+	f.On("FROM pg_catalog.pg_settings s\nWHERE true", func(q pgmotest.Query) pgmotest.Result {
+		rows := c.settings
+		if name, ok := q.Arg(0).(string); ok {
+			rows = nil
+			for _, r := range c.settings {
+				if strings.EqualFold(r[0].(string), name) {
+					rows = append(rows, r)
+				}
+			}
+		}
+		return pgmotest.Result{Types: settingTypes, Rows: rows}
+	})
 	// pgmo's databasePrivilegesQuery: name, CREATE, CONNECT, TEMPORARY,
 	// datallowconn, invalid.
 	f.On("has_database_privilege", failing(&c.privErr, pgmotest.Rows(
@@ -70,6 +94,23 @@ func (c *contextFake) server(t *testing.T) *pgmotest.Fake {
 		return pgmotest.Result{Types: databaseTypes, Rows: c.dbRows}
 	}))
 	return f
+}
+
+// settingTypes are pgmo's settingSelect columns' types.
+var settingTypes = []uint32{pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
+	pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
+	pgtype.TextArrayOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.Int4OID, pgtype.BoolOID,
+	pgtype.BoolOID}
+
+// settingRow is a pg_settings row in settingSelect's order: an integer
+// parameter of the given unit, category and source, its range 0 to 100.
+func settingRow(name, value, unit, category, source string, pending bool) []any {
+	file, line := "", int32(0)
+	if source == "configuration file" {
+		file, line = "/etc/postgresql/18/main/postgresql.conf", 42
+	}
+	return []any{name, value, unit, category, "What " + name + " does.", "", "sighup", "integer", source,
+		"0", "100", []string{}, "1", value, file, line, pending, false}
 }
 
 var databaseTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,

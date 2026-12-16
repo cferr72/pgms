@@ -41,21 +41,24 @@ delete an item here when done. Order is a suggestion.
   framework (`cli.Main`, spec, args, output, audit, help, `agent
   guide/schema`), `version`, `profile list/show/test`, `query
   classify/run/parse` (`--allow`, `--dry-run`, `--transaction`, `--timeout`,
-  `--param`), `plan estimated/actual`, the PostgreSQL classifier and `agent
-  context` with the guide's environment section. Still to port from gossms's
-  `internal/cli`: `agent context`'s `missing_permissions` set and
-  `--target-database`, with the first command that needs a privilege beyond
-  CONNECT (the `monitor` reads: `pg_read_all_stats`; `server config`:
-  `pg_read_all_settings`) — until then the set would always be empty;
-  `query run`'s `--max-rows-affected` (needs the writes' targets checked for
-  triggers and cascading foreign keys, as gossms's `checkWriteTargets`); the
-  read groups `server`, `db`, `object`, `script`, `data`, `monitor`,
-  `security`; the writing groups (`db set`, `server config set`, `maint`,
-  `security grant/revoke`, cron jobs) with gossms's `write.go` gate and
-  `--confirm`. gossms's `--continue-on-error` and `--statistics` are dropped
-  (pgms stops at the first error, `docs/decisions.md` § Query execution; no
-  STATISTICS IO), and `plan cached` (PostgreSQL keeps no plan readable by
-  handle; pg_stat_statements has no plans).
+  `--param`), `plan estimated/actual`, the PostgreSQL classifier, `agent
+  context` with the guide's environment section and `missing_permissions`,
+  `server info` and `server config list/get`. Still to port from gossms's
+  `internal/cli`: `agent context`'s `--target-database`, with the first
+  command that needs a privilege in a database it names; `query run`'s
+  `--max-rows-affected` (needs the writes' targets checked for triggers and
+  cascading foreign keys, as gossms's `checkWriteTargets`); `server log`
+  (pgmo `ServerLog`/`LogFiles`); the read groups `db`, `object`, `script`,
+  `data`, `monitor`, `security`; the writing groups (`db set`, `server
+  config set/reset` over ALTER SYSTEM and a reload, `maint`, `security
+  grant/revoke`, cron jobs) with gossms's `write.go` gate and `--confirm`.
+  Each command that needs a privilege beyond CONNECT adds its row to
+  `permissionNeeds` (`internal/cli/cmd/agent.go`). gossms's
+  `--continue-on-error` and `--statistics` are dropped (pgms stops at the
+  first error, `docs/decisions.md` § Query execution; no STATISTICS IO),
+  and `plan cached` (PostgreSQL keeps no plan readable by handle;
+  pg_stat_statements has no plans), `server memory` and `server volumes`
+  (SQL Server DMVs; PostgreSQL shows neither through SQL).
 - **W16 tuikit changes (announce first, note impact on gossms, record in
   `PLAN.md` § tuikit changes)**: `TypedConfirmDialog` option for DROP DATABASE
   WITH (FORCE) (§ P8.7a); per-row lock in `ToggleGridRow` (§ P8.6, P8.7b); RadioBox

@@ -4,13 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
+
+	"github.com/radix29/pgmo"
 
 	"github.com/radix29/pgms/internal/cli/connect"
 	"github.com/radix29/pgms/internal/cli/output"
 	"github.com/radix29/pgms/internal/cli/spec"
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
+	"github.com/radix29/pgms/internal/query"
 )
 
 // profileOption is --profile, the saved connection a command connects
@@ -50,6 +54,54 @@ func (d Deps) dial(ctx context.Context, inv *spec.Invocation, cfg *config.Config
 		inv.Audit.Login = sc.User()
 	}
 	return t, sc, nil
+}
+
+// connectServer resolves inv's profile and connects: what a read command
+// that needs only the server does first. res's header names the target.
+func (d Deps) connectServer(ctx context.Context, inv *spec.Invocation, res *output.Result) (*db.ServerConn, error) {
+	cfg, profile, _, err := d.profileCeiling(inv)
+	if err != nil {
+		return nil, err
+	}
+	_, sc, err := d.dial(ctx, inv, cfg, profile, res)
+	return sc, err
+}
+
+// readError maps a pgmo read's failure to the envelope's code: NOT_FOUND for
+// pgmo's ErrNotFound, PERMISSION_DENIED when the server says the role lacks
+// a privilege or pgmo that a definition is hidden from it, UNSUPPORTED for a
+// request pgmo or the server's version has no form for, SQL_ERROR for any
+// other server error, CONNECTION_FAILED for a broken connection,
+// GENERAL_ERROR otherwise. An *output.Error passes through.
+func readError(err error) *output.Error {
+	if e, ok := errors.AsType[*output.Error](err); ok {
+		return e
+	}
+	msg := err.Error()
+	switch {
+	case errors.Is(err, pgmo.ErrNotFound):
+		return output.NewError(output.CodeNotFound, msg, "")
+	case errors.Is(err, pgmo.ErrDefinitionHidden):
+		// Checked before ErrUnsupported, which it also wraps: a privilege
+		// (or a superuser) answers it, not another server.
+		return output.NewError(output.CodePermissionDenied, msg,
+			"The role may not see what this read needs (the message names it). Use a role that may, or a superuser.")
+	case errors.Is(err, pgmo.ErrUnsupported), errors.Is(err, pgmo.ErrUnsupportedVersion):
+		return output.NewError(output.CodeUnsupported, msg, "")
+	}
+	if pe, ok := pgmo.AsPgError(err); ok {
+		e := sqlError(query.Message{Err: pe})
+		if e.Code == output.CodePermissionDenied {
+			// sqlError's hint is query run's, about a script.
+			e.Hint = "The role lacks a privilege this read needs: the message names the object. " +
+				"Use a role that has it, or have it granted."
+		}
+		return e
+	}
+	if _, ok := errors.AsType[net.Error](err); ok {
+		return output.NewError(output.CodeConnectionFailed, msg, "")
+	}
+	return output.NewError(output.CodeGeneralError, msg, "")
 }
 
 // noteTarget records in the audit facts where the call connects, read
