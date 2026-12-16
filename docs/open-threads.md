@@ -144,7 +144,7 @@ action, in gossms's position, its key added to `helpLines` in the same change
   Edit's editor items, Find/Replace (Ctrl+F, F3), Alt+Z; the
   plan items and toggles (P12); the status bar's "N servers connected"
   suffix ("N tasks running" landed with P10.3).
-- **Later**: Help > Check for Updates (P15). Tools > Activity Monitor and
+- **Later**: nothing in Help — Check for Updates landed with P15.2.5. Tools > Activity Monitor and
   the toolbar's 📈 landed with P11.2. Tools > Background Tasks and the `loop.Tasks` registry landed with
   P10.3, Generate Scripts being the first long-running task.
 
@@ -890,3 +890,70 @@ gokit (D11) was extracted from gossms `765e0891e2a3`; gossms still has its own
 deferred gossms's switch (2026-12-02; `PLAN.md` § gossms switch to gokit,
 G1–G5). Until it happens, a fix in any of them has to land in both places.
 gokit also has no commits or tags yet, which the switch needs first.
+
+## Packaging: .sql file association
+
+- **macOS has no `.sql` association** (as gossms). Linux lists pgMS under
+  Open With via `MimeType=` in `packaging/linux/pgms.desktop`; pgms has no
+  Windows Store package (out of plan), so the Windows archive registers
+  nothing. A Homebrew formula cannot add one, because LaunchServices learns
+  document types only from an `.app` bundle's `Info.plist`
+  (`CFBundleDocumentTypes` plus a `UTImportedTypeDeclarations` entry for
+  `.sql`). Closing this would take a launcher `pgMS.app` that runs
+  `pgms <file>` in a terminal, a Homebrew Cask that installs it, and
+  Developer ID signing plus notarization.
+- **The Linux association was checked with `gio mime`, not a double-click in
+  a desktop session** (P15.2.4), and under Linuxbrew it is usually invisible:
+  `/home/linuxbrew/.linuxbrew/share` is not on `XDG_DATA_DIRS` by default.
+  The same applies to the launcher itself.
+
+## P15.2 packaging: what a release run still needs
+
+- **Homebrew deploy key** (P15.2.2): the `homebrew` job checks out
+  `radix29/homebrew-tap` with `secrets.HOMEBREW_TAP_DEPLOY_KEY`, which
+  radix29/pgms does not have yet (it has no secrets at all), and the tap's
+  only deploy key is gossms's. Before the first tag the author adds a
+  write-enabled deploy key "pgms release workflow" on the tap and its
+  private half as that secret on radix29/pgms. Until then the job fails at
+  checkout, after the release itself has published (it does not block it).
+- **APT deploy key and signing key** (P15.2.3): the `apt` job needs
+  `secrets.APT_REPO_DEPLOY_KEY` (a write-enabled deploy key "pgms release
+  workflow" on `radix29/apt`, whose only key is gossms's) and
+  `secrets.APT_REPO_GPG_KEY` (the private half of the existing repository
+  key, the one published as `gossms.asc` — the same value gossms holds).
+  Both are the author's to add on radix29/pgms. Missing either fails the job
+  at checkout or signing, after the release has published.
+- **radix29/apt's README** documents only gossms, and its keyring/list
+  file names are `gossms.*`. The workflow never touches it; the author adds
+  a pgms install section (`apt-get install pgms`, same key and source line —
+  one source line serves both packages).
+- **gossms's `apt` job omits `dpkg-scanpackages --multiversion`** (gossms
+  bug, at the baseline and on `origin/main`): its comment says the index
+  lists every version, but it keeps only the newest per package — the live
+  index lists gossms 1.0.2 alone though the pool holds 15 versions. pgms's
+  job passes `--multiversion`, so a pgms release republishes every gossms
+  version; the next gossms release drops older versions again, of both
+  packages (`apt-get install pgms=<old>` breaks until pgms's next release).
+  Not ported as-is; report to gossms.
+- **Concurrent pushes to radix29/apt**: gossms and pgms both push there; if
+  both release at once the second push is rejected (non-fast-forward) and
+  its `apt` job fails — re-run it.
+- **Never run in Actions**: the render, commit and verify steps were
+  dry-run locally only; the first real run is the v0.1.0 tag.
+
+## P15.2.5 Check for Updates by install channel: what was not exercised
+
+- **No live success against radix29/pgms**: it has no published release, so
+  the real check reports "github returned 404 Not Found" until v0.1.0. The success path was driven against gossms's releases API in a
+  throwaway build.
+- **APT detection was not run against a real install**: `pgms.list` matching
+  is unit-tested on a stand-in list; installing the `.deb` needs root. The
+  Homebrew path was driven from a fake `Cellar/pgms/<v>/bin` with the
+  `bin/` symlink on Linux, not a real `brew install` or macOS.
+- **The Store channel is still gossms's `AppxManifest.xml` file check**
+  (`version.StoreInstall`), not `GetCurrentPackageFullName`: a Win32 call
+  needs a `_windows.go` file, which the existing comment rules out. Hiding
+  the menu item has not been seen in a real MSIX install (no Store package
+  yet).
+- **gossms has no install-channel check**: report to gossms (its Homebrew
+  and APT users are sent to the GitHub download).

@@ -147,7 +147,7 @@ pgms/
 │   ├── scripting/           # Script As without a screen: per family, the verbs and their pgmo Scripter call; shared with the CLI
 │   ├── sqltext/             # the one PostgreSQL lexer: tokens, statement splitter, StatementAt
 │   ├── format/              # Format Document: the PostgreSQL SQL style; JSON and XML come from gokit
-│   ├── version/             # pgms version metadata (ldflags → BuildInfo → "(devel)")
+│   ├── version/             # pgms version metadata (ldflags → BuildInfo → "(devel)"; InstallChannel: Store/Homebrew/APT/release)
 │   ├── cli/                 # the command line (P16): spec, args, connect, output, safety, audit, agent, cmd, clitest
 │   └── tui/                 # the application: app shell, Object Explorer, Details, Properties, query panels, dialogs
 │       ├── generate_scripts_dialog.go # Generate Scripts... on a database: General (engine pgMS or the local pg_dump --schema-only, privileges, query window or file) and Objects (scripting.ObjectGroups ticks); runs as a Background Task
@@ -324,6 +324,8 @@ pgms/
 │       ├── tree_node.go     # NodeType (the tree's node kinds), nodeData (the PostgreSQL payload of a node), nodeKey
 │       ├── tree_node_icons.go # nodeIcon: a node's glyph per icon style, folder open/closed, dimmed
 │       ├── tree_node_kinds.go # nodeKinds: one row per NodeType (folder/object/expandable, display name, glyphs)
+│       ├── update_check.go  # Help > Check for Updates: the GitHub releases API, semver compare; a Store install makes no request
+│       ├── update_dialog.go # UpdateDialog: installed vs. latest release, then the releases link or, for Homebrew/APT, the upgrade command
 │       ├── view_props.go    # View Properties (General: owner, check option, security_barrier/invoker; Definition; Columns; Privileges; Comment) and Materialized View Properties (General, Definition, Columns, Storage, Privileges, Comment)
 │       └── viewer_panel.go  # viewerPanel (gossms's): a toolbar row over a grid and a details pane either side of a splitter — the Server Log viewer's shell
 └── docs/                    # PLAN, testing (lab), verification, ui-rules, db-rules, decisions, open-threads, cli; ico/, release/

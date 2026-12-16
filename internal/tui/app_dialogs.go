@@ -88,6 +88,7 @@ func newAppProgressDialog(*App) *dialogs.ProgressDialog {
 // new one also goes in everyDialog (app_dialogs_test.go).
 func (a *App) helpDialog() *HelpDialog       { return dialogOf(a, NewHelpDialog) }
 func (a *App) optionsDialog() *OptionsDialog { return dialogOf(a, NewOptionsDialog) }
+func (a *App) updateDialog() *UpdateDialog   { return dialogOf(a, NewUpdateDialog) }
 func (a *App) keyDiagDialog() *dialogs.KeyDiagnosticsDialog {
 	return dialogOf(a, newAppKeyDiagDialog)
 }

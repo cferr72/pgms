@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=pgMS
+GenericName=PostgreSQL Management Studio
+Comment=Terminal management studio for PostgreSQL
+Exec=pgms %f
+Icon=pgms
+Terminal=true
+Categories=Development;Database;
+Keywords=SQL;PostgreSQL;Postgres;Database;
+MimeType=application/sql;text/x-sql;

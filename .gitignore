@@ -8,6 +8,11 @@
 *.so
 *.dylib
 
+# Windows resources go-winres generates in cmd/pgms during a release build
+# (.github/workflows/release.yml); never committed — a stale one would carry
+# the wrong version string.
+*.syso
+
 # Binaries `go build -o <name> ./cmd/<name>` leaves in the repo root (pgms,
 # amdemo, plandemo, and any throwaway cmd), and Unix binaries in dist/. Not
 # bin/: it holds tracked scripts (bin/pgx).

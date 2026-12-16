@@ -18,7 +18,7 @@ in pgMS's terms and add a pointer to its test.
 
 Rules that name a SQL Server feature (Agent, Always On, Query Store, Live
 Query Statistics, Extended Events) apply to the pgMS feature that replaces it
-(`PLAN.md` § Feature-parity analysis) when the mechanism is the same.
+(the SQL Server → PostgreSQL mapping is in `docs/decisions.md`) when the mechanism is the same.
 
 ## pgMS-specific
 

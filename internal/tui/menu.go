@@ -89,13 +89,24 @@ func (a *App) buildMenus() []controls.Menu {
 			{Divider: true},
 			{Label: "Options", Action: func() { a.optionsDialog().Show() }},
 		}},
-		{Label: "Help", Items: []controls.MenuItem{
-			{Label: "Help", Shortcut: "F1", Action: func() { a.helpDialog().Show() }},
-			{Label: "Key Diagnostics", Action: func() { a.keyDiagDialog().Show() }},
-			{Divider: true},
-			{Label: "About pgMS", Action: func() { a.showAbout() }},
-		}},
+		a.helpMenu(),
 	}
+}
+
+// helpMenu is the Help menu. Check for Updates is left out of a Microsoft
+// Store install, whose updates the Store owns (Store policy 10.2, gossms
+// docs/release/windows_store.md § 7; P15.2.5).
+func (a *App) helpMenu() controls.Menu {
+	items := []controls.MenuItem{
+		{Label: "Help", Shortcut: "F1", Action: func() { a.helpDialog().Show() }},
+		{Label: "Key Diagnostics", Action: func() { a.keyDiagDialog().Show() }},
+		{Divider: true},
+	}
+	if version.InstallChannel() != version.ChannelStore {
+		items = append(items, controls.MenuItem{Label: "Check for Updates", Action: func() { a.checkForUpdates() }})
+	}
+	items = append(items, controls.MenuItem{Label: "About pgMS", Action: func() { a.showAbout() }})
+	return controls.Menu{Label: "Help", Items: items}
 }
 
 // selectStatementAtCursor runs Query > Execute at Cursor on the active

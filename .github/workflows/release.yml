@@ -1,0 +1,639 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: ubuntu-latest
+
+    env:
+      APP_NAME: pgms
+      MAIN_PACKAGE: ./cmd/pgms
+      CGO_ENABLED: "0"
+      # Placeholder only — the real value is set at runtime by the "Set
+      # release version" step via $GITHUB_ENV. Declared here purely so
+      # editor/linter static analysis recognizes env.VERSION as a known key.
+      VERSION: ""
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set release version
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME}"
+          else
+            VERSION="$(git describe --tags --abbrev=0)"
+          fi
+
+          if [ -z "${VERSION}" ]; then
+            echo "Error: no Git tag found. Create a tag first, for example: git tag v0.0.2" >&2
+            exit 1
+          fi
+
+          echo "VERSION=${VERSION}" >> "${GITHUB_ENV}"
+          echo "Using release version: ${VERSION}"
+
+      - name: Run tests
+        # -race needs cgo, which the job-level CGO_ENABLED=0 (kept for the
+        # release builds below) would refuse; this step alone turns it on.
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 ./...
+
+      - name: Generate Windows resources (icon, version info)
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # go build links any .syso in the main package automatically. The
+          # _windows_<arch> filename suffix is a build constraint, so each
+          # Windows target links only its own and the other targets ignore
+          # both — no CGO, no build tags. Generated here only, never
+          # committed (.gitignore'd): a stale checked-in .syso would carry
+          # the wrong version string. go-winres wants a dotted numeric
+          # version, hence the stripped "v".
+          go install github.com/tc-hib/go-winres@v0.3.3
+          go-winres simply \
+            --arch amd64,arm64 \
+            --out "${MAIN_PACKAGE}/rsrc" \
+            --icon docs/ico/win/pgms.ico \
+            --manifest cli \
+            --product-name pgMS \
+            --file-description "pgMS - terminal PostgreSQL Management Studio" \
+            --original-filename "${APP_NAME}.exe" \
+            --product-version "${VERSION#v}" \
+            --file-version "${VERSION#v}"
+          ls -l "${MAIN_PACKAGE}"/*.syso
+
+      - name: Build release binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p dist
+
+          COMMIT="${GITHUB_SHA:0:12}"
+          DATE="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          VERSION_PKG="github.com/radix29/pgms/internal/version"
+
+          # pgMS only claims Linux/macOS/Windows support (see README.md) —
+          # deliberately not the full `go tool dist list` matrix, some of
+          # which (e.g. android/*) doesn't even build for this codebase.
+          TARGETS=(
+            "windows/amd64"
+            "windows/arm64"
+            "linux/amd64"
+            "linux/arm64"
+            "darwin/amd64"
+            "darwin/arm64"
+          )
+
+          for target in "${TARGETS[@]}"; do
+            GOOS="${target%/*}"
+            GOARCH="${target#*/}"
+
+            echo "Building ${APP_NAME} ${VERSION} for ${GOOS}/${GOARCH}"
+
+            output_dir="dist/${APP_NAME}_${VERSION}_${GOOS}_${GOARCH}"
+            mkdir -p "${output_dir}"
+
+            binary_name="${APP_NAME}"
+            if [ "${GOOS}" = "windows" ]; then
+              binary_name="${APP_NAME}.exe"
+            fi
+
+            GOOS="${GOOS}" GOARCH="${GOARCH}" CGO_ENABLED=0 \
+              go build \
+                -trimpath \
+                -ldflags "-s -w -X ${VERSION_PKG}.Version=${VERSION} -X ${VERSION_PKG}.Commit=${COMMIT} -X ${VERSION_PKG}.Date=${DATE}" \
+                -o "${output_dir}/${binary_name}" \
+                "${MAIN_PACKAGE}"
+
+            if [ -f README.md ]; then
+              cp README.md "${output_dir}/"
+            fi
+
+            if [ -f LICENSE ]; then
+              cp LICENSE "${output_dir}/"
+            fi
+
+            # The Linux archives carry an XDG share/ tree — the hicolor icons
+            # and a Terminal=true launcher — so the Homebrew formula and the
+            # apt job (P15.2.2, P15.2.3) install them from the same
+            # checksummed archive rather than from a checkout of this
+            # repository. The generator's .generated marker is not an icon
+            # and stays out.
+            if [ "${GOOS}" = "linux" ]; then
+              mkdir -p "${output_dir}/share/icons" "${output_dir}/share/applications"
+              cp -r docs/ico/linux/hicolor "${output_dir}/share/icons/"
+              find "${output_dir}/share/icons" -name .generated -delete
+              cp packaging/linux/pgms.desktop "${output_dir}/share/applications/"
+            fi
+
+            if [ "${GOOS}" = "windows" ]; then
+              (cd dist && zip -q -r "${APP_NAME}_${VERSION}_${GOOS}_${GOARCH}.zip" "${APP_NAME}_${VERSION}_${GOOS}_${GOARCH}")
+            else
+              tar -C dist -czf "dist/${APP_NAME}_${VERSION}_${GOOS}_${GOARCH}.tar.gz" "${APP_NAME}_${VERSION}_${GOOS}_${GOARCH}"
+            fi
+
+            rm -rf "${output_dir}"
+          done
+
+      - name: Generate checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum * > checksums.txt
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign checksums with cosign
+        shell: bash
+        run: |
+          set -euo pipefail
+          cosign sign-blob \
+            --yes \
+            --bundle dist/checksums.txt.bundle \
+            dist/checksums.txt
+
+      - name: Create GitHub release and upload assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.VERSION }}
+          name: pgms ${{ env.VERSION }}
+          draft: false
+          prerelease: false
+          files: |
+            dist/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  homebrew:
+    name: Bump the Homebrew tap
+    runs-on: ubuntu-latest
+    needs: release
+    # Only a real tag has a published release to point the formula at; a
+    # workflow_dispatch run would otherwise publish a formula whose URLs 404.
+    if: github.ref_type == 'tag'
+
+    steps:
+      - name: Check out the tap
+        uses: actions/checkout@v4
+        with:
+          repository: radix29/homebrew-tap
+          # GITHUB_TOKEN cannot write to another repository. This is the
+          # private half of a write-enabled deploy key registered on
+          # radix29/homebrew-tap ("pgms release workflow") — scoped to that
+          # one repository, unlike a PAT, and it does not expire. ssh-key also
+          # makes checkout set the remote to SSH, so the push below needs no
+          # further credential.
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          path: tap
+
+      - name: Render Formula/pgms.rb
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          # No `version` line in the formula: Homebrew scans it from the URL
+          # (…/download/v0.0.12/pgms_v0.0.12_…), and `brew audit --strict`
+          # flags an explicit one as redundant.
+          BASE="https://github.com/radix29/pgms/releases/download/${TAG}"
+
+          # The release job published checksums.txt alongside the archives.
+          # Reading it back (rather than re-hashing a local dist/) also proves
+          # every asset the formula references is really downloadable.
+          curl -fsSL -o checksums.txt "${BASE}/checksums.txt"
+
+          # Resolved before the heredoc, never inside it: a command
+          # substitution runs in a subshell, so an `exit 1` there would abort
+          # only that subshell and `set -e` would not see it. A missing
+          # checksum would render a formula with an empty sha256 field and
+          # push it. Ask for every hash up front and fail here instead.
+          sha_for() {
+            local name="$1" sha
+            sha="$(awk -v n="${name}" '$2 == n || $2 == "*" n { print $1 }' checksums.txt)"
+            if [ ${#sha} -ne 64 ]; then
+              echo "Error: no sha256 for ${name} in checksums.txt" >&2
+              return 1
+            fi
+            printf '%s' "${sha}"
+          }
+
+          darwin_arm64="pgms_${TAG}_darwin_arm64.tar.gz"
+          darwin_amd64="pgms_${TAG}_darwin_amd64.tar.gz"
+          linux_arm64="pgms_${TAG}_linux_arm64.tar.gz"
+          linux_amd64="pgms_${TAG}_linux_amd64.tar.gz"
+
+          darwin_arm64_sha="$(sha_for "${darwin_arm64}")"
+          darwin_amd64_sha="$(sha_for "${darwin_amd64}")"
+          linux_arm64_sha="$(sha_for "${linux_arm64}")"
+          linux_amd64_sha="$(sha_for "${linux_amd64}")"
+
+          mkdir -p tap/Formula
+          cat > tap/Formula/pgms.rb <<FORMULA
+          # Generated by .github/workflows/release.yml in radix29/pgms.
+          # Do not edit by hand — the next release overwrites this file.
+          class Pgms < Formula
+            desc "Terminal management studio for PostgreSQL"
+            homepage "https://github.com/radix29/pgms"
+            license "GPL-3.0-or-later"
+
+            livecheck do
+              url :stable
+              strategy :github_latest
+            end
+
+            on_macos do
+              on_arm do
+                url "${BASE}/${darwin_arm64}"
+                sha256 "${darwin_arm64_sha}"
+              end
+              on_intel do
+                url "${BASE}/${darwin_amd64}"
+                sha256 "${darwin_amd64_sha}"
+              end
+            end
+
+            on_linux do
+              on_arm do
+                url "${BASE}/${linux_arm64}"
+                sha256 "${linux_arm64_sha}"
+              end
+              on_intel do
+                url "${BASE}/${linux_amd64}"
+                sha256 "${linux_amd64_sha}"
+              end
+            end
+
+            def install
+              bin.install "pgms"
+              # Launcher and icons; only the Linux archives carry share/.
+              share.install "share/applications", "share/icons" if OS.linux?
+            end
+
+            test do
+              assert_match version.to_s, shell_output("#{bin}/pgms --version")
+            end
+          end
+          FORMULA
+
+          cat tap/Formula/pgms.rb
+
+      - name: Commit and push
+        shell: bash
+        working-directory: tap
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Stage first, then compare against the index. `git diff` alone
+          # reports no change for a file git has never tracked, so on the very
+          # first release the guard below would declare the formula "up to
+          # date" and push nothing (goSSMS's tap shipped with no formula that
+          # way for its whole v0.0.10 cycle). pgMS's first release is exactly
+          # that case. --cached sees a newly added file as a change.
+          git add Formula/pgms.rb
+          if git diff --cached --quiet -- Formula/pgms.rb; then
+            echo "Formula already up to date for ${TAG}; nothing to push."
+            exit 0
+          fi
+
+          git commit -m "pgms ${TAG}"
+          git push
+
+      - name: Verify the tap really carries this version
+        shell: bash
+        working-directory: tap
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          VERSION="${TAG#v}"
+
+          # Read the formula back off the remote rather than trusting the step
+          # above. Its guard exits 0 whenever it believes there is nothing to
+          # push, which is exactly how goSSMS v0.0.10 shipped an empty tap on
+          # a green job; asking the remote is the only check that makes a no-op push
+          # and a real one look different.
+          #
+          # git, not raw.githubusercontent.com: the raw CDN serves a cached
+          # copy for minutes after a push and would fail this step for a tap
+          # that is in fact correct.
+          git fetch --quiet origin
+          branch="$(git rev-parse --abbrev-ref HEAD)"
+
+          if ! published="$(git show "origin/${branch}:Formula/pgms.rb" 2>&1)"; then
+            echo "Error: origin/${branch} has no Formula/pgms.rb." >&2
+            printf '%s\n' "${published}" >&2
+            exit 1
+          fi
+
+          # The formula has no `version` line — Homebrew scans the version from
+          # the URL — so the URLs are what carry the tag. Require all four
+          # archives, and every url line, to point at this tag's release: a
+          # count alone would pass a formula still half on the previous one.
+          base="https://github.com/radix29/pgms/releases/download/${TAG}/"
+          total="$(grep -cE '^[[:space:]]*url "' <<<"${published}" || true)"
+          current="$(grep -cF "url \"${base}pgms_${TAG}_" <<<"${published}" || true)"
+          if [ "${total}" -ne 4 ] || [ "${current}" -ne 4 ]; then
+            echo "Error: origin/${branch} Formula/pgms.rb has ${current} of ${total} archive URLs on ${TAG}; expected 4 of 4." >&2
+            echo "--- what the tap actually holds ---" >&2
+            printf '%s\n' "${published}" >&2
+            exit 1
+          fi
+
+          echo "Tap verified: origin/${branch} Formula/pgms.rb points all four archives at ${TAG} (version ${VERSION})."
+
+  apt:
+    name: Publish the apt repository
+    runs-on: ubuntu-latest
+    needs: release
+    # As with the tap: only a real tag has published assets to package.
+    if: github.ref_type == 'tag'
+
+    steps:
+      - name: Check out the apt repository
+        uses: actions/checkout@v4
+        with:
+          repository: radix29/apt
+          # Write-enabled deploy key on radix29/apt ("pgms release workflow");
+          # GITHUB_TOKEN cannot write to another repository. ssh-key also
+          # points the remote at SSH, so the push needs no further credential.
+          ssh-key: ${{ secrets.APT_REPO_DEPLOY_KEY }}
+          path: apt
+
+      - name: Build the .deb packages
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          VERSION="${TAG#v}"
+          BASE="https://github.com/radix29/pgms/releases/download/${TAG}"
+
+          mkdir -p debs
+          curl -fsSL -o checksums.txt "${BASE}/checksums.txt"
+
+          for arch in amd64 arm64; do
+            archive="pgms_${TAG}_linux_${arch}.tar.gz"
+            curl -fsSL -o "${archive}" "${BASE}/${archive}"
+
+            # The release publishes checksums; a package built from an archive
+            # that was not verified would launder a corrupted download into a
+            # signed repository, which is the one thing signing is meant to
+            # prevent.
+            grep -F " ${archive}" checksums.txt | sha256sum -c -
+
+            rm -rf "extract_${arch}"
+            mkdir "extract_${arch}"
+            tar -C "extract_${arch}" --strip-components=1 -xzf "${archive}"
+
+            root="pkgroot_${arch}"
+            rm -rf "${root}"
+            mkdir -p "${root}/DEBIAN" "${root}/usr/bin" "${root}/usr/share/doc/pgms"
+
+            install -m 0755 "extract_${arch}/pgms" "${root}/usr/bin/pgms"
+            install -m 0644 "extract_${arch}/LICENSE" "${root}/usr/share/doc/pgms/copyright"
+
+            # Menu launcher and hicolor icons. No postinst: hicolor-icon-theme
+            # and desktop-file-utils refresh their caches via dpkg triggers.
+            install -Dm0644 "extract_${arch}/share/applications/pgms.desktop" \
+              "${root}/usr/share/applications/pgms.desktop"
+            cp -r "extract_${arch}/share/icons" "${root}/usr/share/"
+            find "${root}/usr/share/icons" -type f -exec chmod 0644 {} +
+
+            # dpkg-deb --root-owner-group fixes ownership but not mode, and the
+            # runner's umask leaves directories group-writable, which dpkg
+            # flags. Set them explicitly.
+            find "${root}" -type d -exec chmod 0755 {} +
+
+            installed_size="$(du -sk "${root}/usr" | cut -f1)"
+
+            cat > "${root}/DEBIAN/control" <<CONTROL
+          Package: pgms
+          Version: ${VERSION}
+          Architecture: ${arch}
+          Maintainer: radix29 <radu_colceriu@hotmail.com>
+          Installed-Size: ${installed_size}
+          Section: database
+          Priority: optional
+          Homepage: https://github.com/radix29/pgms
+          Description: Terminal management studio for PostgreSQL
+           pgMS is a portable, cross-platform terminal TUI for managing
+           PostgreSQL, the PostgreSQL counterpart of goSSMS. It connects to
+           PostgreSQL 15 and later, and offers an object explorer, a query
+           editor with results grids, execution plans, and property sheets for
+           server and database objects.
+           .
+           The binary is statically linked and has no runtime dependencies.
+          CONTROL
+
+          # The heredoc above is indented to match this YAML block; strip that
+          # indentation back off so the control file is valid.
+          sed -i 's/^          //' "${root}/DEBIAN/control"
+
+            dpkg-deb --root-owner-group --build "${root}" \
+              "debs/pgms_${VERSION}_${arch}.deb"
+          done
+
+          ls -l debs
+
+      - name: Regenerate the repository indices
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cd apt
+          mkdir -p pool/main/p/pgms
+          cp ../debs/*.deb pool/main/p/pgms/
+
+          # Every index is rebuilt from the whole pool, never appended to: the
+          # repository is shared with gossms, so the pool holds both packages
+          # and each workflow's index must list the other's too. Packages lists
+          # every version apt may install, so an index carrying only the
+          # newest entry would silently make older versions uninstallable and
+          # break `apt-get install pgms=<old>`. --multiversion is what makes
+          # that true: without it dpkg-scanpackages keeps only the newest
+          # version of each package (gossms's job, at the pgms baseline, omits
+          # it and its index lists one version).
+          for arch in amd64 arm64; do
+            mkdir -p "dists/stable/main/binary-${arch}"
+            dpkg-scanpackages --multiversion --arch "${arch}" pool /dev/null \
+              > "dists/stable/main/binary-${arch}/Packages"
+            gzip -9kf "dists/stable/main/binary-${arch}/Packages"
+          done
+
+          python3 - <<'RELEASE'
+          import datetime, hashlib, os
+
+          base = "dists/stable"
+          entries = []
+          for root, _, names in os.walk(base):
+              for name in names:
+                  if name in ("Release", "InRelease", "Release.gpg"):
+                      continue
+                  path = os.path.join(root, name)
+                  with open(path, "rb") as fh:
+                      data = fh.read()
+                  entries.append((os.path.relpath(path, base), len(data), data))
+
+          # The repository-wide fields are gossms's, byte for byte: both
+          # workflows write this file, and a field that differed would flip
+          # with every release of either.
+          out = ["""Origin: radix29
+          Label: radix29 apt repository
+          Suite: stable
+          Codename: stable
+          Architectures: amd64 arm64
+          Components: main
+          Description: goSSMS and other radix29 tools
+          Date: {}
+          """.format(
+              datetime.datetime.now(datetime.UTC).strftime("%a, %d %b %Y %H:%M:%S UTC")
+          ).replace("\n          ", "\n")]
+
+          for algo, heading in (("md5", "MD5Sum"), ("sha256", "SHA256")):
+              out.append("%s:\n" % heading)
+              for rel, size, data in sorted(entries):
+                  out.append(" %s %8d %s\n" % (hashlib.new(algo, data).hexdigest(), size, rel))
+
+          with open(os.path.join(base, "Release"), "w") as fh:
+              fh.write("".join(out))
+          RELEASE
+
+          cat dists/stable/Release
+
+      - name: Sign the Release file
+        shell: bash
+        env:
+          GPG_KEY: ${{ secrets.APT_REPO_GPG_KEY }}
+        run: |
+          set -euo pipefail
+
+          export GNUPGHOME="$(mktemp -d)"
+          chmod 700 "${GNUPGHOME}"
+          printf '%s' "${GPG_KEY}" | gpg --batch --quiet --import
+
+          cd apt/dists/stable
+          gpg --batch --yes --clearsign -o InRelease Release
+          gpg --batch --yes --detach-sign --armor -o Release.gpg Release
+
+          # Verify with gpgv against the published public key — exactly what
+          # apt does on the client — so a broken signature fails here rather
+          # than on every user's next `apt-get update`. The repository has one
+          # key, published as gossms.asc by gossms's workflow; pgms signs with
+          # the same key (APT_REPO_GPG_KEY holds its private half).
+          gpg --dearmor < "${GITHUB_WORKSPACE}/apt/gossms.asc" > "${GNUPGHOME}/pub.gpg"
+          gpgv --keyring "${GNUPGHOME}/pub.gpg" InRelease
+          gpgv --keyring "${GNUPGHOME}/pub.gpg" Release.gpg Release
+
+          rm -rf "${GNUPGHOME}"
+
+      - name: Commit and push
+        shell: bash
+        working-directory: apt
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Repository already up to date for ${TAG}; nothing to push."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "pgms ${TAG}"
+          # gossms's workflow pushes here too. If it pushed since our checkout
+          # this push is rejected (non-fast-forward) and the job fails; re-run
+          # it — a fresh checkout regenerates the indices over both pools.
+          # Rebasing would conflict on the generated indices.
+          git push
+
+      - name: Verify the apt repository really carries this version
+        shell: bash
+        working-directory: apt
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          VERSION="${TAG#v}"
+
+          # Same reason as the tap's verify step: the push guard above exits 0
+          # when it decides there is nothing to do, so only reading the remote
+          # back distinguishes "published" from "did nothing". Read it with
+          # git rather than over https://radix29.github.io/apt — Pages takes
+          # minutes to redeploy and would fail this step for a repository that
+          # is in fact already correct.
+          git fetch --quiet origin
+          branch="$(git rev-parse --abbrev-ref HEAD)"
+
+          fail=0
+          for arch in amd64 arm64; do
+            deb="pool/main/p/pgms/pgms_${VERSION}_${arch}.deb"
+            if ! git cat-file -e "origin/${branch}:${deb}" 2>/dev/null; then
+              echo "Error: ${deb} is not in origin/${branch}." >&2
+              fail=1
+            fi
+
+            # Match the version inside a pgms stanza: the index is shared
+            # with gossms, whose versions overlap pgms's (gossms 0.1.0 is
+            # already there), so a bare "^Version:" grep would pass without
+            # pgms. awk's paragraph mode reads one stanza per record.
+            index="dists/stable/main/binary-${arch}/Packages"
+            if ! git show "origin/${branch}:${index}" 2>/dev/null \
+                 | awk -v v="${VERSION}" 'BEGIN { RS = ""; found = 1 }
+                     /(^|\n)Package: pgms(\n|$)/ && index($0 "\n", "\nVersion: " v "\n") { found = 0 }
+                     END { exit found }'; then
+              echo "Error: origin/${branch} ${index} does not list version ${VERSION}." >&2
+              fail=1
+            fi
+          done
+
+          # An absent or unsigned Release is an `apt-get update` failure on
+          # every client, so the signed trio has to be in the push as well.
+          for f in dists/stable/Release dists/stable/InRelease dists/stable/Release.gpg; do
+            if ! git cat-file -e "origin/${branch}:${f}" 2>/dev/null; then
+              echo "Error: ${f} is not in origin/${branch}." >&2
+              fail=1
+            fi
+          done
+
+          [ "${fail}" -eq 0 ] || exit 1
+          echo "apt repository verified: origin/${branch} carries pgms ${VERSION} for amd64 and arm64."

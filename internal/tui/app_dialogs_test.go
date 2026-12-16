@@ -37,6 +37,7 @@ func everyDialog(a *App) []Dialog {
 		a.propDialog(),
 		a.scriptDialog(),
 		a.promptDialog(),
+		a.updateDialog(),
 		a.confirmTypedDialog(),
 		a.progressDialog(),
 		a.fileDialog(),

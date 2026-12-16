@@ -21,8 +21,8 @@ keybindings unchanged; placeholder logo until v0.1.0.
 ## Dropped goSSMS features
 
 Not carried over because PostgreSQL has no counterpart. Do not re-raise
-without a new PostgreSQL feature to point at (`PLAN.md` § Feature-parity
-analysis has the full table):
+without a new PostgreSQL feature to point at (`PLAN.md` § Phase status lists the
+main ones; the full table is in git history of `docs/PLAN.md`):
 
 - Windows/Kerberos auth in v1 (GSSAPI deferred to P16), named instances and
   SQL Browser.
