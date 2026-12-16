@@ -1,0 +1,579 @@
+package cmd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/radix29/pgmo"
+	"github.com/radix29/pgms/internal/cli/connect"
+	"github.com/radix29/pgms/internal/cli/output"
+	"github.com/radix29/pgms/internal/cli/safety"
+	"github.com/radix29/pgms/internal/cli/spec"
+	"github.com/radix29/pgms/internal/config"
+	"github.com/radix29/pgms/internal/db"
+	"github.com/radix29/pgms/internal/query"
+)
+
+// The SQL input options every query command takes, exactly one of them.
+const (
+	optSQL       = "sql"
+	optFile      = "file"
+	optSQLBase64 = "sql-base64"
+)
+
+// The options of the commands that run SQL.
+const (
+	optAllow       = "allow"
+	optProfile     = "profile"
+	optDryRun      = "dry-run"
+	optTimeout     = "timeout"
+	optTransaction = "transaction"
+)
+
+// defaultTimeout is --timeout's default, in seconds.
+const defaultTimeout = 60
+
+// --transaction's values.
+const (
+	tranAuto     = "auto"
+	tranCommit   = "commit"
+	tranRollback = "rollback"
+)
+
+// What a wrapped run's transaction came to: the "transaction" field.
+const (
+	outcomeCommitted     = "committed"
+	outcomeRolledBack    = "rolled-back"
+	outcomeEndedByScript = "ended-by-script"
+)
+
+// QueryCommands is the query group: its node and its commands.
+func QueryCommands(d Deps) []*spec.Command {
+	return []*spec.Command{
+		{
+			Path:    []string{"query"},
+			Summary: "Run and classify SQL",
+			Description: "The query editor's commands. Every one takes its SQL from exactly one of --sql (-Q), " +
+				"--file (-i; - reads stdin) or --sql-base64. For anything but a one-line query prefer --file - or " +
+				"--sql-base64: no shell can damage them.",
+			Class: spec.ClassRead,
+		},
+		{
+			Path:    []string{"query", "classify"},
+			Summary: "Report each statement's operation class (read, write, ddl, admin) and the script's",
+			Description: "Classifies without connecting: one row per statement with its line, class, leading " +
+				"keywords, the object it acts on, why it is above its leader's class, and flags " +
+				"(transaction-control, not-in-transaction, dynamic-sql, exec, sequence-advance, uncounted). " +
+				"Anything unrecognised counts as write, and so does a call of a function that is not a built-in " +
+				"read function. With --allow it also applies the check a run would and answers BLOCKED, exit 7, " +
+				"when the script would be refused.",
+			Options: append(sqlInputOptions(),
+				spec.Option{Name: optAllow, Type: spec.TypeEnum, Enum: classNames(),
+					Help: "Check the script against this class, as a run with --allow would"}),
+			Class: spec.ClassRead,
+			Run:   d.queryClassify,
+			Examples: []string{
+				"pgms query classify --file fix.sql",
+				"pgms query classify --file - --allow write -o json",
+				"pgms query classify --sql-base64 VVBEQVRFIHQgU0VUIHggPSAx",
+			},
+		},
+		{
+			Path:    []string{"query", "run"},
+			Summary: "Run SQL and return its result sets, messages and rows affected",
+			Description: "Runs the script on one session, as a query window does: temporary tables and SET carry " +
+				"across its statements, and nothing carries across calls. The script is classified first and refused " +
+				"(BLOCKED, exit 7, before connecting) when it is above --allow (default read) or the profile's ceiling. " +
+				"The run stops at the first statement that fails. --transaction rollback runs the whole script in one " +
+				"transaction block and rolls it back, to measure rowsAffected without keeping the change (DDL " +
+				"included: PostgreSQL's is transactional); commit commits it only when every statement succeeded. " +
+				"--dry-run classifies and checks without connecting.",
+			Options: append(append(append(append(sqlInputOptions(), profileOption()), connect.Options()...), runOptions()...),
+				timeoutOption()),
+			Class: spec.ClassRead,
+			Run:   d.queryRun,
+			Examples: []string{
+				"pgms query run -p dev --file report.sql",
+				"pgms query run -p dev --file - -o json",
+				"pgms query run -p dev --file fix.sql --allow write --transaction rollback",
+				"pgms query run -p dev --file migrate.sql --allow ddl --transaction commit",
+				"pgms query run -p dev --file fix.sql --allow write --dry-run",
+				"pgms query run -p dev --file big.sql --out-file rows.csv",
+			},
+		},
+	}
+}
+
+// runOptions is the options that gate and wrap a run: --allow, --dry-run and
+// --transaction.
+func runOptions() []spec.Option {
+	return []spec.Option{
+		{Name: optAllow, Type: spec.TypeEnum, Enum: classNames(), Default: string(spec.ClassRead),
+			Help: "Highest operation class the script may reach; the profile's ceiling (max_allow) caps it"},
+		{Name: optDryRun, Type: spec.TypeBool,
+			Help: "Classify and check the script as a run would, without connecting or running anything"},
+		{Name: optTransaction, Type: spec.TypeEnum, Enum: []string{tranAuto, tranCommit, tranRollback},
+			Default: tranAuto,
+			Help:    "auto: each statement commits itself; rollback: run in one transaction block and roll it back; commit: commit it only if every statement succeeded"},
+	}
+}
+
+// maxTimeout bounds --timeout: int32 seconds (about 68 years), well inside
+// time.Duration. Unbounded, a large value wrapped on the multiply into a
+// negative or sub-second timeout, cutting a run short at once.
+const maxTimeout = math.MaxInt32
+
+func timeoutOption() spec.Option {
+	return spec.Option{Name: optTimeout, Type: spec.TypeInt, Default: strconv.Itoa(defaultTimeout),
+		Help: fmt.Sprintf("Seconds the script may run, 0 to %d (the connect has --connect-timeout); 0 is no limit", maxTimeout)}
+}
+
+func classNames() []string {
+	return []string{string(spec.ClassRead), string(spec.ClassWrite), string(spec.ClassDDL), string(spec.ClassAdmin)}
+}
+
+func usageError(msg, hint string) *output.Error {
+	return output.NewError(output.CodeUsageError, msg, hint)
+}
+
+func (d Deps) queryClassify(_ context.Context, inv *spec.Invocation) (*output.Result, error) {
+	script, err := readSQL(inv)
+	if err != nil {
+		return nil, err
+	}
+	sc := safety.Classify(script)
+	if !inv.Given[optAllow] {
+		return classification(sc, "", nil), nil
+	}
+	allow := spec.Class(inv.Values[optAllow].(string))
+	blocked := safety.Check(sc, safety.Policy{Allow: allow})
+	res := classification(sc, allow, blocked)
+	if blocked != nil {
+		return res, blockedError(blocked)
+	}
+	return res, nil
+}
+
+// classification is query classify's answer, which query run --dry-run gives
+// too: the summary record, with allowedClass when a check ran and statements
+// when it refused, and one row per statement.
+func classification(sc *safety.Script, allowed spec.Class, blocked *safety.Blocked) *output.Result {
+	res := &output.Result{Fields: []output.Field{{Key: "detectedClass", Value: string(sc.Class)}}}
+	if allowed != "" {
+		res.Fields = append(res.Fields, output.Field{Key: "allowedClass", Value: string(allowed)})
+	}
+	res.Fields = append(res.Fields,
+		output.Field{Key: "flags", Value: strings.Join(sc.Flags.Names(), ", ")},
+		output.Field{Key: "statementCount", Value: strconv.Itoa(len(sc.Statements))})
+	res.Sets = []output.Set{statementSet(sc.Statements)}
+	if blocked != nil {
+		res.Fields = append(res.Fields, output.Field{Key: "statements", Value: blocked.Describe()})
+	}
+	return res
+}
+
+// blockedResult is a refused run's answer: the record fields that name what
+// was refused (DETECTED_CLASS, ALLOWED_CLASS, STATEMENTS) and the BLOCKED
+// error.
+func blockedResult(b *safety.Blocked) (*output.Result, error) {
+	return &output.Result{Fields: []output.Field{
+		{Key: "detectedClass", Value: string(b.Detected)},
+		{Key: "allowedClass", Value: string(b.Allowed)},
+		{Key: "statements", Value: b.Describe()},
+	}}, blockedError(b)
+}
+
+// statementSet is the classification as a result set, one row per statement.
+func statementSet(stmts []safety.Statement) output.Set {
+	set := output.Set{Columns: []output.Column{
+		{Name: "line", Type: "int4"}, {Name: "class"}, {Name: "leader"},
+		{Name: "object", Nullable: true}, {Name: "reason", Nullable: true}, {Name: "flags"},
+	}}
+	for _, st := range stmts {
+		set.Rows = append(set.Rows, []*string{
+			ptr(strconv.Itoa(st.Line)), ptr(string(st.Class)), ptr(st.Leader),
+			orNull(st.Object), orNull(st.Reason), ptr(strings.Join(st.Flags.Names(), ", ")),
+		})
+	}
+	set.TotalRowCount = len(set.Rows)
+	return set
+}
+
+// blockedError is a refusal as the error Main reports: BLOCKED, exit 7.
+func blockedError(b *safety.Blocked) *output.Error {
+	return output.NewError(output.CodeBlocked, b.Message, b.Hint)
+}
+
+// Session is the query session a query command runs on: *query.Session, or a
+// test's stand-in.
+type Session interface {
+	Execute(ctx context.Context, script string, opts ...query.Option) *query.Result
+	ExecuteToSink(ctx context.Context, script string, sink query.RowSink, opts ...query.Option) *query.Result
+	EndTransaction(ctx context.Context, commit bool) error
+	Close()
+}
+
+// OpenQuerySession is Deps.OpenSession: a query.Session on sc's server, in
+// database when it is not empty.
+func OpenQuerySession(ctx context.Context, sc *db.ServerConn, database string) (Session, error) {
+	s, _, err := query.Open(ctx, sc.Server, database)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// runSettings is query run's execution options, checked.
+type runSettings struct {
+	allow       spec.Class
+	dryRun      bool
+	transaction string        // tranAuto, tranCommit, tranRollback
+	timeout     time.Duration // 0: none
+}
+
+// wrapped reports whether the script runs inside one transaction block the
+// command ends itself.
+func (r runSettings) wrapped() bool { return r.transaction != tranAuto }
+
+func readRunSettings(inv *spec.Invocation) (runSettings, error) {
+	r := runSettings{
+		allow:       spec.Class(inv.Values[optAllow].(string)),
+		dryRun:      inv.Values[optDryRun].(bool),
+		transaction: inv.Values[optTransaction].(string),
+	}
+	var err error
+	r.timeout, err = readTimeout(inv)
+	return r, err
+}
+
+func readTimeout(inv *spec.Invocation) (time.Duration, error) {
+	secs := inv.Values[optTimeout].(int)
+	if secs < 0 || secs > maxTimeout {
+		return 0, usageError(fmt.Sprintf("--timeout: %d is not a number of seconds from 0 to %d", secs, maxTimeout), "0 means no limit.")
+	}
+	return time.Duration(secs) * time.Second, nil
+}
+
+// profileCeiling is the configuration and the profile's ceiling for the
+// --profile given; an ad-hoc call reads no configuration and has no ceiling.
+func (d Deps) profileCeiling(inv *spec.Invocation) (*config.Config, string, spec.Class, error) {
+	name := inv.Values[optProfile].(string)
+	if name == "" {
+		return &config.Config{}, "", "", nil
+	}
+	cfg, err := d.load()
+	if err != nil {
+		return nil, "", "", err
+	}
+	c, lerr := cfg.ProfileByName(name)
+	if lerr != nil {
+		return nil, "", "", connect.ProfileNotFound(cfg, name)
+	}
+	return cfg, name, spec.Class(c.Ceiling()), nil
+}
+
+// connected is a command's open connection and query session.
+type connected struct {
+	target *connect.Target
+	conn   *db.ServerConn
+	sess   Session
+}
+
+func (c *connected) close() {
+	if c.sess != nil {
+		c.sess.Close()
+	}
+	c.conn.Close()
+}
+
+// connectSession connects as inv asks and opens the query session; res's
+// header names the target from the start, so a failure says where it failed.
+func (d Deps) connectSession(ctx context.Context, inv *spec.Invocation, cfg *config.Config, profile string, res *output.Result) (*connected, error) {
+	t, sc, err := d.dial(ctx, inv, cfg, profile, res)
+	if err != nil {
+		return nil, err
+	}
+	c := &connected{target: t, conn: sc}
+	if c.sess, err = d.OpenSession(ctx, sc, t.Conn.Database); err != nil {
+		c.close()
+		return nil, connect.Classify(err, false, t)
+	}
+	return c, nil
+}
+
+// withTimeout bounds ctx by d; 0 is no bound.
+func withTimeout(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	if d == 0 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, d)
+}
+
+func timeoutError(d time.Duration) *output.Error {
+	return output.NewError(output.CodeTimeout, fmt.Sprintf("the script ran longer than --timeout %d s and was cancelled", int(d/time.Second)),
+		"Raise --timeout (0 is no limit), or narrow the query.")
+}
+
+func (d Deps) queryRun(ctx context.Context, inv *spec.Invocation) (*output.Result, error) {
+	script, err := readSQL(inv)
+	if err != nil {
+		return nil, err
+	}
+	run, err := readRunSettings(inv)
+	if err != nil {
+		return nil, err
+	}
+	sc := safety.Classify(script)
+	inv.Audit.Class = sc.Class
+	cfg, profile, ceiling, err := d.profileCeiling(inv)
+	if err != nil {
+		return nil, err
+	}
+	noteTarget(inv, cfg, profile)
+	// The check runs before anything connects: a refused script never reaches
+	// the server, and --dry-run answers the same refusal.
+	policy := safety.Policy{Allow: run.allow, Ceiling: ceiling, Transaction: run.wrapped()}
+	blocked := safety.Check(sc, policy)
+	if blocked == nil && sc.Class != spec.ClassRead {
+		if err := checkAudit(inv); err != nil {
+			return nil, err
+		}
+	}
+	if run.dryRun {
+		res := classification(sc, policy.Allowed(), blocked)
+		if blocked != nil {
+			return res, blockedError(blocked)
+		}
+		return res, nil
+	}
+	if blocked != nil {
+		return blockedResult(blocked)
+	}
+
+	res := &output.Result{}
+	c, err := d.connectSession(ctx, inv, cfg, profile, res)
+	if err != nil {
+		return res, err
+	}
+	defer c.close()
+	if run.wrapped() && sc.Flags.Has(safety.FlagSequence) {
+		defer func() { warnSequenceRollback(res, sc) }()
+	}
+
+	rctx, cancel := withTimeout(ctx, run.timeout)
+	defer cancel()
+	timedOut := func() bool { return ctx.Err() == nil && errors.Is(rctx.Err(), context.DeadlineExceeded) }
+
+	if run.wrapped() {
+		if pre := c.sess.Execute(rctx, "BEGIN"); pre.HasErrors() {
+			collect(res, pre, rctx.Err() != nil)
+			if timedOut() {
+				res.Errors = append([]*output.Error{timeoutError(run.timeout)}, res.Errors...)
+			}
+			return res, nil
+		}
+	}
+
+	qr := c.sess.ExecuteToSink(rctx, script, &rowSink{Sink: inv.Sink})
+	collect(res, qr, rctx.Err() != nil)
+
+	switch {
+	case ctx.Err() != nil:
+		// Main reports CANCELLED; closing the session (deferred) makes the
+		// server roll back an open transaction.
+		if run.wrapped() {
+			res.Fields = append(res.Fields, output.Field{Key: "transaction", Value: outcomeRolledBack})
+		}
+		return res, nil
+	case timedOut():
+		res.Errors = append([]*output.Error{timeoutError(run.timeout)}, res.Errors...)
+		if run.wrapped() {
+			res.Fields = append(res.Fields, output.Field{Key: "transaction", Value: outcomeRolledBack})
+		}
+		return res, nil
+	}
+	if !qr.SessionLost && qr.Stopped {
+		res.Warnings = append(res.Warnings, fmt.Sprintf(
+			"The run stopped at the failing statement: %d of %d statements were sent, later ones did not run.",
+			qr.Statements, len(sc.Statements)))
+	}
+	if run.wrapped() {
+		endTransaction(ctx, c.sess, qr, run, res)
+	}
+	return res, nil
+}
+
+// warnSequenceRollback warns, after a wrapped run that rolled back, that the
+// script's nextval or setval left its sequences advanced: a sequence takes
+// its values outside the transaction, so the rollback does not return them.
+// It is reported, not refused (docs/cli.md § Transactions).
+func warnSequenceRollback(res *output.Result, sc *safety.Script) {
+	var lines []string
+	for _, st := range sc.Statements {
+		if st.Flags.Has(safety.FlagSequence) {
+			lines = append(lines, strconv.Itoa(st.Line))
+		}
+	}
+	for _, f := range res.Fields {
+		if f.Key == "transaction" && f.Value == outcomeRolledBack {
+			res.Warnings = append(res.Warnings, "nextval/setval (line "+strings.Join(lines, ", ")+
+				") advanced its sequence, and the rollback does not undo that: the values it took are gone.")
+			return
+		}
+	}
+}
+
+// endTransaction ends a wrapped run's transaction block by its outcome and
+// records that outcome in res: rolled back unless the run asked to commit
+// and every statement succeeded.
+//
+// The script cannot end the block itself (safety.Check refuses it), and a
+// procedure called inside a block cannot COMMIT (PostgreSQL refuses it), so
+// a block found closed after the run (TxIdle) is reported as an error: the
+// changes may have been committed.
+func endTransaction(ctx context.Context, sess Session, qr *query.Result, run runSettings, res *output.Result) {
+	failed := len(res.Errors) > 0
+	outcome := func(v string) { res.Fields = append(res.Fields, output.Field{Key: "transaction", Value: v}) }
+	if qr.SessionLost {
+		// The server rolls back a transaction whose connection is gone.
+		outcome(outcomeRolledBack)
+		return
+	}
+	if qr.Tx == query.TxIdle {
+		e := output.NewError(output.CodeSQLError,
+			"the script ended the wrapping transaction block, so its changes may be committed",
+			"--transaction covers the script's own statements; check the data.")
+		res.Errors = append([]*output.Error{e}, res.Errors...)
+		outcome(outcomeEndedByScript)
+		return
+	}
+	commit := !failed && run.transaction != tranRollback && qr.Tx == query.TxActive
+	if err := sess.EndTransaction(ctx, commit); err != nil {
+		code := output.CodeGeneralError
+		if _, ok := pgmo.AsPgError(err); ok {
+			code = output.CodeSQLError
+		}
+		verb := "roll back"
+		if commit {
+			verb = "commit"
+		}
+		res.Errors = append(res.Errors, output.NewError(code, fmt.Sprintf("could not %s the transaction: %v", verb, err),
+			"The session is closed, so the server rolls back what is still open."))
+		outcome(outcomeRolledBack)
+		return
+	}
+	if commit {
+		outcome(outcomeCommitted)
+	} else {
+		outcome(outcomeRolledBack)
+	}
+}
+
+// rowCountTags are the command tags whose count is rows changed: what
+// rowsAffected sums. A SELECT's count is rows returned, and CREATE TABLE …
+// AS / SELECT INTO report "SELECT n" too, so neither is counted.
+var rowCountTags = []string{"INSERT", "UPDATE", "DELETE", "MERGE", "COPY"}
+
+// collect moves qr's messages into res: server errors to Errors, each with
+// its SQLSTATE, severity, line, detail and where; notices and command tags
+// to Messages. A data-changing statement's tag adds to RowsAffected.
+// cancelled drops the executor's own cancel notice and errors: the caller
+// reports the cancel or timeout itself.
+func collect(res *output.Result, qr *query.Result, cancelled bool) {
+	for _, m := range qr.Messages {
+		switch {
+		case m.Err != nil:
+			if cancelled && m.Err.Code == "57014" {
+				continue
+			}
+			res.Errors = append(res.Errors, sqlError(m))
+		case m.IsError:
+			if !cancelled {
+				res.Errors = append(res.Errors, output.NewError(output.CodeGeneralError, m.Text, ""))
+			}
+		default:
+			if n, ok := rowsChanged(m.Tag); ok {
+				total := n
+				if res.RowsAffected != nil {
+					total += *res.RowsAffected
+				}
+				res.RowsAffected = &total
+			}
+			res.Messages = append(res.Messages, output.Message{Type: "info", Text: m.Text})
+		}
+	}
+	if qr.SessionLost && !cancelled {
+		// The connection broke mid-run: CONNECTION_FAILED, exit 3.
+		lost := output.NewError(output.CodeConnectionFailed, query.ErrSessionLost.Error(),
+			"Run the script again; nothing after the failure ran.")
+		for i, e := range res.Errors {
+			if e.Code == output.CodeGeneralError {
+				lost.Message += ": " + e.Message
+				res.Errors = append(res.Errors[:i], res.Errors[i+1:]...)
+				break
+			}
+		}
+		res.Errors = append([]*output.Error{lost}, res.Errors...)
+	}
+}
+
+// rowsChanged is the row count a command tag reports for a data-changing
+// statement ("INSERT 0 5" → 5, "UPDATE 3" → 3); false for any other tag.
+func rowsChanged(tag string) (int64, bool) {
+	f := strings.Fields(tag)
+	if len(f) < 2 {
+		return 0, false
+	}
+	for _, t := range rowCountTags {
+		if f[0] == t {
+			n, err := strconv.ParseInt(f[len(f)-1], 10, 64)
+			return n, err == nil
+		}
+	}
+	return 0, false
+}
+
+// sqlError is a server error as the envelope reports it: SQL_ERROR, or
+// PERMISSION_DENIED when the server says the role lacks a privilege (42501).
+// A missing object stays SQL_ERROR: NOT_FOUND is for what the command line
+// names.
+func sqlError(m query.Message) *output.Error {
+	pe := m.Err
+	code, hint := output.CodeSQLError, pe.Hint
+	if pgmo.IsPermissionDenied(pe) {
+		code = output.CodePermissionDenied
+		hint = "The role lacks a privilege the script needs; the classifier is not the boundary, the role's privileges are."
+		if pe.Hint != "" {
+			hint = pe.Hint + " " + hint
+		}
+	}
+	e := output.NewError(code, pe.Message, hint)
+	e.SQL = &output.SQLError{SQLState: pe.Code, Severity: m.Severity(), Line: m.Line, Detail: pe.Detail, Where: pe.Where}
+	return e
+}
+
+// typeNames knows the built-in types' names by OID, as the TUI's grid
+// header does (query.ResultSet.ColumnTypes); a user type's is "".
+var typeNames = pgtype.NewMap()
+
+// rowSink is the executor's query.RowSink over the command's output.Sink:
+// it names each column's type for the envelope. The Sink's Row and EndSet
+// already have the executor's shape.
+type rowSink struct{ *output.Sink }
+
+func (s *rowSink) BeginSet(columns []string, oids []uint32) error {
+	types := make([]string, len(oids))
+	for i, oid := range oids {
+		if t, ok := typeNames.TypeForOID(oid); ok {
+			types[i] = t.Name
+		}
+	}
+	return s.BeginTypedSet(columns, types, nil)
+}

@@ -1,0 +1,53 @@
+### Check a connection
+
+```bash
+pgms profile list
+pgms profile test dev -o json
+```
+
+`profile test` connects as every command will and reports the server
+version, the role it logged in as and where the password came from
+(`profile`, `env:<VAR>`, `stdin`, the password file, the service file).
+
+### Read data
+
+```bash
+pgms query run -p dev --file - -o json <<'SQL'
+SELECT o.id, o.ordered_at, c.email
+FROM sales.orders o JOIN sales.customers c ON c.id = o.customer_id
+ORDER BY o.ordered_at DESC
+LIMIT 20;
+SQL
+```
+
+Select the columns and rows you need: the output is capped, and a `LIMIT`
+costs the server less than `--max-rows`. A function the classifier does not
+know as a built-in read makes the script `write`: run `query classify` to
+see which, and ask before raising `--allow`.
+
+### Change data safely
+
+```bash
+pgms query classify --file fix.sql
+pgms query run -p dev --file fix.sql --allow write --dry-run
+pgms query run -p dev --file fix.sql --allow write --transaction rollback -o json
+pgms query run -p dev --file fix.sql --allow write --transaction commit
+```
+
+`--transaction rollback` runs the whole script in one transaction block and
+rolls it back: `rowsAffected` says what the change would touch. PostgreSQL
+DDL is transactional, so `--allow ddl --transaction rollback` tries a
+migration without keeping it. A script with its own `BEGIN`/`COMMIT`, or a
+statement PostgreSQL refuses in a transaction block (`VACUUM`,
+`CREATE INDEX CONCURRENTLY`, `CREATE DATABASE`), is refused under
+`--transaction` (exit 7). `nextval` is not undone by a rollback.
+
+### Export a large result
+
+```bash
+pgms query run -p dev --file report.sql --out-file report.csv
+pgms query run -p dev --file report.sql -o jsonl --max-rows 0 > rows.jsonl
+```
+
+`--out-file` streams every row, unclipped, to the file and prints only the
+summary; the file appears only when the run succeeded.

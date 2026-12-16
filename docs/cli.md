@@ -1,20 +1,774 @@
 # Command line
 
-**Post-v1 (`PLAN.md` P16).** Placeholder so the docs set mirrors goSSMS.
+The command-line contract: how pgms is invoked without its interface, how it
+parses arguments, what it writes and how it exits. Agents and scripts depend
+on every rule here, so a change to one is a change to this file in the same
+commit.
 
-pgMS's command line will follow goSSMS's contract
-(`~/go/gossms/docs/cli.md` at the baseline in `CLAUDE.md`):
-`pgms <group> <command> [arguments] [options]`, profiles named in the TUI,
-an `--allow` ceiling enforced by a statement classifier over
-`internal/sqltext` (read, write, ddl, admin), `text`/`json`/`jsonl`/`csv`/
-`tsv`/`markdown` output in one envelope, exit codes that name the failure, an
-always-on audit log beside `config.json`, and `agent guide`/`agent schema` for
-AI agents.
+pgMS's command line is goSSMS's (`~/go/gossms/docs/cli.md` at the baseline in
+`CLAUDE.md`), ported: the parser, the envelope and its formats, the exit
+codes, help, the agent guide and schema, profiles and the audit log are
+unchanged; the connection options, the safety classifier and the
+transaction wrapper are PostgreSQL's.
 
-PostgreSQL-specific points to settle when P16 starts:
+**This document grows per phase.** It states only what is implemented. Today
+(P16.1, W15) the commands are `version`, `help`, `agent guide/schema`,
+`profile list/show/test` and `query classify/run`; the formats `text`,
+`json`, `jsonl`, `csv`, `tsv` and `markdown`. `profile test` and `query run`
+connect; nothing else does. gossms's other groups (`agent context`, `server`,
+`db`, `object`, `plan`, `script`, `data`, `monitor`, `security`, `job`,
+`maint`) and `query run`'s `--param`, `--max-rows-affected`,
+`--continue-on-error` and `--statistics` and `query parse` are later work
+(`docs/open-threads.md`).
 
-- Classification of utility statements (`VACUUM`, `ANALYZE`, `REINDEX`,
-  `CLUSTER`, `COPY`, `DO` blocks, function calls with side effects).
-- `--transaction rollback` for DDL (PostgreSQL DDL is transactional — an
-  advantage over goSSMS).
-- Profiles that are libpq service names.
+Code: `cmd/pgms/main.go` (mode switch), `internal/cli` (`Main`, help),
+`internal/cli/spec` (the command tree as data), `internal/cli/args` (the
+parser), `internal/cli/output` (envelope, renderers, exit codes),
+`internal/cli/connect` (connection options and resolution),
+`internal/cli/safety` (the SQL classifier and its check),
+`internal/cli/audit` (the audit log), `internal/cli/cmd` (the handlers),
+`internal/cli/agent` (`agent guide` and `agent schema`, built from the tree).
+The command tree itself is `internal/cli/tree.go`.
+
+## Modes
+
+| Invocation | Behaviour |
+|---|---|
+| `pgms` (no argument at all) | Starts the interactive UI — but only with **both stdin and stdout on a terminal**. Otherwise it exits `1` at once, with one stderr line pointing at `pgms agent guide` |
+| `pgms --version` / `-version` / `-v` | The version block (`TestPrintVersionFormat` pins its bytes). Extra arguments are ignored |
+| `pgms <file>.sql` (one argument, an existing regular file, extension in any case) | Starts the interactive UI with the file open in a query panel, under the same terminal check. The panel waits disconnected for the Connect dialog's first connect. A missing file, a directory or any further argument goes to the command line |
+| `pgms <anything else>` | The command line. The interactive UI is never started, the TUI's log file is never opened, and the terminal is never put in raw mode |
+
+The rule: **no argument means the UI, any argument means the command line**;
+the exceptions are the version flags, kept for compatibility, and a lone `.sql`
+file, which no command or option is spelled like.
+
+Without the terminal check, bare pgms with piped stdio inside a terminal
+session would open `/dev/tty` (`CONIN$` on Windows) and wait for keys no one
+sends. On Windows, `term.IsTerminal` is console-mode based: under mintty
+without ConPTY the stdio are pipes and the UI is refused, which is also the
+case where tcell could not have read keys.
+
+## Syntax
+
+```text
+pgms <command> [arguments] [options]
+pgms <group> <command> [arguments] [options]
+pgms help [<group>] [<command>...]
+pgms <command> --help
+```
+
+- The command is the deepest path the positional words spell. Global options
+  may precede it (`pgms -o json version`).
+- A group alone (`pgms <group>`) is a usage error whose hint lists its
+  commands.
+- Only options and no command (`pgms -p dev`, `pgms --quiet`) is a usage
+  error — *no command given* — listing the commands. This holds whatever
+  options later phases add.
+
+### Options
+
+- `--name value` and `--name=value` are the same; a short alias is `-x value`
+  or `-x=value`.
+- A bool is `--name`, or `--no-name` for false; it takes no value
+  (`--quiet=yes` is an error).
+- A list option may repeat and/or take comma-separated items; one with a fixed
+  vocabulary refuses an item outside it.
+- A non-list option given twice is an error — there is no "last one wins".
+- `-` is a value or a positional argument (stdin where a file is expected),
+  never an option. A value may start with `-` but not `--`; spell such a value
+  `--name=--value`.
+- `--` ends the options: every later token is positional.
+- An option absent from the command line takes its environment variable (where
+  one is defined), else its default.
+
+### Response files
+
+`@path` (relative to the working directory) is replaced by the file's lines,
+which avoids shell quoting:
+
+- A line starting with `-` is one option: split at its first whitespace into
+  option and value, unless written `--name=value`.
+- Any other line is one token, so command words go on separate lines.
+- Blank lines are skipped; a UTF-8, UTF-16 or UTF-32 byte-order mark and CRLF line ends are tolerated.
+- No recursion: `@x` inside a response file is a literal token. So is `@x`
+  after `--`, and `@x` as the value of an option that takes one.
+
+```text
+version
+-o json
+```
+
+In PowerShell, quote it (`pgms '@args.txt'`): a bare `@name` is PowerShell's
+splatting operator, a parse error before pgms runs.
+
+### Errors
+
+Everything the parser refuses is `USAGE_ERROR`, exit `2`: unknown command or
+option, missing or extra arguments, a missing value, a value the type rejects
+(not an integer, not in the enum), a repeated option, an unreadable response
+file. **Unknown options are never ignored.** Where a command or option name is
+close (edit distance ≤ 2), the hint is a did-you-mean: `Did you mean
+\`pgms version\`?`.
+
+## Global options
+
+| Option | Alias | |
+|---|---|---|
+| `--output <text\|json\|jsonl\|csv\|tsv\|markdown>` | `-o` | Output format (default `text`). The list grows only as renderers are implemented — a format is never advertised before it works |
+| `--quiet` | `-q` | Text and markdown: leave out the header block. A JSON envelope is always whole |
+| `--verbose` | | Diagnostic logging to stderr. No short alias: `-v` is `--version` |
+| `--no-color` | | Accepted; nothing is coloured yet |
+| `--help` | `-h` | The command's help (text) |
+| `--max-rows <n>` | | Rows kept per result set on stdout (default 200; `0` keeps all) |
+| `--max-col-width <n>` | | Characters kept per cell (default 256; `0` keeps all) |
+| `--max-output-bytes <n>` | | Cap on stdout (default 1048576; `0` is no cap) |
+| `--null-text <text>` | | How text and markdown show NULL (default `NULL`) |
+| `--no-headers` | | Leave out column headers (text, csv, tsv) |
+| `--csv-neutralize-formulas` | | csv and tsv: prefix `'` to a text cell a spreadsheet would run as a formula (§ `csv` and `tsv`) |
+| `--no-messages` | | Leave out server notices and command tags |
+| `--out-file <path>` | | Write every row to a file; stdout gets the summary |
+| `--force` | | Replace an existing `--out-file` |
+
+The output options are global: every command's answer goes through the same
+limits, so `profile list --max-rows 5` is cut like a query's result
+(§ Limits). `--headers` and `--messages` are the positive spellings; there is
+no `--include-messages`.
+
+## Help
+
+`pgms --help`, `pgms help`, `pgms help <group> [<command>]` and
+`<command> --help` print plain text for people, outside the envelope, exit `0`.
+All of it is generated from the command tree: usage line, description,
+arguments, options, global options, examples.
+
+The first line of the top-level help is the pointer for AI agents: *AI
+agents: run `pgms agent guide` for complete usage instructions.* The
+no-command usage error (`pgms -p dev`) and bare pgms's no-terminal
+refusal name it too. `TestCommandMentionsParse` fails on any `pgms …` named
+in a hint, help text, example or message that the tree cannot parse, so a
+pointer can never name a command that does not exist.
+
+Help with `--output json` is the command schema of the same topic — exactly
+what `pgms agent schema [<group> [<command>]]` prints (§ Agent schema).
+Help in any other format is refused (`USAGE_ERROR`).
+
+### Agent guide
+
+`pgms agent guide` is the manual an AI agent reads before its first call,
+printed outside the envelope, exit `0`. Sections, in this fixed order (each id
+is also a `--topic`):
+
+| Id | Section | Source |
+|---|---|---|
+| `overview` | What pgms is | `internal/cli/agent/guide/overview.md` |
+| `rules` | Rules you must follow | `guide/rules.md` |
+| `calling` | How to call it | `guide/calling.md` |
+| `output` | Output contract | `guide/output.md` |
+| `exit-codes` | Exit codes | generated from the exit-code table |
+| `commands` | The command index: command, operation class, summary. In `--brief`, one row per group naming its commands, a non-`read` one marked with its class, and the group's summary — so the brief guide stays under its cap as commands are added | generated from the command tree |
+| `recipes` | Check a connection, read data, change data safely, export a large result | `guide/recipes.md` |
+
+The first lines are the title and `pgms <version> · CLI schema <n>`, so a
+cached guide can be told stale.
+
+| Option | |
+|---|---|
+| `--brief` | The condensed guide for a system prompt (under 6,000 bytes, about 1,500 tokens): no recipes, each hand-written section up to its `<!-- full -->` line, the exit codes as one line |
+| `--topic <id\|group>` | One section; or a command group (`profile`, `query`): each of its commands, with description, class, usage, arguments, its own options and examples. The connection options are named once at the top |
+| `-o markdown` | The default for this command (whatever `--output`'s global default is) |
+| `-o text` | The same content as plain lines: headings underlined, tables aligned, code indented, no markup |
+| `-o json` | `{"schemaVersion", "pgmsVersion", "title", "brief", "topic", "sections": [{"id", "title", "body"}]}`, `body` in markdown, `topic` null for the whole guide. Not the envelope: its `data` holds only strings |
+
+`jsonl`, `csv` and `tsv` are refused (`USAGE_ERROR`).
+
+**Your environment** — gossms's last section, `agent context`'s answer for a
+given profile — is not ported yet: `agent guide` takes no connection
+options (docs/open-threads.md).
+
+Only the rules and the recipes are prose that can go stale, and
+`TestAgentGuideMentionsParse` renders every topic, brief and full, and fails
+on any backticked `pgms …` or code-block line starting `pgms ` that names
+a missing command or does not parse — so a recipe can name only implemented
+commands.
+
+### Agent schema
+
+`pgms agent schema` prints the machine-readable catalog an agent builds tool
+definitions from: JSON, outside the envelope, exit `0`. It is JSON for `-o
+text` (the default) and `-o json`; any other format is `USAGE_ERROR`. The
+output options do not apply. A group, or a group and a command, narrows
+`groups` and `commands` to what is under it; an unknown one is `USAGE_ERROR`
+with a did-you-mean.
+
+| Key | |
+|---|---|
+| `schemaVersion` | The envelope's version (`version`'s `cliSchema`) |
+| `pgmsVersion` | The build's version, so a cached catalog can be told stale |
+| `formats` | The `--output` values |
+| `exitCodes[]` | `exit`, `code`, `meaning` — the whole § Exit codes table |
+| `globals[]` | The global options, shaped as a command's `options[]` |
+| `groups[]` | `name`, `summary` of each command group |
+| `commands[]` | `path` (`"query run"`), `summary`, `description` (null when none), `operationClass` (`read\|write\|ddl\|admin`), `arguments[]` {`name`, `help`, `format`, `required`, `repeat`}, `options[]`, `examples[]` |
+
+An option is `name` (`"--max-rows"`), `short` (`"-o"` or null), `type`
+(`bool\|string\|int\|enum\|list\|repeat`), `enum` (`[]` when none; on a
+list, each item's values), `default` typed by `type` (a bool, a number, a
+string, an array for a list; null when none), `negation` (a bool's
+`--no-<name>`, null otherwise), `env` (null when none) and `help`. Every key
+is always present. Hidden commands are left out.
+
+All of it is generated from the command tree and the exit-code table; nothing
+is hand-written. `TestAgentSchemaListsEveryCommand` fails on a command missing
+from it, and `internal/cli/testdata/agent_schema.json.golden` pins the whole
+document (`go test ./internal/cli -run AgentSchemaGolden -update` once a
+change is meant).
+
+## Profiles
+
+A profile is a saved connection the user has named in the TUI: the Connect
+dialog's **Profile...** button, on the History row selected, sets
+
+- **Profile Name** — letters, digits, `-`, `_`, `.`, starting with a letter or
+  digit (a leading `-` would read as an option), at most 64 characters, unique
+  ignoring case. Clearing it makes the entry a plain recent connection again.
+- **Allowed Operations** — the ceiling (`max_allow`): `read`, `write`, `ddl`
+  or `admin` (the default, and what a missing field means). A value this
+  build does not know reads as `read`.
+
+Both are stored on the connection in `config.json` (`profile`, `max_allow`),
+outside the data a saved password is sealed to, so naming a connection never
+invalidates its password (`internal/config/profile.go`).
+
+A command takes the profile **name**, ignoring case; the generated name of an
+unnamed recent connection (`host,port,database,user`, with ` (service x)`
+when it reads a service, as `profile list --all` shows it) is accepted too,
+so a connection can be used before it is named.
+
+**The command line only reads the configuration** (`config.LoadReadOnly`): it
+never writes `config.json`, never creates the key file, never sweeps temp
+files, never re-seals a password, and never opens `pgms.log`. Without the key
+file every saved password stays sealed (`password: unreadable`). A
+`config.json` that exists but cannot be read or parsed is `GENERAL_ERROR`, not
+an empty list.
+
+| Command | Answer |
+|---|---|
+| `profile list [--all]` | One row per profile: `name`, `kind` (`profile`, or `recent` with `--all`), `host`, `port`, `database`, `user`, `service`, `max_allow`, `password` (`saved`, `none`, `unreadable` — never the password) |
+| `profile show <name>` | The record: `name`, `kind`, `generatedName`, `host`, `port`, `database`, `user`, `service`, `sslmode`, `sslrootcert`, `extraProperties` (the Custom Properties' keys only: a value may be a secret), `maxAllow`, `password` |
+| `profile test <name>` | Connects as every command will and reports `profile`, `address` (the host and port the connection resolved to), `inRecovery`, `managedService`, `serverVersion`, `role`, `connectedDatabase`, `passwordSource`, `maxAllow`, `latencyMs` |
+
+## Connecting
+
+A command that connects (`profile test`, `query run`) takes these options.
+The precedence is **command line > environment variable > profile >
+libpq's chain** — what all of them leave empty comes from the service
+file's entry, the `PG*` variables, the password file (`~/.pgpass`) and
+libpq's defaults, as the TUI's Connect dialog dials (`db.ToOptions`, D7).
+
+`query run` names the profile with `--profile <name>` (`-p`, env
+`PGMS_PROFILE`); `profile test` takes it positionally. Without one the call
+is ad hoc and has no ceiling beyond `--allow`; it must name its server with
+`--server` or `--service` — libpq's fallbacks alone (`PGHOST`, a local
+socket) would connect an agent to whatever answers there.
+
+| Option | Alias | Env variable | |
+|---|---|---|---|
+| `--server <host>` | `-S` | `PGMS_SERVER` | libpq's `host`: a name, an IP address, a Unix-socket directory, or a comma-separated list |
+| `--port <n>` | | | 1 to 65535 |
+| `--database <name>` | `-d` | `PGMS_DATABASE` | The database: PostgreSQL has no `USE`, so a call works in this one |
+| `--user <name>` | `-U` | `PGMS_USER` | The role to log in as |
+| `--service <name>` | | `PGMS_SERVICE` | An entry in `~/.pg_service.conf` (`PGSERVICEFILE`) supplying what is not given |
+| `--password-env <VAR>` | | | Name of the variable holding the password |
+| `--password-stdin` | | | First line of stdin is the password |
+| `--sslmode <mode>` | | `PGMS_SSLMODE` | `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full` |
+| `--sslrootcert <path>` | | | The CA file `verify-ca` and `verify-full` check against |
+| `--connect-timeout <sec>` | | | 1 to 30, default 15 |
+
+They are options of the commands that connect, not globals: `pgms version
+--server x` is an unknown option.
+
+- **No password on the command line, ever** — it would reach process lists,
+  shell history and agent logs. A profile's saved password (Remember
+  Password) is used as the TUI uses it; otherwise `--password-env` or
+  `--password-stdin` (not both), else libpq's chain (`PGPASSWORD`, the
+  service file, the password file). A connection may need none (peer,
+  trust, cert), so a missing password is not refused before dialling: the
+  server says whether it wanted one (`AUTH_FAILED`).
+- **A saved password goes only where it was saved for.** An override of the
+  host (ignoring case), port, user or service — from an option or its
+  environment variable — or one that weakens TLS (`--sslmode` lower than
+  saved, another `--sslrootcert`) leaves the saved password out, with a
+  warning. The database and a stronger `--sslmode` keep it.
+- **Entra sign-in is refused**: Browser and Device Code prompt a person,
+  and the TUI never saves them; a saved connection always dials with
+  ordinary authentication.
+- The session's `application_name` is `pgMS - CLI`.
+
+A failed connect maps to an exit code by SQLSTATE and error type, never by
+message text: `28P01` (wrong password) and `28000` (no `pg_hba.conf` entry,
+a role that may not log in) are `AUTH_FAILED`; `3D000` (no such database)
+`NOT_FOUND`; the attempt outliving `--connect-timeout` (or a network timeout)
+`TIMEOUT`; anything else `CONNECTION_FAILED`.
+
+## Output
+
+Results go to **stdout** in the `--output` format; errors too, so the caller
+parses one stream. On an error, stderr also gets one line,
+`pgms: <CODE>: <message>`. Output is UTF-8 without a BOM, `\n` line ends on
+every OS, independent of the locale. Windows PowerShell 5.1 and PowerShell 7
+both decode a native command's output with `[Console]::OutputEncoding` (the
+OEM code page by default; PowerShell 7's UTF-8 `$OutputEncoding` covers only
+what is piped *into* pgms), so a
+script that captures non-ASCII output sets it to UTF-8 first; a console window
+shows it correctly either way. Library logging is discarded unless
+`--verbose`, so nothing else appears on stderr.
+
+### The envelope
+
+Every command returns the same envelope: a header (status, command, server,
+database, duration, rows affected, out file), then a record (`data`, for
+answers such as `version`), result sets, or both (`query classify`: a summary
+record and one row per statement), then messages, warnings and errors.
+
+`status` is `ok`, `error`, `blocked` or `cancelled`. The first error decides
+the exit code.
+
+### `text`
+
+`KEY: value` header lines, then sections separated by a blank line. Section
+markers are fixed so a caller can split the output.
+
+```text
+STATUS: OK
+COMMAND: version
+DURATION_MS: 0
+
+VERSION: v1.0.2
+COMMIT: 72a0e3c
+CLI_SCHEMA: 1.0
+```
+
+- `SERVER` and `DATABASE` appear only when set; `ROWS_AFFECTED` only when the
+  server reported a count, `OUT_FILE` only with `--out-file`; `RESULT_SETS: n`
+  only when there are sets.
+- A record prints as `KEY: value` lines; the key is the JSON key in
+  `UPPER_SNAKE` (`cliSchema` → `CLI_SCHEMA`). A null value prints `KEY:`, as
+  an empty one does.
+- A multi-line record value (gossms's `object definition`; no pgms command
+  has one yet) is not a `KEY:` line: it follows the record as its own
+  section, `=== DEFINITION (n lines) ===` and then exactly n lines.
+- A result set is `=== RESULT n (r rows, truncated: no) ===` (or `r of t rows,
+  truncated: yes`); a command that returns several fixed sets names each,
+  `=== RESULT 2: indexes (…) ===`. Then a header row, a `-+-` rule and the rows, aligned by
+  display width; the last column is unpadded. NULL prints `--null-text`. A
+  set cut by a limit is followed by its `NOTE:` line (§ Limits); a set sent to
+  `--out-file` is its marker only, `(n rows, sent to --out-file)`.
+- Then `=== MESSAGES ===` and `=== WARNINGS ===` when non-empty, and each error
+  as an `ERROR_CODE:` / `MESSAGE:` / `HINT:` block; a server error adds
+  `SQLSTATE:`, `SEVERITY:` (untranslated: `ERROR`, `FATAL`), and when the
+  server gave them `LINE:` (the script line its position points at),
+  `DETAIL:` and `WHERE:` (its context: inside a function body) after
+  `ERROR_CODE:`. The server's `HINT` is the error's `HINT:`.
+- Every value is one line: line breaks and tabs become spaces, so no value can
+  forge a marker. An empty value prints `KEY:` — no line ends in a space.
+- Control characters never reach the terminal as themselves: ESC, BEL and the
+  other C0 controls, DEL, the C1 range (not NEL) and the bidi overrides
+  (U+202A–U+202E, U+2066–U+2069) print as their JSON spelling (`\u001b`,
+  `\u202e`) in `text` and `markdown`, in every value, column name, message and
+  verbatim block. `json` and `jsonl` spell DEL, the C1 range (NEL too) and the
+  bidi overrides the same way always, terminal or not (`encoding/json` escapes
+  only C0); the value decodes unchanged.
+
+### `json`
+
+```json
+{
+  "schemaVersion": "1.0",
+  "status": "ok",
+  "command": "version",
+  "server": null,
+  "database": null,
+  "durationMs": 0,
+  "rowsAffected": null,
+  "outFile": null,
+  "data": {
+    "version": "v1.0.2",
+    "commit": "72a0e3c",
+    "cliSchema": "1.0"
+  },
+  "resultSets": [],
+  "messages": [],
+  "warnings": [],
+  "errors": []
+}
+```
+
+- Keys always appear in this order, and every key is always present (`null` or
+  `[]`) — except `data`, which appears only for a record answer, its fields in
+  the command's fixed order. A `data` value is a string, or `null` where the
+  command says so.
+- `rowsAffected` is the sum of the counts in the `INSERT`, `UPDATE`,
+  `DELETE`, `MERGE` and `COPY` command tags, `null` when there were none (a
+  `SELECT`'s count is rows returned, and `CREATE TABLE … AS` reports
+  `SELECT n` too, so neither is summed); `outFile` the `--out-file` written,
+  else `null`.
+- An error is `{"code", "message", "hint"}`; a message `{"type", "text"}`; a
+  warning a string. An error with a server error behind it is `{"code",
+  "sqlState", "severity", "line", "detail", "where", "message", "hint"}`
+  (`line`, `detail` and `where` `null` when the server gave none).
+- A result set is `{"name", "columns": [{"name", "type", "nullable"}], "rows",
+  "rowCount", "totalRowCount", "truncated", "truncatedBy", "rowsAffected"}`.
+  `name` says what a command's fixed set holds; `null` for a script's sets
+  and every set today's commands return.
+  `rowCount` is the rows in this output, `totalRowCount` the rows the server
+  returned; `truncatedBy` is `max-rows` or `max-output-bytes` (the last limit
+  that removed rows), `null` when whole. With `--out-file` the rows are in the
+  file and `rows` is `[]`.
+- A cell is the server's text output for its type (`docs/decisions.md`
+  § Results), typed in JSON by the column's type, which `type` names as pgx
+  and `pg_type` spell it (`int4`, `text`; `null` for a user type): `int2`,
+  `int4`, `int8`, `float4`, `float8`, `oid`, `xid`, `cid` a number (an
+  integer beyond ±2^53−1 is a string, as a parser would round it); `bool`
+  `true`/`false` (the server's `t`/`f`); NULL `null`; `json` and `jsonb` a
+  JSON value, never cut by `--max-col-width`; everything else — `numeric`
+  and `money` included, which most parsers would round as a float — the text
+  as a string. A domain reports its base type.
+- `nullable` is always `true` for a script's columns: the protocol does not
+  say.
+- Two-space indent, no HTML escaping, one trailing newline.
+- `schemaVersion` (also `pgms version`'s `cliSchema`) changes only when the
+  structure breaks compatibility.
+
+A usage error is rendered in the format the raw command line asks for
+(`-o json`), although parsing failed.
+
+### `jsonl`
+
+One JSON object per line, written as the rows arrive:
+
+```text
+{"_resultSet":{"index":1,"name":null,"columns":[{"name":"id","key":"id","type":"int4","nullable":true}]}}
+{"id":1}
+{"id":2}
+{"_summary":{"schemaVersion":"1.0","status":"ok",…,"resultSets":[{"name":null,"columns":[…],"rowCount":2,"totalRowCount":2,"truncated":false,"truncatedBy":null,"rowsAffected":null}],…}}
+```
+
+- Each set starts with a `_resultSet` line; each row is an object keyed by
+  column, its values typed as in `json`. A key is the column name; a nameless
+  column is `column<n>`, and a duplicate (or a name that would read as
+  `_resultSet`/`_summary`) gets `_<n>` appended, `n` its 1-based position —
+  the `_resultSet` line maps every name to its key.
+- The last line is `_summary`: the `json` envelope with each set's rows left
+  out. It is always written, also on an error or a cancel.
+
+### `csv` and `tsv`
+
+Rows only on stdout, written by the TUI's Results To File writer: RFC 4180,
+NULL an empty field, the empty string `""`, every set (header row, then rows) separated by a blank line. TSV is
+the same with a tab, quoting a field that holds a tab, quote or line break.
+Cells are never clipped. Bytes are kept exactly, except that stdout on a
+terminal spells control characters out as in `text`; `--out-file` and a pipe
+keep every byte. Everything else — the header block, each set's
+marker and truncation note, messages, warnings, errors — goes to **stderr** as
+the text format's summary, on success too; the exit code carries the status. That stderr summary honours `--no-messages`.
+
+`--csv-neutralize-formulas` (off by default) guards a file meant for a
+spreadsheet against formula injection: a text cell, header included,
+starting with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading
+`'` (OWASP's rule), which Excel and LibreOffice hide. A numeric column
+(`int2`, `int4`, `int8`, `float4`, `float8`, `numeric`, `money`, …) is
+exempt, so `-5` stays a number. It applies to stdout and to a `.csv`/`.tsv`
+`--out-file`. Off keeps the bytes lossless.
+
+### `markdown`
+
+The text envelope with each set as a GitHub table, after a blank line: `|`
+and `\` escaped, `&`, `<` and `>` as `&amp;`, `&lt;` and `&gt;` (GitHub
+renders HTML in a cell, so an `xml` value would otherwise vanish), line
+breaks as `<br>` — the only markup a cell holds, so a value containing the
+text `<br>` reads `&lt;br&gt;`. The inline-Markdown characters
+`` ` `` `*` `_` `[` `]` `!` `~` are backslash-escaped, so a value cannot
+render as an image, a link, emphasis or code once posted; the cost is that
+the raw source reads `order\_id` for a column named `order_id`. Read raw,
+the source shows the entities and escapes.
+`--no-headers` does not apply (a GitHub table needs its header row).
+
+### Limits
+
+Rows past a limit are dropped from the output, never from the run: the whole
+script runs, and `totalRowCount` stays exact.
+
+- **`--max-rows n`** keeps each set's first `n` rows on stdout and counts the
+  rest. The rows kept are held in memory until the command ends, so `0` on a
+  large result holds every row; `--out-file` and `-o jsonl` keep none.
+  `NOTE: Output truncated by --max-rows 200. Use --max-rows 0 or --out-file to
+  get all rows.`
+- **`--max-col-width n`** cuts a cell to `n` characters (Unicode code points)
+  and marks the rest: `…[+12,345 chars]`. A cell is cut only when that saves
+  more characters than the marker adds, so a cut cell is always shorter than
+  the whole one and a cell up to about `n + 12` characters is kept whole. Text, markdown, json and jsonl only;
+  csv, tsv and `--out-file` are lossless. A typed number or boolean is never cut.
+- **`--max-output-bytes n`** caps stdout. Text, json, markdown, csv and tsv
+  drop whole trailing rows — the last set's first — until the document fits,
+  so JSON is never cut inside a value; `NOTE: Output truncated by
+  --max-output-bytes …`. If even no rows fit (a huge message), the rowless
+  document is written anyway, with a warning. `jsonl` stops writing rows at
+  the cap; its `_summary` line is exempt.
+
+### `--out-file`
+
+`--out-file <path>` writes every row — no row, column-width or byte limit — to
+the file, in the format its extension names: `.csv`, `.tsv`, `.jsonl` (rows,
+then the summary line), `.json`, `.md`, `.txt` (the whole envelope); anything
+else is a usage error. `--null-text`, `--no-headers` and `--no-messages` apply
+as on stdout. stdout gets the summary in the `-o` format, its sets with no rows
+and `outFile` naming the path.
+
+- It is checked before the command runs: an unknown extension, a directory, or
+  an existing file without `--force` is `USAGE_ERROR` (never a prompt).
+- The rows go to a temporary file beside the target, renamed over it only when
+  the command succeeds. On an error or a cancel the destination is left as it
+  was, and a warning says so.
+- A `.json`, `.md` or `.txt` file is rendered at the end, so its rows are held
+  in memory; prefer `.csv`, `.tsv` or `.jsonl` for large results.
+
+## Exit codes
+
+| Code | Name | Meaning |
+|---|---|---|
+| 0 | `OK` | Success (output may still be truncated; check `truncated`) |
+| 1 | `GENERAL_ERROR` | Unexpected or internal error (a recovered panic: stack on stderr under `--verbose`) |
+| 2 | `USAGE_ERROR` | Invalid or unknown arguments |
+| 3 | `CONNECTION_FAILED` | Server unreachable, TLS or network error |
+| 4 | `AUTH_FAILED` | Authentication failed or credentials are missing |
+| 5 | `SQL_ERROR` | The server returned an error (severity ERROR or higher) |
+| 6 | `TIMEOUT` | Command or connect timeout |
+| 7 | `BLOCKED` | Refused by the safety model or a missing `--confirm` |
+| 8 | `NOT_FOUND` | Profile, database or object does not exist |
+| 9 | `PERMISSION_DENIED` | The role lacks the required privilege |
+| 10 | `PARTIAL` | Some statements succeeded and some failed |
+| 11 | `UNSUPPORTED` | The server's version or extensions do not support the operation |
+| 130 | `CANCELLED` | Ctrl+C or SIGINT |
+
+All are defined now so a caller's handling never depends on the phase it met;
+today's commands produce neither 10 (`PARTIAL`: no `--continue-on-error`)
+nor 11 (`UNSUPPORTED`). The table is `output.ExitCodes`, the one
+place a code's number is spelled.
+
+**Ctrl+C** (also on Windows) cancels the running command's context: the result
+is `CANCELLED`, exit `130`, whatever error the command itself returned. A
+second Ctrl+C kills the process.
+
+## Commands
+
+| Command | Class | |
+|---|---|---|
+| `version` | read | The `--version` fields keyed for JSON, plus `cliSchema` |
+| `help [<group>] [<command>]` | read | § Help |
+| `agent guide` / `agent schema` | read | § Agent guide, § Agent schema |
+| `profile list/show/test` | read | § Profiles |
+| `query classify` | read | Classifies a script without connecting (§ Safety) |
+| `query run` | read | Runs a script, gated by `--allow` on what it does (§ Running SQL) |
+
+### SQL input
+
+`query classify` and `query run` take their SQL from exactly one of `--sql`
+(`-Q`, inline), `--file` (`-i`; `-` reads stdin) or `--sql-base64` (Base64 of
+the UTF-8 text, safe from any shell quoting). None, or two, is a usage
+error. A file or stdin is UTF-8, or UTF-16/UTF-32 with a byte-order mark;
+text that does not decode cleanly is refused whole (a run must not send
+U+FFFD where the file had bytes). At most 64 MB. Line ends are kept as
+written: folding them would change the line breaks inside literals (gossms
+56a219c). `--file -` and `--password-stdin` both read stdin and are refused
+together.
+
+Statements end at `;` by psql's rule (`sqltext.SplitStatements`: outside
+parentheses and a `BEGIN ATOMIC` body); there is no `GO`. `COPY … FROM
+STDIN`, `COPY … TO STDOUT` and psql's meta-commands (`\d`) are refused by the
+executor, as in the query editor.
+
+## Running SQL
+
+`query run` runs the script on one session, as a query window does:
+temporary tables, prepared statements and `SET` carry across its statements,
+and nothing carries across calls.
+
+1. The script is read and classified (§ Safety), and checked against
+   `--allow` (default `read`) and the profile's ceiling **before anything
+   connects**: a refused script never reaches the server (`BLOCKED`, exit 7,
+   naming each statement that is too high and why). `--dry-run` answers the
+   same classification and check, and connects to nothing.
+2. A script above `read` checks the audit log is writable first (§ Audit
+   log).
+3. It connects, opens a session in the database, and sends each statement
+   through the extended protocol, results in text format. The rows stream
+   to the output Sink as they arrive, so the output limits bound memory
+   (§ Limits).
+4. **The first statement that fails stops the script**, with a warning
+   naming how many statements were sent: inside a transaction block
+   PostgreSQL rejects everything after an error anyway, and outside one,
+   running on is how a half-applied script happens. There is no
+   `--continue-on-error`.
+5. `--timeout <sec>` (default 60, `0` none) bounds the run; the statement
+   running is cancelled on the server (`TIMEOUT`, exit 6). Ctrl+C cancels it
+   the same way (`CANCELLED`, exit 130).
+
+Server errors are `SQL_ERROR` (exit 5) with their SQLSTATE, severity, script
+line, detail and context; `42501` (insufficient privilege) is
+`PERMISSION_DENIED` (exit 9). A connection lost mid-run is
+`CONNECTION_FAILED`. Notices (`RAISE NOTICE`) and each statement's command
+tag are `messages`.
+
+### Transactions
+
+`--transaction <auto|rollback|commit>`:
+
+- `auto` (the default): each statement commits itself, unless the script
+  opens its own block.
+- `rollback`: `BEGIN` before the script, `ROLLBACK` after it, whatever
+  happened. `rowsAffected` says what the change would touch. PostgreSQL's
+  DDL is transactional, so `--allow ddl --transaction rollback` tries a
+  migration and leaves nothing behind.
+- `commit`: `BEGIN`, the script, then `COMMIT` only when every statement
+  succeeded; otherwise `ROLLBACK`.
+
+The record's `transaction` field says what happened: `committed`,
+`rolled-back`, or `ended-by-script` — the block found closed after the run,
+reported as `SQL_ERROR` because the changes may have been committed (the
+script cannot end it: see below; a procedure called inside a block cannot
+`COMMIT`).
+
+Under `rollback` or `commit` the script is refused (`BLOCKED`) when it
+controls transactions itself (`BEGIN`, `START TRANSACTION`, `COMMIT`, `END`,
+`ROLLBACK`, `ABORT`, `PREPARE TRANSACTION`, `COMMIT`/`ROLLBACK PREPARED`) —
+`SAVEPOINT`, `RELEASE` and `ROLLBACK TO SAVEPOINT` stay inside the block and
+are allowed — or holds a statement PostgreSQL refuses in a transaction block
+(`VACUUM`, `CREATE`/`DROP DATABASE`, `CREATE`/`DROP TABLESPACE`, `ALTER
+SYSTEM`, `… CONCURRENTLY`, `REINDEX SYSTEM`/`DATABASE`, `CLUSTER` of every
+table, `DISCARD ALL`, `CREATE`/`DROP SUBSCRIPTION`, `ALTER SUBSCRIPTION …
+REFRESH`, `ALTER DATABASE … SET TABLESPACE`).
+
+`nextval` and `setval` advance their sequence outside any transaction: a
+rolled-back run that called one warns that the values it took are gone.
+
+## Safety
+
+`internal/cli/safety` classifies every statement into an operation class —
+`read` < `write` < `ddl` < `admin` — and the script takes its highest. It is a
+guardrail, not the security boundary: the role's privileges are. **It fails
+closed**: a statement it does not recognise is `write`.
+
+It lexes with pgms's one lexer (`internal/sqltext`), so a keyword inside a
+comment, a literal, a dollar quote or a quoted identifier means nothing, and
+splits by `SplitStatements`, so a statement is exactly what the executor
+sends. Keywords fold in ASCII only (`ın` is a name, not `IN`).
+
+**By leader:**
+
+| Class | Statements |
+|---|---|
+| read | `SELECT`, `VALUES`, `TABLE`, `WITH`, `SHOW`, `EXPLAIN` without `ANALYZE` (nothing runs), `DECLARE`, `FETCH`, `MOVE`, `CLOSE`, `LISTEN`, `UNLISTEN`, `PREPARE` (nothing runs until `EXECUTE`), `DEALLOCATE`, `DISCARD`, `RESET`, `SET` (a session or transaction setting, `SET ROLE` included, as gossms's `EXECUTE AS`), `SAVEPOINT`, `RELEASE`, `ROLLBACK TO SAVEPOINT`, `COPY … TO STDOUT` |
+| write | `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY … FROM STDIN`, `LOCK`, `NOTIFY`, `CALL` (its body is unseen), `DO` (code the classifier cannot see), `EXECUTE` of a statement not prepared in the script, `BEGIN`/`START TRANSACTION`/`COMMIT`/`END`/`ROLLBACK`/`ABORT` (as gossms's `BEGIN TRAN`) |
+| ddl | `CREATE`, `ALTER`, `DROP` of anything not admin, `SELECT … INTO`, `TRUNCATE`, `VACUUM`, `ANALYZE`, `CLUSTER`, `REINDEX`, `REFRESH MATERIALIZED VIEW`, `COMMENT ON`, `IMPORT FOREIGN SCHEMA` |
+| admin | `CREATE`/`ALTER`/`DROP` of a database, role, user, group, tablespace, subscription, publication, server, foreign-data wrapper, user mapping, extension (its script runs as its installer), event trigger, language or access method; `ALTER SYSTEM`; `ALTER DEFAULT PRIVILEGES`; `DROP OWNED`; `REASSIGN OWNED`; `GRANT`; `REVOKE`; `SECURITY LABEL`; `CHECKPOINT`; `LOAD`; `REINDEX SYSTEM`/`DATABASE`; `PREPARE TRANSACTION`; `COMMIT`/`ROLLBACK PREPARED`; `COPY` to or from a server file or `PROGRAM`; `SET session_replication_role` (it switches off triggers and foreign-key checks) |
+
+`EXPLAIN ANALYZE` runs its statement and takes its class. `EXECUTE` of a
+statement the script prepared takes that statement's class. `CREATE TABLE …
+AS` and `CREATE MATERIALIZED VIEW … AS` run their query now, so it is read
+as below; a column default, an index expression, a view's or a function's
+body runs later, and is not.
+
+**Function calls.** A PostgreSQL function can write, so a `SELECT` is `read`
+only when every function it calls is a built-in that cannot:
+
+- A `pg_catalog` function with no volatile overload on pg15 to pg18 only
+  reads: PostgreSQL refuses `INSERT`/`UPDATE`/`DELETE` in a `STABLE` or
+  `IMMUTABLE` SQL or PL/pgSQL function, and the built-ins keep the promise.
+  `scripts/gen-safety-funcs.sh` writes their names from the lab clusters into
+  `internal/cli/safety/funcs_gen.go`; run it when a new major version joins
+  the lab.
+- The volatile built-ins are listed by what they do (`tables.go`): clocks,
+  randomness, sizes, advisory locks, `set_config`, the server's state and
+  files read; `nextval`/`setval` are `write` and flag `sequence-advance`;
+  large-object writes, `pg_notify` and BRIN summaries `write`;
+  `pg_terminate_backend`, `pg_cancel_backend`, `pg_reload_conf`, WAL,
+  replication-slot and statistics-reset functions, `lo_import`/`lo_export`
+  `admin`; `query_to_xml`, `ts_stat` and `dblink` run SQL the classifier
+  cannot see (`write`, `dynamic-sql`). A volatile built-in on no list is
+  `write`.
+- Any other function — the user's, an extension's, one schema-qualified
+  outside `pg_catalog`, or a quoted name — is `write` with `exec`: its body
+  is unseen.
+
+A call is a name followed by `(` where an expression may start; not after
+`AS` or `::` (a type, an alias), not after a name or `)` (an alias's column
+list: `FROM f() AS g(i)`), and not the keywords that take parentheses
+themselves (`CAST`, `EXTRACT`, `COALESCE`, `numeric(10,2)`, …).
+
+**The floor.** An `INSERT`, `UPDATE`, `DELETE` or `MERGE` anywhere in a
+reading statement raises it to `write` (a data-modifying `WITH`, `COPY
+(DELETE … RETURNING) TO STDOUT`), as does `FOR UPDATE`/`FOR SHARE` (row locks).
+These words are unreserved in PostgreSQL, so a column named `update` raises
+its statement too: fail closed.
+
+**Flags** (the `flags` column and field): `transaction-control`,
+`not-in-transaction` (§ Transactions), `dynamic-sql`, `exec`,
+`sequence-advance`, `uncounted` (`TRUNCATE`, `DROP TABLE`: no command tag
+counts their rows).
+
+`query classify` answers one row per statement — `line`, `class`, `leader`,
+`object`, `reason`, `flags` — and the summary record `detectedClass`,
+`flags`, `statementCount`; with `--allow` it applies a run's check and
+answers `BLOCKED` when the script would be refused. A refusal names the
+lower of `--allow` and the profile's ceiling, each refused statement as
+`UPDATE sales.t (line 3): reason`, and a hint: re-run with `--allow <class>`,
+or — when the ceiling is what refuses — use a profile whose ceiling allows
+it.
+
+## Audit log
+
+Every call that reaches a class above `read`, and every refusal (`BLOCKED`),
+appends one JSON line to `audit.jsonl` beside `config.json`
+(`os.UserConfigDir()/pgms/`), created owner-only (`0600`). Reads are not
+logged. The log is always on: no option, environment variable or profile
+field turns it off (`internal/cli/audit`).
+
+```json
+{"ts":"2026-12-16T09:12:44.031Z","profile":"dev","server":"db1:5433","database":"app","login":"agent","command":"query run","class":"write","dryRun":false,"args":["--sql=sha256:5f1c…","--profile=dev","--allow=write"],"sqlSha256":"5f1c…","outcome":"ok","exit":0}
+```
+
+- `class` is what the call reached: the script's class for `query run`;
+  for a refusal, the class detected. `outcome` is the envelope's status, `exit` the exit code.
+- `server`, `database` and `login` are the connection's, read without
+  connecting, so a refusal has them too (the fields as given: a service's
+  own host shows as `service <name>`); once connected, the server, database
+  and role the connection reached.
+- `args` is the command line rebuilt from the parse — positional arguments,
+  then each option given (on the command line or by its environment
+  variable) as `--name=value` — so a response file or a short alias records
+  alike. The options that carry SQL — `--sql` and `--sql-base64` — are
+  recorded as `sha256:<hex>` of their value;
+  `sqlSha256` is the hash of the script as read (the file's text for
+  `--file`, whose path is recorded as given). A password never reaches the
+  command line (`--password-env` names a variable; `--password-stdin` reads
+  stdin), so it never reaches the log.
+- Lines are appended under the file's lock (`config.json`'s `WithLock`), so
+  calls running at once never interleave.
+- **A change the log cannot record is not made.** Before a call above
+  `read` connects — after its `--allow` check, its dry run included — the
+  log is opened for appending; if that fails the call is refused with
+  `GENERAL_ERROR`, exit 1, naming the reason. Reads still run. Should the
+  append itself then fail, the result carries a warning.
+- The log is rotated by size: the line that would take `audit.jsonl` past
+  10 MiB first renames it to `audit.jsonl.1` — replacing an older `.1`, the
+  one generation kept — and starts a new file, under the same lock, so no
+  line is lost or split across the two. A line longer than the cap still
+  lands in an empty log. A rename that fails fails the append (the line is
+  not written past the cap), which surfaces as the warning above.
+
+## The import rule
+
+`internal/cli` never imports `internal/tui`, any `tuikit` package, or tcell:
+the command line runs without a screen. The lexer it shares with the editor is
+the stdlib-only `internal/sqltext`. `TestNoTUIImports` holds it.

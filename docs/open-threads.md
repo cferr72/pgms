@@ -37,9 +37,21 @@ Items that need nothing the lab lacks (four superuser clusters pg15–pg18, tmux
 `scripts/wintest.sh`). Each is verified in the built binary (`verification.md`);
 delete an item here when done. Order is a suggestion.
 
-- **W15 P16 command line** (P16.1/P16.2; every gossms `internal/cli` commit:
-  safety classification, parameters, output escaping, response-file encodings);
-  includes `pgms profile test` (§ P7.5).
+- **W15 P16 command line, the rest** (P16.1). Landed 2026-12-16: the
+  framework (`cli.Main`, spec, args, output, audit, help, `agent
+  guide/schema`), `version`, `profile list/show/test`, `query classify/run`
+  (`--allow`, `--dry-run`, `--transaction`, `--timeout`) and the PostgreSQL
+  classifier (`docs/cli.md`). Still to port from gossms's `internal/cli`:
+  `agent context` and the guide's environment section; `query run`'s
+  `--param` (bound `$n` parameters), `--max-rows-affected` (needs the
+  writes' targets checked for triggers and cascading foreign keys, as
+  gossms's `checkWriteTargets`) and `query parse` (PREPARE checks only
+  SELECT/DML); `plan estimated/actual`; the read groups `server`, `db`,
+  `object`, `script`, `data`, `monitor`, `security`; the writing groups
+  (`db set`, `server config set`, `maint`, `security grant/revoke`, cron
+  jobs) with gossms's `write.go` gate and `--confirm`. gossms's
+  `--continue-on-error` and `--statistics` are dropped (pgms stops at the
+  first error, `docs/decisions.md` § Query execution; no STATISTICS IO).
 - **W16 tuikit changes (announce first, note impact on gossms, record in
   `PLAN.md` § tuikit changes)**: `TypedConfirmDialog` option for DROP DATABASE
   WITH (FORCE) (§ P8.7a); per-row lock in `ToggleGridRow` (§ P8.6, P8.7b); RadioBox

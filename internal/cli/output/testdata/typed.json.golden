@@ -1,0 +1,105 @@
+{
+  "schemaVersion": "1.0",
+  "status": "error",
+  "command": "query run",
+  "server": "srv",
+  "database": "db",
+  "durationMs": 5,
+  "rowsAffected": 3,
+  "outFile": null,
+  "resultSets": [
+    {
+      "name": null,
+      "columns": [
+        {
+          "name": "id",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "ok",
+          "type": "bool",
+          "nullable": true
+        },
+        {
+          "name": "f",
+          "type": "float8",
+          "nullable": true
+        },
+        {
+          "name": "amount",
+          "type": "numeric",
+          "nullable": true
+        },
+        {
+          "name": "",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "id",
+          "type": "int8",
+          "nullable": false
+        },
+        {
+          "name": "_summary",
+          "type": "varchar",
+          "nullable": true
+        }
+      ],
+      "rows": [
+        [
+          1,
+          true,
+          1E+300,
+          "12.50",
+          "a|b\\c\nd",
+          -9,
+          "x"
+        ],
+        [
+          2,
+          false,
+          -0.5,
+          null,
+          "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé…[+44 chars]",
+          0,
+          null
+        ],
+        [
+          3,
+          null,
+          null,
+          "0.00",
+          "",
+          12,
+          ""
+        ]
+      ],
+      "rowCount": 3,
+      "totalRowCount": 3,
+      "truncated": false,
+      "truncatedBy": null,
+      "rowsAffected": null
+    }
+  ],
+  "messages": [
+    {
+      "type": "info",
+      "text": "(3 rows affected)"
+    }
+  ],
+  "warnings": [],
+  "errors": [
+    {
+      "code": "SQL_ERROR",
+      "sqlState": "42P01",
+      "severity": "ERROR",
+      "line": 4,
+      "detail": null,
+      "where": null,
+      "message": "Invalid object name 'Sales.Customers'.",
+      "hint": "Check the name."
+    }
+  ]
+}

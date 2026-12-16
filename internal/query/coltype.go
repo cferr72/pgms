@@ -1,6 +1,10 @@
 package query
 
-import "github.com/radix29/gokit/export"
+import (
+	"strings"
+
+	"github.com/radix29/gokit/export"
+)
 
 // Cells are the server's own text output for every type (ResultSet), which
 // already renders each type as psql shows it: numeric exact to its last
@@ -110,4 +114,28 @@ func ExportKinds(oids []uint32) []export.Kind {
 		kinds[i] = KindOf(oid).ExportKind()
 	}
 	return kinds
+}
+
+// KindOfName is the kind of a column whose type is named t: pgx's name for a
+// built-in type ("int4", ColumnTypes), pg_type.typname, or the SQL spelling
+// format_type writes ("integer", "double precision", "numeric(10,2)"). A
+// typmod is ignored, case too; any other name is KindText.
+func KindOfName(t string) ColumnKind {
+	base, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(t)), "(")
+	switch strings.TrimSpace(base) {
+	case "int2", "int4", "int8", "smallint", "integer", "int", "bigint",
+		"float4", "float8", "real", "double precision", "oid", "xid", "xid8", "cid":
+		return KindNumber
+	case "numeric", "decimal", "money":
+		return KindDecimal
+	case "bool", "boolean":
+		return KindBool
+	case "json", "jsonb":
+		return KindJSON
+	case "xml":
+		return KindXML
+	case "bytea":
+		return KindBytea
+	}
+	return KindText
 }

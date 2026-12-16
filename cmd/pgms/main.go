@@ -2,12 +2,13 @@
 //
 // Copied from gossms a71a4d2 (cmd/gossms/main.go at baseline ffa8e8b6afc7):
 // the mode rule, the SIGHUP/SIGTERM watchdog and the panic report are
-// unchanged, and App.FlushSaves runs after the loop as there. Not yet ported:
-// the command line (P16; any argument but the version flags is refused until
-// then, an existing .sql file excepted: the TUI opens it).
+// unchanged, and App.FlushSaves runs after the loop as there. Any argument
+// but the version flags and a lone existing .sql file (which the TUI opens)
+// is the command line, internal/cli (P16).
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,8 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/radix29/pgms/internal/cli"
+	"github.com/radix29/pgms/internal/cli/audit"
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/tui"
 	"github.com/radix29/pgms/internal/version"
@@ -38,8 +41,9 @@ func main() {
 		printVersion(os.Stdout)
 		return
 	case modeCLI:
-		fmt.Fprintln(os.Stderr, noCLIMessage)
-		os.Exit(2)
+		os.Exit(cli.Main(context.Background(), os.Args[1:],
+			cli.Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, StdoutIsTerminal: isTerminal(int(os.Stdout.Fd())), Getenv: os.Getenv, ReadFile: os.ReadFile,
+				AuditPath: audit.DefaultPath()}))
 	case modeNoTerminal:
 		fmt.Fprintln(os.Stderr, noTerminalMessage)
 		os.Exit(1)
@@ -77,19 +81,13 @@ type mode int
 const (
 	modeTUI        mode = iota // bare pgms on a terminal
 	modeVersion                // --version, -version, -v: the version block
-	modeCLI                    // any other argument: the command line (P16)
+	modeCLI                    // any other argument: internal/cli
 	modeNoTerminal             // bare pgms with stdin or stdout not a terminal
 	modeOpenFile               // pgms <existing file>.sql on a terminal: the TUI, the file open
 )
 
 // noTerminalMessage is bare pgms's refusal when stdio is redirected.
 const noTerminalMessage = "pgms: the interactive UI needs a terminal on stdin and stdout"
-
-// noCLIMessage is the answer to any argument but the version flags until the
-// command line (P16) exists. Exit status 2, a usage error, as the command
-// line's own will be for an unknown command.
-const noCLIMessage = "pgms: the command line is not available yet; " +
-	"run pgms with no arguments for the interactive UI, or pgms --version"
 
 // isTerminal is term.IsTerminal, a variable so TestSelectMode can decide
 // without a tty.

@@ -39,6 +39,10 @@ const (
 	RoleQuery
 	// RoleActivityMonitor is the Activity Monitor's collectors.
 	RoleActivityMonitor
+	// RoleCLI is a command-line call's connection (internal/cli): one per
+	// process, so agents' sessions are told apart from the TUI's in
+	// pg_stat_activity.
+	RoleCLI
 )
 
 // ApplicationName returns the application_name a connection in role r
@@ -49,6 +53,8 @@ func (r Role) ApplicationName() string {
 		return "pgMS - Query"
 	case RoleActivityMonitor:
 		return "pgMS - Activity Monitor"
+	case RoleCLI:
+		return "pgMS - CLI"
 	default:
 		return "pgMS"
 	}

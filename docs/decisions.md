@@ -1616,3 +1616,37 @@ W12, after gossms's Index Properties Fragmentation page.
   permits it (MAINTAIN rights; ANALYZE also the database owner's).
   Unlike gossms there is no 30 s timeout on an action: a REINDEX takes as
   long as it takes; closing the dialog cancels it.
+
+## Command line: gossms's contract, PostgreSQL's classifier (2026-12-16)
+
+W15, P16.1's first slice (`docs/cli.md`).
+
+- **The contract is gossms's, unchanged**: the parser, the envelope and its
+  six formats, the exit-code table (meanings reworded for PostgreSQL),
+  help, `agent guide/schema`, profiles read-only, the audit log. A server
+  error carries `sqlState`, `severity`, `line`, `detail`, `where` in place
+  of SQL Server's number, state and procedure.
+- **A function call is classified by what it can do.** PostgreSQL functions
+  write, unlike T-SQL scalar functions, so a `SELECT` is `read` only when
+  every function it calls is a `pg_catalog` built-in with no volatile
+  overload (generated from the lab, pg15–pg18), or a volatile built-in
+  listed as reading. The user's own functions, extensions' and unlisted
+  volatile built-ins are `write`; `pg_terminate_backend` and its kind
+  `admin`. Fail closed, as gossms's procedure allow-list.
+- **Utility statements:** VACUUM, ANALYZE, CLUSTER, REINDEX, TRUNCATE,
+  REFRESH are `ddl` (gossms's UPDATE STATISTICS and TRUNCATE TABLE);
+  extensions, roles, databases, tablespaces, replication, foreign servers,
+  GRANT/REVOKE, CHECKPOINT, COPY to or from a server file or program are
+  `admin`; DO and CALL are `write` with their bodies unseen; EXPLAIN
+  without ANALYZE and PREPARE run nothing (`read`); EXECUTE takes the class
+  of the statement the script prepared. BEGIN/COMMIT are `write`, as
+  gossms's BEGIN TRAN.
+- **`--transaction` wraps in BEGIN … ROLLBACK/COMMIT**, DDL included
+  (PostgreSQL's is transactional); a script that controls transactions, or
+  holds a statement PostgreSQL refuses in a block, is refused under it.
+- **Ad hoc needs `--server` or `--service`**: libpq's fallbacks alone would
+  connect an agent to whatever answers on PGHOST or the local socket. A
+  missing password is not refused before dialling (peer, trust, cert and
+  `.pgpass` need none on the command line).
+- **Dropped from gossms:** `--continue-on-error` (pgms stops at the first
+  error, § Query execution), `--statistics` (no STATISTICS IO/TIME).

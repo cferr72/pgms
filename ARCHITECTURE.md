@@ -23,9 +23,9 @@ worked around silently.
 **Invariant: `pgmo` knows nothing of pgMS.** pgMS-specific behaviour stays in
 `internal/`; a missing capability is added to pgmo as a library feature.
 
-**Invariant (from P16): `internal/cli` must not reach `internal/tui`, tcell,
-or any tuikit package** — goSSMS's `TestNoTUIImports` carries over with the
-command line.
+**Invariant: `internal/cli` must not reach `internal/tui`, tcell, or any
+tuikit package** — goSSMS's `TestNoTUIImports` holds it
+(`internal/cli/imports_test.go`).
 
 ## Which document owns what
 
@@ -40,7 +40,7 @@ and link.
 | `docs/verification.md` | What counts as verification: tmux and live-cluster harnesses, race, fuzz, static checks |
 | `docs/ui-rules.md` | The enforceable form of every `internal/tui` idiom (inherits goSSMS's) |
 | `docs/db-rules.md` | Permission gating, emitted SQL, Object Explorer filters, query execution |
-| `docs/cli.md` | The command-line contract (post-v1, P16) |
+| `docs/cli.md` | The command-line contract (P16): invocation, options, output, exit codes, safety classes |
 | `ARCHITECTURE.md` | Package map, layering, data flow, threading, and the *why* behind each idiom |
 | tuikit's `README.md` / `ARCHITECTURE.md` | Everything inside the library |
 | `docs/open-threads.md` | Work knowingly left undone |
@@ -131,7 +131,7 @@ external credential transport or old-tab restoration is introduced.
 ```
 pgms/
 ├── cmd/
-│   ├── pgms/                # main entry point: no argument → TUI; --version; other arguments → command line (P16)
+│   ├── pgms/                # main entry point: no argument → TUI; --version; a lone .sql file → TUI; other arguments → internal/cli
 │   ├── plandemo/            # dev harness: hosts the EXPLAIN viewer full-screen against a plan file (not shipped)
 │   └── amdemo/              # dev harness: Activity Monitor dashboards on mock data (not shipped); loadtest.sql, a psql load that moves every panel
 ├── packaging/linux/         # pgms.desktop + hicolor icons for archives, Homebrew and the .deb (P15)
@@ -148,7 +148,7 @@ pgms/
 │   ├── sqltext/             # the one PostgreSQL lexer: tokens, statement splitter, StatementAt
 │   ├── format/              # Format Document: the PostgreSQL SQL style; JSON and XML come from gokit
 │   ├── version/             # pgms version metadata (ldflags → BuildInfo → "(devel)"; InstallChannel: Store/Homebrew/APT/release)
-│   ├── cli/                 # the command line (P16): spec, args, connect, output, safety, audit, agent, cmd, clitest
+│   ├── cli/                 # the command line (P16, docs/cli.md): Main, help, tree.go; spec (the tree as data), args (parser), connect (options → config.Connection, failures → exit codes), output (envelope, renderers, Sink), safety (the PostgreSQL classifier; funcs_gen.go from scripts/gen-safety-funcs.sh), audit (audit.jsonl), agent (guide, schema), cmd (profile, query handlers)
 │   └── tui/                 # the application: app shell, Object Explorer, Details, Properties, query panels, dialogs
 │       ├── generate_scripts_dialog.go # Generate Scripts... on a database: General (engine pgMS or the local pg_dump --schema-only, privileges, query window or file) and Objects (scripting.ObjectGroups ticks); runs as a Background Task
 │       ├── sqledit/         # what makes a tuikit editor a PostgreSQL editor: highlighter, line states, Ctrl+Enter statement, indent, word rules

@@ -1,0 +1,136 @@
+package safety
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/radix29/pgms/internal/cli/spec"
+)
+
+// Policy is what a run of a classified script is allowed to do.
+type Policy struct {
+	// Allow is --allow, the highest class the caller asks for.
+	Allow spec.Class
+	// Ceiling is the profile's max_allow, which no --allow raises; empty (an
+	// ad-hoc connection) is admin.
+	Ceiling spec.Class
+
+	// Transaction: the script runs inside a wrapping transaction block
+	// (--transaction rollback or commit), which it must not end or need to
+	// be outside of.
+	Transaction bool
+}
+
+// Blocked is a refusal: what Check found and why the run may not go ahead.
+type Blocked struct {
+	// Detected is the script's class; Allowed the effective --allow (the lower
+	// of Allow and Ceiling).
+	Detected, Allowed spec.Class
+	// Statements is the statements that cause the refusal, in script order.
+	Statements []Statement
+	Message    string
+	Hint       string
+}
+
+// Allowed is the class p lets a script reach: the lower of Allow and Ceiling.
+func (p Policy) Allowed() spec.Class { return effective(p.Allow, p.Ceiling) }
+
+// effective is the lower of allow and ceiling; an empty ceiling is admin.
+func effective(allow, ceiling spec.Class) spec.Class {
+	if ceiling != "" && Rank(ceiling) < Rank(allow) {
+		return ceiling
+	}
+	return allow
+}
+
+// Check decides whether sc may run under p, nil when it may. The checks run in
+// a fixed order, and the first that refuses is reported: the class against
+// --allow and the ceiling, then what a wrapping transaction cannot hold.
+func Check(sc *Script, p Policy) *Blocked {
+	allowed := p.Allowed()
+	if b := p.Refuse("the script", sc.Class); b != nil {
+		b.Statements = matching(sc, func(st Statement) bool { return Rank(st.Class) > Rank(allowed) })
+		return b
+	}
+	b := &Blocked{Detected: sc.Class, Allowed: allowed}
+	if p.Transaction {
+		if sc.Flags.Has(FlagTranControl) {
+			b.Statements = flagged(sc, FlagTranControl)
+			b.Message = "the script controls transactions itself, so the wrapping transaction cannot hold it"
+			b.Hint = "Remove BEGIN, START TRANSACTION, COMMIT, END, ROLLBACK and ABORT from the script, or run it without --transaction."
+			return b
+		}
+		if sc.Flags.Has(FlagNotInTransaction) {
+			b.Statements = flagged(sc, FlagNotInTransaction)
+			b.Message = "the script has a statement PostgreSQL refuses inside a transaction block"
+			b.Hint = "Run it without --transaction."
+			return b
+		}
+	}
+	return nil
+}
+
+// Refuse is the class check alone: the refusal of what — "the script", or a
+// command's name — whose class is class, nil when p allows it. A write
+// command has a fixed class and no statements, so its refusal is this one
+// with the same hints a script's gets.
+func (p Policy) Refuse(what string, class spec.Class) *Blocked {
+	allowed := p.Allowed()
+	if Rank(class) <= Rank(allowed) {
+		return nil
+	}
+	b := &Blocked{Detected: class, Allowed: allowed,
+		Message: fmt.Sprintf("%s is %s; the allowed class is %s", what, class, allowed)}
+	switch {
+	case Rank(class) <= Rank(p.Allow):
+		// --allow would do; the profile's ceiling is what refuses.
+		b.Hint = fmt.Sprintf("The profile's ceiling (max_allow) is %s, and no --allow raises it. "+
+			"Use a profile whose ceiling allows %s; the ceiling is set in the TUI's Profile... dialog.", p.Ceiling, class)
+	case p.Ceiling != "" && Rank(class) > Rank(p.Ceiling):
+		b.Hint = fmt.Sprintf("It needs --allow %s, above the profile's ceiling (max_allow %s); use a profile whose ceiling allows it.",
+			class, p.Ceiling)
+	default:
+		b.Hint = fmt.Sprintf("Re-run with --allow %s if the change is intended.", class)
+	}
+	return b
+}
+
+func matching(sc *Script, keep func(Statement) bool) []Statement {
+	var out []Statement
+	for _, st := range sc.Statements {
+		if keep(st) {
+			out = append(out, st)
+		}
+	}
+	return out
+}
+
+func flagged(sc *Script, f Flag) []Statement {
+	return matching(sc, func(st Statement) bool { return st.Flags.Has(f) })
+}
+
+// Describe is st as a refusal names it: "UPDATE sales.customer (line 1)", with
+// the reason after a colon when the leader alone did not decide.
+func (st Statement) Describe() string {
+	var b strings.Builder
+	b.WriteString(st.Leader)
+	if st.Object != "" {
+		b.WriteString(" ")
+		b.WriteString(st.Object)
+	}
+	fmt.Fprintf(&b, " (line %d)", st.Line)
+	if st.Reason != "" {
+		b.WriteString(": ")
+		b.WriteString(st.Reason)
+	}
+	return b.String()
+}
+
+// Describe is every refused statement, "; "-separated.
+func (b *Blocked) Describe() string {
+	parts := make([]string, len(b.Statements))
+	for i, st := range b.Statements {
+		parts[i] = st.Describe()
+	}
+	return strings.Join(parts, "; ")
+}

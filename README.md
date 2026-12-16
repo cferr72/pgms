@@ -142,12 +142,23 @@ two minutes for HorizonDB preview, 30 seconds for Azure PostgreSQL.
 Actual service acceptance remains tracked separately in the
 [validation quickstart](specs/001-entra-mfa/quickstart.md).
 
+## Command line
+
+Any argument but `--version` runs one command and exits, never the
+interactive UI: `pgms profile test dev`, `pgms query run -p dev --file
+report.sql -o json`. Profiles are the connections named in the Connect
+dialog (Profile...); a script is classified before it connects and refused
+above `--allow` (read by default) or the profile's ceiling. AI agents start
+with `pgms agent guide`. The contract — options, output formats, exit codes,
+the safety classes — is [`docs/cli.md`](docs/cli.md).
+
 ## Documentation
 
 | Document | |
 | --- | --- |
 | [`docs/PLAN.md`](docs/PLAN.md) | Plan for pgmo and pgMS: phases, feature parity with goSSMS, open questions |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Package map, layering, data flow |
+| [`docs/cli.md`](docs/cli.md) | The command line: options, output, exit codes, safety |
 | [`docs/testing.md`](docs/testing.md) | The PostgreSQL lab clusters used for testing |
 | [`docs/verification.md`](docs/verification.md) | How a change is verified |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute |
