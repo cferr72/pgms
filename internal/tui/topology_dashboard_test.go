@@ -539,7 +539,7 @@ func TestTopologyDashboardLivePlaygroundCapture(t *testing.T) {
 
 	loadScenario := func(name string, mergePrior bool) topology.Snapshot {
 		t.Helper()
-			path := filepath.Join("testdata", "topology", name)
+		path := filepath.Join("testdata", "topology", name)
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("read saved live scenario %s: %v", name, err)
