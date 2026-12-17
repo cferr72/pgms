@@ -44,13 +44,14 @@ delete an item here when done. Order is a suggestion.
   `--param`), `plan estimated/actual`, the PostgreSQL classifier, `agent
   context` with the guide's environment section and `missing_permissions`,
   `server info`, `server log`, `server config list/get`, `db
-  list/info/space/table-sizes` and (2026-12-17) the `object` group whole.
+  list/info/space/table-sizes` and (2026-12-17) the `object` and `script`
+  groups whole.
   Still to port
   from gossms's `internal/cli`: `agent context`'s `--target-database`, with
   the first command that needs a privilege in a database it names; `query
   run`'s `--max-rows-affected` (needs the writes' targets checked for
   triggers and cascading foreign keys, as gossms's `checkWriteTargets`);
-  the read groups `script`,
+  the read groups
   `data`, `monitor`, `security`; the writing groups (`db set`, `db
   create/drop`, `server
   config set/reset` over ALTER SYSTEM and a reload, `maint`, `security

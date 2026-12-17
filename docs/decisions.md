@@ -1866,3 +1866,33 @@ W15, gossms's `object dependencies`, `object indexes` and `object stats`
   from the catalog and reports `Visible` with the view's own test, so
   each NULL row is warned with its cause, as gossms's "no properties"
   warning — which cannot tell the two apart.
+
+## Command line: script object and script db (2026-12-17)
+
+W15, gossms's `script` group (`docs/cli.md` § Scripting).
+
+- **One table with the TUI.** `script object` maps the `object` commands'
+  kinds onto `internal/scripting`'s families and offers each family's
+  verbs as `--as` values, so the command line and Script As cannot
+  disagree on what is scripted. PostgreSQL's maintenance verbs (`refresh`,
+  `vacuum`, `analyze`, `reindex`) are `--as` values too: Script As offers
+  them, and they are text here as there. `cluster` is an index's verb, and
+  no index is named alone, so it is not offered.
+- **A system object is scripted as its template, not refused.** gossms
+  refuses an object SQL Server ships; pgms follows its own Script As
+  (`scripting.OfferedVerbs`): `select`/`execute` for a `pg_catalog` table,
+  view, function or procedure, nothing for the other kinds.
+- **The routine's overload by OID.** The object argument resolves to one
+  OID (`f(int)` picks it); its `ArgumentTypes` become `Target.Args`, never
+  nil, so a zero-argument overload beside others is scripted rather than
+  refused by pgmo as ambiguous.
+- **No USE, and `--objects` on any database.** gossms prefixes `USE
+  [database]`; PostgreSQL has none, so the script carries no context and
+  the envelope's `database` says where it was read. `script db --objects`
+  reads the named database through pgmo's per-database pool, as the TUI's
+  Generate Scripts does, rather than requiring `-d`.
+- **No scriptError.** gossms's hints were for VIEW DEFINITION and
+  encrypted modules; neither exists here (every role reads the catalog
+  pgmo scripts from), so `readError`'s mapping stands. gossms's wizard
+  per-object choice is not offered, nor yet pgms's own Generate Scripts
+  object groups (`scripting.ObjectGroups`).

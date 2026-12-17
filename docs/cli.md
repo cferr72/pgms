@@ -16,13 +16,13 @@ transaction wrapper are PostgreSQL's.
 `profile list/show/test`, `server info`, `server log`, `server config
 list/get`, `db list/info/space/table-sizes`, `object
 list/search/describe/definition/dependencies/indexes/stats`, `query
-classify/run/parse` and
-`plan estimated/actual`; the formats `text`, `json`,
-`jsonl`, `csv`, `tsv` and `markdown`. `profile test`, the `server`, `db`
-and `object` commands, `query run`, `query parse`, the `plan` commands,
+classify/run/parse`,
+`plan estimated/actual` and `script object/db`; the formats `text`, `json`,
+`jsonl`, `csv`, `tsv` and `markdown`. `profile test`, the `server`, `db`,
+`object` and `script` commands, `query run`, `query parse`, the `plan` commands,
 `agent context` and `agent guide` given a connection connect; nothing else
 does. gossms's other groups
-(`script`, `data`, `monitor`, `security`, `job`, `maint`), the writing
+(`data`, `monitor`, `security`, `job`, `maint`), the writing
 `db` commands (`db set`, `db create/drop`, scoped
 configurations), `server config set/reset`, `agent context`'s
 `--target-database`, and `query run`'s `--max-rows-affected` are later work
@@ -137,7 +137,7 @@ close (edit distance ≤ 2), the hint is a did-you-mean: `Did you mean
 | `--csv-neutralize-formulas` | | csv and tsv: prefix `'` to a text cell a spreadsheet would run as a formula (§ `csv` and `tsv`) |
 | `--no-messages` | | Leave out server notices and command tags |
 | `--out-file <path>` | | Write every row to a file; stdout gets the summary |
-| `--force` | | Replace an existing `--out-file` or `--plan-file` |
+| `--force` | | Replace an existing `--out-file`, `--plan-file` or `--script-file` |
 
 The output options are global: every command's answer goes through the same
 limits, so `profile list --max-rows 5` is cut like a query's result
@@ -1173,6 +1173,69 @@ PostgreSQL's:
   per set those statements returned (a `SHOW`).
 - The formats are `plan estimated`'s, the actual columns filled. A failed or
   timed-out run answers the plans of the statements before it.
+
+## Scripting
+
+`script object` and `script db` answer the text Object Explorer's Script As
+generates — the same table (`internal/scripting`) and pgmo's default script
+options (schema-qualified names, owner, comments, privileges) — so the
+script equals what the TUI's Script <Object> as ▸ <verb> ▸ File... writes
+for the same object. Nothing is run; both are class `read`.
+
+- **Kinds** (`script object`): table, view, materialized view, foreign
+  table, sequence, function, procedure, aggregate, trigger, type, domain —
+  the objects the `object` commands resolve (§ Objects: `schema.name`, an
+  overload as `f(int, text)`, a trigger as `trg ON schema.table`; `--type`
+  narrows an ambiguous name), in the connection's database (`-d`). A
+  constraint, index, policy, rule or statistics object is not resolved
+  (`NOT_FOUND`): its table's CREATE carries it. Schemas, extensions and the
+  cluster-wide objects (roles, tablespaces) are not covered.
+- **`--as`** (default `create`): `create`, `alter`, `drop`,
+  `drop-and-create`, `select`, `insert`, `update`, `delete`, `execute`,
+  `refresh`, `vacuum`, `analyze`, `reindex`, each where Object Explorer
+  offers it — every kind `create`, `drop`, `drop-and-create`; `alter`
+  (`CREATE OR REPLACE`) a view, function, procedure, aggregate or trigger;
+  `select`/`insert`/`update`/`delete` a table, view or foreign table;
+  `select` a materialized view or a function (its call); `execute` (`CALL`)
+  a procedure; `refresh` a materialized view; `vacuum`, `analyze`,
+  `reindex` a table or materialized view. A verb the kind lacks is exit 2,
+  the message listing the kind's verbs. A system object (`pg_catalog`,
+  `information_schema`) offers only `select` or `execute`: initdb created
+  it, so its CREATE or DROP is a script no one runs; a system trigger,
+  sequence, type, domain or aggregate offers nothing (exit 2). `script db`
+  takes `create`, `drop`, `drop-and-create`.
+- **`script db <name>`** is the database's own script — encoding, locale,
+  tablespace, options, owner — the name matched exactly (`NOT_FOUND`, exit
+  8, otherwise). Its CREATE opens with a comment that it runs outside a
+  transaction block, from a session on another database.
+- **`script db <name> --objects`** scripts the database's objects instead
+  (pgmo's `ScriptDatabaseObjectList`, via `scripting.DatabaseObjects`, as
+  Generate Scripts does): one script that replays into an empty database,
+  in pgmo's creation order. `--include-permissions` adds every object's
+  GRANTs and the database's default privileges; it needs `--objects`, as
+  `--as` other than `create` is incompatible with it (both exit 2, before
+  connecting). The named database is read through its own pool, so it need
+  not be the connection's. The script opens with a header naming what is
+  not scripted (data, the database itself, roles and tablespaces, system
+  objects, extension members, sequences' current values), then pgmo's
+  session settings. `objects` counts the objects scripted — not the
+  entries that restate part of another (a shell type, a sequence's OWNED
+  BY, a detached default, default privileges), nor those that could only
+  be a comment, which the record's `notes` lists. pgmo's warnings (each
+  dependency loop broken) are in the header and the envelope's `warnings`.
+- **Output.** No script carries a database context: PostgreSQL has no
+  `USE`. In text the script prints after the record under `=== SCRIPT (n
+  lines) ===`, line breaks kept and uncut by `--max-col-width`; in JSON it
+  is one string.
+- **Refusals.** pgmo's errors map as every read's: a definition the role
+  may not see (`ErrDefinitionHidden`) is
+  `PERMISSION_DENIED`, exit 9; what pgmo or the server version cannot
+  script is `UNSUPPORTED`, exit 11.
+- **`--script-file <path>`** also writes the script, as the TUI's File...
+  does: the text exactly, UTF-8, LF line ends, replaced atomically. An
+  existing file is `USAGE_ERROR` before connecting unless `--force`; nothing
+  is written when the script fails. It is not `--out-file`, which is for
+  rows.
 
 ## Safety
 
