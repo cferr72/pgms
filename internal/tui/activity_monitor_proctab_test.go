@@ -27,7 +27,7 @@ var amSessionTypes = []uint32{
 	pgtype.TimestamptzOID, pgtype.TimestamptzOID, pgtype.TimestamptzOID, pgtype.TimestamptzOID,
 	pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
 	pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID, pgtype.TextOID, pgtype.TextOID,
-	pgtype.BoolOID, pgtype.BoolOID, pgtype.Int4ArrayOID,
+	pgtype.BoolOID, pgtype.BoolOID, pgtype.Int4ArrayOID, pgtype.TimestamptzOID,
 }
 
 // amSessionRow is s as pgmo's session read returns it.
@@ -51,7 +51,7 @@ func amSessionRow(s pgmo.Session) []any {
 		ts(s.BackendStart), ts(s.XactStart), ts(s.QueryStart), ts(s.StateChange),
 		s.WaitEventType, s.WaitEvent, s.State,
 		int64(0), int64(0), int64(0), s.Query, s.BackendType,
-		s.IsCurrent, s.DetailsHidden, blocked}
+		s.IsCurrent, s.DetailsHidden, blocked, ts(s.SampledAt)}
 }
 
 // amSessions is a server with: the reading session (300), an idle client,

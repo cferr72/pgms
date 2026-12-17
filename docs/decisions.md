@@ -1896,3 +1896,110 @@ W15, gossms's `script` group (`docs/cli.md` § Scripting).
   pgmo scripts from), so `readError`'s mapping stands. gossms's wizard
   per-object choice is not offered, nor yet pgms's own Generate Scripts
   object groups (`scripting.ObjectGroups`).
+
+## Command line: data top, sample, profile, count and export (2026-12-17)
+
+W15, gossms's `data` group but `data import` (`docs/cli.md` § Data).
+
+- **The server says what a column's profile gets.** gossms keyed the
+  aggregates on a list of SQL Server's types. PostgreSQL's differ by
+  version (`min(bytea)` and `min(record)` are 18's), uuid has no `min`,
+  boolean's are `bool_and`/`bool_or`, and an extension's type brings its
+  own; a list would be wrong somewhere. So each aggregate is prepared on
+  the session first (`Session.Parse`: no row read) and kept where the
+  server accepts it, `42883` meaning it does not (checked on 15 and 18:
+  `function min(uuid) does not exist`, `could not identify an equality
+  operator for type json`). Up to five prepares per column, once per call.
+  gossms's (max) rule — no distinct or min/max on a LOB — has no
+  counterpart: `text` is every string's type here.
+- **Nulls are `count(*) - count(c)`**, not `c IS NULL`, which is also true
+  of a composite whose fields are all NULL.
+- **LIMIT, random(), reltuples.** TOP is `LIMIT` after the ORDER BY, as the
+  TUI's Select Top 1000 Rows; NEWID() is `random()`; partition statistics
+  are the planner's `reltuples`, NULL with a warning before the first
+  VACUUM/ANALYZE (gossms's count never had none). A foreign table has no
+  estimate pgmo reads, so `--approximate` refuses it with the view.
+- **Names exact, not case-folded.** `--columns` folds each name as an
+  identifier (`pgsql.SplitIdentifiers`) and matches exactly; gossms's
+  case-insensitive fallback would pick one of `id` and `"ID"`. The
+  NOT_FOUND hint suggests by ASCII case-insensitive containment.
+- **Every relation kind, system catalogs included.** gossms refused a
+  synonym and SQL Server's system tables; PostgreSQL's catalogs are plain
+  tables a SELECT reads, so `data top pg_catalog.pg_class` works as in the
+  TUI. Another kind is exit 2 naming it, found by a second, kind-free
+  resolution only after the first failed (`resolveObjectOf`).
+- **The record says `sql`**, not `tsql`; a profile's statements are joined
+  with `;` where gossms put GO.
+- **`data import` waits** for the writing groups (`write.go`'s gate and
+  `--confirm`), with pgx's CopyFrom as the bulk path.
+
+## Command line: monitor sessions, blocking, waits and top-queries (2026-12-17)
+
+W15, gossms's `monitor` group but `kill` (`docs/cli.md` § Monitoring).
+
+- **No permission refusal.** gossms asked for VIEW SERVER STATE first
+  because without it the DMVs hid the other sessions and an empty list read
+  as "nothing running". PostgreSQL keeps another role's rows and withholds
+  their details, so the rows stay, `details_hidden` marks them, and a
+  warning counts them; `pg_read_all_stats` joins `agent context`'s list.
+- **Ages against the server's clock.** pgmo's `Session` gained `SampledAt`
+  (`statement_timestamp()`, pgmo's API change, swept on 15 and 18) so
+  `xact_ms`/`query_ms` never mix the client's clock with the server's.
+- **Blocking lists each process once.** pgmo's `BlockingTree` repeats a
+  waiter under each blocker — PostgreSQL's waits are a graph (holders and
+  the queue ahead) — which on pg18 made 18 rows of 7 processes; the CLI
+  keeps the first placement, as gossms's visited set did, and
+  `blocked_by` lists every blocker. pgmo's tree is unchanged (the TUI's
+  Blocking view wants it).
+- **Waits are sampled.** No cumulative wait counter exists, so `--interval`
+  means "sample once a second for n seconds", not gossms's "difference two
+  reads"; the count is `internal/activity`'s (`CountWaits`, exported for
+  it), so the CLI and the Waits chart agree. Categories are the server's
+  `wait_event_type` names, not `activity.WaitCategory`, whose Other would
+  swallow Activity under `--all`.
+- **Exact names** for `--session-database`, `--role`, `--application`,
+  `--statement-database`; gossms compared case-insensitively. `--login` and
+  `--program` are `--role` and `--application`, PostgreSQL's words.
+- **`top-queries` is pg_stat_statements'** `Top` with the TUI's orders as
+  `--by`; gossms's `--avg` is `mean-time` alone (pgmo ranks no other mean),
+  `--plan-database` is `--statement-database`. Missing extension or module
+  is pgmo's `ErrUnsupported`, exit 11.
+- **Not ported:** `querystore` (no Query Store), `deadlocks` (only in the
+  server log: `server log --search deadlock`). `kill` waits for the writing
+  groups' gate and `--confirm`, over pgmo's `CancelBackend`/
+  `TerminateBackend`.
+
+## Command line: security roles list, role-members and permissions (2026-12-17)
+
+W15, gossms's `security` reads (`docs/cli.md` § Security).
+
+- **One `roles list`.** PostgreSQL has one principal, the cluster's role,
+  as the TUI's one Role Properties already settled. gossms's `logins
+  list` and `roles list --scope server` would both list pg_roles, and
+  `users list` has nothing to list, so they are one `roles list` with
+  `--type login|group|predefined` (the TUI's Login Roles, Group Roles and
+  System Roles folders). Predefined roles are system objects
+  (`--include-system`, as `object list`); gossms listed its fixed roles
+  always, but PostgreSQL's dozen pg_* roles are noise in most answers.
+- **`--scope` is where privileges are read**: `database` (the
+  connection's, default), `server` (shared objects), `all` (both, in
+  every database pg_shdepend names the role — the TUI's Privileges page's
+  walk). `role-members` has no `--scope`: a role is the cluster's.
+- **Explicit means granted to the role.** pgmo's `RolePrivileges` (and the
+  TUI page) lists grants made by the role too, and policies naming it;
+  `security permissions` answers gossms's question — the principal's own
+  entries — so it keeps the grantee rows only. An owner's grants to others
+  would otherwise drown them.
+- **`--effective` asks the server, impersonating nothing.** gossms ran
+  `fn_my_permissions` under EXECUTE AS, needing IMPERSONATE and refusing
+  roles. PostgreSQL's `has_*_privilege` and `pg_has_role` take any role
+  and need no privilege, so pgmo gained `Database.EffectivePrivileges`
+  and `Server.EffectivePrivileges` (checked on 15 and 18, a NOINHERIT
+  member among the cases). The database form adds the schemas (USAGE,
+  CREATE): CREATE on a schema is PostgreSQL's CREATE TABLE, which gossms's
+  database-level list carried. Not per table: has_table_privilege over
+  every relation is an object listing, and `--effective --scope all`
+  would mean a connection per database for little more than `--scope
+  server`'s CONNECT rows, so it is a usage error.
+- **Exact names**, as `db info` and libpq: a role argument is a stored
+  name, not folded.

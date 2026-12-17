@@ -12,6 +12,9 @@ version, the role it logged in as and where the password came from
 ### Read data
 
 ```bash
+pgms data top -p dev sales.orders --rows 20 --columns id,ordered_at,total --order-by "ordered_at DESC"
+pgms data count -p dev sales.orders --where "ordered_at >= '2026-01-01'"
+pgms data profile -p dev sales.customers --top-values 5
 pgms query run -p dev --file - -o json <<'SQL'
 SELECT o.id, o.ordered_at, c.email
 FROM sales.orders o JOIN sales.customers c ON c.id = o.customer_id
@@ -21,7 +24,9 @@ SQL
 ```
 
 Select the columns and rows you need: the output is capped, and a `LIMIT`
-costs the server less than `--max-rows`. A function the classifier does not
+costs the server less than `--max-rows`. `--where` and `--order-by` must
+leave one read SELECT (exit 7 otherwise); `data profile` gives null counts,
+distinct counts, min/max and lengths per column; joins need `query run`. A function the classifier does not
 know as a built-in read makes the script `write`: run `query classify` to
 see which, and ask before raising `--allow`.
 
@@ -67,6 +72,27 @@ actual` executes each statement under `EXPLAIN ANALYZE` and rolls it back,
 adding actual rows, loops and times; `misestimate` flags a row estimate off
 by more than 10×. A write under `plan actual` still needs `--allow write`.
 
+### Diagnose a slow server
+
+```bash
+pgms monitor waits --interval 10 -p dev
+pgms monitor top-queries --top 10 -p dev
+pgms monitor blocking -p dev
+pgms monitor sessions --active -p dev
+```
+
+PostgreSQL keeps no wait totals: `--interval 10` samples the sessions once
+a second for 10 seconds and gives the average sessions on each wait. The
+`categories` set says where they are: CPU or IO → `top-queries` (`--by
+total-time`, `--by blocks-read`), Lock → `monitor blocking`, LWLock or
+IPC → contention inside the server. `top-queries` needs pg_stat_statements
+in the connection's database (exit 11, naming what is missing); a top
+statement's `query` goes to `plan estimated` with its `$n` given as
+`--param`. In `monitor blocking` the head (depth 0) is the cause, often a
+session idle in transaction: its `xact_ms` says for how long, its `query`
+the statement it ran last. Without pg_read_all_stats other roles' sessions
+show no state, wait or query (warned).
+
 ### Export a large result
 
 ```bash
@@ -74,8 +100,14 @@ pgms query run -p dev --file report.sql --out-file report.csv
 pgms query run -p dev --file report.sql -o jsonl --max-rows 0 > rows.jsonl
 ```
 
+```bash
+pgms data export -p dev sales.customers --where "created_at >= '2026-01-01'" --out-file customers.csv
+```
+
 `--out-file` streams every row, unclipped, to the file and prints only the
-summary; the file appears only when the run succeeded.
+summary; the file appears only when the run succeeded. `data export`
+requires it and runs reads only; `.jsonl` keeps types and tells NULL from
+an empty string in every case.
 
 ### Find what uses disk
 
@@ -90,3 +122,20 @@ tables, indexes, TOAST and the rest; `db table-sizes` ranks the largest
 tables, `rows` being the planner's estimate, not a count. Sizes are in MB;
 `--unit kb` gives integers. A database the role cannot connect to is a
 warning under `--all`, and exit 9 (no CONNECT) or 8 (closed) when named.
+
+### Check what a role may do
+
+```bash
+pgms security roles list --type login -p dev
+pgms security permissions report_reader -p dev -d sales
+pgms security permissions report_reader -p dev -d sales --effective
+pgms security role-members readers -p dev
+```
+
+A role is the cluster's: there are no separate logins and users. `security
+permissions` lists the grants recorded to the role in the connection's
+database (`-d`; `--scope server` for databases, tablespaces and
+parameters, `--scope all` for every database naming it); what it holds
+through a role is not among them — `memberOf` names its roles, ask about
+each. `--effective` asks the server what it may do on the database and its
+schemas, memberships and ownership resolved. Names match exactly.

@@ -134,3 +134,26 @@ func (w waitSet) events() []WaitEvent {
 	})
 	return out
 }
+
+// CountWaits is the processes of one pg_stat_activity read counted by what
+// they wait on, as the Waits chart counts them: the working ones only, or
+// with all every process whose wait the role may see — the idle clients'
+// ClientRead and the background processes' main loops too. The reading
+// session is left out, as are the sessions whose details are hidden from
+// the role: hidden is their number. Most sessions first, then by type and
+// event.
+func CountWaits(sessions []*pgmo.Session, all bool) (events []WaitEvent, hidden int) {
+	w := waitSet{}
+	for _, s := range sessions {
+		switch {
+		case s.IsCurrent:
+		case s.DetailsHidden:
+			hidden++
+		case isWorking(s):
+			w[waitKey{typ: s.WaitEventType, event: s.WaitEvent}]++
+		case all && s.WaitEventType != "":
+			w[waitKey{typ: s.WaitEventType, event: s.WaitEvent}]++
+		}
+	}
+	return w.events(), hidden
+}

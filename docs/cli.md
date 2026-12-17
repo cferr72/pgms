@@ -17,18 +17,23 @@ transaction wrapper are PostgreSQL's.
 list/get`, `db list/info/space/table-sizes`, `object
 list/search/describe/definition/dependencies/indexes/stats`, `query
 classify/run/parse`,
-`plan estimated/actual` and `script object/db`; the formats `text`, `json`,
+`plan estimated/actual`, `script object/db`, `data
+top/sample/profile/count/export`, `monitor
+sessions/blocking/waits/top-queries` and `security roles
+list/role-members/permissions`; the formats `text`, `json`,
 `jsonl`, `csv`, `tsv` and `markdown`. `profile test`, the `server`, `db`,
-`object` and `script` commands, `query run`, `query parse`, the `plan` commands,
+`object`, `script`, `data`, `monitor` and `security` commands, `query run`, `query parse`, the `plan` commands,
 `agent context` and `agent guide` given a connection connect; nothing else
 does. gossms's other groups
-(`data`, `monitor`, `security`, `job`, `maint`), the writing
+(`job`, `maint`), `security grant/deny/revoke` and `security role
+add-member/remove-member`, `monitor kill`, `data import`, the writing
 `db` commands (`db set`, `db create/drop`, scoped
 configurations), `server config set/reset`, `agent context`'s
 `--target-database`, and `query run`'s `--max-rows-affected` are later work
 (`docs/open-threads.md`); gossms's `--continue-on-error`, `--statistics`,
-`plan cached`, `server memory`, `server volumes`, `db files` and `db
-log-usage` are not ported.
+`plan cached`, `server memory`, `server volumes`, `db files`, `db
+log-usage`, `monitor querystore`, `monitor deadlocks` and `security
+logins list/users list` are not ported.
 
 Code: `cmd/pgms/main.go` (mode switch), `internal/cli` (`Main`, help),
 `internal/cli/spec` (the command tree as data), `internal/cli/args` (the
@@ -247,7 +252,8 @@ Named sets:
   is known to lack. Today four rows: `pg_read_all_settings (role)`, for
   `server info` (the file paths) and `server config list/get` (the
   superuser-only parameters); `pg_read_all_stats (role)`, for `db list`
-  and `db info` (the size of a database the role holds no CONNECT on);
+  and `db info` (the size of a database the role holds no CONNECT on) and
+  the four `monitor` commands (other roles' sessions and statements);
   `pg_monitor (role)`, for `server log` (listing the log directory; the
   EXECUTE grants reading a file also needs are not probed);
   `pg_stat_scan_tables (role)`, for `object indexes` (`--fragmentation`).
@@ -645,6 +651,13 @@ second Ctrl+C kills the process.
 | `object list` / `object search <text>` | read | § Objects |
 | `object describe <object>` / `object definition <object>` | read | § Objects |
 | `object dependencies <object>` / `object indexes <object>` / `object stats <object>` | read | § Objects |
+| `data top <object>` / `data sample <object>` | read | Record: `object`, `type`, `sql`; then the rows (§ Data) |
+| `data profile <object>` / `data count <object>` | read | § Data |
+| `data export [<object>]` | read | Every row to `--out-file`, which it requires (§ Data) |
+| `monitor sessions` / `monitor blocking` | read | § Monitoring |
+| `monitor waits` / `monitor top-queries` | read | Record, then the sets (§ Monitoring) |
+| `security roles list` / `security role-members <role>` | read | § Security |
+| `security permissions <role>` | read | Record: `role`, `type`, `superuser`, `scope`, `mode`, `memberOf`; set `permissions` (§ Security) |
 | `query classify` | read | Classifies a script without connecting (§ Safety) |
 | `query run` | read | Runs a script, gated by `--allow` on what it does (§ Running SQL); `--param` binds `$n` (§ Parameters) |
 | `query parse` | read | Record: `valid`, `statementCount` (statements the server checked), `detectedClass`; each error a `SQL_ERROR` with its script line (§ Checking SQL) |
@@ -1236,6 +1249,224 @@ for the same object. Nothing is run; both are class `read`.
   existing file is `USAGE_ERROR` before connecting unless `--force`; nothing
   is written when the script fails. It is not `--out-file`, which is for
   rows.
+
+## Data
+
+`data top`, `data sample`, `data count`, `data profile` and `data export`
+compose SELECTs over a table, view, materialized view or foreign table
+(partitions and partitioned tables are tables) and run them on a query
+session, as `query run` would: cells are the grid's text, JSON types them,
+`--max-rows` and `--out-file` apply. They are class `read`; the role needs
+SELECT on the object (or on the columns read) and USAGE on its schema
+(`42501` is `PERMISSION_DENIED`, exit 9, hinted so), and row-level security
+applies. The object resolves as § Objects' do, in the connection's database;
+a sequence, function or other kind is exit 2 naming its kind, anything else
+`NOT_FOUND`, exit 8. An unpopulated materialized view is the server's
+`SQL_ERROR`.
+
+- **`data top`** is the TUI's Select Top 1000 Rows (`SELECT *` … `LIMIT
+  n`) with `--rows` (default 100; 0 returns the columns alone). `--columns
+  a,"Order Date"` lists column names, each folded as an identifier
+  (unquoted lower-cased, `"Quoted"` kept; `pgsql.SplitIdentifiers`) and
+  matched exactly to the object's columns, then sent quoted where needed in
+  the catalog's spelling. A name matching none is `NOT_FOUND`, exit 8,
+  naming those that contain it (ASCII case ignored) or every column; a
+  column named twice, or a malformed list, is exit 2. `--rows` above
+  `--max-rows` needs `--max-rows 0` or `--out-file` to show every row.
+- **`data sample`** is `data top` with `ORDER BY random()`: a uniformly
+  random `--rows` of the rows `--where` keeps, different on every call. It
+  reads and sorts all of them (a full scan); `TABLESAMPLE` is not used — it
+  samples pages, returns nothing on a small table and refuses a view.
+- **`data profile`** is one aggregate SELECT (one per 100 columns) answered
+  as set `columns`: `column`, `type`, `rows` (those `--where` keeps),
+  `nulls` (`count(*) - count(c)`, which a composite whose fields are all
+  NULL does not fool), `null_pct` (two decimals, NULL with no rows),
+  `distinct`, `min`, `max`, `min_len`, `max_len`. What a column gets is
+  what the server accepts for its type, asked first by preparing each
+  aggregate on the session (`Session.Parse`: parsed, never run, no row
+  read; a refusal is SQLSTATE `42883`): `distinct` is `count(DISTINCT c)`,
+  `min`/`max` `min(c)`/`max(c)` or else `bool_and`/`bool_or` (boolean's),
+  `min_len`/`max_len` `char_length` (characters: text, `char(n)` without
+  its padding, `name`) or else `octet_length` (bytes: `bytea`, bit
+  strings). So json, `point` and `xml` get `rows` and `nulls` alone, `uuid`
+  and ranges `distinct` without `min`/`max`, and `bytea` `min`/`max` from
+  18 — the server's version and extensions decide, not a type list. Any
+  other refusal (`42501`) fails the profile. `--top-values n` adds set
+  `top_values`: each column with `distinct`, its `n` most frequent values
+  (NULL counts as one) by count, then value, one `SELECT … GROUP BY …
+  LIMIT n` per column. `count(DISTINCT)` sorts every column, so on a large
+  table narrow it with `--columns` or `--where`. `sql` is the aggregate
+  SELECTs, `;` after each.
+- **`data count`** is `SELECT count(*)`, exact. `--approximate` reads the
+  planner's estimate (`pg_class.reltuples`, pgmo's `RowEstimate`; no scan,
+  no session) and refuses `--where`, a view and a foreign table (exit 2);
+  before the first VACUUM, ANALYZE or CREATE INDEX (a partitioned table's:
+  ANALYZE of the table itself) `rows` is NULL with a warning.
+- **`data export`** writes every row to `--out-file`, which it requires
+  (exit 2 without, before connecting); the extension is the format (§
+  `--out-file`). Give an object — `SELECT *` of it with `data top`'s
+  `--columns`, `--where` and `--order-by` and no LIMIT — or the SQL in
+  `--sql`/`--file`/`--sql-base64` (with `--param` as `query run`'s), which
+  runs as `query run` held at `read`: a script above read is `BLOCKED`,
+  exit 7, before connecting, its hint pointing at `query run --allow`; the
+  run stops at the first failing statement. Every result set goes to the
+  file. An object together with SQL, or `--columns`/`--where`/`--order-by`
+  without an object, is exit 2. A failed export leaves an existing file as
+  it was.
+- **Fragments.** `--where` is spliced as `WHERE (<expr>` + line break +
+  `)`, `--order-by` (top, export) as `ORDER BY <list>` with the next clause
+  on a new line, so a trailing `--` comment ends at its line. A fragment
+  that is blank or leaves a string, quoted name, dollar quote or block
+  comment open is exit 2. The composed SELECT must classify (§ Safety) as
+  one read `SELECT` with no `;` outside a literal or comment and no flag,
+  else `BLOCKED`, exit 7, before connecting — the record names the
+  statements found: a second statement, `FOR UPDATE`/`FOR SHARE`, `nextval`
+  or a function that is not a built-in read cannot slip in. `data profile`
+  checks each SELECT it sends. What the condition reads is the role's
+  privileges' business.
+
+## Monitoring
+
+`monitor` reads what the server is doing — pg_stat_activity, pg_locks'
+blockers and pg_stat_statements, through pgmo, the TUI's Activity Monitor's
+and Top Queries' reads. Every `monitor` command is `read`.
+
+- **Permissions.** Any role may run them. Without `pg_read_all_stats` (or
+  the privileges of the role concerned) the server shows another role's
+  session with its pid, database, role and application only: the row is
+  kept, `details_hidden` true, state, wait and query NULL, and a warning
+  counts them — unlike gossms, which refused without VIEW SERVER STATE,
+  since the session DMVs then hid the other sessions entirely. Its blockers
+  are found all the same (pg_locks is not filtered). In `top-queries`
+  another role's statements keep their counters and lose `query` and
+  `query_id`, warned. `agent context` lists `pg_read_all_stats` for all
+  four.
+- **`-d` is the connection.** pg_stat_activity is cluster-wide: every
+  database's sessions, whichever `-d` reaches. The filters naming a
+  database are `--session-database` (`sessions`) and `--statement-database`
+  (`top-queries`); `top-queries` reads pg_stat_statements through the
+  connection's database. Names match exactly.
+- **Times** are against the server's clock at the read
+  (`statement_timestamp()`, pgmo's `Session.SampledAt`), never the
+  client's: `xact_ms` how long the transaction has been open, `query_ms`
+  how long the running statement has run (NULL when the session runs
+  none).
+- **`sessions`.** Client sessions by pid, the CLI's own left out;
+  `--include-system` adds the server's own processes. `client` is
+  `address:port`, `[local]` for a Unix socket. `blocked_by` is
+  `pg_blocking_pids`, comma-separated: the holders of the lock it waits for
+  and the waiters queued ahead of it; 0 is a prepared transaction. `query`
+  is the running statement or an idle session's last, cut at
+  `track_activity_query_size`. `--active` (state `active` or a fastpath
+  call; a hidden session is left out, warned), `--session-database`,
+  `--role` (gossms's `--login`) and `--application` (`--program`) filter.
+- **`blocking`.** pgmo's `BlockingTree` over every process, as rows: each
+  chain's head, then the processes waiting on it, depth first, by pid;
+  chains by head pid. PostgreSQL's waits form a graph — a process waits on
+  every holder and every waiter queued ahead — and the tree repeats a
+  process under each blocker; here each is listed once, under the first
+  blocker the walk reaches, `blocked_by` naming them all (on pg18, three
+  sessions queued on a lock made 18 rows before, 7 after). A cycle — a
+  deadlock before `deadlock_timeout` breaks it — is headed by its lowest
+  pid, `cycle` true on its members only. A head not read (pid 0, a
+  prepared transaction; or ended between) has NULL details.
+- **`waits`.** PostgreSQL keeps no cumulative wait times
+  (`sys.dm_os_wait_stats` has no counterpart), so this samples: one
+  pg_stat_activity read, or with `--interval n` (1–300) one a second for
+  n seconds, n+1 reads, averaged. It counts the processes at work by
+  `wait_event_type`/`wait_event`, a working one waiting on nothing as CPU —
+  `internal/activity`'s count, the TUI's Waits chart's — so `sessions` is
+  average active sessions. `--all` adds the idle processes on what they
+  idle in (Client: ClientRead, Activity's main loops), gossms's benign
+  waits. Record `since` (first read), `elapsedMs` (to the last), `samples`.
+  Set `waits` most sessions first, `--top` (default 20, 0 all); `pct` is of
+  every process counted. Set `categories` by `wait_event_type` (CPU for
+  none): every type the Waits chart plots, 0 when unseen, and any other
+  seen. A hidden session cannot be counted: warned with the most one read
+  left out. Ctrl+C during `--interval` is exit 130.
+- **`top-queries`.** pg_stat_statements' `Top`, one row per statement per
+  role, database and nesting level, totals since `stats_since` (1.11+);
+  record `rankedBy`, `extensionVersion`, `track`, `trackPlanning`, `max`,
+  `deallocations`, `statsReset`. `--by` `total-time` (execution and
+  planning; default), `mean-time`, `calls`, `rows`, `shared-blocks`,
+  `blocks-read`, `temp-blocks` — the TUI's Order selector; gossms's `--avg`
+  has no counterpart beyond `mean-time`. `--top` at least 1 (default 20).
+  Times in ms, three decimals. The extension missing from the connection's
+  database, or the module from `shared_preload_libraries`, is
+  `UNSUPPORTED`, exit 11, the message naming which and the hint where to
+  connect. An unknown `--statement-database` is exit 8. Evictions since the
+  reset (`deallocations`) are warned: those statements' history is gone.
+- **Not ported.** `monitor querystore`: PostgreSQL has no Query Store
+  (pg_stat_statements is the one history; it has no time windows or
+  plans). `monitor deadlocks`: PostgreSQL records a deadlock only in the
+  server log (`server log --search deadlock`). `monitor kill` waits for the
+  writing groups' gate (`pg_cancel_backend`/`pg_terminate_backend`,
+  `docs/open-threads.md`).
+
+## Security
+
+`security` reads who may do what, through pgmo — what the TUI's Roles
+folders and a role's Details pages show. Every `security` command is
+`read`.
+
+- **One kind of principal.** PostgreSQL has roles, cluster-wide, where SQL
+  Server has logins, server roles, database users and database roles. So
+  gossms's `logins list`, `users list` and `roles list` are one `roles
+  list` (`--type login` is the logins; no database has users of its own),
+  and `-d` changes nothing in `roles list` and `role-members`. `--scope`
+  says where `permissions` reads privileges, not what the principal is.
+- **Names match exactly**, as libpq matches a role (`App` is not `app`);
+  not found is `NOT_FOUND`, exit 8.
+- **Visibility.** pg_roles, pg_auth_members and every ACL are readable by
+  any role, and `has_*_privilege` answers about any role: no `security`
+  command needs a privilege beyond CONNECT, and nothing is hidden — unlike
+  gossms, where a login without VIEW DEFINITION saw only itself. `agent
+  context` lists nothing for them.
+- **`roles list`.** Set `roles`, by name: `name`, `oid`, `type` (`login`;
+  `group`, NOLOGIN; `predefined`, the pg_* roles, only with
+  `--include-system` or `--type predefined`), the attributes `superuser`,
+  `can_login`, `inherit`, `create_role`, `create_db`, `replication`,
+  `bypass_rls`, then `connection_limit` (NULL for none), `valid_until` (the
+  password's expiry: NULL for none, `-infinity` for always expired),
+  `member_count`, `members` and `member_of` (direct grants, each role once,
+  comma-separated), `comment`. Whether a role has a password is not read:
+  pg_roles hides it.
+- **`role-members <role>`.** Record `role`, `type`, `memberCount`. Set
+  `members`, one row per grant (16+ records one per grantor), by member
+  then grantor: `name`, `type`, `grantor`, `admin` (WITH ADMIN OPTION),
+  `inherit`, `set` — each grant's options from 16; before 16 `inherit` is
+  the member's attribute and `set` always true. A member role is not
+  expanded. pg_database_owner lists none, warned: its one member, per
+  database, is the owner.
+- **`permissions <role>`.** Record `role`, `type`, `superuser`, `scope`,
+  `mode` (`explicit`, `effective`), `memberOf` (direct roles; null for
+  none); a superuser is warned about, since no check applies to it.
+  Explicit (default): set `permissions` — `database` (NULL for a shared
+  object), `type` and `object` (pg_identify_object's: `table`,
+  `public.t`), `column` (a column grant's), `privilege`, `grantor`,
+  `grantable` — the ACL entries naming the role as grantee (pgmo
+  `RolePrivileges`: the TUI's Privileges page less the grants the role
+  made to others and the policies naming it). `--scope database`
+  (default): the connection database's objects; `server`: databases,
+  tablespaces, parameters; `all`: both, in every database whose
+  pg_shdepend names the role, each through its own connection — a database
+  not read is a warning, the rest listed. What membership, ownership or
+  superuser gives is not a grant: ask about each `memberOf` role.
+  `--effective`: set `permissions` — `type`, `name`, `privilege` — the
+  server's `has_database_privilege`, `has_schema_privilege` and kin for
+  the role (pgmo `EffectivePrivileges`): CONNECT, CREATE, TEMPORARY on the
+  connection's database, USAGE and CREATE on each non-system schema; with
+  `--scope server` the same on every database (whatever its
+  `datallowconn`), CREATE on each tablespace, SET and ALTER SYSTEM on each
+  parameter pg_parameter_acl records, and USAGE and MEMBER of each other
+  role (a superuser holds every one). Tables and other objects inside a
+  schema are not asked. `--effective --scope all` is exit 2. gossms
+  impersonated (EXECUTE AS) and so refused a role, and a caller without
+  IMPERSONATE; PostgreSQL's functions take any role, so neither applies.
+- **Not ported.** `logins list` and `users list` (above). The changes —
+  `grant`/`deny`/`revoke` (PostgreSQL has no DENY) and `role
+  add-member/remove-member` — wait for the writing groups' gate
+  (`docs/open-threads.md`).
 
 ## Safety
 

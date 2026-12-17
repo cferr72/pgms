@@ -220,6 +220,16 @@ const maxSuggestions = 5
 // none is NOT_FOUND with similar names; two or more a usage error listing
 // each by its identity and saying how to pick one.
 func resolveObject(ctx context.Context, dbase *pgmo.Database, n ObjectName, kind string) (*pgmo.SearchResult, error) {
+	var kinds []string
+	if kind != "" {
+		kinds = []string{kind}
+	}
+	return resolveObjectOf(ctx, dbase, n, kinds, kind)
+}
+
+// resolveObjectOf is resolveObject narrowed to kinds (nil for any); what
+// names them in a NOT_FOUND ("table or view"; "" for "object").
+func resolveObjectOf(ctx context.Context, dbase *pgmo.Database, n ObjectName, kinds []string, what string) (*pgmo.SearchResult, error) {
 	f := pgmo.ObjectFilter{Name: []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: pgsql.QuoteIdent(n.Name)}}}
 	if n.Schema != "" {
 		f.Schema = []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: pgsql.QuoteIdent(n.Schema)}}
@@ -231,7 +241,7 @@ func resolveObject(ctx context.Context, dbase *pgmo.Database, n ObjectName, kind
 	found = slices.DeleteFunc(found, func(r pgmo.SearchResult) bool {
 		k := kindOf(r.Type)
 		switch {
-		case kind != "" && k != kind:
+		case kinds != nil && !slices.Contains(kinds, k):
 			return true
 		case n.Table != "":
 			return k != kindTrigger || r.Table != n.Table
@@ -247,7 +257,7 @@ func resolveObject(ctx context.Context, dbase *pgmo.Database, n ObjectName, kind
 	}
 	switch len(found) {
 	case 0:
-		return nil, objectNotFound(ctx, dbase, n, kind)
+		return nil, objectNotFound(ctx, dbase, n, what)
 	case 1:
 		return &found[0], nil
 	}

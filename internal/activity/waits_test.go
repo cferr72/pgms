@@ -1,6 +1,8 @@
 package activity
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/radix29/pgmo"
@@ -72,5 +74,28 @@ func TestWaitsCountTheWorkingSessions(t *testing.T) {
 	}
 	if ev[1].Label() != "IO: DataFileRead" || ev[2].Label() != "Lock: transactionid" {
 		t.Errorf("events after CPU = %+v, want type then event order", ev[1:])
+	}
+}
+
+func TestCountWaits(t *testing.T) {
+	labels := func(ev []WaitEvent) (out []string) {
+		for _, e := range ev {
+			out = append(out, fmt.Sprintf("%s=%d", e.Label(), e.Sessions))
+		}
+		return out
+	}
+	ev, hidden := CountWaits(fixtureSessions(), false)
+	if got, want := labels(ev), []string{"CPU=2", "IO: DataFileRead=1", "Lock: transactionid=1"}; !slices.Equal(got, want) {
+		t.Errorf("working = %v, want %v", got, want)
+	}
+	if hidden != 1 {
+		t.Errorf("hidden = %d, want 1", hidden)
+	}
+	// all adds the idle clients and the main loops, never the reader.
+	ev, _ = CountWaits(fixtureSessions(), true)
+	want := []string{"Client: ClientRead=3", "CPU=2", "Activity: CheckpointerMain=1", "Activity: WalSenderMain=1",
+		"Extension: Extension=1", "IO: DataFileRead=1", "Lock: transactionid=1"}
+	if got := labels(ev); !slices.Equal(got, want) {
+		t.Errorf("all = %v, want %v", got, want)
 	}
 }

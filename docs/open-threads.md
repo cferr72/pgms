@@ -45,17 +45,18 @@ delete an item here when done. Order is a suggestion.
   context` with the guide's environment section and `missing_permissions`,
   `server info`, `server log`, `server config list/get`, `db
   list/info/space/table-sizes` and (2026-12-17) the `object` and `script`
-  groups whole.
+  groups whole, `data top/sample/profile/count/export`, `monitor
+  sessions/blocking/waits/top-queries` and `security roles
+  list/role-members/permissions`.
   Still to port
   from gossms's `internal/cli`: `agent context`'s `--target-database`, with
   the first command that needs a privilege in a database it names; `query
   run`'s `--max-rows-affected` (needs the writes' targets checked for
   triggers and cascading foreign keys, as gossms's `checkWriteTargets`);
-  the read groups
-  `data`, `monitor`, `security`; the writing groups (`db set`, `db
+  the writing groups (`monitor kill`, `data import`, `db set`, `db
   create/drop`, `server
   config set/reset` over ALTER SYSTEM and a reload, `maint`, `security
-  grant/revoke`, cron jobs) with gossms's `write.go` gate and `--confirm`.
+  grant/revoke`, `security role add-member/remove-member`, cron jobs) with gossms's `write.go` gate and `--confirm`.
   Each command that needs a privilege beyond CONNECT adds its row to
   `permissionNeeds` (`internal/cli/cmd/agent.go`). gossms's
   `--continue-on-error` and `--statistics` are dropped (pgms stops at the
@@ -63,7 +64,9 @@ delete an item here when done. Order is a suggestion.
   and `plan cached` (PostgreSQL keeps no plan readable by handle;
   pg_stat_statements has no plans), `server memory` and `server volumes`
   (SQL Server DMVs; PostgreSQL shows neither through SQL), `db files` and
-  `db log-usage` (no per-database files or log).
+  `db log-usage` (no per-database files or log), `monitor querystore` (no
+  Query Store), `monitor deadlocks` (only in the server log) and `security
+  logins list/users list` (one kind of principal: `security roles list`).
 - **W16 tuikit changes (announce first, note impact on gossms, record in
   `PLAN.md` § tuikit changes)**: `TypedConfirmDialog` option for DROP DATABASE
   WITH (FORCE) (§ P8.7a); per-row lock in `ToggleGridRow` (§ P8.6, P8.7b); RadioBox

@@ -246,8 +246,11 @@ var permissionNeeds = []permissionNeed{
 	{
 		permission: readAllStats + " (role)",
 		roles:      []string{readAllStats},
-		commands:   []string{"db list", "db info"},
-		effect:     "NULL, warned: the size of a database the role holds no CONNECT on",
+		commands: []string{"db list", "db info", "monitor sessions", "monitor blocking", "monitor waits",
+			"monitor top-queries"},
+		effect: "NULL, warned: the size of a database the role holds no CONNECT on (db list, db info); another " +
+			"role's session shown with its state, wait and query withheld, and left out of monitor waits' " +
+			"counts, warned; another role's statements with no query or query_id (monitor top-queries), warned",
 	},
 	{
 		permission: "pg_monitor (role)",
