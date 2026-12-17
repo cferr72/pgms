@@ -41,7 +41,8 @@ func rdTestSnapshot() rdSnapshot {
 		recovery: &pgmo.RecoveryStatus{CurrentLSN: 0x3000000, FlushLSN: 0x3000000, SampledAt: at},
 		senders: []*pgmo.WALSender{
 			{PID: 101, ApplicationName: "standby1", ClientAddr: "10.0.0.2", ClientPort: 5000, State: "streaming",
-				SentLSN: 0x3000000, ReplayLSN: 0x2F00000, ReplayLag: 1500 * time.Millisecond, SyncState: "async",
+				SentLSN: 0x3000000, ReplayLSN: 0x2F00000, ReplayLag: 1500 * time.Millisecond,
+				WriteLagValid: true, FlushLagValid: true, ReplayLagValid: true, SyncState: "async",
 				SlotName: "standby1", CurrentLSN: 0x3000000},
 			{PID: 102, ApplicationName: "sub1", ClientPort: -1, State: "streaming", SlotName: "sub1",
 				ReplayLSN: 0x3000000, CurrentLSN: 0x3000000},
@@ -74,10 +75,52 @@ func TestRDSenderRows(t *testing.T) {
 	if rows[1][2] != "local socket" {
 		t.Errorf("socket client = %q", rows[1][2])
 	}
+	if got := rows[1][8:11]; !slices.Equal(got, []string{rdUnknown, rdUnknown, rdUnknown}) {
+		t.Errorf("invalid sender lag = %v, want three unknown measurements", got)
+	}
 	// Withheld details are unknown, not zero; the slot is still the server's.
 	hidden := rdSenderRows([]*pgmo.WALSender{{PID: 5, DetailsHidden: true, SlotName: "s"}})[0]
 	if len(hidden) != len(rdSenderColumns) || hidden[3] != rdUnknown || hidden[7] != rdUnknown || hidden[len(hidden)-1] != "s" {
 		t.Errorf("hidden row = %v", hidden)
+	}
+}
+
+func TestRDSenderLagValidityIndependent(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		sender pgmo.WALSender
+		want   []string
+	}{
+		{
+			name: "valid zero measurements",
+			sender: pgmo.WALSender{
+				WriteLagValid: true, FlushLagValid: true, ReplayLagValid: true,
+			},
+			want: []string{"0s", "0s", "0s"},
+		},
+		{
+			name: "invalid positive values remain unknown",
+			sender: pgmo.WALSender{
+				WriteLag: time.Second, FlushLag: 2 * time.Second, ReplayLag: 3 * time.Second,
+			},
+			want: []string{rdUnknown, rdUnknown, rdUnknown},
+		},
+		{
+			name: "each measurement keeps independent validity",
+			sender: pgmo.WALSender{
+				WriteLag: 0, WriteLagValid: true,
+				FlushLag:  2 * time.Second,
+				ReplayLag: 500 * time.Millisecond, ReplayLagValid: true,
+			},
+			want: []string{"0s", rdUnknown, "500ms"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := rdSenderRows([]*pgmo.WALSender{&tc.sender})[0]
+			if got := row[8:11]; !slices.Equal(got, tc.want) {
+				t.Errorf("lag columns = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
