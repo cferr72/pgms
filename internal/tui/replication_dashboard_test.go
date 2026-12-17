@@ -8,6 +8,8 @@ import (
 
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgmo"
+	"github.com/radix29/pgms/internal/config"
+	"github.com/radix29/tuikit/tuikittest"
 )
 
 // rdTestDashboard is a dashboard with no refresh loop, holding snap and
@@ -15,6 +17,7 @@ import (
 func rdTestDashboard(t *testing.T, snap rdSnapshot, w, h int) *ReplicationDashboard {
 	t.Helper()
 	a := newTestApp()
+	a.cfg.MaxCellLength = config.DefaultMaxCellLength
 	d := &ReplicationDashboard{app: a, kick: make(chan struct{}, 1), rateCh: make(chan struct{}, 1)}
 	d.sections = [rdSectionCount]*rdSection{
 		rdSenders:       {title: "WAL senders", columns: rdSenderColumns},
@@ -26,7 +29,7 @@ func rdTestDashboard(t *testing.T, snap rdSnapshot, w, h int) *ReplicationDashbo
 	}
 	d.snap = snap
 	d.setRows(d.sections[rdSenders], rdSenderRows(snap.senders))
-	d.setRows(d.sections[rdSlots], rdSlotRows(snap.slots))
+	d.setRows(d.sections[rdSlots], rdSlotRows(snap.slots, snap.walRetention))
 	d.setRows(d.sections[rdSubscriptions], rdSubscriptionRows(snap.subs))
 	d.SetBounds(0, 0, w, h)
 	return d
@@ -38,7 +41,8 @@ func rdTestDashboard(t *testing.T, snap rdSnapshot, w, h int) *ReplicationDashbo
 func rdTestSnapshot() rdSnapshot {
 	at := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 	return rdSnapshot{
-		recovery: &pgmo.RecoveryStatus{CurrentLSN: 0x3000000, FlushLSN: 0x3000000, SampledAt: at},
+		recovery:     &pgmo.RecoveryStatus{CurrentLSN: 0x3000000, FlushLSN: 0x3000000, SampledAt: at},
+		walRetention: slotWALRetentionUnlimited,
 		senders: []*pgmo.WALSender{
 			{PID: 101, ApplicationName: "standby1", ClientAddr: "10.0.0.2", ClientPort: 5000, State: "streaming",
 				SentLSN: 0x3000000, ReplayLSN: 0x2F00000, ReplayLag: 1500 * time.Millisecond, SyncState: "async",
@@ -82,26 +86,150 @@ func TestRDSenderRows(t *testing.T) {
 }
 
 func TestRDSlotIssues(t *testing.T) {
+	if rdSlotColumns[6] != "WAL distance" || rdSlotColumns[7] != "Safe WAL headroom" {
+		t.Fatalf("slot columns = %v", rdSlotColumns)
+	}
 	snap := rdTestSnapshot()
-	rows := rdSlotRows(snap.slots)
-	if got := rows[0][len(rows[0])-1]; got != "Inactive for 2h 00m, holding WAL" {
+	rows := rdSlotRows(snap.slots, snap.walRetention)
+	if got := rows[0][len(rows[0])-1]; got != "Inactive for 2h 00m, retaining WAL; unlimited retention; WAL may accumulate" {
 		t.Errorf("inactive slot issues = %q", got)
 	}
 	if got := rows[0][6]; got != "32.0 MB" {
-		t.Errorf("retained = %q", got)
+		t.Errorf("WAL distance = %q", got)
 	}
 	if got := rows[0][7]; got != "Unlimited" {
-		t.Errorf("safe WAL size = %q", got)
+		t.Errorf("safe WAL headroom = %q", got)
 	}
-	if got := rows[1][len(rows[1])-1]; got != "" {
-		t.Errorf("healthy slot issues = %q", got)
+	if got := rows[1][len(rows[1])-1]; got != "Unlimited retention; WAL may accumulate" {
+		t.Errorf("unlimited-retention slot issues = %q", got)
 	}
 	lost := &pgmo.ReplicationSlot{Name: "x", WALStatus: "lost", InvalidationReason: "wal_removed"}
-	if got := rdSlotIssues(lost); got != "Invalidated: wal_removed" {
+	if got := rdSlotIssues(lost, slotWALRetentionUnknown); got != "Invalidated: wal_removed" {
 		t.Errorf("lost slot issues = %q", got)
 	}
 	if !replicationSlotLost(lost) || !strings.Contains(replicationSlotLabel(lost), "lost") {
 		t.Errorf("lost slot label = %q", replicationSlotLabel(lost))
+	}
+}
+
+func TestRDSlotTooltipShowsFullClippedRiskAndName(t *testing.T) {
+	at := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	longName := "very_long_replication_slot_name_for_narrow_terminal"
+	snap := rdSnapshot{
+		recovery:     &pgmo.RecoveryStatus{CurrentLSN: 0x900000, SampledAt: at},
+		walRetention: slotWALRetentionUnknown,
+		slots: []*pgmo.ReplicationSlot{{
+			Name: longName, Type: "logical", Database: "app", RestartLSN: 0x100000, CurrentLSN: 0x900000,
+			WALStatus: "unreserved", SafeWALSize: -65536, SafeWALSizeValid: true,
+			InactiveSince: at.Add(-10 * time.Minute), SampledAt: at,
+		}},
+		at: at,
+	}
+	d := rdTestDashboard(t, snap, 84, 24)
+	d.focus = rdSlots
+	screen := tuikittest.NewScreen(84, 24)
+	d.DrawContent(frameScreen{screen}) // settle widths before selection, like the first UI frame
+	grid := d.sections[rdSlots].grid
+	grid.SetSelectedCell(0, 10)
+	d.DrawContent(frameScreen{screen})
+	if x, y, ok := screen.Find("WAL limit exceeded"); !ok {
+		t.Fatal("risk text is not visible after scrolling to Issues")
+	} else {
+		grid.HandleMouse(tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone))
+	}
+	d.DrawOverlay(frameScreen{screen})
+	shown := screen.Snapshot()
+	plain := strings.Join(strings.Fields(strings.ReplaceAll(shown, "│", " ")), " ")
+	if !strings.Contains(plain, "removal risks slot loss") || !strings.Contains(plain, "Inactive for 10m 00s, retaining WAL") {
+		t.Fatalf("clipped issue tooltip did not show the complete combined risk:\n%s", shown)
+	}
+
+	grid.SetSelectedCell(0, 0)
+	d.DrawContent(frameScreen{screen})
+	if x, y, ok := screen.Find("very_long_replication_s"); !ok {
+		t.Fatal("long slot name is not visible after scrolling to Slot")
+	} else {
+		grid.HandleMouse(tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone))
+	}
+	d.DrawOverlay(frameScreen{screen})
+	if !strings.Contains(screen.Snapshot(), longName) {
+		t.Fatal("slot-name tooltip did not reveal the full name")
+	}
+}
+
+func TestRDSlotRetentionIssues(t *testing.T) {
+	base := pgmo.ReplicationSlot{Name: "slot", Active: true, RestartLSN: 0x10, CurrentLSN: 0x2010, WALStatus: "reserved"}
+	cases := []struct {
+		name      string
+		slot      pgmo.ReplicationSlot
+		retention slotWALRetention
+		want      string
+	}{
+		{name: "negative headroom", slot: func() pgmo.ReplicationSlot { s := base; s.SafeWALSize, s.SafeWALSizeValid = -1, true; return s }(), want: "WAL limit exceeded; checkpoint risks slot loss"},
+		{name: "zero headroom", slot: func() pgmo.ReplicationSlot { s := base; s.SafeWALSizeValid = true; return s }(), want: "No headroom; checkpoint risks slot loss"},
+		{name: "unreserved", slot: func() pgmo.ReplicationSlot { s := base; s.WALStatus = "unreserved"; return s }(), want: "WAL unreserved; checkpoint may remove WAL"},
+		{name: "unreserved negative", slot: func() pgmo.ReplicationSlot {
+			s := base
+			s.WALStatus, s.SafeWALSize, s.SafeWALSizeValid = "unreserved", -1, true
+			return s
+		}(), want: "WAL limit exceeded; removal risks slot loss"},
+		{name: "lost without reason", slot: func() pgmo.ReplicationSlot { s := base; s.WALStatus = "lost"; return s }(), want: "WAL removed"},
+		{name: "invalidated with reason", slot: func() pgmo.ReplicationSlot { s := base; s.InvalidationReason = "wal_removed"; return s }(), want: "Invalidated: wal_removed"},
+		{name: "inactive retaining WAL", slot: func() pgmo.ReplicationSlot { s := base; s.Active = false; return s }(), want: "Inactive, retaining WAL; WAL headroom unknown"},
+		{name: "inactive without restart position", slot: func() pgmo.ReplicationSlot { s := base; s.Active, s.RestartLSN = false, 0; return s }(), want: ""},
+		{name: "confirmed unlimited and retaining WAL", slot: base, retention: slotWALRetentionUnlimited, want: "Unlimited retention; WAL may accumulate"},
+		{name: "inactive unlimited retention combines warnings", slot: func() pgmo.ReplicationSlot { s := base; s.Active = false; return s }(), retention: slotWALRetentionUnlimited, want: "Inactive, retaining WAL; unlimited retention; WAL may accumulate"},
+		{name: "unavailable headroom and config", slot: base, want: "WAL headroom unknown"},
+		{name: "extended alone is healthy", slot: func() pgmo.ReplicationSlot {
+			s := base
+			s.WALStatus = "extended"
+			s.SafeWALSize, s.SafeWALSizeValid = 100, true
+			return s
+		}(), want: ""},
+		{name: "lost invalidation is not duplicated", slot: func() pgmo.ReplicationSlot {
+			s := base
+			s.WALStatus, s.InvalidationReason = "lost", "wal_removed"
+			return s
+		}(), want: "Invalidated: wal_removed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := rdSlotIssues(&tc.slot, tc.retention); got != tc.want {
+				t.Errorf("rdSlotIssues() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSafeWALHeadroom(t *testing.T) {
+	base := pgmo.ReplicationSlot{RestartLSN: 0x10, WALStatus: "reserved"}
+	cases := []struct {
+		name      string
+		slot      pgmo.ReplicationSlot
+		retention slotWALRetention
+		want      string
+	}{
+		{name: "SQL NULL with finite retention", slot: base, retention: slotWALRetentionFinite, want: rdUnknown},
+		{name: "SQL NULL with missing configuration", slot: base, want: rdUnknown},
+		{name: "SQL NULL with unlimited retention", slot: base, retention: slotWALRetentionUnlimited, want: "Unlimited"},
+		{name: "measured negative one", slot: pgmo.ReplicationSlot{RestartLSN: 0x10, WALStatus: "extended", SafeWALSize: -1, SafeWALSizeValid: true}, retention: slotWALRetentionUnlimited, want: "-1 B"},
+		{name: "measured negative", slot: pgmo.ReplicationSlot{SafeWALSize: -2048, SafeWALSizeValid: true}, want: "-2048 B"},
+		{name: "measured zero", slot: pgmo.ReplicationSlot{SafeWALSizeValid: true}, want: "0 B"},
+		{name: "measured positive", slot: pgmo.ReplicationSlot{SafeWALSize: 2048, SafeWALSizeValid: true}, want: "2.0 KB"},
+		{name: "reserved unlimited", slot: base, retention: slotWALRetentionUnlimited, want: "Unlimited"},
+		{name: "extended unlimited", slot: pgmo.ReplicationSlot{RestartLSN: 0x10, WALStatus: "extended"}, retention: slotWALRetentionUnlimited, want: "Unlimited"},
+		{name: "unreserved", slot: pgmo.ReplicationSlot{RestartLSN: 0x10, WALStatus: "unreserved"}, retention: slotWALRetentionUnlimited, want: rdUnknown},
+		{name: "lost", slot: pgmo.ReplicationSlot{RestartLSN: 0x10, WALStatus: "lost"}, retention: slotWALRetentionUnlimited, want: rdUnknown},
+		{name: "invalidated", slot: pgmo.ReplicationSlot{RestartLSN: 0x10, WALStatus: "extended", InvalidationReason: "wal_removed"}, retention: slotWALRetentionUnlimited, want: rdUnknown},
+		{name: "conflicting", slot: pgmo.ReplicationSlot{RestartLSN: 0x10, WALStatus: "reserved", Conflicting: true}, retention: slotWALRetentionUnlimited, want: rdUnknown},
+		{name: "missing restart LSN", slot: pgmo.ReplicationSlot{WALStatus: "reserved"}, retention: slotWALRetentionUnlimited, want: rdUnknown},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := safeWALHeadroom(&tc.slot, tc.retention); got != tc.want {
+				t.Errorf("safeWALHeadroom() = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

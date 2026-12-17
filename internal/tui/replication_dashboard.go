@@ -115,11 +115,12 @@ type ReplicationDashboard struct {
 type rdSnapshot struct {
 	recovery *pgmo.RecoveryStatus
 	// receiver is a standby's WAL receiver, nil when none runs.
-	receiver *pgmo.WALReceiver
-	senders  []*pgmo.WALSender
-	slots    []*pgmo.ReplicationSlot
-	subs     []rdSubscription
-	at       time.Time
+	receiver     *pgmo.WALReceiver
+	senders      []*pgmo.WALSender
+	slots        []*pgmo.ReplicationSlot
+	walRetention slotWALRetention
+	subs         []rdSubscription
+	at           time.Time
 }
 
 // rdSubscription is one pg_stat_subscription row — a worker, or a
@@ -179,6 +180,7 @@ func newRDGrid(app *App) *controls.DataGrid {
 	g.SetAutoAlign(listAutoAlign)
 	g.OnCopyRequest = app.copyWithStatus
 	g.SetMaxCellWidth(app.cfg.MaxCellLength + 2)
+	g.SetCellTooltips(true)
 	return g
 }
 
@@ -268,6 +270,7 @@ func readReplication(ctx context.Context, srv *pgmo.Server) (rdSnapshot, error) 
 	if snap.slots, err = srv.ReplicationSlots(ctx); err != nil {
 		return rdSnapshot{}, err
 	}
+	snap.walRetention = readSlotWALRetention(ctx, srv)
 	workers, err := srv.SubscriptionWorkers(ctx)
 	if err != nil {
 		return rdSnapshot{}, err
@@ -325,7 +328,7 @@ func (d *ReplicationDashboard) apply(snap rdSnapshot, err error) {
 	}
 	d.snap = snap
 	d.setRows(d.sections[rdSenders], rdSenderRows(snap.senders))
-	d.setRows(d.sections[rdSlots], rdSlotRows(snap.slots))
+	d.setRows(d.sections[rdSlots], rdSlotRows(snap.slots, snap.walRetention))
 	d.setRows(d.sections[rdSubscriptions], rdSubscriptionRows(snap.subs))
 	// Re-split now that the row counts are known.
 	d.SetBounds(d.rect.X, d.rect.Y, d.rect.W, d.rect.H)

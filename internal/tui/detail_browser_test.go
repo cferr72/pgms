@@ -357,7 +357,7 @@ func TestDetailCellsMatchTheirColumns(t *testing.T) {
 		NodeUserMappings:        userMappingDetail(&pgmo.UserMapping{}),
 		NodePublications:        publicationDetail(&pgmo.Publication{}),
 		NodeSubscriptions:       subscriptionDetail(&pgmo.Subscription{}),
-		NodeReplicationSlots:    replicationSlotDetail(&pgmo.ReplicationSlot{Type: "logical"}),
+		NodeReplicationSlots:    replicationSlotDetail(&pgmo.ReplicationSlot{Type: "logical"}, slotWALRetentionUnknown),
 		NodeColumns:             columnDetail(&pgmo.Column{}),
 		NodeConstraints:         constraintDetail(&pgmo.Constraint{}),
 		NodeIndexes:             indexDetail(&pgmo.Index{}),
@@ -394,6 +394,47 @@ func TestDetailCellsMatchTheirColumns(t *testing.T) {
 		if _, ok := detailColumns[ft]; isContainerNode(ft) && !ok && !foldersOnly[ft] {
 			t.Errorf("%s lists objects but has no Details columns", nodeTypeName(ft))
 		}
+	}
+}
+
+func TestReplicationSlotDetailShowsWALHeadroom(t *testing.T) {
+	slot := &pgmo.ReplicationSlot{Type: "physical", RestartLSN: 0x10, CurrentLSN: 0x2010, WALStatus: "reserved", SafeWALSize: -1, SafeWALSizeValid: true}
+	detail := replicationSlotDetail(slot, slotWALRetentionFinite)
+	if got, want := replicationSlotColumns[len(replicationSlotColumns)-1], "WAL distance"; got != want {
+		t.Fatalf("slot listing column = %q, want %q", got, want)
+	}
+	if got, want := detail.cells[len(detail.cells)-1], "8.0 KB"; got != want {
+		t.Fatalf("WAL distance = %q, want %q", got, want)
+	}
+	for _, row := range detail.extra {
+		if row[0] == "Safe WAL headroom" {
+			if row[1] != "-1 B" {
+				t.Fatalf("safe WAL headroom = %q, want %q", row[1], "-1 B")
+			}
+			return
+		}
+	}
+	t.Fatal("slot detail is missing Safe WAL headroom")
+}
+
+func TestSlotWALRetentionFromSetting(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		setting *pgmo.Setting
+		want    slotWALRetention
+	}{
+		{name: "unlimited", setting: &pgmo.Setting{Value: "-1", Unit: "MB"}, want: slotWALRetentionUnlimited},
+		{name: "finite", setting: &pgmo.Setting{Value: "0", Unit: "MB"}, want: slotWALRetentionFinite},
+		{name: "positive finite", setting: &pgmo.Setting{Value: "64", Unit: "MB"}, want: slotWALRetentionFinite},
+		{name: "invalid negative", setting: &pgmo.Setting{Value: "-2", Unit: "MB"}, want: slotWALRetentionUnknown},
+		{name: "missing", want: slotWALRetentionUnknown},
+		{name: "invalid", setting: &pgmo.Setting{Value: "unknown"}, want: slotWALRetentionUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := slotWALRetentionFromSetting(tc.setting); got != tc.want {
+				t.Errorf("slotWALRetentionFromSetting() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

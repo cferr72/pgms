@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"strconv"
 	"strings"
 
@@ -14,7 +15,7 @@ import (
 // the listings explorer_replication.go reads.
 
 var (
-	replicationSlotColumns = []string{"Name", "Slot Type", "Database", "Plugin", "Active", "WAL Status", "Retained WAL"}
+	replicationSlotColumns = []string{"Name", "Slot Type", "Database", "Plugin", "Active", "WAL Status", "WAL distance"}
 	publicationColumns     = []string{"Name", "Owner", "All Tables", "Publishes", "Via Partition Root"}
 	subscriptionColumns    = []string{"Name", "Owner", "Enabled", "Publications", "Slot", "Streaming", "Two-Phase"}
 )
@@ -27,7 +28,7 @@ func lsnText(l pgmo.LSN) string {
 	return l.String()
 }
 
-// retainedWAL renders the WAL a slot holds back; "" without a restart
+// retainedWAL renders the WAL distance a slot holds back; "" without a restart
 // position, where it holds none.
 func retainedWAL(s *pgmo.ReplicationSlot) string {
 	if s.RestartLSN == 0 {
@@ -36,16 +37,57 @@ func retainedWAL(s *pgmo.ReplicationSlot) string {
 	return core.FormatBytes(max(s.RetainedBytes(), 0))
 }
 
-// safeWALSize renders safe_wal_size: -1 is no limit (or a lost slot, which
-// WAL Status already says).
-func safeWALSize(n int64) string {
-	if n < 0 {
-		return "Unlimited"
+type slotWALRetention uint8
+
+const (
+	slotWALRetentionUnknown slotWALRetention = iota
+	slotWALRetentionFinite
+	slotWALRetentionUnlimited
+)
+
+// readSlotWALRetention reads the effective retention limit. A missing or
+// hidden setting stays unknown; NULL safe_wal_size alone cannot establish
+// unlimited retention because PostgreSQL also returns NULL for lost slots.
+func readSlotWALRetention(ctx context.Context, srv *pgmo.Server) slotWALRetention {
+	setting, err := srv.SettingByName(ctx, "max_slot_wal_keep_size")
+	if err != nil || setting == nil {
+		return slotWALRetentionUnknown
 	}
-	return core.FormatBytes(n)
+	return slotWALRetentionFromSetting(setting)
 }
 
-func replicationSlotDetail(s *pgmo.ReplicationSlot) *nodeDetail {
+func slotWALRetentionFromSetting(setting *pgmo.Setting) slotWALRetention {
+	if setting == nil {
+		return slotWALRetentionUnknown
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(setting.Value), 10, 64)
+	if err != nil {
+		return slotWALRetentionUnknown
+	}
+	if n == -1 {
+		return slotWALRetentionUnlimited
+	}
+	if n >= 0 {
+		return slotWALRetentionFinite
+	}
+	return slotWALRetentionUnknown
+}
+
+// safeWALHeadroom renders a signed safe_wal_size measurement. Unlimited is
+// reserved for a known unlimited setting and a slot with retained WAL that
+// PostgreSQL reports as usable; missing measurements otherwise stay unknown.
+func safeWALHeadroom(s *pgmo.ReplicationSlot, retention slotWALRetention) string {
+	if s.SafeWALSizeValid {
+		return core.FormatBytes(s.SafeWALSize)
+	}
+	if retention == slotWALRetentionUnlimited && s.RestartLSN != 0 &&
+		(s.WALStatus == "reserved" || s.WALStatus == "extended") && !replicationSlotLost(s) {
+		return "Unlimited"
+	}
+	return rdUnknown
+}
+
+func replicationSlotDetail(s *pgmo.ReplicationSlot, retention slotWALRetention) *nodeDetail {
 	extra := [][]string{{"Temporary", boolStr(s.Temporary)}}
 	add := func(name, value string) {
 		if value != "" {
@@ -58,9 +100,7 @@ func replicationSlotDetail(s *pgmo.ReplicationSlot) *nodeDetail {
 	add("Restart LSN", lsnText(s.RestartLSN))
 	add("Confirmed Flush LSN", lsnText(s.ConfirmedFlushLSN))
 	add("Current LSN", lsnText(s.CurrentLSN))
-	if s.RestartLSN != 0 {
-		add("Safe WAL Size", safeWALSize(s.SafeWALSize))
-	}
+	add("Safe WAL headroom", safeWALHeadroom(s, retention))
 	if s.Xmin != 0 {
 		add("Xmin", strconv.FormatUint(uint64(s.Xmin), 10))
 	}
