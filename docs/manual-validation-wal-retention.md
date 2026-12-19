@@ -162,12 +162,35 @@ must not yet say `lost` in this bounded 10-second scenario.
 The normal playground deliberately keeps 512 MB of WAL. Reaching `lost` in
 those volumes requires more than 512 MB of WAL and is outside the bounded
 scenario. For a live check, make a separate copy of the playground directory
-and use its own Docker project name/volumes. In that copy, change the primary
-service's `wal_keep_size=512MB` command argument to `wal_keep_size=0` and add
-`min_wal_size=1MB`, then run `./run.sh reset`. Set the slot cap to `1MB`, create
-the same inactive physical probe, generate at least 30 seconds of maximum-size
-traffic, and checkpoint. When `pg_replication_slots.wal_status` becomes
-`lost`, expected dashboard row: `WAL status` is `lost`, `Safe WAL headroom` is
+and use its own Docker project name, network, ports, and volumes. In that copy,
+change the primary service's `wal_keep_size=512MB` command argument to
+`wal_keep_size=0` and set `min_wal_size=32MB`. PostgreSQL 18.7 requires
+`min_wal_size` to be at least twice its default 16 MB WAL segment size; smaller
+values prevent the server from starting. Reset only this copied playground.
+Set the slot cap to `1MB`, then create the inactive physical probe with an
+immediate restart LSN:
+
+```sql
+ALTER SYSTEM SET max_slot_wal_keep_size = '1MB';
+SELECT pg_reload_conf();
+SELECT * FROM pg_create_physical_replication_slot('walret_pr5', true, false);
+```
+
+The playground's bounded traffic helper writes highly compressible `x` text,
+so it may produce too little WAL for this check. Instead, insert 16,000 rows
+with 4 KiB of low-compression text, then checkpoint:
+
+```sql
+INSERT INTO public.wal_demo(payload)
+SELECT string_agg(md5((r.n * 128 + g.i)::text), '' ORDER BY g.i)
+FROM generate_series(1, 16000) AS r(n)
+CROSS JOIN generate_series(1, 128) AS g(i)
+GROUP BY r.n;
+CHECKPOINT;
+```
+
+When `pg_replication_slots.wal_status` becomes `lost`, expected dashboard row:
+`WAL status` is `lost`, `WAL distance` is `Unknown`, `Safe WAL headroom` is
 `Unknown`, and `Issues` is `WAL removed`. The separate volumes keep the shared
 playground safe.
 
