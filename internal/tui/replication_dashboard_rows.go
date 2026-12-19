@@ -39,7 +39,8 @@ func rdSenderRows(senders []*pgmo.WALSender) [][]string {
 		}
 		rows[i] = append(row,
 			w.State, rdSyncText(w), lsnOrUnknown(w.SentLSN), lsnOrUnknown(w.ReplayLSN),
-			rdReplayLagBytes(w), rdLag(w.WriteLag), rdLag(w.FlushLag), rdLag(w.ReplayLag),
+			rdReplayLagBytes(w), rdLag(w.WriteLag, w.WriteLagValid), rdLag(w.FlushLag, w.FlushLagValid),
+			rdLag(w.ReplayLag, w.ReplayLagValid),
 			w.SlotName)
 	}
 	return rows
@@ -81,10 +82,13 @@ func rdReplayLagBytes(w *pgmo.WALSender) string {
 	return core.FormatBytes(max(w.ReplayLagBytes(), 0))
 }
 
-// rdLag renders a sender's time lag. pgmo's 0 is both "caught up and
-// idle" (the view's NULL) and no lag, which read the same: nothing to wait
-// for.
-func rdLag(d time.Duration) string {
+// rdLag renders a sender's time lag, preserving whether PostgreSQL measured
+// the value: a valid zero means no lag, while an invalid measurement is
+// unknown.
+func rdLag(d time.Duration, valid bool) string {
+	if !valid {
+		return rdUnknown
+	}
 	if d <= 0 {
 		return "0s"
 	}
