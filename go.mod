@@ -11,8 +11,8 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/radix29/gokit v0.0.2
 	github.com/radix29/gotuipic v0.0.4
-	github.com/radix29/pgmo v0.0.0-20261213212705-5544d9d1e7a7
-	github.com/radix29/tuikit v0.2.2
+	github.com/radix29/pgmo v0.0.0-20261217174531-f412800e259e
+	github.com/radix29/tuikit v0.2.3-0.20261216180448-a43c07a2d778
 	golang.org/x/image v0.49.0
 	golang.org/x/term v0.49.0
 )
@@ -34,9 +34,3 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 )
-
-replace github.com/radix29/gokit => ../gokit
-
-replace github.com/radix29/pgmo => ../pgmo
-
-replace github.com/radix29/tuikit => ../tuikit

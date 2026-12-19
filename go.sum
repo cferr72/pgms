@@ -40,8 +40,14 @@ github.com/lucasb-eyer/go-colorful v1.4.1/go.mod h1:R4dSotOR9KMtayYi1e77YzuveK+i
 github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c h1:+mdjkGKdHQG3305AYmdv1U2eRNDiU2ErMBj1gwrq8eQ=
 github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c/go.mod h1:7rwL4CYBLnjLxUqIJNnCWiEdr3bn6IUYi15bNlnbCCU=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
+github.com/radix29/gokit v0.0.2 h1:6LhTOJ7dW95O9HNgRyYBhB4XHxdhSrqQIlHDfjpb/PE=
+github.com/radix29/gokit v0.0.2/go.mod h1:/hoDnOjjFNqkBifZNwqFe7qi/10EvGvX7v7KpPdDzwI=
 github.com/radix29/gotuipic v0.0.4 h1:iy6+HlqWSbpJCn8xJRXfWF0UMQJqIC4SkRaDmlTde1g=
 github.com/radix29/gotuipic v0.0.4/go.mod h1:6aNtZpYYOJvDUl/pV/iPZ9zJU0GoDMNidM8rcGK5kxA=
+github.com/radix29/pgmo v0.0.0-20261217174531-f412800e259e h1:U8OlIao/oQHrKNOH1r0L2O/vhw8BuKFPA6f3MfVjGmw=
+github.com/radix29/pgmo v0.0.0-20261217174531-f412800e259e/go.mod h1:H72pWgLf8Cebw6i4M1EeHbjZBmZSPhuPbirbmUOb+jU=
+github.com/radix29/tuikit v0.2.3-0.20261216180448-a43c07a2d778 h1:An+NK/tdG4OUs6llQZTe8T0WABVw18gznOJ/VwG3Fkc=
+github.com/radix29/tuikit v0.2.3-0.20261216180448-a43c07a2d778/go.mod h1:msnD7X/bd85MLQsDlBcxZHf4VxvxtlsNeiP+1+BEmlE=
 github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=
 github.com/stretchr/testify v1.3.0/go.mod h1:M5WIy9Dh21IEIfnGCwXGc5bZfKNJtfHm1UVUgZn+9EI=
 github.com/stretchr/testify v1.7.0/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/h/Wwjteg=
