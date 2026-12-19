@@ -67,6 +67,9 @@ func TestTopologySemanticScenarios(t *testing.T) {
 						d := &TopologyDashboard{snapshot: snapshot, semanticView: mode, semanticOrientation: orientation, graphCanvas: core.Rect{W: size[0], H: size[1] - 4}}
 						d.rebuildSemanticGraph()
 						layout := d.graphLayout
+						if layout.simplified {
+							t.Fatal("approved fixture unexpectedly uses simplified routing")
+						}
 						d.rebuildSemanticGraph()
 						if !reflect.DeepEqual(layout, d.graphLayout) {
 							t.Fatalf("%s %s %v unstable layout", mode, orientation, size)
@@ -106,7 +109,7 @@ func TestTopologySemanticScenarios(t *testing.T) {
 }
 
 func BenchmarkTopologySemanticPhysical(b *testing.B) {
-	for _, n := range []int{50, 250, 500} {
+	for _, n := range []int{10, 20, 50, 100, 250} {
 		b.Run(fmt.Sprint(n), func(b *testing.B) {
 			snapshot := topology.Snapshot{}
 			for i := 0; i < n; i++ {
@@ -138,7 +141,7 @@ func TestTopologySemanticObstacleRouting(t *testing.T) {
 			}
 		}
 	}
-	path := semanticClearRoute(source, target, blocked, nil)
+	path := testSemanticClearRoute(source, target, blocked, nil)
 	if len(path) < 3 {
 		t.Fatalf("expected a route around obstacle, got %v", path)
 	}
@@ -253,7 +256,7 @@ func TestTopologySemanticFallbackNeverCrossesBlockedCards(t *testing.T) {
 			}
 		}
 	}
-	if got := semanticClearRoute(a, b, blocked, nil); len(got) != 0 {
+	if got := testSemanticClearRoute(a, b, blocked, nil); len(got) != 0 {
 		t.Fatalf("unsafe fallback path: %v", got)
 	}
 }
@@ -291,4 +294,9 @@ func TestSemanticPathCellsCountsBendsOnce(t *testing.T) {
 	if len(counts) != 8 || counts[topologyPoint{6, 2}] != 1 {
 		t.Fatalf("incorrect route cells: %+v", counts)
 	}
+}
+
+func testSemanticClearRoute(a, b core.Rect, blocked, used map[topologyPoint]bool) []topologyPoint {
+	budget := semanticSearchBudget
+	return semanticClearRouteBudget(a, b, blocked, used, &budget)
 }

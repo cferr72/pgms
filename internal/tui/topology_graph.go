@@ -38,11 +38,12 @@ type topologyGraphEdge struct {
 }
 
 type topologyGraphLayout struct {
-	tiles   []topologyGraphTile
-	edges   []topologyGraphEdge
-	byKey   map[string]int
-	canvasW int
-	canvasH int
+	simplified bool
+	tiles      []topologyGraphTile
+	edges      []topologyGraphEdge
+	byKey      map[string]int
+	canvasW    int
+	canvasH    int
 }
 
 func firstTopologyGraphKey(roots []*topologyTreeItem) string {

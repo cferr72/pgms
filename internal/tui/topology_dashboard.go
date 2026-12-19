@@ -1024,6 +1024,9 @@ func (d *TopologyDashboard) DrawContent(s tcell.Screen) {
 	if d.semanticView != "" && d.view == 0 {
 		status := strings.ToUpper(d.semanticView)
 		if d.graphLayout != nil {
+			if d.graphLayout.simplified {
+				status += " · SIMPLIFIED [V ledger]"
+			}
 			status += fmt.Sprintf(" · %d cards · %d links", len(d.graphLayout.tiles), len(d.graphLayout.edges))
 			unrouted := 0
 			for _, edge := range d.graphLayout.edges {
@@ -1032,7 +1035,7 @@ func (d *TopologyDashboard) DrawContent(s tcell.Screen) {
 				}
 			}
 			if unrouted > 0 {
-				status += fmt.Sprintf(" · %d unrouted [V]", unrouted)
+				status += fmt.Sprintf(" · %d ledger-only [V]", unrouted)
 			}
 		}
 		if d.semanticView == "physical" {

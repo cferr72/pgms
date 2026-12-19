@@ -613,7 +613,23 @@ func semanticCompact(path []topologyPoint) []topologyPoint {
 	return out
 }
 
+// Limit detailed routing before allocating per-cell occupancy maps. The
+// estimate covers port-pair candidate scans, and searches share a pop budget.
+const semanticDetailedCellBudget = 2_000_000
+const semanticSearchBudget = 24_000
+
 func semanticRoutes(layout *topologyGraphLayout, links []topologySemanticLink, physical, vertical bool) {
+	work := 0
+	for _, edge := range layout.edges {
+		a, b := edge.parent, edge.child
+		span := topologyGraphAbs(a.X-b.X) + topologyGraphAbs(a.Y-b.Y) + a.W + b.W + a.H + b.H
+		work += 128 * span
+		if work > semanticDetailedCellBudget || !physical && len(layout.edges) > 2*len(layout.tiles) {
+			semanticSimplifiedRoutes(layout)
+			return
+		}
+	}
+	searchBudget := semanticSearchBudget
 	used := map[topologyPoint]bool{}
 	blocked := map[topologyPoint]bool{}
 	for _, tile := range layout.tiles {
@@ -663,10 +679,14 @@ func semanticRoutes(layout *topologyGraphLayout, links []topologySemanticLink, p
 				e.path = semanticCompact([]topologyPoint{start, {a.Right() + 1, start.y}, {a.Right() + 1, end.y}, end})
 			}
 			if !semanticPathClear(e.path, blocked, true) {
-				e.path = semanticClearRoute(a, b, blocked, used)
+				e.path = semanticClearRouteBudget(a, b, blocked, used, &searchBudget)
 			}
 		} else {
-			e.path = semanticClearRoute(a, b, blocked, used)
+			e.path = semanticClearRouteBudget(a, b, blocked, used, &searchBudget)
+		}
+		if searchBudget == 0 {
+			semanticSimplifiedRoutes(layout)
+			return
 		}
 		semanticPathCells(e.path, func(p topologyPoint) { used[p] = true })
 	}
@@ -677,6 +697,102 @@ func semanticRoutes(layout *topologyGraphLayout, links []topologySemanticLink, p
 		}
 	}
 	semanticBadges(layout, blocked, used)
+}
+
+// Simplified routes use a fixed number of orthogonal candidates and test
+// segment/card intersections directly. Every edge retains its source, target
+// and evidence, including edges that cannot be safely drawn.
+func semanticSimplifiedRoutes(layout *topologyGraphLayout) {
+	layout.simplified = true
+	for i := range layout.edges {
+		e := &layout.edges[i]
+		e.path = nil
+		e.badgeText = ""
+		e.badge = topologyPoint{}
+		a, b := e.parent, e.child
+		source, target := semanticPorts(a), semanticPorts(b)
+		best := int(^uint(0) >> 1)
+		consider := func(points ...topologyPoint) {
+			// Compact into stack storage. Only the winning candidate needs
+			// to survive this edge's routing.
+			var storage [4]topologyPoint
+			path := storage[:0]
+			for _, point := range points {
+				n := len(path)
+				if n > 0 && path[n-1] == point {
+					continue
+				}
+				if n > 1 && (path[n-2].x == path[n-1].x && path[n-1].x == point.x ||
+					path[n-2].y == path[n-1].y && path[n-1].y == point.y) {
+					path = path[:n-1]
+				}
+				path = append(path, point)
+			}
+			if len(path) < 2 {
+				return
+			}
+			cost := 20 * (len(path) - 2)
+			for j := 1; j < len(path); j++ {
+				cost += topologyGraphAbs(path[j].x-path[j-1].x) + topologyGraphAbs(path[j].y-path[j-1].y)
+			}
+			if cost >= best || !semanticSegmentsClear(path, layout.tiles) {
+				return
+			}
+			best, e.path = cost, append(e.path[:0], path...)
+		}
+		if a == b {
+			s, t := source[1].p, target[3].p
+			consider(s, topologyPoint{s.x + 2, s.y}, topologyPoint{t.x + 2, t.y}, t)
+		}
+		for _, si := range []int{0, 1, 6, 7} {
+			for _, ti := range []int{0, 1, 6, 7} {
+				s, t := source[si], target[ti]
+				// For perpendicular ports, only one corner respects both
+				// directions. For parallel ports, try a dogleg in the gap
+				// or just outside the two cards.
+				if s.direction.x != 0 && t.direction.y != 0 {
+					corner := topologyPoint{t.p.x, s.p.y}
+					if (corner.x-s.p.x)*s.direction.x > 0 && (corner.y-t.p.y)*t.direction.y > 0 {
+						consider(s.p, corner, t.p)
+					}
+				} else if s.direction.y != 0 && t.direction.x != 0 {
+					corner := topologyPoint{s.p.x, t.p.y}
+					if (corner.y-s.p.y)*s.direction.y > 0 && (corner.x-t.p.x)*t.direction.x > 0 {
+						consider(s.p, corner, t.p)
+					}
+				} else if s.direction.x != 0 {
+					for _, x := range []int{(s.p.x + t.p.x) / 2, min(s.p.x, t.p.x) - 2, max(s.p.x, t.p.x) + 2} {
+						if (x-s.p.x)*s.direction.x > 0 && (x-t.p.x)*t.direction.x > 0 && (s.p.y != t.p.y || s.direction.x != t.direction.x) {
+							consider(s.p, topologyPoint{x, s.p.y}, topologyPoint{x, t.p.y}, t.p)
+						}
+					}
+				} else {
+					for _, y := range []int{(s.p.y + t.p.y) / 2, min(s.p.y, t.p.y) - 2, max(s.p.y, t.p.y) + 2} {
+						if (y-s.p.y)*s.direction.y > 0 && (y-t.p.y)*t.direction.y > 0 && (s.p.x != t.p.x || s.direction.y != t.direction.y) {
+							consider(s.p, topologyPoint{s.p.x, y}, topologyPoint{t.p.x, y}, t.p)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func semanticSegmentsClear(path []topologyPoint, tiles []topologyGraphTile) bool {
+	for i := 1; i < len(path); i++ {
+		a, b := path[i-1], path[i]
+		if min(a.x, b.x) < 0 || min(a.y, b.y) < 0 {
+			return false
+		}
+		for _, tile := range tiles {
+			r := tile.rect
+			if max(a.x, b.x) >= r.X && min(a.x, b.x) < r.Right() &&
+				max(a.y, b.y) >= r.Y && min(a.y, b.y) < r.Bottom() {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 type semanticPort struct{ p, direction topologyPoint }
@@ -731,12 +847,12 @@ func semanticRouteCandidates(a, b core.Rect, blocked, used map[topologyPoint]boo
 	return candidates
 }
 
-func semanticClearRoute(a, b core.Rect, blocked, used map[topologyPoint]bool) []topologyPoint {
+func semanticClearRouteBudget(a, b core.Rect, blocked, used map[topologyPoint]bool, budget *int) []topologyPoint {
 	candidates := semanticRouteCandidates(a, b, blocked, used)
 	if len(candidates) > 0 && candidates[0].cost < 1000 {
 		return candidates[0].path
 	}
-	if path := semanticObstacleRoute(a, b, blocked, used); len(path) > 1 {
+	if path := semanticObstacleRoute(a, b, blocked, used, budget); len(path) > 1 {
 		return path
 	}
 	if len(candidates) > 0 && candidates[0].cost < 100000 {
@@ -1267,7 +1383,7 @@ func (q *semanticSearchQueue) Pop() any {
 
 // Search only when a direct orthogonal route intersects a card or another
 // relationship. The expansion bound keeps pathological graphs responsive.
-func semanticObstacleRoute(a, b core.Rect, blocked, used map[topologyPoint]bool) []topologyPoint {
+func semanticObstacleRoute(a, b core.Rect, blocked, used map[topologyPoint]bool, budget *int) []topologyPoint {
 	directions := []topologyPoint{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}
 	directionIndex := func(p topologyPoint) int {
 		for i, d := range directions {
@@ -1302,7 +1418,8 @@ func semanticObstacleRoute(a, b core.Rect, blocked, used map[topologyPoint]bool)
 		sequence++
 	}
 	right, bottom := max(a.Right(), b.Right())+24, max(a.Bottom(), b.Bottom())+12
-	for tries := 0; queue.Len() > 0 && tries < 4000; tries++ {
+	for tries := 0; queue.Len() > 0 && tries < 4000 && *budget > 0; tries++ {
+		*budget--
 		entry := heap.Pop(queue).(semanticSearchEntry)
 		state := entry.state
 		if cost[state] != entry.cost {
