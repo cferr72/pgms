@@ -39,7 +39,8 @@ func rdSenderRows(senders []*pgmo.WALSender) [][]string {
 		}
 		rows[i] = append(row,
 			w.State, rdSyncText(w), lsnOrUnknown(w.SentLSN), lsnOrUnknown(w.ReplayLSN),
-			rdReplayLagBytes(w), rdLag(w.WriteLag), rdLag(w.FlushLag), rdLag(w.ReplayLag),
+			rdReplayLagBytes(w), rdLag(w.WriteLag, w.WriteLagValid), rdLag(w.FlushLag, w.FlushLagValid),
+			rdLag(w.ReplayLag, w.ReplayLagValid),
 			w.SlotName)
 	}
 	return rows
@@ -81,10 +82,13 @@ func rdReplayLagBytes(w *pgmo.WALSender) string {
 	return core.FormatBytes(max(w.ReplayLagBytes(), 0))
 }
 
-// rdLag renders a sender's time lag. pgmo's 0 is both "caught up and
-// idle" (the view's NULL) and no lag, which read the same: nothing to wait
-// for.
-func rdLag(d time.Duration) string {
+// rdLag renders a sender's time lag, preserving whether PostgreSQL measured
+// the value: a valid zero means no lag, while an invalid measurement is
+// unknown.
+func rdLag(d time.Duration, valid bool) string {
+	if !valid {
+		return rdUnknown
+	}
 	if d <= 0 {
 		return "0s"
 	}
@@ -103,35 +107,32 @@ func lsnOrUnknown(l pgmo.LSN) string {
 }
 
 var rdSlotColumns = []string{
-	"Slot", "Type", "Database", "Active", "PID", "WAL status", "Retained WAL", "Safe WAL size",
+	"Slot", "Type", "Database", "Active", "PID", "WAL status", "WAL distance", "Safe WAL headroom",
 	"Restart LSN", "Confirmed flush", "Issues",
 }
 
-func rdSlotRows(slots []*pgmo.ReplicationSlot) [][]string {
+func rdSlotRows(slots []*pgmo.ReplicationSlot, retention slotWALRetention) [][]string {
 	rows := make([][]string, len(slots))
 	for i, s := range slots {
 		pid := ""
 		if s.ActivePID != 0 {
 			pid = strconv.Itoa(s.ActivePID)
 		}
-		safe := ""
-		if s.RestartLSN != 0 && !replicationSlotLost(s) {
-			safe = safeWALSize(s.SafeWALSize)
-		}
 		rows[i] = []string{
 			s.Name, s.Type, s.Database, boolStr(s.Active), pid, s.WALStatus,
-			orUnknown(retainedWAL(s)), safe, lsnOrUnknown(s.RestartLSN), lsnText(s.ConfirmedFlushLSN),
-			rdSlotIssues(s),
+			orUnknown(retainedWAL(s)), safeWALHeadroom(s, retention), lsnOrUnknown(s.RestartLSN), lsnText(s.ConfirmedFlushLSN),
+			rdSlotIssues(s, retention),
 		}
 	}
 	return rows
 }
 
-// rdSlotIssues names what's wrong with a slot, worst first (gossms's
-// agReplicaIssues): invalidated, its WAL about to go, unused. Empty means
-// healthy.
-func rdSlotIssues(s *pgmo.ReplicationSlot) string {
+// rdSlotIssues names slot retention risks in severity order. WAL status and
+// measured headroom describe checkpoint/invalidation risk; retained bytes and
+// the effective setting describe potential WAL growth, not disk exhaustion.
+func rdSlotIssues(s *pgmo.ReplicationSlot, retention slotWALRetention) string {
 	var issues []string
+	unknownHeadroom := false
 	switch {
 	case s.InvalidationReason != "":
 		issues = append(issues, "Invalidated: "+s.InvalidationReason)
@@ -140,14 +141,43 @@ func rdSlotIssues(s *pgmo.ReplicationSlot) string {
 	case s.WALStatus == "lost":
 		issues = append(issues, "WAL removed")
 	case s.WALStatus == "unreserved":
-		issues = append(issues, "WAL due for removal")
-	}
-	if !s.Active && !replicationSlotLost(s) {
-		inactive := "Inactive"
-		if !s.InactiveSince.IsZero() && !s.SampledAt.IsZero() {
-			inactive += " for " + rdDuration(s.SampledAt.Sub(s.InactiveSince), true)
+		switch {
+		case s.SafeWALSizeValid && s.SafeWALSize < 0:
+			issues = append(issues, "WAL limit exceeded; removal risks slot loss")
+		case s.SafeWALSizeValid && s.SafeWALSize == 0:
+			issues = append(issues, "No headroom; checkpoint risks slot loss")
+		default:
+			issues = append(issues, "WAL unreserved; checkpoint may remove WAL")
 		}
-		issues = append(issues, inactive+", holding WAL")
+	default:
+		if s.SafeWALSizeValid {
+			switch {
+			case s.SafeWALSize < 0:
+				issues = append(issues, "WAL limit exceeded; checkpoint risks slot loss")
+			case s.SafeWALSize == 0:
+				issues = append(issues, "No headroom; checkpoint risks slot loss")
+			}
+		} else if s.RestartLSN != 0 && !replicationSlotLost(s) &&
+			!(retention == slotWALRetentionUnlimited && (s.WALStatus == "reserved" || s.WALStatus == "extended")) {
+			unknownHeadroom = true
+		}
+	}
+	if !s.Active && s.RestartLSN != 0 && !replicationSlotLost(s) {
+		inactive := "Inactive, retaining WAL"
+		if !s.InactiveSince.IsZero() && !s.SampledAt.IsZero() && !s.SampledAt.Before(s.InactiveSince) {
+			inactive = "Inactive for " + rdDuration(s.SampledAt.Sub(s.InactiveSince), true) + ", retaining WAL"
+		}
+		if retention == slotWALRetentionUnlimited && s.RetainedBytes() > 0 &&
+			(s.WALStatus == "reserved" || s.WALStatus == "extended") {
+			inactive += "; unlimited retention; WAL may accumulate"
+		}
+		issues = append(issues, inactive)
+	} else if retention == slotWALRetentionUnlimited && s.RestartLSN != 0 && s.RetainedBytes() > 0 &&
+		(s.WALStatus == "reserved" || s.WALStatus == "extended") && !replicationSlotLost(s) {
+		issues = append(issues, "Unlimited retention; WAL may accumulate")
+	}
+	if unknownHeadroom {
+		issues = append(issues, "WAL headroom unknown")
 	}
 	return strings.Join(issues, "; ")
 }

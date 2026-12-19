@@ -31,6 +31,7 @@ func loadReplicationChildren(l loaderCtx, _ *explorerNode) ([]*explorerNode, err
 // but which database decodes through it is what tells logical slots apart
 // at a glance. pg_replication_slots takes no filter, so the folder has none.
 func loadReplicationSlotsChildren(l loaderCtx, _ *explorerNode) ([]*explorerNode, error) {
+	retention := readSlotWALRetention(l.ctx, l.sc.Server)
 	return listChildren(
 		func() ([]*pgmo.ReplicationSlot, error) { return l.sc.Server.ReplicationSlots(l.ctx) },
 		func(s *pgmo.ReplicationSlot) *explorerNode {
@@ -38,7 +39,7 @@ func loadReplicationSlotsChildren(l loaderCtx, _ *explorerNode) ([]*explorerNode
 			// A slot whose WAL is gone can never be used again: dimmed, as an
 			// invalid index is.
 			n.data.Disabled = replicationSlotLost(s)
-			n.detail = replicationSlotDetail(s)
+			n.detail = replicationSlotDetail(s, retention)
 			return n
 		})
 }
