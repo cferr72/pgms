@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"math"
 	"strconv"
 	"strings"
 
@@ -78,13 +79,48 @@ func slotWALRetentionFromSetting(setting *pgmo.Setting) slotWALRetention {
 // PostgreSQL reports as usable; missing measurements otherwise stay unknown.
 func safeWALHeadroom(s *pgmo.ReplicationSlot, retention slotWALRetention) string {
 	if s.SafeWALSizeValid {
-		return core.FormatBytes(s.SafeWALSize)
+		return formatSignedWALBytes(s.SafeWALSize)
 	}
 	if retention == slotWALRetentionUnlimited && s.RestartLSN != 0 &&
 		(s.WALStatus == "reserved" || s.WALStatus == "extended") && !replicationSlotLost(s) {
 		return "Unlimited"
 	}
 	return rdUnknown
+}
+
+// formatSignedWALBytes formats either side of zero with the same binary units
+// and rounding as core.FormatBytes, while retaining the sign. Integral unit
+// values omit the otherwise redundant ".0" (for example, -2048 is "-2 KB").
+func formatSignedWALBytes(n int64) string {
+	if n == 0 {
+		return "0 B"
+	}
+
+	negative := n < 0
+	magnitude := uint64(n)
+	if negative {
+		magnitude = uint64(-(n + 1)) + 1 // also handles math.MinInt64
+	}
+	if magnitude < 1024 {
+		return signedPrefix(negative) + strconv.FormatUint(magnitude, 10) + " B"
+	}
+
+	const units = "KMGTPE"
+	v, exp := float64(magnitude)/1024, 0
+	for math.Round(v*10)/10 >= 1024 && exp < len(units)-1 {
+		v /= 1024
+		exp++
+	}
+	formatted := strconv.FormatFloat(v, 'f', 1, 64)
+	formatted = strings.TrimSuffix(formatted, ".0")
+	return signedPrefix(negative) + formatted + " " + units[exp:exp+1] + "B"
+}
+
+func signedPrefix(negative bool) string {
+	if negative {
+		return "-"
+	}
+	return ""
 }
 
 func replicationSlotDetail(s *pgmo.ReplicationSlot, retention slotWALRetention) *nodeDetail {
