@@ -111,6 +111,8 @@ func (c *Collector) Refresh(ctx context.Context, connections []Connection) (Snap
 		r := ordered[i]
 		if r.node.ID == "" {
 			snap.Nodes[i] = failedNode(conn, passCtx.Err(), c.cfg.Now())
+			result := snap.Nodes[i].Results[FamilyInfo]
+			snap.Errors = append(snap.Errors, ConnectionError{conn.ID, result.State, "collection was not scheduled: " + result.Err})
 			continue
 		}
 		snap.Nodes[i] = r.node

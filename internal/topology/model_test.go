@@ -1,6 +1,7 @@
 package topology
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,34 @@ func TestStaleAndSuccessfulEmptyAreDifferent(t *testing.T) {
 	}
 }
 
+func TestStaleTransitionHasTimestampAndDoesNotMutateHistory(t *testing.T) {
+	seenAt := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	staleAt := seenAt.Add(time.Minute)
+	old := Snapshot{Relationships: []Relationship{{ID: "edge", FromID: "primary", ToID: "standby", Kind: Physical,
+		Confidence: Inferred, State: LinkCurrent, FirstSeen: seenAt, LastSeen: seenAt, Evidence: []string{"sender slot match"}}}}
+	current := Snapshot{CompletedAt: staleAt, Nodes: []Node{{ID: "primary", Results: map[Family]FamilyResult{
+		FamilySenders: {State: ResultNoRows},
+	}}}}
+	got := MarkUnobservedAsStale(old, current)
+	if len(got.Relationships) != 1 {
+		t.Fatalf("relationships=%d, want one historical edge", len(got.Relationships))
+	}
+	stale := got.Relationships[0]
+	if stale.State != LinkStale || stale.Confidence != Stale || !stale.StaleAt.Equal(staleAt) {
+		t.Fatalf("stale relationship lacks explicit transition time/state: %+v", stale)
+	}
+	if !stale.LastSeen.Equal(seenAt) || !stale.FirstSeen.Equal(seenAt) {
+		t.Fatalf("staling rewrote observation times: first=%s last=%s", stale.FirstSeen, stale.LastSeen)
+	}
+	if old.Relationships[0].State != LinkCurrent || len(old.Relationships[0].Evidence) != 1 {
+		t.Fatalf("historical source snapshot was mutated: %+v", old.Relationships[0])
+	}
+	again := MarkUnobservedAsStale(got, Snapshot{CompletedAt: staleAt.Add(time.Minute)})
+	if len(again.Relationships) != 1 || !again.Relationships[0].StaleAt.Equal(staleAt) || len(again.Relationships[0].Evidence) != len(stale.Evidence) {
+		t.Fatalf("stale history duplicated or timestamp moved on refresh: %+v", again.Relationships)
+	}
+}
+
 func TestCyclesAndContradictoryRoleObservationsRemainSeparate(t *testing.T) {
 	at := time.Unix(42, 0)
 	s := Snapshot{
@@ -105,7 +134,7 @@ func TestRoleAndTimelineChangesAreSampleAttributes(t *testing.T) {
 
 func TestInferenceIsConservativeForRoutesAndLogicalSlots(t *testing.T) {
 	at := time.Unix(100, 0)
-	s := Snapshot{Nodes: []Node{{ID: "publisher", Route: "pub:5432"}, {ID: "standby", Route: "standby:5432"}, {ID: "sub-a", Route: "sub-a:5432"}}, Receivers: []ReceiverObservation{{ObserverID: "standby", PID: 1, SampledAt: at, SenderHost: "pub", SenderPort: 5432}}, Senders: []SenderObservation{{ObserverID: "publisher", PID: 2, BackendStart: at, SampledAt: at, SlotName: "logical_slot", SlotType: "logical"}}, Subscriptions: []SubscriptionObservation{{ObserverID: "sub-a", Name: "a", SlotName: "logical_slot"}}}
+	s := Snapshot{Nodes: []Node{{ID: "publisher", Route: "pub:5432"}, {ID: "standby", Route: "standby:5432"}, {ID: "sub-a", Route: "sub-a:5432"}}, Receivers: []ReceiverObservation{{ObserverID: "standby", PID: 1, SampledAt: at, SenderHost: "pub", SenderPort: 5432}}, Senders: []SenderObservation{{ObserverID: "publisher", PID: 2, BackendStart: at, SampledAt: at, SlotName: "logical_slot", SlotType: "logical"}}, Subscriptions: []SubscriptionObservation{{ObserverID: "sub-a", Name: "a", SlotName: "logical_slot", Enabled: true}}}
 	s.DeriveRelationships()
 	var route, logical *Relationship
 	for i := range s.Relationships {
@@ -196,5 +225,63 @@ func TestRelationshipIDsRemainStableAcrossSamples(t *testing.T) {
 	a, b := sample(t0), sample(t1)
 	if a.Relationships[0].ID != b.Relationships[0].ID || a.Relationships[1].ID != b.Relationships[1].ID {
 		t.Fatalf("sample timestamp changed relationship identity: %q/%q %q/%q", a.Relationships[0].ID, b.Relationships[0].ID, a.Relationships[1].ID, b.Relationships[1].ID)
+	}
+}
+
+func TestLogicalSlotAmbiguityAndDisabledSubscription(t *testing.T) {
+	snapshot := Snapshot{
+		Senders: []SenderObservation{
+			{ObserverID: "publisher-a", PID: 1, SlotName: "shared", SlotType: "logical"},
+			{ObserverID: "publisher-b", PID: 2, SlotName: "shared", SlotType: "logical"},
+		},
+		Subscriptions: []SubscriptionObservation{{ObserverID: "subscriber", SlotName: "shared", Enabled: true}},
+	}
+	snapshot.DeriveRelationships()
+	for _, r := range snapshot.Relationships {
+		if r.State == LinkCurrent {
+			t.Fatalf("ambiguous publisher inferred: %+v", r)
+		}
+	}
+	snapshot.Senders = snapshot.Senders[:1]
+	snapshot.Subscriptions[0].Enabled = false
+	snapshot.DeriveRelationships()
+	for _, r := range snapshot.Relationships {
+		if r.State == LinkCurrent {
+			t.Fatalf("disabled subscription inferred: %+v", r)
+		}
+	}
+}
+func TestPhysicalSlotCannotInferSelfLink(t *testing.T) {
+	s := Snapshot{
+		Nodes:     []Node{{ID: "relay", Route: "relay:5432"}},
+		Senders:   []SenderObservation{{ObserverID: "relay", SlotName: "shared", SlotType: "physical"}},
+		Receivers: []ReceiverObservation{{ObserverID: "relay", SlotName: "shared", Status: "streaming", SenderHost: "relay", SenderPort: 5432}},
+	}
+	s.DeriveRelationships()
+	for _, r := range s.Relationships {
+		if r.State == LinkCurrent {
+			t.Fatalf("self link inferred: %+v", r)
+		}
+	}
+}
+func TestStaleHistoryBoundedUnderSessionChurn(t *testing.T) {
+	previous := Snapshot{}
+	for i := 0; i < maxStaleRelationships; i++ {
+		previous.Relationships = append(previous.Relationships, Relationship{ID: fmt.Sprint(i), State: LinkStale, Confidence: Stale, StaleAt: time.Unix(int64(i+1), 0)})
+	}
+	for i := maxStaleRelationships; i < maxStaleRelationships+20; i++ {
+		current := Snapshot{CompletedAt: time.Unix(int64(i+1), 0), Relationships: []Relationship{{ID: fmt.Sprint(i), State: LinkCurrent}}}
+		previous = MarkUnobservedAsStale(previous, current)
+	}
+	if len(previous.Relationships) != maxStaleRelationships+1 {
+		t.Fatalf("history size=%d", len(previous.Relationships))
+	}
+	if previous.Relationships[0].State != LinkCurrent {
+		t.Fatal("current observation lost")
+	}
+	for _, r := range previous.Relationships[1:] {
+		if r.ID == "0" || r.State != LinkStale || r.Confidence != Stale {
+			t.Fatalf("unexpected retained history: %+v", r)
+		}
 	}
 }

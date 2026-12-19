@@ -140,6 +140,7 @@ type Relationship struct {
 	Evidence            []string
 	Candidates          []string
 	FirstSeen, LastSeen time.Time
+	StaleAt             time.Time
 	Sender              *SenderObservation
 	Receiver            *ReceiverObservation
 	Subscription        *SubscriptionObservation
@@ -245,7 +246,7 @@ func (s *Snapshot) DeriveRelationships() {
 		if e.Sender != nil && e.Kind == Physical && e.Sender.SlotName != "" {
 			matches := matchingReceivers(s.Receivers, e.Sender.SlotName)
 			senders := matchingPhysicalSenders(s.Senders, e.Sender.SlotName)
-			if len(matches) == 1 && len(senders) == 1 {
+			if len(matches) == 1 && len(senders) == 1 && matches[0] != e.FromID {
 				e.ToID = matches[0]
 				e.Confidence = Inferred
 				e.State = LinkCurrent
@@ -259,7 +260,7 @@ func (s *Snapshot) DeriveRelationships() {
 			if e.Receiver.Status == "streaming" && e.Receiver.SlotName != "" {
 				matches := matchingPhysicalSenders(s.Senders, e.Receiver.SlotName)
 				receivers := matchingReceivers(s.Receivers, e.Receiver.SlotName)
-				if len(matches) == 1 && len(receivers) == 1 {
+				if len(matches) == 1 && len(receivers) == 1 && matches[0] != e.ToID {
 					e.FromID = matches[0]
 					e.Confidence = Inferred
 					e.State = LinkCurrent
@@ -273,7 +274,7 @@ func (s *Snapshot) DeriveRelationships() {
 				}
 			}
 			matches := matchingRoutes(s.Nodes, CanonicalEndpoint(e.Receiver.SenderHost, e.Receiver.SenderPort))
-			if len(matches) == 1 && strings.HasPrefix(e.FromID, "unknown:") {
+			if len(matches) == 1 && matches[0] != e.ToID && strings.HasPrefix(e.FromID, "unknown:") {
 				e.FromID = matches[0]
 				e.Confidence = Inferred
 				e.State = LinkCurrent
@@ -285,14 +286,18 @@ func (s *Snapshot) DeriveRelationships() {
 		}
 		if e.Sender != nil && e.Kind == Logical && e.Sender.SlotName != "" {
 			matches := matchingSubscriptions(s.Subscriptions, e.Sender.SlotName, e.FromID)
-			if len(matches) == 1 {
+			publishers := matchingLogicalSenders(s.Senders, e.Sender.SlotName)
+			if len(matches) == 1 && len(publishers) == 1 {
 				e.ToID = matches[0]
 				e.Confidence = Inferred
 				e.State = LinkCurrent
 				e.Evidence = append(e.Evidence, "sender slot matches one registered subscription; subscriber identity unverified")
-			} else if len(matches) > 1 {
+			} else if len(matches) > 1 || len(publishers) > 1 {
 				e.Candidates = matches
-				e.Evidence = append(e.Evidence, "sender slot matches multiple registered subscriptions; subscriber remains ambiguous")
+				if len(publishers) > 1 {
+					e.Candidates = publishers
+				}
+				e.Evidence = append(e.Evidence, "logical slot is ambiguous across registered publishers or subscriptions")
 			}
 		}
 	}
@@ -374,10 +379,19 @@ func matchingRoutes(nodes []Node, endpoint Endpoint) []string {
 	sort.Strings(out)
 	return out
 }
+func matchingLogicalSenders(senders []SenderObservation, slot string) []string {
+	set := map[string]bool{}
+	for _, sender := range senders {
+		if sender.SlotName == slot && sender.SlotType == "logical" {
+			set[sender.ObserverID] = true
+		}
+	}
+	return sortedKeys(set)
+}
 func matchingSubscriptions(subs []SubscriptionObservation, slot, observer string) []string {
 	set := map[string]bool{}
 	for _, sub := range subs {
-		if sub.ObserverID != observer && sub.SlotName == slot {
+		if sub.Enabled && sub.ObserverID != observer && sub.SlotName == slot {
 			set[sub.ObserverID] = true
 		}
 	}
@@ -388,6 +402,10 @@ func matchingSubscriptions(subs []SubscriptionObservation, slot, observer string
 	sort.Strings(out)
 	return out
 }
+
+// maxStaleRelationships bounds session history independently of the number of
+// refreshes. All current and unresolved observations are retained.
+const maxStaleRelationships = 4096
 
 // MarkUnobservedAsStale retains previously seen relationships when they are
 // absent from the new sample. A successful empty read means the prior session
@@ -404,7 +422,9 @@ func MarkUnobservedAsStale(previous, current Snapshot) Snapshot {
 			states[n.ID][f] = r.State
 		}
 	}
-	for _, old := range previous.Relationships {
+	stale := make([]Relationship, 0, min(len(previous.Relationships), maxStaleRelationships))
+	for _, prior := range previous.Relationships {
+		old := prior
 		if currentIDs[old.ID] {
 			continue
 		}
@@ -418,16 +438,33 @@ func MarkUnobservedAsStale(previous, current Snapshot) Snapshot {
 		if old.Receiver != nil {
 			state, sampled = states[old.ToID][f]
 		}
-		old.State = LinkStale
-		old.Confidence = Stale
-		if sampled && (state == ResultObserved || state == ResultNoRows) {
-			old.Evidence = append(old.Evidence, "session was not reported by the latest successful sample")
-		} else if sampled {
-			old.Evidence = append(old.Evidence, "latest family sample unavailable: "+string(state))
-		} else {
-			old.Evidence = append(old.Evidence, "latest family was not sampled")
+		if old.State != LinkStale {
+			old.Evidence = append([]string(nil), old.Evidence...)
+			old.State = LinkStale
+			old.Confidence = Stale
+			old.StaleAt = current.CompletedAt
+			if old.StaleAt.IsZero() {
+				old.StaleAt = time.Now()
+			}
+			if sampled && (state == ResultObserved || state == ResultNoRows) {
+				old.Evidence = append(old.Evidence, "session was not reported by the latest successful sample")
+			} else if sampled {
+				old.Evidence = append(old.Evidence, "latest family sample unavailable: "+string(state))
+			} else {
+				old.Evidence = append(old.Evidence, "latest family was not sampled")
+			}
 		}
-		current.Relationships = append(current.Relationships, old)
+		stale = append(stale, old)
 	}
+	if len(stale) > maxStaleRelationships {
+		sort.SliceStable(stale, func(i, j int) bool {
+			if !stale[i].StaleAt.Equal(stale[j].StaleAt) {
+				return stale[i].StaleAt.After(stale[j].StaleAt)
+			}
+			return stale[i].ID < stale[j].ID
+		})
+		stale = stale[:maxStaleRelationships]
+	}
+	current.Relationships = append(current.Relationships, stale...)
 	return current
 }

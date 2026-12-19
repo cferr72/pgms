@@ -2,9 +2,11 @@ package topology
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -345,3 +347,47 @@ func BenchmarkCollectorSyntheticInventory(b *testing.B) {
 }
 
 var _ sync.Locker
+
+func TestUnscheduledConnectionsReportCollectionFailure(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	reader := goodReader()
+	reader.block = make(chan struct{})
+	connections := []Connection{conn("first", reader), conn("second", reader), conn("third", reader)}
+	snap, err := NewCollector(Config{MaxConcurrent: 1}).Refresh(ctx, connections)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range snap.Nodes {
+		found := false
+		for _, failure := range snap.Errors {
+			if failure.ConnectionID == node.ID {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("canceled registration %s has no collection diagnostic", node.ID)
+		}
+	}
+}
+
+func TestCollectorDoesNotRetainReplicationConnectionStrings(t *testing.T) {
+	reader := goodReader()
+	const secret = "synthetic-secret-credential"
+	reader.receiver = &pgmo.WALReceiver{PID: 1, Status: "streaming", SenderHost: "upstream", SenderPort: 5432, ConnInfo: "host=upstream password=" + secret}
+	reader.subs = []*pgmo.Subscription{{Name: "subscription", SlotName: "slot", Enabled: true, ConnInfo: "host=publisher password=" + secret}}
+	snapshot, err := NewCollector(Config{}).Refresh(context.Background(), []Connection{conn("registered", reader)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), secret) || strings.Contains(string(encoded), "password=") || strings.Contains(string(encoded), "ConnInfo") {
+		t.Fatal("replication connection string was retained in the topology snapshot")
+	}
+	if len(snapshot.Receivers) != 1 || len(snapshot.Subscriptions) != 1 {
+		t.Fatal("observation evidence was lost")
+	}
+}
