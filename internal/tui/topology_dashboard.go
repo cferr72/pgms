@@ -27,47 +27,103 @@ type topologyRegistration struct {
 
 type topologyDisplayRow struct {
 	kind, label, status string
+	logicalRole         string
+	replicationStatus   string
 	fromLabel, toLabel  string
 	fromRole, toRole    string
+	candidateLabels     []string
+	userName            string
 	node                *topology.Node
 	relationship        *topology.Relationship
 	connectionError     *topology.ConnectionError
+	diagnostic          *topologyDiagnostic
+	detailLines         []string
 }
 
 // TopologyDashboard samples only the explicitly selected registered sessions.
 // It owns its refresh context but borrows every ServerConn from App.
 type TopologyDashboard struct {
-	app           *App
-	collector     *topology.Collector
-	registrations []topologyRegistration
-	knownLabels   map[string]string
-	grid          *controls.DataGrid
-	bounds        core.Rect
-	modeSelect    bool
-	filterEditing bool
-	filterText    string
-	filterBefore  string
-	closed        atomic.Bool
-	ctx           context.Context
-	cancel        context.CancelFunc
-	cancelPass    context.CancelFunc
-	collecting    bool
-	snapshot      topology.Snapshot
-	hasSnapshot   bool
-	err           error
-	rows          []topologyDisplayRow
-	stale         bool
+	app                                                                 *App
+	collector                                                           *topology.Collector
+	registrations                                                       []topologyRegistration
+	nextRegistrationID                                                  uint64
+	knownLabels                                                         map[string]string
+	selectedKeys                                                        map[string]bool
+	monitorAll                                                          bool
+	newRegistrations                                                    int
+	grid                                                                *controls.DataGrid
+	tree                                                                *controls.TreeView
+	graphRoots                                                          []*topologyTreeItem
+	graphLayout                                                         *topologyGraphLayout
+	graphSelected                                                       string
+	semanticView, semanticOrientation, semanticActual, semanticSelected string
+	semanticServers                                                     []string
+	graphDetail                                                         core.Rect
+	graphCanvas                                                         core.Rect
+	graphViewport                                                       core.Viewport
+	viewportPress                                                       core.PressLatch
+	detailCollapsed                                                     bool
+	maximized                                                           bool
+	detailHeight                                                        int
+	view                                                                int // 0 topology, 1 observations, 2 diagnostics
+	diagnosticFilter                                                    string
+	detailOffset                                                        int
+	detailKey                                                           string
+	treeItems                                                           map[int]*topologyTreeItem
+	treeRows                                                            map[int]topologyDisplayRow
+	treeExpanded                                                        map[string]bool
+	selectedTree                                                        string
+	bounds                                                              core.Rect
+	modeSelect                                                          bool
+	filterEditing                                                       bool
+	filterText                                                          string
+	filterBefore                                                        string
+	closed                                                              atomic.Bool
+	ctx                                                                 context.Context
+	cancel                                                              context.CancelFunc
+	cancelPass                                                          context.CancelFunc
+	collecting                                                          bool
+	snapshot                                                            topology.Snapshot
+	hasSnapshot                                                         bool
+	err                                                                 error
+	rows                                                                []topologyDisplayRow
+	stale                                                               bool
 }
 
 func NewTopologyDashboard(app *App) *TopologyDashboard {
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &TopologyDashboard{app: app, collector: topology.NewCollector(topology.Config{}), ctx: ctx, cancel: cancel, modeSelect: true, knownLabels: make(map[string]string)}
+	d := &TopologyDashboard{app: app, collector: topology.NewCollector(topology.Config{}), ctx: ctx, cancel: cancel, modeSelect: true, knownLabels: make(map[string]string), selectedKeys: make(map[string]bool), treeExpanded: make(map[string]bool)}
 	d.grid = controls.NewDataGrid()
 	d.grid.SetFrameEdges(true, true)
 	d.grid.SetAutoAlign(listAutoAlign)
 	d.grid.SetCellTooltips(true)
 	d.grid.SetStatusStyle(theme.StyleGridStatus)
+	d.tree = controls.NewTreeView()
+	d.tree.SetConnectedBranches(true)
+	d.tree.SetInsetScrollbar(true)
+	d.tree.SetTitle("Replication hierarchy")
+	d.tree.OnSelect = func(id int) {
+		if item := d.treeItems[id]; item != nil {
+			d.selectedTree = item.key
+			if d.semanticView == "" {
+				d.graphSelected = item.key
+			}
+		}
+	}
+	d.tree.OnExpand = func(id int) {
+		if item := d.treeItems[id]; item != nil {
+			d.treeExpanded[item.key] = true
+			d.refreshTopologyTree()
+		}
+	}
+	d.tree.OnCollapse = func(id int) {
+		if item := d.treeItems[id]; item != nil {
+			d.treeExpanded[item.key] = false
+			d.refreshTopologyTree()
+		}
+	}
 	d.refreshRegistrations(nil)
+	d.newRegistrations = 0
 	d.showSelectionRows()
 	return d
 }
@@ -86,11 +142,15 @@ func topologyRoute(sc *db.ServerConn) string {
 	return net.JoinHostPort(host, strconv.Itoa(sc.Opts.Port))
 }
 
-func topologyRegistrationID(sc *db.ServerConn) string { return fmt.Sprintf("registered:%p", sc) }
-
-func topologyRegistrationLabel(sc *db.ServerConn) string {
+func topologyRegistrationLabel(sc *db.ServerConn, registeredName string) string {
 	if sc == nil {
 		return "unknown registration"
+	}
+	if registeredName = strings.TrimSpace(registeredName); registeredName != "" {
+		return registeredName
+	}
+	if profile := strings.TrimSpace(sc.Opts.Profile); profile != "" {
+		return profile
 	}
 	if name := strings.TrimSpace(sc.Opts.Name); name != "" {
 		return name
@@ -101,12 +161,30 @@ func topologyRegistrationLabel(sc *db.ServerConn) string {
 func (d *TopologyDashboard) refreshRegistrations(keep map[*db.ServerConn]bool) {
 	previous := map[*db.ServerConn]bool{}
 	if keep == nil {
+		seenPrevious := make(map[string]int)
 		for _, registration := range d.registrations {
 			previous[registration.conn] = registration.selected
+			baseKey := topologyRegistrationSelectionKey(registration)
+			key := fmt.Sprintf("%s#%d", baseKey, seenPrevious[baseKey])
+			seenPrevious[baseKey]++
+			d.selectedKeys[key] = registration.selected
 		}
 		keep = previous
 	}
+	old := make(map[string]topologyRegistration, len(d.registrations))
+	sessionIDs := make(map[*db.ServerConn]string, len(d.registrations))
+	oldSeen := make(map[string]int)
+	for _, registration := range d.registrations {
+		baseKey := topologyRegistrationSelectionKey(registration)
+		key := fmt.Sprintf("%s#%d", baseKey, oldSeen[baseKey])
+		oldSeen[baseKey]++
+		old[key] = registration
+		sessionIDs[registration.conn] = registration.id
+	}
+	clear(d.registrations)
 	d.registrations = d.registrations[:0]
+	d.newRegistrations = 0
+	seen := make(map[string]int)
 	for _, sc := range d.app.connections {
 		if sc == nil {
 			continue
@@ -115,12 +193,47 @@ func (d *TopologyDashboard) refreshRegistrations(keep map[*db.ServerConn]bool) {
 		if sc.Server != nil {
 			reader = sc.Server
 		}
+		label := topologyRegistrationLabel(sc, d.app.profileOf(sc.Opts))
+		baseKey := topologyRegistrationSelectionKey(topologyRegistration{label: label, route: topologyRoute(sc), conn: sc})
+		key := fmt.Sprintf("%s#%d", baseKey, seen[baseKey])
+		seen[baseKey]++
+		previousRegistration, wasRegistered := old[key]
+		selected, sameSession := keep[sc]
+		if !sameSession {
+			if wasRegistered {
+				selected = previousRegistration.selected
+			} else {
+				selected = d.selectedKeys[key]
+			}
+		}
+		if !wasRegistered {
+			d.newRegistrations++
+		}
+		if d.monitorAll {
+			selected = sc.IsOpen() && reader != nil
+		}
+		id := sessionIDs[sc]
+		if id == "" {
+			d.nextRegistrationID++
+			id = fmt.Sprintf("registered:%020d", d.nextRegistrationID)
+		}
 		registration := topologyRegistration{
-			id: topologyRegistrationID(sc), label: topologyRegistrationLabel(sc), route: topologyRoute(sc), conn: sc, reader: reader, selected: keep[sc],
+			id: id, label: label, route: topologyRoute(sc), conn: sc, reader: reader, selected: selected,
 		}
 		d.registrations = append(d.registrations, registration)
 		d.knownLabels[registration.id] = registration.label
+		d.selectedKeys[key] = selected
 	}
+}
+
+// Selection identity survives a ServerConn replacement on reconnect. The
+// occurrence suffix in refreshRegistrations keeps duplicate registrations
+// separate and never turns discovered peers into dialable registrations.
+func topologyRegistrationSelectionKey(r topologyRegistration) string {
+	if r.conn == nil {
+		return r.label + "\x00" + r.route
+	}
+	return strings.Join([]string{r.label, r.route, r.conn.Opts.Database, r.conn.Opts.User}, "\x00")
 }
 
 func (d *TopologyDashboard) showSelectionRows() {
@@ -133,7 +246,47 @@ func (d *TopologyDashboard) showSelectionRows() {
 		rows[i] = []string{controls.CheckMark(registration.selected), registration.label, state}
 	}
 	d.grid.SetData([]string{"Use", "Registered server", "Session"}, rows)
-	d.grid.SetStatus(fmt.Sprintf("%d selected · no collection runs until Enter", d.selectedCount()))
+	mode := "explicit subset"
+	if d.monitorAll {
+		mode = "all registered, connected sessions"
+	}
+	d.grid.SetStatus(fmt.Sprintf("%d selected · %d connected · %d registered · %s · A all · Space toggle · Enter collect",
+		d.selectedCount(), d.connectedCount(), len(d.registrations), mode))
+	available := d.unselectedConnectedCount()
+	if available > 0 {
+		d.grid.SetStatus(fmt.Sprintf("%d selected · %d connected · %d registered · %d additional available · %s · A all · Space toggle · Enter collect",
+			d.selectedCount(), d.connectedCount(), len(d.registrations), available, mode))
+	}
+}
+
+func (d *TopologyDashboard) connectedCount() int {
+	n := 0
+	for _, registration := range d.registrations {
+		if registration.conn != nil && registration.conn.IsOpen() && registration.conn.Server != nil {
+			n++
+		}
+	}
+	return n
+}
+
+func (d *TopologyDashboard) observedNodeCount() int {
+	n := 0
+	for _, node := range d.snapshot.Nodes {
+		if !node.RoleSampledAt.IsZero() {
+			n++
+		}
+	}
+	return n
+}
+
+func (d *TopologyDashboard) unselectedConnectedCount() int {
+	n := 0
+	for _, registration := range d.registrations {
+		if !registration.selected && registration.conn != nil && registration.conn.IsOpen() && registration.conn.Server != nil {
+			n++
+		}
+	}
+	return n
 }
 
 func (d *TopologyDashboard) selectedCount() int {
@@ -152,8 +305,24 @@ func (d *TopologyDashboard) toggleSelectedRow() {
 		return
 	}
 	d.registrations[row].selected = !d.registrations[row].selected
+	key := d.registrationSelectionKey(row)
+	d.selectedKeys[key] = d.registrations[row].selected
 	d.showSelectionRows()
 	d.grid.SetSelectedRow(row)
+}
+
+func (d *TopologyDashboard) registrationSelectionKey(index int) string {
+	if index < 0 || index >= len(d.registrations) {
+		return ""
+	}
+	baseKey := topologyRegistrationSelectionKey(d.registrations[index])
+	occurrence := 0
+	for i := 0; i < index; i++ {
+		if topologyRegistrationSelectionKey(d.registrations[i]) == baseKey {
+			occurrence++
+		}
+	}
+	return fmt.Sprintf("%s#%d", baseKey, occurrence)
 }
 
 func (d *TopologyDashboard) selectedConnections() []topology.Connection {
@@ -179,13 +348,22 @@ func (d *TopologyDashboard) beginCollection() {
 	if d.closed.Load() || d.collecting {
 		return
 	}
+	if !d.modeSelect {
+		d.refreshRegistrations(nil)
+	}
 	connections := d.selectedConnections()
 	if len(connections) == 0 {
-		d.err = fmt.Errorf("select at least one registered connection before collecting")
+		d.err = fmt.Errorf("no registered connections remain selected")
+		if d.hasSnapshot {
+			d.snapshot = markTopologySnapshotStale(d.snapshot, d.err)
+			d.stale = true
+			d.refreshTopologyRows()
+		}
 		d.grid.SetStatus(d.err.Error())
 		return
 	}
 	d.modeSelect = false
+	d.SetBounds(d.bounds.X, d.bounds.Y, d.bounds.W, d.bounds.H)
 	d.collecting = true
 	d.err = nil
 	d.grid.SetStatus(fmt.Sprintf("Collecting from %d selected registrations…", len(connections)))
@@ -208,6 +386,7 @@ func (d *TopologyDashboard) beginCollection() {
 					d.refreshTopologyRows()
 					d.grid.SetStatus("Refresh failed; last sample is stale: " + firstErrorLine(err.Error()))
 				} else {
+					d.refreshTopologyRows()
 					d.grid.SetStatus("Collection failed: " + firstErrorLine(err.Error()))
 				}
 				return
@@ -216,10 +395,27 @@ func (d *TopologyDashboard) beginCollection() {
 				snapshot = topology.MarkUnobservedAsStale(d.snapshot, snapshot)
 			}
 			d.snapshot, d.hasSnapshot = snapshot, true
+			d.pruneTopologyLabels()
 			d.stale = false
 			d.refreshTopologyRows()
 		})
 	}()
+}
+
+// Keep historical labels while the corresponding observation is retained.
+func (d *TopologyDashboard) pruneTopologyLabels() {
+	labels := make(map[string]string)
+	for _, r := range d.registrations {
+		labels[r.id] = r.label
+	}
+	for _, rel := range d.snapshot.Relationships {
+		for _, id := range append([]string{rel.FromID, rel.ToID}, rel.Candidates...) {
+			if label, ok := d.knownLabels[id]; ok {
+				labels[id] = label
+			}
+		}
+	}
+	d.knownLabels = labels
 }
 
 func (d *TopologyDashboard) refreshTopologyRows() {
@@ -229,6 +425,15 @@ func (d *TopologyDashboard) refreshTopologyRows() {
 		selectedKey = topologyDisplayRowKey(d.rows[selected])
 	}
 	allRows := topologyDisplayRows(d.snapshot, d.knownLabels)
+	if d.view == 2 {
+		allRows = nil
+		for _, diagnostic := range d.diagnostics() {
+			if d.diagnosticFilter != "" && diagnostic.severity != d.diagnosticFilter {
+				continue
+			}
+			allRows = append(allRows, topologyDisplayRow{kind: diagnostic.severity, label: diagnostic.server, status: diagnostic.explanation, diagnostic: &diagnostic})
+		}
+	}
 	if d.stale {
 		for i := range allRows {
 			allRows[i].status = "stale · " + allRows[i].status
@@ -236,15 +441,32 @@ func (d *TopologyDashboard) refreshTopologyRows() {
 	}
 	d.rows = make([]topologyDisplayRow, 0, len(allRows))
 	for _, row := range allRows {
-		if topologyRowMatchesFilter(row, d.filterText) {
+		if d.view == 2 || topologyRowMatchesFilter(row, d.filterText) {
 			d.rows = append(d.rows, row)
 		}
 	}
 	data := make([][]string, len(d.rows))
+	users := make(map[string]string, len(d.registrations))
+	for _, registration := range d.registrations {
+		if registration.conn != nil {
+			users[registration.id] = strings.TrimSpace(registration.conn.Opts.User)
+		}
+	}
 	for i, row := range d.rows {
+		if row.node != nil {
+			row.userName = users[row.node.ID]
+			d.rows[i] = row
+		}
 		data[i] = []string{row.kind, row.label, row.status}
 	}
-	d.grid.SetData([]string{"Item", "Node or relationship", "Observation"}, data)
+	if d.view == 2 {
+		for i, row := range d.rows {
+			data[i] = append(data[i], row.diagnostic.evidence, row.diagnostic.investigation)
+		}
+		d.grid.SetData([]string{"Severity", "Affected server", "Explanation", "Evidence", "DBA investigation"}, data)
+	} else {
+		d.grid.SetData([]string{"Item", "Node or relationship", "Observation"}, data)
+	}
 	if len(data) > 0 {
 		selectedRow := -1
 		if selectedKey != "" {
@@ -260,9 +482,18 @@ func (d *TopologyDashboard) refreshTopologyRows() {
 		}
 		d.grid.SetSelectedRow(selectedRow)
 	}
-	status := fmt.Sprintf("%d registered · %d relationships · last sample %s · F5 refresh · S change subset",
-		len(d.snapshot.Nodes), len(d.snapshot.Relationships), d.snapshot.CompletedAt.Local().Format("15:04:05"))
-	if d.filterText != "" {
+	status := fmt.Sprintf("%d registered · %d connected · %d selected · %d observed · %d relationship observations · sample %s · F5 refresh · S subset",
+		len(d.registrations), d.connectedCount(), d.selectedCount(), d.observedNodeCount(), len(d.snapshot.Relationships), d.snapshot.CompletedAt.Local().Format("15:04:05"))
+	if d.newRegistrations > 0 && !d.monitorAll {
+		status += fmt.Sprintf(" · %d additional available: S to include", d.newRegistrations)
+	}
+	if d.view == 2 {
+		status = fmt.Sprintf("%d diagnostic findings", len(d.rows))
+		if d.diagnosticFilter != "" {
+			status += " · " + d.diagnosticFilter + " · D all diagnostics"
+		}
+	}
+	if d.view != 2 && d.filterText != "" {
 		status = fmt.Sprintf("%d of %d rows · filter %q", len(d.rows), len(allRows), d.filterText)
 	}
 	if d.collecting {
@@ -272,6 +503,75 @@ func (d *TopologyDashboard) refreshTopologyRows() {
 		status = "Partial collection: " + firstErrorLine(d.err.Error())
 	}
 	d.grid.SetStatus(status)
+	d.refreshTopologyTree()
+}
+
+func (d *TopologyDashboard) refreshTopologyTree() {
+	if d.tree == nil || !d.hasSnapshot {
+		return
+	}
+	if selected := d.tree.SelectedNode(); selected != nil {
+		if item := d.treeItems[selected.ID]; item != nil {
+			d.selectedTree = item.key
+		}
+	}
+	roots := buildTopologyTree(d.snapshot, d.knownLabels, d.filterText, d.treeExpanded)
+	d.graphRoots = roots
+	nodes := make([]controls.TreeNode, 0, len(d.snapshot.Nodes)+len(d.snapshot.Relationships))
+	d.treeItems = make(map[int]*topologyTreeItem)
+	d.treeRows = make(map[int]topologyDisplayRow)
+	selectedID := 0
+	var flatten func(*topologyTreeItem, int, int)
+	flatten = func(item *topologyTreeItem, parentID, depth int) {
+		id := len(nodes) + 1
+		if item.row.node != nil {
+			item.row.userName = d.registeredUser(item.row.node.ID)
+		}
+		nodes = append(nodes, controls.TreeNode{ID: id, Parent: parentID, Depth: depth,
+			Label: item.label, Expanded: item.expanded, Loaded: true, HasKids: len(item.children) > 0, Tag: item.key})
+		d.treeItems[id] = item
+		d.treeRows[id] = item.row
+		if item.key == d.selectedTree {
+			selectedID = id
+		}
+		if item.expanded {
+			for _, child := range item.children {
+				flatten(child, id, depth+1)
+			}
+		}
+	}
+	for _, root := range roots {
+		flatten(root, 0, 0)
+	}
+	if selectedID == 0 {
+		d.selectedTree = ""
+	}
+	d.tree.SetNodes(nodes)
+	if d.graphSelected == "" && len(roots) > 0 {
+		d.graphSelected = firstTopologyGraphKey(roots)
+	}
+	d.rebuildTopologyGraph()
+	if selectedID != 0 {
+		d.tree.SelectID(selectedID)
+	} else if selected := d.tree.SelectedNode(); selected != nil {
+		if row, ok := d.treeRows[selected.ID]; ok {
+			d.selectedTree = topologyDisplayRowKey(row)
+		}
+	}
+	if d.filterText != "" {
+		d.tree.SetTitle(fmt.Sprintf("Replication hierarchy · %d matching rows", len(nodes)))
+	} else {
+		d.tree.SetTitle("Replication hierarchy")
+	}
+}
+
+func (d *TopologyDashboard) registeredUser(id string) string {
+	for _, registration := range d.registrations {
+		if registration.id == id && registration.conn != nil {
+			return strings.TrimSpace(registration.conn.Opts.User)
+		}
+	}
+	return ""
 }
 
 func topologyRowMatchesFilter(row topologyDisplayRow, filter string) bool {
@@ -284,6 +584,9 @@ func topologyRowMatchesFilter(row topologyDisplayRow, filter string) bool {
 		switch field {
 		case "server":
 			match = strings.Contains(strings.ToLower(row.label+" "+row.fromLabel+" "+row.toLabel), value)
+			for _, candidate := range row.candidateLabels {
+				match = match || strings.Contains(strings.ToLower(candidate), value)
+			}
 			if row.node != nil {
 				match = match || strings.Contains(strings.ToLower(row.node.Route+" "+row.node.ID), value)
 			}
@@ -307,15 +610,21 @@ func topologyRowMatchesFilter(row topologyDisplayRow, filter string) bool {
 }
 
 func topologyDisplayRowKey(row topologyDisplayRow) string {
+	if row.diagnostic != nil || row.detailLines != nil {
+		return row.kind + ":" + row.label + ":" + row.status + ":" + strings.Join(row.detailLines, "|")
+	}
 	if row.node != nil {
 		return "node:" + row.node.ID
 	}
 	if row.relationship != nil {
 		r := row.relationship
+		if r.ID != "" {
+			return "relationship:" + r.ID
+		}
 		return fmt.Sprintf("relationship:%s:%s:%s", r.Kind, r.FromID, r.ToID)
 	}
 	if row.connectionError != nil {
-		return "error:" + row.connectionError.ConnectionID
+		return "error:" + row.connectionError.ConnectionID + ":" + string(row.connectionError.State) + ":" + row.connectionError.Message
 	}
 	return ""
 }
@@ -333,10 +642,13 @@ func markTopologySnapshotStale(snapshot topology.Snapshot, cause error) topology
 	}
 	stale.Relationships = append([]topology.Relationship(nil), snapshot.Relationships...)
 	for i := range stale.Relationships {
-		stale.Relationships[i].State = topology.LinkStale
-		stale.Relationships[i].Confidence = topology.Stale
 		stale.Relationships[i].Evidence = append([]string(nil), stale.Relationships[i].Evidence...)
-		stale.Relationships[i].Evidence = append(stale.Relationships[i].Evidence, "latest dashboard refresh failed: "+cause.Error())
+		if stale.Relationships[i].State != topology.LinkStale {
+			stale.Relationships[i].State = topology.LinkStale
+			stale.Relationships[i].Confidence = topology.Stale
+			stale.Relationships[i].StaleAt = time.Now()
+			stale.Relationships[i].Evidence = append(stale.Relationships[i].Evidence, "latest dashboard refresh failed: "+cause.Error())
+		}
 	}
 	return stale
 }
@@ -344,6 +656,8 @@ func markTopologySnapshotStale(snapshot topology.Snapshot, cause error) topology
 func topologyDisplayRows(snapshot topology.Snapshot, knownLabels ...map[string]string) []topologyDisplayRow {
 	labels := make(map[string]string, len(snapshot.Nodes))
 	roles := make(map[string]string, len(snapshot.Nodes))
+	logicalRoles := make(map[string]map[string]bool, len(snapshot.Nodes))
+	linkStates := make(map[string]map[topology.LinkState]int, len(snapshot.Nodes))
 	for _, known := range knownLabels {
 		for id, label := range known {
 			labels[id] = label
@@ -351,27 +665,86 @@ func topologyDisplayRows(snapshot topology.Snapshot, knownLabels ...map[string]s
 	}
 	for i := range snapshot.Nodes {
 		n := &snapshot.Nodes[i]
-		labels[n.ID] = n.Label
+		if labels[n.ID] == "" {
+			labels[n.ID] = n.Label
+		}
 		roles[n.ID] = string(n.Role)
+		logicalRoles[n.ID] = make(map[string]bool)
+		linkStates[n.ID] = make(map[topology.LinkState]int)
 		if labels[n.ID] == "" {
 			labels[n.ID] = n.ID
 		}
 	}
+	for _, r := range snapshot.Relationships {
+		if r.Subscription != nil && r.State != topology.LinkStale {
+			subscriber := r.Subscription.ObserverID
+			if subscriber == "" {
+				subscriber = r.FromID
+			}
+			if logicalRoles[subscriber] != nil {
+				logicalRoles[subscriber]["subscriber"] = true
+			}
+		}
+		if r.Kind == topology.Logical && r.State != topology.LinkStale && r.Sender != nil && logicalRoles[r.FromID] != nil {
+			logicalRoles[r.FromID]["publisher"] = true
+		}
+		for _, id := range []string{r.FromID, r.ToID} {
+			if linkStates[id] != nil {
+				linkStates[id][r.State]++
+			}
+		}
+	}
+	logicalRole := func(id string) string {
+		roles := logicalRoles[id]
+		switch {
+		case roles["publisher"] && roles["subscriber"]:
+			return "publisher and subscriber"
+		case roles["publisher"]:
+			return "publisher"
+		case roles["subscriber"]:
+			return "subscriber"
+		default:
+			return "none observed"
+		}
+	}
+	replicationStatus := func(id string) string {
+		states := linkStates[id]
+		total := 0
+		for _, count := range states {
+			total += count
+		}
+		if total == 0 {
+			return "no relationship observed"
+		}
+		parts := make([]string, 0, 3)
+		for _, state := range []topology.LinkState{topology.LinkCurrent, topology.LinkUnresolved, topology.LinkStale} {
+			if states[state] > 0 {
+				parts = append(parts, fmt.Sprintf("%d %s", states[state], state))
+			}
+		}
+		return fmt.Sprintf("%d relationship(s): %s", total, strings.Join(parts, ", "))
+	}
 	rows := make([]topologyDisplayRow, 0, len(snapshot.Nodes)+len(snapshot.Relationships)+len(snapshot.Errors))
 	for i := range snapshot.Nodes {
 		n := &snapshot.Nodes[i]
-		state := string(n.Role)
-		if !n.Open {
-			state += " · disconnected"
-		}
+		state := "monitoring " + topologyMonitoringState(n)
 		if hasHiddenTopologyFamily(n) {
 			state += " · monitoring details restricted"
 		}
-		rows = append(rows, topologyDisplayRow{kind: "Node", label: labels[n.ID], status: state, fromRole: string(n.Role), node: n})
+		rows = append(rows, topologyDisplayRow{kind: "Node", label: labels[n.ID], status: state,
+			fromRole: string(n.Role), logicalRole: logicalRole(n.ID), replicationStatus: replicationStatus(n.ID), node: n})
 	}
 	for i := range snapshot.Relationships {
 		r := &snapshot.Relationships[i]
 		from, to := labels[r.FromID], labels[r.ToID]
+		if r.Subscription != nil {
+			from = "Publisher unknown"
+			toID := r.Subscription.ObserverID
+			if toID == "" {
+				toID = r.FromID
+			}
+			to = labels[toID]
+		}
 		if from == "" {
 			from = topologyPeerLabel(r.FromID)
 		}
@@ -384,8 +757,16 @@ func topologyDisplayRows(snapshot topology.Snapshot, knownLabels ...map[string]s
 		}
 		rows = append(rows, topologyDisplayRow{
 			kind: string(r.Kind), label: from + " → " + to,
-			status: confidence + " · " + string(r.State), relationship: r, fromLabel: from, toLabel: to, fromRole: roles[r.FromID], toRole: roles[r.ToID],
+			status: confidence + " · " + string(r.State), relationship: r, fromLabel: from, toLabel: to, fromRole: roles[r.FromID], toRole: roles[r.ToID], candidateLabels: topologyCandidateLabels(r.Candidates, labels),
 		})
+	}
+	for _, slot := range snapshot.Slots {
+		detail := fmt.Sprintf("Slot %s · %s · database %s · active %t · PID %d", slot.Name, slot.Type, slot.Database, slot.Active, slot.ActivePID)
+		rows = append(rows, topologyDisplayRow{kind: "Slot", label: labels[slot.ObserverID], status: detail, detailLines: []string{detail, "Collected · " + slot.CollectedAt.String()}})
+	}
+	for _, worker := range snapshot.Workers {
+		detail := fmt.Sprintf("Worker %s/%s · %s · PID %d", worker.Database, worker.Subscription, worker.Type, worker.PID)
+		rows = append(rows, topologyDisplayRow{kind: "Worker", label: labels[worker.ObserverID], status: detail, detailLines: []string{detail, "Sampled · " + worker.SampledAt.String(), "Collected · " + worker.CollectedAt.String()}})
 	}
 	for _, failure := range snapshot.Errors {
 		label := labels[failure.ConnectionID]
@@ -404,6 +785,43 @@ func topologyPeerLabel(id string) string {
 	return id
 }
 
+func topologyCandidateLabels(candidates []string, labels map[string]string) []string {
+	if len(candidates) == 0 {
+		return nil
+	}
+	out := make([]string, len(candidates))
+	for i, candidate := range candidates {
+		out[i] = labels[candidate]
+		if out[i] == "" {
+			out[i] = topologyPeerLabel(candidate)
+		}
+	}
+	return out
+}
+
+// An open registration may have no functioning database connection.
+func topologyMonitoringState(n *topology.Node) string {
+	if !n.Open {
+		return "disconnected"
+	}
+	available, failed := false, false
+	for _, result := range n.Results {
+		switch result.State {
+		case topology.ResultObserved, topology.ResultNoRows, topology.ResultHidden:
+			available = true
+		case topology.ResultFailed, topology.ResultTimedOut, topology.ResultCanceled, topology.ResultClosed:
+			failed = true
+		}
+	}
+	if failed {
+		if available {
+			return "partial collection"
+		}
+		return "unavailable (registration open)"
+	}
+	return "connected"
+}
+
 func hasHiddenTopologyFamily(n *topology.Node) bool {
 	for _, family := range []topology.Family{topology.FamilySenders, topology.FamilyReceiver, topology.FamilySubscriptions, topology.FamilyWorkers} {
 		if n.Results[family].State == topology.ResultHidden {
@@ -414,67 +832,119 @@ func hasHiddenTopologyFamily(n *topology.Node) bool {
 }
 
 func topologyDetailLines(row topologyDisplayRow) []string {
+	if row.diagnostic != nil {
+		v := row.diagnostic
+		return []string{v.severity + " · " + v.server, v.explanation, "Evidence · " + v.evidence, "DBA investigation · " + v.investigation}
+	}
+	if row.detailLines != nil {
+		return row.detailLines
+	}
 	if row.node != nil {
 		n := row.node
-		lines := []string{"Registered node: " + n.Label, "Role: " + string(n.Role)}
+		monitoring := topologyMonitoringState(n)
+		if !n.Open {
+			monitoring += "; registered session unavailable"
+		}
+		registration := "Registration · " + row.label
 		if n.Route != "" {
-			lines = append(lines, "Configured route: "+n.Route)
+			registration += " · " + n.Route
+		}
+		if row.userName != "" {
+			registration += " · " + row.userName
+		}
+		lines := []string{
+			registration,
+			"Roles · physical " + string(n.Role) + " · logical " + row.logicalRole,
+			"Monitoring · " + monitoring,
+			"Replication · " + row.replicationStatus,
 		}
 		if n.Version != "" {
-			lines = append(lines, "PostgreSQL: "+n.Version)
+			lines = append(lines, "Server · PostgreSQL "+n.Version)
 		}
-		if !n.Open {
-			lines = append(lines, "Session: disconnected; no endpoint was dialed")
-		}
-		if !n.RoleSampledAt.IsZero() {
-			lines = append(lines, "Role sampled: "+n.RoleSampledAt.Local().Format(time.RFC3339))
+		if hasHiddenTopologyFamily(n) {
+			lines = append(lines, "Access · some monitoring details restricted")
 		}
 		for _, family := range []topology.Family{topology.FamilyInfo, topology.FamilyRole, topology.FamilySenders, topology.FamilySlots, topology.FamilyReceiver, topology.FamilySubscriptions, topology.FamilyWorkers} {
-			result, ok := n.Results[family]
-			if !ok {
-				continue
+			if result, ok := n.Results[family]; ok {
+				lines = append(lines, fmt.Sprintf("%s · %s · %s", family, result.State, result.Err))
 			}
-			text := fmt.Sprintf("%s: %s", family, result.State)
-			if result.Err != "" {
-				text += " — " + result.Err
-			}
-			if !result.SampledAt.IsZero() {
-				text += " · sampled " + result.SampledAt.Local().Format(time.RFC3339)
-			}
-			lines = append(lines, text)
+		}
+		if row.relationship != nil {
+			lines = append(lines, topologyRelationshipDetailLines(row)...)
 		}
 		return lines
 	}
 	if row.connectionError != nil {
 		failure := row.connectionError
-		return []string{"Registered connection: " + failure.ConnectionID, "Collection state: " + string(failure.State), "Error: " + failure.Message}
+		return []string{"Registration · " + row.label, "Monitoring · " + string(failure.State), "Error · " + failure.Message}
 	}
 	if row.relationship == nil {
 		return []string{"No observation selected"}
 	}
+	return topologyRelationshipDetailLines(row)
+}
+
+func topologyRelationshipDetailLines(row topologyDisplayRow) []string {
 	r := row.relationship
-	lines := []string{
-		"Relationship: " + row.fromLabel + " → " + row.toLabel,
-		"Kind: " + string(r.Kind),
-		"Confidence: " + string(r.Confidence),
-		"State: " + string(r.State),
+	if r == nil {
+		return nil
 	}
+	lines := []string{"Replication · " + string(r.Kind) + " · " + string(r.State),
+		"Direction · " + row.fromLabel + " → " + row.toLabel,
+		"Evidence · " + string(r.Confidence)}
 	if len(r.Candidates) > 0 {
-		lines = append(lines, "Ambiguous candidates: "+strings.Join(r.Candidates, ", "))
+		candidates := row.candidateLabels
+		if len(candidates) == 0 {
+			candidates = r.Candidates
+		}
+		lines = append(lines, "Candidates · "+strings.Join(candidates, ", "))
+	}
+	if r.Sender != nil {
+		lines = append(lines, "Sender · "+orNone(r.Sender.SyncState)+" · slot "+orNone(r.Sender.SlotName), fmt.Sprintf("Session · PID %d · %s · application %s · client %s:%d", r.Sender.PID, r.Sender.State, r.Sender.ApplicationName, r.Sender.ClientAddr, r.Sender.ClientPort))
+	}
+	if r.Receiver != nil {
+		lines = append(lines, "Receiver · "+orNone(r.Receiver.Status)+" · upstream "+topology.CanonicalEndpoint(r.Receiver.SenderHost, r.Receiver.SenderPort).String(), fmt.Sprintf("Receiver PID %d · slot %s · timeline %d/%d", r.Receiver.PID, r.Receiver.SlotName, r.Receiver.ReceiveTimeline, r.Receiver.ReceivedTimeline))
+	}
+	if r.Subscription != nil {
+		lines = append(lines, "Logical roles · publisher unknown · subscriber observed")
+		lines = append(lines, "Subscription · "+r.Subscription.Name+" · "+enabledLabel(r.Subscription.Enabled)+" · slot "+orNone(r.Subscription.SlotName), "Database · "+r.Subscription.Database+" · publications "+strings.Join(r.Subscription.Publications, ", "))
 	}
 	for _, evidence := range r.Evidence {
-		lines = append(lines, "Evidence: "+evidence)
+		lines = append(lines, "Evidence · "+evidence)
 	}
 	if !r.FirstSeen.IsZero() {
-		lines = append(lines, "First observed: "+r.FirstSeen.Local().Format(time.RFC3339))
+		lines = append(lines, "Observed · first "+r.FirstSeen.Local().Format("15:04:05"))
+		if !r.LastSeen.IsZero() && !r.LastSeen.Equal(r.FirstSeen) {
+			lines[len(lines)-1] += " · last " + r.LastSeen.Local().Format("15:04:05")
+		}
 	}
-	if !r.LastSeen.IsZero() {
-		lines = append(lines, "Last observed: "+r.LastSeen.Local().Format(time.RFC3339))
+	if !r.StaleAt.IsZero() {
+		lines = append(lines, "Stale since · "+r.StaleAt.Local().Format("2006-01-02 15:04:05"))
 	}
 	return lines
 }
 
+func enabledLabel(enabled bool) string {
+	if enabled {
+		return "enabled"
+	}
+	return "disabled"
+}
+
 func (d *TopologyDashboard) selectedDetail() topologyDisplayRow {
+	if !d.modeSelect && d.view == 0 {
+		if !d.useTreeFallback() {
+			if tile := d.graphTileByKey(d.graphSelected); tile != nil {
+				return tile.item.row
+			}
+		}
+		if selected := d.tree.SelectedNode(); selected != nil {
+			if row, ok := d.treeRows[selected.ID]; ok {
+				return row
+			}
+		}
+		return topologyDisplayRow{}
+	}
 	row := d.grid.SelectedRow()
 	if row >= 0 && row < len(d.rows) {
 		return d.rows[row]
@@ -486,10 +956,32 @@ func (d *TopologyDashboard) Title() string  { return "Replication Topology" }
 func (d *TopologyDashboard) SetActive(bool) {}
 func (d *TopologyDashboard) SetBounds(x, y, w, h int) {
 	d.bounds = core.Rect{X: x, Y: y, W: w, H: h}
-	header := 2
-	detailH := max(3, h/3)
-	gridH := max(1, h-header-detailH)
-	d.grid.SetBounds(x, y+header, w, gridH)
+	header := 4
+	if d.modeSelect {
+		d.grid.SetBounds(x, y+2, w, max(1, h-2))
+		return
+	}
+	footerH := 1
+	detailH := min(max(4, h/4), max(1, h-header-footerH-1))
+	if d.detailHeight > 0 {
+		detailH = min(max(4, d.detailHeight), max(1, h-header-footerH-1))
+	}
+	if d.detailCollapsed || d.maximized {
+		detailH = 0
+	}
+	canvasH := max(1, h-header-footerH-detailH-1)
+	previousCanvas := d.graphCanvas
+	d.graphCanvas = core.Rect{X: x, Y: y + header, W: w, H: canvasH}
+	d.graphDetail = core.Rect{X: x, Y: y + header + canvasH + 1, W: w, H: detailH}
+	d.tree.SetBounds(d.graphCanvas.X, d.graphCanvas.Y, d.graphCanvas.W, d.graphCanvas.H)
+	d.grid.SetBounds(d.graphCanvas.X, d.graphCanvas.Y, d.graphCanvas.W, d.graphCanvas.H)
+	if d.semanticView == "" || d.graphLayout == nil || previousCanvas != d.graphCanvas {
+		d.rebuildTopologyGraph()
+	}
+}
+
+func (d *TopologyDashboard) useTreeFallback() bool {
+	return d.semanticView == "" && d.graphCanvas.W > 0 && d.graphCanvas.W < 70
 }
 func (d *TopologyDashboard) Draw(s tcell.Screen) { d.DrawContent(s); d.DrawOverlay(s) }
 func (d *TopologyDashboard) DrawContent(s tcell.Screen) {
@@ -499,34 +991,112 @@ func (d *TopologyDashboard) DrawContent(s tcell.Screen) {
 	core.FillRect(s, d.bounds, ' ', theme.StylePanel())
 	var title, help string
 	if d.modeSelect {
-		title, help = "Choose registered connections", "Space toggle · Enter collect selected · Ctrl+W close dashboard"
+		title, help = "Choose registered connections", "Space toggle · A all connected sessions · Enter collect · Ctrl+W close dashboard"
 	} else {
-		title = "Topology from the selected registered subset"
-		help = "/ filter · Esc clear · ? filter help · F5 refresh · S change subset"
+		title = "Replication Topology"
+		if d.collecting {
+			title += "  ·  collecting…"
+		} else if d.stale {
+			title += "  ·  STALE SAMPLE"
+		} else if d.err != nil {
+			title += "  ·  PARTIAL: " + firstErrorLine(d.err.Error())
+		}
+		help = "Ctrl+W close · ↑↓ select · PgUp/Dn/Home/End · wheel/bar drag · ←→ expand · M max · [ ] details · F5 · S subset · V view"
+		if d.useTreeFallback() {
+			help = "Narrow tree · ↑↓ move · ←→ expand · V switch · W warnings · E errors · Ctrl+W close"
+		}
+		if d.semanticView != "" && d.view == 0 {
+			help = "O Overview · P Physical · L Logical · F Focus · H orientation · A auto · Tab select · D details · arrows scroll · F5 refresh · V ledger · Ctrl+W close"
+		}
 		if d.filterEditing {
 			help = "Filter: " + d.filterText + "_  Enter apply · Esc cancel"
 		}
 	}
 	core.DrawTextClipped(s, d.bounds.X+1, d.bounds.Y, max(0, d.bounds.W-2), theme.StyleTitleActive(), title)
-	core.DrawTextClipped(s, d.bounds.X+1, d.bounds.Y+1, max(0, d.bounds.W-2), theme.StyleStatusBar(), help)
-	d.grid.Draw(s)
-	gridH := d.grid.Bounds().H
-	detailY := d.grid.Bounds().Bottom()
-	if gridH > 0 && detailY < d.bounds.Bottom() {
-		core.DrawTextClipped(s, d.bounds.X+1, detailY, max(0, d.bounds.W-2), theme.StyleTitleActive(), "Selected details")
-		lines := []string{}
-		if d.modeSelect {
-			lines = []string{fmt.Sprintf("%d selected. No collection starts until you press Enter.", d.selectedCount())}
-		} else if d.hasSnapshot {
-			lines = topologyDetailLines(d.selectedDetail())
-			if d.stale {
-				lines = append([]string{"Last successful sample is stale; refresh failed: " + firstErrorLine(d.err.Error())}, lines...)
+	if d.modeSelect {
+		core.DrawTextClipped(s, d.bounds.X+1, d.bounds.Y+1, max(0, d.bounds.W-2), theme.StyleStatusBar(), help)
+		d.grid.Draw(s)
+		return
+	}
+	tabs := d.topologyTabs()
+	tabs.Draw(s)
+	core.DrawTextClipped(s, d.bounds.X+1, d.bounds.Y+2, max(0, d.bounds.W-2), theme.StyleMenuDim(), d.topologySummary())
+	if d.semanticView != "" && d.view == 0 {
+		status := strings.ToUpper(d.semanticView)
+		if d.graphLayout != nil {
+			status += fmt.Sprintf(" · %d cards · %d links", len(d.graphLayout.tiles), len(d.graphLayout.edges))
+			unrouted := 0
+			for _, edge := range d.graphLayout.edges {
+				if len(edge.path) < 2 {
+					unrouted++
+				}
+			}
+			if unrouted > 0 {
+				status += fmt.Sprintf(" · %d unrouted [V]", unrouted)
 			}
 		}
-		maxLines := max(0, d.bounds.Bottom()-detailY-1)
-		for i, line := range core.WrapTextLimit(strings.Join(lines, " · "), max(0, d.bounds.W-2), maxLines) {
-			core.DrawTextClipped(s, d.bounds.X+1, detailY+1+i, max(0, d.bounds.W-2), theme.StylePanel(), line)
+		if d.semanticView == "physical" {
+			status += " · " + strings.ToUpper(d.semanticActual) + " (" + strings.ToUpper(d.semanticOrientation) + ")"
 		}
+		if tile := d.graphTileByKey(d.graphSelected); tile != nil {
+			status += " · selected " + tile.item.row.label
+		}
+		status += fmt.Sprintf(" · offset %d,%d", d.graphViewport.X, d.graphViewport.Y)
+		core.DrawTextClipped(s, d.bounds.X+1, d.bounds.Y+3, d.bounds.W-2, theme.StyleTitleActive(), status)
+	}
+	if d.view != 0 {
+		d.grid.Draw(s)
+	} else if d.useTreeFallback() {
+		d.tree.Draw(s)
+	} else {
+		d.drawTopologyGraph(s)
+	}
+	core.DrawBox(s, d.graphDetail, theme.StylePanel())
+	d.drawTopologyDetails(s, d.graphDetail)
+	core.DrawTextClipped(s, d.bounds.X+1, d.bounds.Bottom()-1, max(0, d.bounds.W-2), theme.StyleStatusBar(), help)
+}
+
+func (d *TopologyDashboard) drawTopologyDetails(s tcell.Screen, rect core.Rect) {
+	if rect.W < 4 || rect.H < 2 {
+		return
+	}
+	core.DrawTextClipped(s, rect.X+1, rect.Y, rect.W-2, theme.StyleTitleActive(), "Selected details")
+	lines := []string{}
+	if d.modeSelect {
+		lines = []string{fmt.Sprintf("%d selected. Press Enter to collect.", d.selectedCount())}
+	} else if d.hasSnapshot || d.view == 2 {
+		if d.view == 2 && len(d.rows) == 0 {
+			lines = []string{"No diagnostic findings"}
+			if d.diagnosticFilter != "" {
+				lines[0] += " with severity " + d.diagnosticFilter
+			}
+		} else {
+			lines = topologyDetailLines(d.selectedDetail())
+			if d.semanticView != "" && d.view == 0 {
+				lines = d.semanticDetails(lines)
+			}
+		}
+		if d.stale && d.err != nil {
+			lines = append([]string{"Sample: stale · " + firstErrorLine(d.err.Error())}, lines...)
+		}
+	}
+	key := topologyDisplayRowKey(d.selectedDetail())
+	if key != d.detailKey {
+		d.detailKey = key
+		d.detailOffset = 0
+	}
+	lineY, lineH, width := rect.Y+1, max(0, rect.H-2), max(0, rect.W-2)
+	var wrapped []string
+	for _, line := range lines {
+		wrapped = append(wrapped, core.WrapTextLimit(line, width, max(1, len([]rune(line))))...)
+	}
+	d.detailOffset = max(0, min(d.detailOffset, len(wrapped)-lineH))
+	if len(wrapped) > lineH {
+		core.DrawTextClipped(s, rect.X+1, rect.Y, width, theme.StyleTitleActive(), "Selected details · Ctrl+↑/↓ scroll")
+	}
+	for _, part := range wrapped[d.detailOffset:min(len(wrapped), d.detailOffset+lineH)] {
+		core.DrawTextClipped(s, rect.X+1, lineY, width, theme.StylePanel(), part)
+		lineY++
 	}
 }
 func (d *TopologyDashboard) DrawOverlay(tcell.Screen) {}
@@ -561,6 +1131,17 @@ func (d *TopologyDashboard) HandleKey(ev *tcell.EventKey) bool {
 		return true
 	}
 	if d.modeSelect {
+		if ev.Key() == tcell.KeyF5 {
+			d.refreshRegistrations(nil)
+			d.showSelectionRows()
+			return true
+		}
+		if ev.Key() == tcell.KeyRune && (ev.Str() == "a" || ev.Str() == "A") {
+			d.monitorAll = true
+			d.refreshRegistrations(nil)
+			d.showSelectionRows()
+			return true
+		}
 		if ev.Key() == tcell.KeyRune && ev.Str() == " " {
 			d.toggleSelectedRow()
 			return true
@@ -571,9 +1152,41 @@ func (d *TopologyDashboard) HandleKey(ev *tcell.EventKey) bool {
 		}
 		return d.grid.HandleKey(ev)
 	}
+	if ev.Modifiers()&tcell.ModCtrl != 0 {
+		switch ev.Key() {
+		case tcell.KeyUp:
+			d.detailOffset = max(0, d.detailOffset-1)
+			return true
+		case tcell.KeyDown:
+			d.detailOffset++
+			return true
+		}
+	}
 	if ev.Key() == tcell.KeyF5 {
 		d.beginCollection()
 		return true
+	}
+	if d.semanticView != "" && d.handleSemanticKey(ev) {
+		return true
+	}
+	if ev.Key() == tcell.KeyRune {
+		switch strings.ToLower(ev.Str()) {
+		case "m":
+			d.maximized = !d.maximized
+			d.detailCollapsed = d.maximized
+			d.SetBounds(d.bounds.X, d.bounds.Y, d.bounds.W, d.bounds.H)
+			return true
+		case "[":
+			d.detailHeight = max(4, d.detailHeight-2)
+			d.detailCollapsed = false
+			d.SetBounds(d.bounds.X, d.bounds.Y, d.bounds.W, d.bounds.H)
+			return true
+		case "]":
+			d.detailHeight += 2
+			d.detailCollapsed = false
+			d.SetBounds(d.bounds.X, d.bounds.Y, d.bounds.W, d.bounds.H)
+			return true
+		}
 	}
 	if ev.Key() == tcell.KeyRune && ev.Str() == "/" {
 		d.filterBefore = d.filterText
@@ -590,14 +1203,103 @@ func (d *TopologyDashboard) HandleKey(ev *tcell.EventKey) bool {
 		return true
 	}
 	if ev.Key() == tcell.KeyRune && (ev.Str() == "s" || ev.Str() == "S") {
+		d.monitorAll = false
 		d.refreshRegistrations(nil)
 		d.modeSelect = true
 		d.showSelectionRows()
 		return true
 	}
-	return d.grid.HandleKey(ev)
+	if ev.Key() == tcell.KeyRune && (ev.Str() == "v" || ev.Str() == "V") {
+		d.setView((d.view + 1) % 3)
+		return true
+	}
+	if ev.Key() == tcell.KeyRune {
+		switch strings.ToLower(ev.Str()) {
+		case "w":
+			d.showDiagnostics("Warning")
+			return true
+		case "e":
+			d.showDiagnostics("Error")
+			return true
+		case "d":
+			d.showDiagnostics("")
+			return true
+		}
+	}
+	if d.view != 0 {
+		return d.grid.HandleKey(ev)
+	}
+	if d.useTreeFallback() {
+		return d.tree.HandleKey(ev)
+	}
+	return d.handleGraphKey(ev)
 }
-func (d *TopologyDashboard) HandleMouse(ev *tcell.EventMouse) bool { return d.grid.HandleMouse(ev) }
+func (d *TopologyDashboard) HandleMouse(ev *tcell.EventMouse) bool {
+	if d.viewportPress.Release(ev) {
+		return d.graphViewport.Release()
+	}
+	if d.modeSelect {
+		return d.grid.HandleMouse(ev)
+	}
+	x, y := ev.Position()
+	if ev.Buttons()&tcell.Button1 != 0 && y == d.bounds.Y+2 {
+		summary := d.topologySummary()
+		for _, counter := range []struct{ text, severity string }{
+			{fmt.Sprintf("%d warnings [W]", d.topologyWarningCount()), "Warning"},
+			{fmt.Sprintf("%d errors [E]", d.topologyErrorCount()), "Error"},
+		} {
+			if start := strings.Index(summary, counter.text); start >= 0 {
+				left := d.bounds.X + 1 + len([]rune(summary[:start]))
+				if x >= left && x < left+len([]rune(counter.text)) {
+					d.showDiagnostics(counter.severity)
+					return true
+				}
+			}
+		}
+	}
+	if ev.Buttons()&tcell.Button1 != 0 && d.topologyTabs().TabAt(x, y) == 2 {
+		d.showDiagnostics("")
+		return true
+	}
+	if d.topologyTabs().HandleMouse(ev) {
+		return true
+	}
+	if d.view != 0 {
+		return d.grid.HandleMouse(ev)
+	}
+	if ev.Buttons() == tcell.Button1 || d.graphViewport.Dragging() {
+		fresh := d.viewportPress.Fresh(ev)
+		if d.graphViewport.HandleScrollbars(ev, fresh) {
+			return true
+		}
+	}
+	if d.graphCanvas.Contains(ev.Position()) {
+		if wheel, _ := d.graphViewport.Wheel(ev, core.WheelCells, core.WheelRows*3); wheel {
+			return true
+		}
+	}
+	if d.useTreeFallback() {
+		return d.tree.HandleMouse(ev)
+	}
+	if d.graphLayout != nil && d.graphCanvas.Contains(ev.Position()) {
+		x, y := ev.Position()
+		cx := x - d.graphCanvas.X + d.graphViewport.X
+		cy := y - d.graphCanvas.Y + d.graphViewport.Y
+		for _, tile := range d.graphLayout.tiles {
+			if tile.rect.Contains(cx, cy) {
+				d.graphSelected = tile.item.key
+				if d.semanticView != "" && tile.item.row.node != nil {
+					d.semanticSelected = tile.item.row.node.ID
+					if d.semanticView == "focus" {
+						d.rebuildTopologyGraph()
+					}
+				}
+				return true
+			}
+		}
+	}
+	return false
+}
 func (d *TopologyDashboard) Close() {
 	if !d.closed.CompareAndSwap(false, true) {
 		return
@@ -621,7 +1323,11 @@ func (a *App) showTopologyDashboard() {
 	}
 	idx := a.panels.FindIndex(func(p layout.Panel) bool { _, ok := p.(*TopologyDashboard); return ok })
 	if idx < 0 {
-		idx = a.panels.AddPanel(NewTopologyDashboard(a))
+		dashboard := NewTopologyDashboard(a)
+		dashboard.semanticView = "overview"
+		dashboard.semanticOrientation = "auto"
+		dashboard.detailCollapsed = true
+		idx = a.panels.AddPanel(dashboard)
 	}
 	a.panels.SetActiveIndex(idx)
 	a.focusPanels()
