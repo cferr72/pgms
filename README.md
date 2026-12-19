@@ -76,6 +76,10 @@ installer, client libraries or separate drivers.
   position, the WAL senders and their lag, the slots and the WAL each holds
   back, the subscription workers and their errors, refreshed every few
   seconds; Enter goes from a sender or a subscription to its slot and back.
+- **Replication Topology** (read-only): Tools → Replication Topology opens
+  a snapshot of selected registered monitoring sessions across servers.
+  See [Replication Topology](docs/replication-topology.md) for views,
+  keyboard controls and the meaning of inferred and stale observations.
 - **pg_cron** where installed: the server's pg_cron folder lists the jobs
   (their schedule, command, database, user and last run in Details) and
   Job History their runs; New Job..., Enable/Disable Job and Delete Job...
