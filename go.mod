@@ -34,3 +34,9 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 )
+
+replace github.com/radix29/gokit => ../gokit
+
+replace github.com/radix29/pgmo => ../pgmo
+
+replace github.com/radix29/tuikit => ../tuikit

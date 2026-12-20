@@ -131,9 +131,11 @@ type App struct {
 	// focus is which half of the window has the keyboard.
 	focus appFocus
 
-	// lastButtons is the button state of the previous mouse event, which
-	// tells pointer motion (coalesced in Run) from a press or release.
-	lastButtons tcell.ButtonMask
+	// events is the event loop (tuikit's loop.EventLoop, wired by
+	// eventLoop): it drains wake, coalesces pointer motion and draws. Its
+	// LastButtons is the previous mouse event's button state, which tells a
+	// resent held button from a fresh press.
+	events loop.EventLoop
 
 	// discardMouseGesture swallows the rest of a press that crossed the
 	// too-small screen, so it ends before it can activate controls that
@@ -211,90 +213,58 @@ func (a *App) Run() error {
 	a.draw()
 
 	// tcell v3 has no PollEvent/PostEvent; events come from the EventQ()
-	// channel, which Fini() closes, so the range exits on quit without a
-	// sentinel.
-	for ev := range s.EventQ() {
-		quit, need := a.handleEvent(ev)
-		if quit {
-			return nil
-		}
-		// All-motion tracking sends an event per cell the pointer crosses; a
-		// motion event with more already queued is not drawn — the queued one
-		// will be, and the last of a burst always is. Presses, releases and
-		// wheel notches still draw each, so a widget that lays itself out in
-		// Draw (a menu just opened by the press) is on screen before the next
-		// event is hit-tested against it.
-		if need == skipFrame || need == frameUnlessQueued && len(s.EventQ()) > 0 {
-			continue
-		}
-		a.draw()
-	}
+	// channel, which Fini() closes, so the loop exits on quit without a
+	// sentinel. loop.EventLoop owns the frame skipping: a motion event with
+	// more already queued is not drawn, and the last of a burst always is.
+	a.eventLoop().Run()
 	return nil
 }
 
-// frameNeed is whether the event handleEvent just dispatched needs a frame.
-type frameNeed int
-
-const (
-	drawFrame         frameNeed = iota
-	frameUnlessQueued           // pointer motion: skippable while more is queued
-	skipFrame                   // nothing on screen changed
-)
-
-// handleEvent dispatches one event from the queue and reports whether the
-// event loop should quit and whether the event needs a frame. Run owns the
-// drawing, so a test can count frames across an event sequence.
-func (a *App) handleEvent(ev tcell.Event) (quit bool, need frameNeed) {
-	// Every iteration, whatever woke it: Drain clears the wake coalescing
-	// flag before taking the queue, so a post racing this instant still gets
-	// its own wake (loop.Poster.Drain).
-	a.drainPending()
-	if a.wake.Closed() {
-		// A posted callback quit (SaveOnSignal).
-		return true, skipFrame
+// eventLoop returns a's event loop, wiring its handlers on first use, so a
+// test App that never ran Run dispatches through the same path (gossms
+// 24b9517).
+//
+// Every Dispatch, whatever woke it, drains wake first (loop.Poster.Drain) and
+// syncs the modal stack so input routing sees what the drained callbacks
+// changed. The filter comes next. It first ends a Dispatch whose drained
+// callback quit (SaveOnSignal closes wake and Fini()s the screen): nothing is
+// routed or drawn after that. Then the clipboard's share: a bracketed paste's
+// markers and every key between them, and the terminal's OSC 52 reply to a
+// Ctrl+V. After the event, the stack is synced again before drawing: the event
+// may have opened or closed a dialog, and draw() renders straight from
+// modals.Open().
+func (a *App) eventLoop() *loop.EventLoop {
+	l := &a.events
+	if l.Key != nil {
+		return l
 	}
-	a.modals.Sync()
-
-	// The clipboard's share first: a bracketed paste's markers and every key
-	// between them, and the terminal's OSC 52 reply to a Ctrl+V. A buffered
-	// key changes nothing on screen, so only keys skip the frame, and a lost
-	// end marker never freezes the screen.
-	if consumed, skip := a.clip().HandleEvent(ev); skip {
-		return false, skipFrame
-	} else if !consumed {
-		switch e := ev.(type) {
-		case *tcell.EventResize:
-			a.screen.Sync()
-			a.layoutAll()
-		case *tcell.EventInterrupt:
-			// triggered after background goroutine posts result
-		case *tcell.EventKey:
-			if a.handleKey(e) {
-				return true, skipFrame
-			}
-		case *tcell.EventMouse:
-			a.handleMouse(e)
-			// A press, a release and every wheel notch change the button
-			// state; motion alone repeats it. Only motion is coalesced.
-			btns := e.Buttons()
-			if btns == a.lastButtons && btns&wheelButtons == 0 {
-				need = frameUnlessQueued
-			}
-			a.lastButtons = btns
+	l.Screen = a.screen
+	l.Poster = &a.wake
+	l.Before = a.modals.Sync
+	l.Filter = func(ev tcell.Event) (consumed, skip bool) {
+		if a.wake.Closed() {
+			return true, true
 		}
+		return a.clip().HandleEvent(ev)
 	}
-
-	// Re-sync before drawing: the event just handled may have opened or
-	// closed a dialog, and draw() renders straight from modals.Open().
-	a.modals.Sync()
-	a.abandonStaleFormat()
-	a.explorer.syncActiveDatabase()
-	return false, need
+	l.Resize = a.layoutAll
+	l.Key = a.handleKey
+	l.Mouse = a.handleMouse
+	l.After = func() {
+		a.modals.Sync()
+		a.abandonStaleFormat()
+		a.explorer.syncActiveDatabase()
+	}
+	l.Draw = a.draw
+	return l
 }
 
-// wheelButtons is every wheel direction in a tcell.ButtonMask — wheel notches
-// arrive as repeated identical masks, but each is a discrete scroll, not motion.
-const wheelButtons = tcell.WheelUp | tcell.WheelDown | tcell.WheelLeft | tcell.WheelRight
+// handleEvent dispatches one event and reports whether the event loop should
+// quit and whether the event needs a frame. Run owns the drawing, so a test
+// can count frames across an event sequence.
+func (a *App) handleEvent(ev tcell.Event) (quit bool, need loop.Frame) {
+	return a.eventLoop().Dispatch(ev)
+}
 
 // postAndWake queues fn to run on the UI goroutine and immediately wakes the
 // event loop, without waiting for an unrelated key or mouse event. Call it from
@@ -306,9 +276,9 @@ const wheelButtons = tcell.WheelUp | tcell.WheelDown | tcell.WheelLeft | tcell.W
 // fires.
 func (a *App) postAndWake(fn func()) { a.wake.Post(fn) }
 
-// drainPending runs the callbacks background goroutines have posted.
-// handleEvent calls it at the top of every iteration; tests without an event
-// loop call it by hand.
+// drainPending runs the callbacks background goroutines have posted. The event
+// loop drains wake at the top of every Dispatch itself (eventLoop); tests
+// without an event loop call this by hand.
 func (a *App) drainPending() { a.wake.Drain() }
 
 // wakeEventLoop nudges the event loop to run one more iteration (drain and
@@ -337,11 +307,7 @@ func (a *App) buildUI() {
 	a.detailBrowser = a.newDetailBrowser()
 	a.panels.AddPanel(a.detailBrowser)
 
-	a.menuBar = controls.NewMenuBar()
-	a.menuBar.SetMenus(a.buildMenus())
-	// Rebuilt on every open, as gossms's, so a submenu listing what is open
-	// right now stays current.
-	a.menuBar.OnBeforeOpen = func() { a.menuBar.SetMenus(a.buildMenus()) }
+	a.menuBar = a.newMenuBar()
 
 	// The toolbar's query buttons and Activity Monitor; the plan toggles
 	// (P12) join them when they land.
@@ -388,7 +354,7 @@ func (a *App) layoutAll() {
 		// A press held across the shrink cannot land on what comes back:
 		// the rest of it is swallowed (handleMouse).
 		a.menuBar.Close()
-		if a.lastButtons&^wheelButtons != tcell.ButtonNone {
+		if a.events.LastButtons()&^loop.WheelButtons != tcell.ButtonNone {
 			a.discardMouseGesture = true
 			a.drag.Release()
 			a.gestureOwner.Release()

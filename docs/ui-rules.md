@@ -33,6 +33,24 @@ Added as code lands. Expected first entries:
 - **Transaction state is shown, not guessed**: the status bar reads it from
   pgconn's `TxStatus` after each statement (`I`, `T`, `E`).
 
+### Keys and the event loop
+
+- **An app-wide key with a menu item is that item's `Global: true`**
+  (`menu.go`, gossms `f915ccf`), not a `handleGlobalKey` case:
+  `MenuBar.DispatchShortcut` runs it from the `Shortcut` text under the
+  item's own `Enabled`, and a greyed item's key reports "<Label> is not
+  available" (`reportDisabledShortcut`). `handleGlobalKey` keeps keys with no
+  item (F10, Tab, Alt/Ctrl+digits) and keys that deliberately do more than
+  their item (F5 asks the panel first, Ctrl+Q reports the quit). Add the key
+  to F1 help too (`menu_shortcut_test.go`: `TestEveryMenuShortcutParses`,
+  `TestEveryGlobalShortcutIsInHelp`, `TestGlobalShortcutFollowsItsGate`).
+- **The event loop is tuikit's `loop.EventLoop`** (`App.eventLoop`, gossms
+  `24b9517`): it drains `wake`, coalesces motion-only frames while more is
+  queued, and draws. pgMS's own hook is the filter's first test — a drained
+  callback that quit (`SaveOnSignal`) ends the dispatch before anything is
+  routed or drawn on the finalized screen. The previous mouse mask is
+  `a.events.LastButtons()`; tests dispatch through `App.handleEvent`.
+
 ### Panels
 
 - **One line between frames, never two or three** (gossms `dbcbd7c`,
