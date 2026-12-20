@@ -70,7 +70,7 @@ func (am *ActivityMonitor) buildSampleView() dashboard.SampleView {
 			{Label: "ms/Read", Short: "Read", Value: latest.IO.MsPerRead, Color: cyan},
 			{Label: "ms/Write", Short: "Write", Value: latest.IO.MsPerWrite, Color: yellow},
 		}},
-		IOTimingOff:   !latest.IOTiming,
+
 		DatabaseReads: dashboard.BarPanel{Bars: databaseReadBars(latest)},
 
 		TimedCheckpoints:     number(timed),

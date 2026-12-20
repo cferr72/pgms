@@ -21,8 +21,8 @@ type Snapshot struct {
 	// BlockSize is block_size in bytes: PostgreSQL 15's I/O, and every
 	// release's buffer counts, are in blocks.
 	BlockSize int64
-	// IOTiming is track_io_timing as read: off, the server times no read or
-	// write, and every I/O latency reads 0 rather than unknown.
+	// IOTiming is the monitoring session setting; it does not establish
+	// timing coverage in other sessions.
 	IOTiming bool
 
 	Sessions SessionStats

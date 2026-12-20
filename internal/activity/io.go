@@ -2,6 +2,7 @@ package activity
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"strings"
 
@@ -9,8 +10,7 @@ import (
 )
 
 // IOActivity is I/O between two reads: throughput, operations and latency.
-// A latency is the operations' time over their count, 0 for none — and 0
-// whenever track_io_timing is off, which leaves the times unread.
+// Latencies are estimates from observed times and counts; NaN means unavailable.
 type IOActivity struct {
 	// BackendType and Object are pg_stat_io's ("client backend",
 	// "relation"), all contexts summed; empty for a total.
@@ -55,7 +55,7 @@ func (a *IOActivity) add(o IOActivity) {
 
 // finish computes the latencies from the summed operations and times.
 func (a *IOActivity) finish() {
-	a.MsPerRead, a.MsPerWrite = 0, 0
+	a.MsPerRead, a.MsPerWrite = math.NaN(), math.NaN()
 	if a.reads > 0 {
 		a.MsPerRead = a.readMs / a.reads
 	}
@@ -85,14 +85,36 @@ func ioDeltas(prev, cur []*pgmo.IOStats) (perKind []IOActivity, data IOActivity,
 	}
 	type kindKey struct{ backendType, object string }
 	byKind := map[kindKey]*IOActivity{}
+	invalidRead, invalidWrite := map[kindKey]bool{}, map[kindKey]bool{}
+	epochsStable := ioEpochsStable(prev, cur)
+	readValid, writeValid := epochsStable, epochsStable
 	for _, c := range cur {
 		p, ok := old[ioKey{c.BackendType, c.Object, c.Context}]
 		if !ok || !sameEpoch(p.StatsReset, c.StatsReset) {
 			continue
 		}
+		k := kindKey{c.BackendType, c.Object}
 		secs := elapsed(p.SampledAt, c.SampledAt)
 		if secs <= 0 {
+			invalidRead[k], invalidWrite[k] = true, true
+			if c.Object != walObject {
+				readValid, writeValid = false, false
+			}
 			continue
+		}
+		if c.Reads < p.Reads || c.ReadTime < p.ReadTime || (c.Reads == p.Reads && c.ReadTime > p.ReadTime) {
+			invalidRead[k] = true
+		}
+		if c.Writes < p.Writes || c.WriteTime < p.WriteTime || (c.Writes == p.Writes && c.WriteTime > p.WriteTime) {
+			invalidWrite[k] = true
+		}
+		if c.Object != walObject {
+			if c.Reads < p.Reads || c.ReadTime < p.ReadTime || (c.Reads == p.Reads && c.ReadTime > p.ReadTime) {
+				readValid = false
+			}
+			if c.Writes < p.Writes || c.WriteTime < p.WriteTime || (c.Writes == p.Writes && c.WriteTime > p.WriteTime) {
+				writeValid = false
+			}
 		}
 		rate := func(a, b int64) float64 { return delta(a, b) / secs }
 		row := IOActivity{
@@ -114,7 +136,6 @@ func ioDeltas(prev, cur []*pgmo.IOStats) (perKind []IOActivity, data IOActivity,
 		} else {
 			data.add(row)
 		}
-		k := kindKey{c.BackendType, c.Object}
 		a, ok := byKind[k]
 		if !ok {
 			a = &IOActivity{BackendType: c.BackendType, Object: c.Object}
@@ -122,15 +143,47 @@ func ioDeltas(prev, cur []*pgmo.IOStats) (perKind []IOActivity, data IOActivity,
 		}
 		a.add(row)
 	}
-	for _, a := range byKind {
+	for k, a := range byKind {
 		a.finish()
+		if !epochsStable || invalidRead[k] {
+			a.MsPerRead = math.NaN()
+		}
+		if !epochsStable || invalidWrite[k] {
+			a.MsPerWrite = math.NaN()
+		}
 		perKind = append(perKind, *a)
 	}
 	slices.SortFunc(perKind, func(a, b IOActivity) int {
 		return cmp.Or(strings.Compare(a.BackendType, b.BackendType), strings.Compare(a.Object, b.Object))
 	})
 	data.finish()
+	if !readValid {
+		data.MsPerRead = math.NaN()
+	}
+	if !writeValid {
+		data.MsPerWrite = math.NaN()
+	}
 	return perKind, data, walWritesSec, walFsyncsSec
+}
+
+// ioEpochsStable reports whether every pg_stat_io row contributing to either
+// sample has a matching row in the other sample and stayed in the same reset
+// epoch. Counters from rows reset in the interval cannot form a latency.
+func ioEpochsStable(prev, cur []*pgmo.IOStats) bool {
+	old := make(map[ioKey]*pgmo.IOStats, len(prev))
+	for _, p := range prev {
+		old[ioKey{p.BackendType, p.Object, p.Context}] = p
+	}
+	if len(old) != len(cur) {
+		return false
+	}
+	for _, c := range cur {
+		p, ok := old[ioKey{c.BackendType, c.Object, c.Context}]
+		if !ok || !sameEpoch(p.StatsReset, c.StatsReset) {
+			return false
+		}
+	}
+	return true
 }
 
 // backendWritesSec is the shared buffers written per second by processes
@@ -164,17 +217,19 @@ func backendWritesSec(prev, cur []*pgmo.IOStats, blockSize int64) float64 {
 
 // ioFromCounters is PostgreSQL 15's data I/O total, which has no pg_stat_io:
 // reads, hits and read time from pg_stat_database (every database and the
-// shared catalogs, summed); writes from the buffers the background writer,
-// the checkpointer and the backends wrote (pg_stat_bgwriter), and their time
-// from pg_stat_database's blk_write_time, which counts every process's
-// buffer writes. Extends, evictions and writebacks are not counted there;
-// FsyncsSec is the backends' own fsyncs only.
+// shared catalogs, summed); throughput writes from the background writer,
+// checkpointer and backends. Write latency is unavailable because the timed
+// writes and the backend buffer writes do not count the same population.
+// Extends, evictions and writebacks are not counted there; FsyncsSec is the
+// backends' own fsyncs only.
 //
 // pg_statio_* counts the same reads and hits per relation, in each database
 // separately; the cluster's total is pg_stat_database's.
 func ioFromCounters(prev, cur *Snapshot) IOActivity {
 	var io IOActivity
 	bs := float64(cur.BlockSize)
+	writeLatencyValid := false
+	readLatencyValid := len(prev.Databases) == len(cur.Databases)
 	old := make(map[pgmo.OID]*pgmo.DatabaseStats, len(prev.Databases))
 	for _, p := range prev.Databases {
 		old[p.DatabaseOID] = p
@@ -182,10 +237,20 @@ func ioFromCounters(prev, cur *Snapshot) IOActivity {
 	for _, c := range cur.Databases {
 		p, ok := old[c.DatabaseOID]
 		if !ok || !sameEpoch(p.StatsReset, c.StatsReset) {
+			writeLatencyValid = false
+			readLatencyValid = false
 			continue
+		}
+		if c.BlocksRead < p.BlocksRead || c.BlockReadTime < p.BlockReadTime || (c.BlocksRead == p.BlocksRead && c.BlockReadTime > p.BlockReadTime) {
+			readLatencyValid = false
+		}
+		if c.BlockWriteTime < p.BlockWriteTime {
+			writeLatencyValid = false
 		}
 		s := elapsed(p.SampledAt, c.SampledAt)
 		if s <= 0 {
+			writeLatencyValid = false
+			readLatencyValid = false
 			continue
 		}
 		reads := delta(p.BlocksRead, c.BlocksRead)
@@ -195,18 +260,35 @@ func ioFromCounters(prev, cur *Snapshot) IOActivity {
 		io.readMs += durDelta(p.BlockReadTime, c.BlockReadTime)
 		io.writeMs += durDelta(p.BlockWriteTime, c.BlockWriteTime)
 	}
+	if len(old) != len(cur.Databases) {
+		writeLatencyValid = false
+	}
 	pb, cb, pc, cc := prev.BgWriter, cur.BgWriter, prev.Checkpointer, cur.Checkpointer
 	if pb != nil && cb != nil && pc != nil && cc != nil && sameEpoch(pb.StatsReset, cb.StatsReset) {
 		if s := elapsed(pb.SampledAt, cb.SampledAt); s > 0 {
 			// Before 17 the checkpointer's counters are pg_stat_bgwriter's
 			// own, reset with it.
-			writes := delta(pb.BuffersClean, cb.BuffersClean) + delta(pb.BuffersBackend, cb.BuffersBackend) +
+			backendWrites := delta(pb.BuffersBackend, cb.BuffersBackend)
+			if cb.BuffersBackend < pb.BuffersBackend {
+				writeLatencyValid = false
+			}
+			writes := delta(pb.BuffersClean, cb.BuffersClean) + backendWrites +
 				delta(pc.BuffersWritten, cc.BuffersWritten)
-			io.writes = writes
+			io.writes = backendWrites
 			io.WriteMBSec = writes * bs / bytesPerMB / s
 			io.FsyncsSec = delta(pb.BuffersBackendFsync, cb.BuffersBackendFsync) / s
+		} else {
+			writeLatencyValid = false
 		}
+	} else {
+		writeLatencyValid = false
 	}
 	io.finish()
+	if !readLatencyValid {
+		io.MsPerRead = math.NaN()
+	}
+	if !writeLatencyValid || io.writes == 0 && io.writeMs > 0 {
+		io.MsPerWrite = math.NaN()
+	}
 	return io
 }

@@ -602,13 +602,13 @@ func TestActivityMonitorHistoryViewFromSamples(t *testing.T) {
 	am.store.Append(s)
 	am.rebuild()
 	v = am.history
-	if len(v.IOThroughput) != 2 || !v.IOTimingOff {
+	if len(v.IOThroughput) != 2 || v.IOTimingOff {
 		t.Errorf("15 with timing off: %d throughput series, timing off %v; want 2 and true", len(v.IOThroughput), v.IOTimingOff)
 	}
 	if kpiValue(v.ActivityKPIs, "Hidden") != "2" || kpiValue(v.IOKPIs, "Source") != "pg_stat_database" {
 		t.Errorf("KPIs = %v / %v", v.ActivityKPIs, v.IOKPIs)
 	}
-	if !am.sample.IOTimingOff || am.sample.Hidden != "2" || len(am.sample.IOThroughput.Bars) != 2 {
+	if am.sample.IOTimingOff || am.sample.Hidden != "2" || len(am.sample.IOThroughput.Bars) != 2 {
 		t.Errorf("the Sample view disagrees with History: %+v", am.sample)
 	}
 }

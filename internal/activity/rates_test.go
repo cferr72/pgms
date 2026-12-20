@@ -201,12 +201,54 @@ func TestDeriveIOFromBlocksOn15(t *testing.T) {
 		{"WriteMBSec", s.IO.WriteMBSec, 110 * mb / 10},
 		{"FsyncsSec", s.IO.FsyncsSec, 0.1},
 		{"MsPerRead", s.IO.MsPerRead, 2},
-		{"MsPerWrite", s.IO.MsPerWrite, 40.0 / 110},
+
 		{"BuffersBackendSec", s.Checkpoints.BuffersBackendSec, 1},
 		{"WAL.WritesSec", s.WAL.WritesSec, 4},
 	})
+	if !math.IsNaN(s.IO.MsPerWrite) {
+		t.Error("15 write latency must be unavailable")
+	}
 	if s.Detail.IOByProcess != nil {
 		t.Error("IOByProcess on 15, which has no pg_stat_io")
+	}
+}
+
+func TestModernIOLatencyUnavailableAcrossReset(t *testing.T) {
+	prev, cur := pair(t, pgmo.PostgreSQL18)
+	cur.IO[0].StatsReset = cur.IO[0].StatsReset.Add(time.Second)
+	got := Derive(prev, cur).IO
+	if !math.IsNaN(got.MsPerRead) || !math.IsNaN(got.MsPerWrite) {
+		t.Errorf("latencies after pg_stat_io reset = read %v, write %v; want unavailable", got.MsPerRead, got.MsPerWrite)
+	}
+}
+
+func TestPostgreSQL15WriteLatencyUnavailableAcrossIndependentResets(t *testing.T) {
+	prev, cur := pair(t, pgmo.PostgreSQL15)
+	cur.BgWriter.StatsReset = cur.BgWriter.StatsReset.Add(time.Second)
+	if got := Derive(prev, cur).IO.MsPerWrite; !math.IsNaN(got) {
+		t.Errorf("write latency after shared stats reset = %v, want unavailable", got)
+	}
+
+	prev, cur = pair(t, pgmo.PostgreSQL15)
+	cur.Databases[1].StatsReset = cur.Databases[1].StatsReset.Add(time.Second)
+	if got := Derive(prev, cur).IO.MsPerWrite; !math.IsNaN(got) {
+		t.Errorf("write latency after database stats reset = %v, want unavailable", got)
+	}
+}
+
+func TestPostgreSQL15WriteLatencyUnavailableWhenTimingChanges(t *testing.T) {
+	prev, cur := pair(t, pgmo.PostgreSQL15)
+	prev.IOTiming = false
+	if got := Derive(prev, cur).IO.MsPerWrite; !math.IsNaN(got) {
+		t.Errorf("write latency across track_io_timing change = %v, want unavailable", got)
+	}
+}
+
+func TestPostgreSQL15WriteLatencyUnavailableWithZeroDenominator(t *testing.T) {
+	prev, cur := pair(t, pgmo.PostgreSQL15)
+	cur.BgWriter.BuffersBackend = prev.BgWriter.BuffersBackend
+	if got := Derive(prev, cur).IO.MsPerWrite; !math.IsNaN(got) {
+		t.Errorf("write latency with positive time and zero backend writes = %v, want unavailable", got)
 	}
 }
 
@@ -238,5 +280,68 @@ func TestDeriveUsesTheServersInterval(t *testing.T) {
 	s := Derive(prev, cur)
 	if !near(s.Databases.CommitsSec, 110) {
 		t.Errorf("CommitsSec = %v, want 110 over the server's 10 seconds", s.Databases.CommitsSec)
+	}
+}
+
+func TestLatencyAvailabilityIndependentOfMonitoringSetting(t *testing.T) {
+	for _, version := range []pgmo.ServerVersion{pgmo.PostgreSQL15, pgmo.PostgreSQL16, pgmo.PostgreSQL17, pgmo.PostgreSQL18, pgmo.ServerVersion(190000)} {
+		prev, cur := pair(t, version)
+		prev.IOTiming, cur.IOTiming = false, false
+		got := Derive(prev, cur).IO
+		if math.IsNaN(got.MsPerRead) {
+			t.Errorf("%v read unavailable", version)
+		}
+		if version == pgmo.PostgreSQL15 && !math.IsNaN(got.MsPerWrite) {
+			t.Error("15 write available")
+		}
+		if version != pgmo.PostgreSQL15 && math.IsNaN(got.MsPerWrite) {
+			t.Errorf("%v write unavailable", version)
+		}
+	}
+}
+
+func TestModernInvalidReadDoesNotHideWriteOrThroughput(t *testing.T) {
+	prev, cur := pair(t, pgmo.PostgreSQL18)
+	cur.IO[0].ReadTime = prev.IO[0].ReadTime - time.Millisecond
+	sample := Derive(prev, cur)
+	got := sample.IO
+	for _, item := range sample.Detail.IOByProcess {
+		if item.BackendType == cur.IO[0].BackendType && item.Object == cur.IO[0].Object && !math.IsNaN(item.MsPerRead) {
+			t.Error("invalid process read latency was displayed")
+		}
+	}
+	if !math.IsNaN(got.MsPerRead) || math.IsNaN(got.MsPerWrite) || got.ReadMBSec <= 0 {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestMissingReadDenominator(t *testing.T) {
+	prev, cur := pair(t, pgmo.PostgreSQL15)
+	for i := range cur.Databases {
+		cur.Databases[i].BlocksRead = prev.Databases[i].BlocksRead
+	}
+	if got := Derive(prev, cur).IO.MsPerRead; !math.IsNaN(got) {
+		t.Errorf("got %v", got)
+	}
+}
+
+func TestPostgres15ReadResetDoesNotHideThroughput(t *testing.T) {
+	prev, cur := pair(t, pgmo.PostgreSQL15)
+	cur.Databases[0].StatsReset = cur.Databases[0].StatsReset.Add(time.Second)
+	got := Derive(prev, cur).IO
+	if !math.IsNaN(got.MsPerRead) || got.WriteMBSec <= 0 {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestModernMissingWriteDenominatorLeavesReadAvailable(t *testing.T) {
+	prev, cur := pair(t, pgmo.PostgreSQL18)
+	for i := range cur.IO {
+		cur.IO[i].Writes = prev.IO[i].Writes
+		cur.IO[i].WriteTime = prev.IO[i].WriteTime
+	}
+	got := Derive(prev, cur).IO
+	if !math.IsNaN(got.MsPerWrite) || math.IsNaN(got.MsPerRead) {
+		t.Errorf("got %+v", got)
 	}
 }
