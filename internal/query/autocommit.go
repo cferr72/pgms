@@ -17,14 +17,14 @@ func WithAutocommit(on bool) Option {
 	return func(o *runOptions) { o.manualCommit = !on }
 }
 
-// noBegin reports whether psql's AUTOCOMMIT off sends text without a BEGIN
+// noBegin reports whether AUTOCOMMIT off sends text without a BEGIN
 // ahead of it (command_no_begin): transaction control (ABORT, BEGIN, START,
 // COMMIT, END, ROLLBACK, PREPARE TRANSACTION — not SAVEPOINT, which needs a
 // block), and the statements that call PreventInTransactionBlock: VACUUM,
 // CLUSTER without arguments, CREATE/DROP DATABASE and TABLESPACE, CREATE
 // [UNIQUE] INDEX CONCURRENTLY, DROP INDEX/TABLE CONCURRENTLY, REINDEX
-// DATABASE/SYSTEM and REINDEX INDEX/TABLE CONCURRENTLY, ALTER SYSTEM,
-// DISCARD ALL. Words are matched as psql matches them, comments skipped.
+// SCHEMA/DATABASE/SYSTEM and REINDEX INDEX/TABLE CONCURRENTLY, ALTER SYSTEM,
+// DISCARD ALL. REINDEX also handles parenthesized options, unlike psql.
 func noBegin(text string) bool {
 	w := leadingWords(text, 4)
 	word := func(i int) string {
@@ -53,7 +53,9 @@ func noBegin(text string) bool {
 		return len(rest) >= 2 && rest[0] == "index" && rest[1] == "concurrently"
 	case "alter":
 		return word(1) == "system"
-	case "drop", "reindex":
+	case "reindex":
+		return reindexNoBegin(text)
+	case "drop":
 		switch word(1) {
 		case "database", "system", "tablespace":
 			return true
@@ -62,6 +64,69 @@ func noBegin(text string) bool {
 		}
 	case "discard":
 		return word(1) == "all"
+	}
+	return false
+}
+
+// reindexNoBegin reads REINDEX options separately from the object kind.
+// Unlike psql, it recognizes SCHEMA and parenthesized options.
+func reindexNoBegin(text string) bool {
+	buf := []rune(text)
+	var state sqltext.State
+	pos := 0
+	next := func() sqltext.Token {
+		for {
+			t, st := sqltext.Next(buf, pos, len(buf), state)
+			pos, state = t.End, st
+			if t.Kind != sqltext.KindComment && t.Kind != sqltext.KindNewline {
+				return t
+			}
+		}
+	}
+	word := func(t sqltext.Token) string {
+		if t.Kind != sqltext.KindWord {
+			return ""
+		}
+		return lowerASCII(string(buf[t.Start:t.End]))
+	}
+	punct := func(t sqltext.Token, c string) bool {
+		return t.Kind == sqltext.KindPunct && string(buf[t.Start:t.End]) == c
+	}
+	next() // REINDEX
+	t := next()
+	concurrent := false
+	if punct(t, "(") {
+		for {
+			option := word(next())
+			if option == "" {
+				return false
+			}
+			t = next()
+			enabled := true
+			if !punct(t, ",") && !punct(t, ")") {
+				value := lowerASCII(string(buf[t.Start:t.End]))
+				if value == "false" || value == "off" || value == "0" {
+					enabled = false
+				}
+				t = next()
+			}
+			if option == "concurrently" && enabled {
+				concurrent = true
+			}
+			if punct(t, ")") {
+				break
+			}
+			if !punct(t, ",") {
+				return false
+			}
+		}
+		t = next()
+	}
+	switch word(t) {
+	case "schema", "database", "system":
+		return true
+	case "index", "table":
+		return concurrent || word(next()) == "concurrently"
 	}
 	return false
 }
