@@ -4,13 +4,51 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgmotest"
 	dbconn "github.com/radix29/pgms/internal/db"
 )
+
+func TestDetailResultSnapshotOwnsReadTimestamp(t *testing.T) {
+	original := &detailResult{}
+	snapshot := original.snapshot()
+	if snapshot.at.IsZero() {
+		t.Fatal("snapshot timestamp is zero")
+	}
+	loadedAt := snapshot.at
+
+	// The producer can keep updating its result after handoff without sharing
+	// the timestamp field that the UI reads and displays.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 1000; i++ {
+			original.at = time.Unix(int64(i+1), 0)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 1000; i++ {
+			if got := snapshot.at; got != loadedAt {
+				t.Errorf("snapshot timestamp changed: got %v, want %v", got, loadedAt)
+				return
+			}
+		}
+	}()
+	wg.Wait()
+
+	want := time.Unix(123, 456)
+	retained := (&detailResult{at: want}).snapshot()
+	if retained.at != want {
+		t.Errorf("snapshot timestamp = %v, want cached timestamp %v", retained.at, want)
+	}
+}
 
 // newConnectedNode builds a standalone leaf with no listing folder above it
 // (fetchNodeDetails answers it from the node alone, never touching

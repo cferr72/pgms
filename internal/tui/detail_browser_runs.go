@@ -184,6 +184,7 @@ func (db *DetailBrowser) postPartial(app *App, seq int, r *detailResult) {
 // postFinalResult is. A sorted view is re-sorted, as its figures have only
 // now landed and the order it was sorted into was the placeholders'.
 func (db *DetailBrowser) cacheOnly(app *App, node *explorerNode, seq int, r *detailResult) {
+	r = r.snapshot()
 	app.postAndWake(func() {
 		db.cacheIfCurrent(node, seq, r)
 		if db.run.Current(seq) && db.base.cols != nil && db.grid.Sort().Column != "" {
@@ -196,6 +197,7 @@ func (db *DetailBrowser) cacheOnly(app *App, node *explorerNode, seq int, r *det
 // has been dispatched since, and displays it if still current. Called once
 // per fetch.
 func (db *DetailBrowser) postFinalResult(app *App, node *explorerNode, seq int, result *detailResult) {
+	result = result.snapshot()
 	app.postAndWake(func() {
 		db.cacheIfCurrent(node, seq, result)
 		if !db.run.Current(seq) {

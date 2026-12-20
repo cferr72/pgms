@@ -186,6 +186,17 @@ func (r *detailResult) stamp() time.Time {
 	return r.at
 }
 
+// snapshot gives the UI loop an independently owned result with its read time
+// fixed before publication. The loader goroutine must not share the at field
+// with applyResult, which stamps results on the UI loop.
+func (r *detailResult) snapshot() *detailResult {
+	snapshot := *r
+	if snapshot.at.IsZero() {
+		snapshot.at = time.Now()
+	}
+	return &snapshot
+}
+
 // detailTitlePrefix is the panel's title, and its tab's, before a node is
 // named in it.
 const detailTitlePrefix = "Object Explorer Details"
