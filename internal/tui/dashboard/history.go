@@ -6,10 +6,8 @@ import (
 	"github.com/radix29/tuikit/core"
 )
 
-// Fixed scales for the History panels. Most panels auto-scale since data varies
-// by orders of magnitude between servers; these are meaningful only against a
-// known range (a hit ratio is a percentage; a latency chart rescaling to its
-// worst sample hides the difference between fast and slow storage).
+// Fixed scales for panels with a known range. Latency history auto-scales;
+// the Sample latency bars retain their fixed reference scale.
 var (
 	cacheHitScale = charts.Scale{Min: 0, Max: 100}
 	latencyScale  = charts.Scale{Min: 0, Max: 50} // milliseconds
@@ -145,7 +143,7 @@ func historyIO(s tcell.Screen, r core.Rect, y int, v HistoryView, hits *[]charts
 	}, hits)
 	if len(cols) > 1 {
 		drawChart(s, cols[1], "LATENCY EST: MAY UNDERESTIMATE", charts.HistoryChart{
-			Series: v.IOLatency, Scale: latencyScale, TimeLabel: v.Header.SampleTime, Interval: v.Interval,
+			Series: v.IOLatency, TimeLabel: v.Header.SampleTime, Interval: v.Interval,
 		}, hits)
 	}
 	if len(cols) > 2 {

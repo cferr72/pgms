@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -383,5 +384,93 @@ func TestSampleLatencyReadSurvivesUnavailableWrite(t *testing.T) {
 	rows := renderSample(v)
 	if !rowsContain(rows, "2.5") || !rowsContain(rows, "n/a") {
 		t.Errorf("expected read estimate and unavailable write: %v", rows)
+	}
+}
+
+func TestSampleLatencyPrecisionDistinguishesPositiveValuesFromZero(t *testing.T) {
+	for _, tc := range []struct {
+		value float64
+		want  string
+	}{
+		{0, "0.0"}, {0.001, "0.001"}, {0.005, "0.005"}, {0.01, "0.01"},
+		{0.05, "0.05"}, {0.1, "0.10"}, {1, "1.0"}, {10, "10"}, {50, "50"}, {100, "100"},
+	} {
+		t.Run(fmt.Sprint(tc.value), func(t *testing.T) {
+			v := fullSample()
+			v.IOLatency.Bars = []charts.Bar{{Label: "read", Value: tc.value}, {Label: "write", Value: math.NaN()}}
+			c := core.NewBuffer(150, sampleBodyH+1)
+			sampleIO(c, c.Rect(), 0, v)
+			if !strings.Contains(c.Text(50, 2, 50), tc.want) || !strings.Contains(c.Text(50, 3, 50), "n/a") {
+				t.Errorf("latency %v: expected %q and n/a in %q", tc.value, tc.want, c.Rows())
+			}
+		})
+	}
+}
+
+func TestHistoryLatencyScaleShowsSmallValues(t *testing.T) {
+	v := fullHistory()
+	v.IOLatency = testSeries("ms/Read", 0.01, 0.005, 0.01)
+	c := core.NewBuffer(120, historyBodyH+1)
+	hits := []charts.PlotHit{}
+	historyIO(c, c.Rect(), 0, v, &hits)
+	if !rowsContain(c.Rows(), "0.01") {
+		t.Errorf("small latency axis should show a scale near 0.01 ms, got %q", c.Rows())
+	}
+}
+
+// The same stored data must select the same scale when the terminal widens.
+// A retained outlier must fit the axis rather than be silently clipped.
+func TestHistoryLatencyScaleOutlierResizeAndGaps(t *testing.T) {
+	for _, width := range []int{120, 180} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			v := fullHistory()
+			v.IOLatency = testSeries("ms/Read", 0.01, math.NaN(), 100)
+			c := core.NewBuffer(width, historyBodyH+1)
+			hits := []charts.PlotHit{}
+			historyIO(c, c.Rect(), 0, v, &hits)
+			if len(hits) != 3 {
+				t.Fatalf("got %d chart hits", len(hits))
+			}
+			h := hits[1]
+			if !math.IsNaN(h.Series[0].Values[1]) {
+				t.Fatal("unavailable value was changed")
+			}
+			axis := c.Text(h.Plot.X-8, 2, 8)
+			if !strings.Contains(axis, "100") {
+				t.Errorf("axis should include the outlier at width %d: %q", width, axis)
+			}
+			x := charts.ColumnAt(h.Plot, 1, 3)
+			for y := h.Plot.Y; y < h.Plot.Bottom(); y++ {
+				glyph := c.Text(x, y, 1)
+				if strings.ContainsAny(glyph, "▁▂▃▄▅▆▇█") {
+					t.Errorf("gap drew a bar at %d,%d: %q", x, y, glyph)
+				}
+			}
+		})
+	}
+}
+
+func TestHistoryLatencyAxisAcrossMagnitudes(t *testing.T) {
+	for _, tc := range []struct {
+		value float64
+		top   string
+	}{
+		{0, "1.0"}, {0.001, "0.001"}, {0.005, "0.005"}, {0.01, "0.01"},
+		{0.05, "0.05"}, {0.1, "0.10"}, {1, "1.0"}, {10, "10"}, {50, "50"}, {100, "100"},
+	} {
+		t.Run(fmt.Sprint(tc.value), func(t *testing.T) {
+			v := fullHistory()
+			v.IOLatency = testSeries("ms/Read", tc.value, math.NaN(), tc.value)
+			c := core.NewBuffer(150, historyBodyH+1)
+			hits := []charts.PlotHit{}
+			historyIO(c, c.Rect(), 0, v, &hits)
+			if len(hits) != 3 {
+				t.Fatalf("got %d hits", len(hits))
+			}
+			axis := c.Text(hits[1].Plot.X-8, 2, 8)
+			if !strings.Contains(axis, tc.top) {
+				t.Errorf("axis for %v ms = %q; want %q", tc.value, axis, tc.top)
+			}
+		})
 	}
 }
