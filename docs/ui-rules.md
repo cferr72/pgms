@@ -203,6 +203,17 @@ Added as code lands. Expected first entries:
 - **Object Explorer hides its selection while unfocused**
   (`SetHideInactiveSelection`): the highlight marks where the keys and the
   footer's actions go.
+- **Query results are one persistent `TabGroup`** (gossms `a7538d2`):
+  result pages borrow the shared grid or Results To Text editor; Messages
+  and the Execution Plan are children of their own. `tabs.ActiveIndex()`
+  is the only selection — no `activeTab` mirror; rebuild the pages through
+  `bindResultTabs` whenever the result, plan or mode changes. The group
+  owns the strip, child geometry, input, overlays and clipboard target;
+  grid pages hide its footer (the grid draws its own status row).
+  `ContentFocusOnly` keeps the editor/results ring the panel's: a strip
+  click switches the tab without taking focus, a content click focuses;
+  Ctrl+PgUp/PgDn go through `HandleNavigation` from either half. Release
+  events reach the group, not each child, so a hidden page sees none.
 - **The framed PanelManager's `Focused()` is the only root focus bit**
   (gossms `6047c02`): true, the panels have the keyboard; false, Object
   Explorer. App keeps no mirror field. Only `focusPanels`

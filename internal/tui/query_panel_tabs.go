@@ -66,34 +66,27 @@ func (p *QueryPanel) messagesTabIndex() int { return p.tabCount() - 1 }
 
 // onMessagesTab reports whether the active tab is Messages.
 func (p *QueryPanel) onMessagesTab() bool {
-	idx := p.messagesTabIndex()
-	return idx >= 0 && p.activeTab == idx
+	return p.tabs.ActiveContent() == p.messages
 }
 
 // planTabActive reports whether the active tab is the Execution Plan: the
 // first after an estimated plan (no result), after the Results tabs when
-// Execute captured actual plans.
+// Execute captured actual plans (bindResultTabs).
 func (p *QueryPanel) planTabActive() bool {
-	if p.planView == nil {
-		return false
-	}
-	if p.result == nil {
-		return p.activeTab == 0
-	}
-	return p.activeTab == len(p.result.Sets)
+	return p.planView != nil && p.tabs.ActiveContent() == p.planView
 }
 
-// textTabActive reports whether the active tab is a result set shown as
+// textTabActive reports whether the active page is a result set shown as
 // text (Results To Text) rather than the grid.
 func (p *QueryPanel) textTabActive() bool {
-	return !p.onMessagesTab() && !p.planTabActive() && p.resultsMode == ResultsModeText && p.result != nil
+	return p.result != nil && p.tabs.ActiveContent() == p.resultsText
 }
 
 // gridTabActive reports whether the grid is what the results area shows:
 // neither Messages, the plan nor Results To Text. Only then does its popup
 // get input.
 func (p *QueryPanel) gridTabActive() bool {
-	return !p.onMessagesTab() && !p.planTabActive() && !p.textTabActive()
+	return p.tabs.ActiveContent() == p.results
 }
 
 // resultTabs is the tab labels: "Results" alone for one set, "Results N"
@@ -120,22 +113,45 @@ func (p *QueryPanel) resultTabs() []string {
 	return append(tabs, "Messages")
 }
 
-// tabBar is the tab bar for the current result, built fresh each call so
-// draw and hit-test agree with what is on screen.
-func (p *QueryPanel) tabBar() *controls.TabBar {
-	b := &controls.TabBar{Labels: p.resultTabs(), Active: p.activeTab, Inset: 1, OnSelect: p.setActiveTab}
-	b.SetBounds(p.tabRect.X, p.tabRect.Y, p.tabRect.W)
-	return b
-}
-
-// setActiveTab switches the results area to tab i, if it exists.
-func (p *QueryPanel) setActiveTab(i int) {
-	if i < 0 || i >= p.tabCount() || i == p.activeTab {
-		return
+// bindResultTabs replaces the group's pages when the result, the plan or
+// the results mode changes, and selects page selected (gossms a7538d2).
+// Result pages borrow one shared control, the grid or (Results To Text with
+// a result) resultsText; Messages and the plan view are pages of their own.
+// The grid draws its own status row, so its pages hide the group's footer.
+func (p *QueryPanel) bindResultTabs(selected int) {
+	labels := p.resultTabs()
+	pages := make([]controls.TabPage, len(labels))
+	planIndex := len(labels) - 2 // the plan, when there is one, is just before Messages
+	for i, label := range labels {
+		pages[i] = controls.TabPage{Label: label}
+		switch {
+		case i == p.messagesTabIndex():
+			pages[i].Content = p.messages
+		case p.planView != nil && i == planIndex:
+			pages[i].Content = p.planView
+		default:
+			pages[i].HideFooter = p.resultsMode != ResultsModeText
+		}
 	}
-	p.activeTab = i
-	p.renderActiveTab()
-	p.syncFocusVisuals() // the plan view is active only on its tab
+	var shared controls.TabContent = p.results
+	if p.resultsMode == ResultsModeText && p.result != nil {
+		shared = p.resultsText
+	}
+	if len(pages) == 0 {
+		// Before a result the grid still shows execution and connection notices.
+		pages = []controls.TabPage{{HideFooter: true}}
+	}
+	p.tabs.Layout.Hidden = len(labels) == 0
+	p.tabs.Navigation.Paging = len(labels) > 0
+	p.tabs.SetSharedContent(shared)
+	p.tabs.SetPages(pages)
+	p.layoutChildren()
+	if p.tabs.ActiveIndex() == selected {
+		p.renderActiveTab()
+	} else {
+		p.tabs.SetActiveIndex(selected)
+	}
+	p.syncFocusVisuals() // the group focuses only the active child
 }
 
 // renderActiveTab loads the active tab's content into the grid or the

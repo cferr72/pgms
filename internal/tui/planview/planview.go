@@ -333,6 +333,10 @@ func (v *PlanView) SetActive(active bool) {
 // (layout.TitleFrame).
 func (v *PlanView) Focus(active bool) { v.SetActive(active) }
 
+// Focused reports the focus SetActive set, for child-hosting containers
+// (controls.TabGroup).
+func (v *PlanView) Focused() bool { return v.active }
+
 func (v *PlanView) syncFocus() {
 	v.json.Focus(v.active && v.activeTab == TabJSON)
 	v.text.Focus(v.active && v.activeTab == TabText)

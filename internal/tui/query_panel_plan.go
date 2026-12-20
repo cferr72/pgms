@@ -89,21 +89,19 @@ func (p *QueryPanel) setEstimatedPlan(res *query.Result, cancelled bool) {
 			failed = true
 		}
 	}
+	selected := 0
 	if failed {
 		if cancelled {
 			res.Messages = append(res.Messages, query.Message{Text: query.CancelledMessage, IsError: true})
 		}
 		p.result = res
-		p.activeTab = p.messagesTabIndex()
+		selected = p.messagesTabIndex()
 	} else {
 		p.planMessages = res.Messages
 		p.planView = p.newPlanView()
 		p.planView.SetPlan(plan)
-		p.activeTab = 0
 	}
-	p.layoutChildren()
-	p.renderActiveTab()
-	p.syncFocusVisuals()
+	p.bindResultTabs(selected)
 
 	switch {
 	case !failed:

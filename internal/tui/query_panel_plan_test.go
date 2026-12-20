@@ -25,10 +25,10 @@ func TestActualPlanTab(t *testing.T) {
 	if got := qp.resultTabs(); !slices.Equal(got, []string{"Results", "Execution Plan", "Messages"}) {
 		t.Fatalf("tabs %q", got)
 	}
-	if qp.planTabActive() || qp.activeTab != 0 {
-		t.Fatalf("opened on tab %d", qp.activeTab)
+	if qp.planTabActive() || qp.tabs.ActiveIndex() != 0 {
+		t.Fatalf("opened on tab %d", qp.tabs.ActiveIndex())
 	}
-	qp.setActiveTab(1)
+	qp.tabs.SetActiveIndex(1)
 	qp.setResultsFocused(true)
 	if !qp.planTabActive() || qp.gridTabActive() || qp.textTabActive() || qp.FocusedClipboardTarget() != qp.planView {
 		t.Fatal("plan tab not active")
@@ -43,7 +43,7 @@ func TestActualPlanTab(t *testing.T) {
 
 	qp.setResult(&query.Result{PlanJSON: []byte(planDoc)}, false)
 	if got := qp.resultTabs(); !slices.Equal(got, []string{"Execution Plan", "Messages"}) || !qp.planTabActive() {
-		t.Fatalf("no rows: tabs %q, tab %d", got, qp.activeTab)
+		t.Fatalf("no rows: tabs %q, tab %d", got, qp.tabs.ActiveIndex())
 	}
 	// A run without plans drops the tab; an unreadable plan says so.
 	qp.setResult(&query.Result{PlanJSON: []byte("[1]")}, false)
@@ -65,7 +65,7 @@ func TestEstimatedPlanTab(t *testing.T) {
 	if qp.statusDetailText() != "Estimated execution plan" || !strings.Contains(a.statusText, "2 statement(s) planned") {
 		t.Errorf("status %q / %q", qp.statusDetailText(), a.statusText)
 	}
-	qp.setActiveTab(1)
+	qp.tabs.SetActiveIndex(1)
 	if !qp.onMessagesTab() || qp.messages.Text() != notes[0].Text {
 		t.Errorf("messages %q", qp.messages.Text())
 	}

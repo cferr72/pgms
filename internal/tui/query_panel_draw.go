@@ -41,24 +41,19 @@ func (p *QueryPanel) drawBody(s tcell.Screen) {
 	}
 	p.splitter.Focus(p.resultsHasFocus())
 	p.splitter.Draw(s)
-	if p.tabRect.H == 1 {
-		p.tabBar().Draw(s)
-	}
-	p.results.SetStatus(p.resultsStatusText())
-	switch {
-	case p.onMessagesTab():
-		p.messages.Draw(s)
-		p.drawResultsStatus(s)
-	case p.planTabActive():
-		p.planView.Draw(s)
-		p.drawResultsStatus(s)
-	case p.textTabActive():
-		p.resultsText.Draw(s)
-		p.drawResultsStatus(s)
-	default:
-		p.results.SetTrailingSeparator(theme.Active().ShowGridTrailingSeparator)
-		p.results.Draw(s)
-	}
+	p.updateResultsStatus()
+	p.results.SetTrailingSeparator(theme.Active().ShowGridTrailingSeparator)
+	p.tabs.DrawContent(s)
+}
+
+// updateResultsStatus pushes the status line into the grid, which draws
+// its own, and into the group's footer, which shows it under the other
+// pages; recomputed every Draw so it tracks the cursor and the live timer.
+func (p *QueryPanel) updateResultsStatus() {
+	text := p.resultsStatusText()
+	p.results.SetStatus(text)
+	p.tabs.FooterText = text
+	p.tabs.FooterStyle = p.resultsStatusStyle()
 }
 
 func (p *QueryPanel) DrawOverlay(s tcell.Screen) { p.frame.DrawOverlay(s) }
@@ -66,12 +61,7 @@ func (p *QueryPanel) DrawOverlay(s tcell.Screen) { p.frame.DrawOverlay(s) }
 // drawBodyOverlay draws the active results tab's popups, then the editor's.
 func (p *QueryPanel) drawBodyOverlay(s tcell.Screen) {
 	if p.resultsShown {
-		switch {
-		case p.planTabActive():
-			p.planView.DrawOverlay(s)
-		case !p.onMessagesTab() && !p.textTabActive():
-			p.results.DrawOverlay(s)
-		}
+		p.tabs.DrawOverlay(s)
 	}
 	// Last, over the grid's own overlay (tuikit ARCHITECTURE.md § Overlays).
 	p.editor.DrawOverlay(s)
@@ -125,17 +115,6 @@ func (p *QueryPanel) notConnectedMessage() string {
 		return "Not connected — use Query > Reconnect"
 	}
 	return notConnectedMessage
-}
-
-// drawResultsStatus paints the status line under the Messages and Results
-// To Text tabs, which the grid (drawing its own) does not cover.
-func (p *QueryPanel) drawResultsStatus(s tcell.Screen) {
-	if p.statusRect.H != 1 {
-		return
-	}
-	style := p.resultsStatusStyle()
-	core.FillRect(s, p.statusRect, ' ', style)
-	core.DrawTextRight(s, p.statusRect.X+1, p.statusRect.Y, p.statusRect.W-2, style, p.resultsStatusText())
 }
 
 // resultsStatusStyle is the status line's style: the usual one, or an alert

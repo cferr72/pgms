@@ -29,7 +29,7 @@ func (p *QueryPanel) textKeyNow() textKey {
 	if maxW <= 0 { // a Config not from config.Load
 		maxW = config.DefaultMaxTextColumnLength
 	}
-	return textKey{result: p.result, tab: p.activeTab, max: maxW, tabW: p.resultsText.IndentWidth()}
+	return textKey{result: p.result, tab: p.tabs.ActiveIndex(), max: maxW, tabW: p.resultsText.IndentWidth()}
 }
 
 // textSyncCells is the largest set, in cells, that Results To Text formats

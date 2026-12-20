@@ -209,7 +209,7 @@ func TestQuerySetResult(t *testing.T) {
 		t.Errorf("caret at %d,%d, want 2,2 without a selection", row, col)
 	}
 	// Ctrl+PgUp to the grid: numeric columns right-aligned, NULLs marked.
-	qp.setActiveTab(0)
+	qp.tabs.SetActiveIndex(0)
 	if set, ok := qp.activeResultSet(); !ok || !set.IsNull(1, 1) {
 		t.Fatal("grid tab has no set")
 	}

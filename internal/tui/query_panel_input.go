@@ -11,14 +11,11 @@ import (
 // tabs), the splitter's Ctrl+Up/Down while the results hold focus, or the
 // sub-region holding focus.
 func (p *QueryPanel) HandleKey(ev *tcell.EventKey) bool {
-	// The grid's context menu or Show Value popup gets every key: both are
-	// centred on the screen, whatever holds focus.
-	if p.gridTabActive() && p.results.OverlayActive() {
-		return p.results.HandleKey(ev)
-	}
-	// And the plan view's summary popup.
-	if p.planTabActive() && p.planView.OverlayActive() {
-		return p.planView.HandleKey(ev)
+	// The active results page's popup (the grid's context menu or Show Value,
+	// the plan's summary popup) gets every key: they are centred on the
+	// screen, whatever holds focus.
+	if p.resultsShown && p.tabs.OverlayActive() {
+		return p.tabs.HandleKey(ev)
 	}
 	// So does the editor's completion popup.
 	if p.editor.OverlayActive() {
@@ -38,16 +35,10 @@ func (p *QueryPanel) HandleKey(ev *tcell.EventKey) bool {
 		sqledit.SelectStatementAtCursor(p.editor)
 		return true
 	}
-	// Ctrl+PgUp/PgDn cycle the result tabs, where the terminal reports Ctrl.
-	if p.tabCount() > 0 && ev.Modifiers()&tcell.ModCtrl != 0 {
-		switch ev.Key() {
-		case tcell.KeyPgUp:
-			p.setActiveTab(p.activeTab - 1)
-			return true
-		case tcell.KeyPgDn:
-			p.setActiveTab(p.activeTab + 1)
-			return true
-		}
+	// Ctrl+PgUp/PgDn cycle the result tabs, where the terminal reports Ctrl,
+	// whichever half holds focus.
+	if p.tabs.HandleNavigation(ev) {
+		return true
 	}
 	if !p.resultsFocused {
 		return p.editor.HandleKey(ev)
@@ -56,24 +47,12 @@ func (p *QueryPanel) HandleKey(ev *tcell.EventKey) bool {
 		p.layoutChildren()
 		return true
 	}
-	if p.planTabActive() {
-		if p.planView.HandleKey(ev) {
+	if p.onMessagesTab() && ev.Key() == tcell.KeyEnter && ev.Modifiers() == tcell.ModNone {
+		if row, _ := p.messages.CursorPos(); p.goToMessageLine(row) {
 			return true
 		}
-	} else if p.textTabActive() {
-		if p.resultsText.HandleKey(ev) {
-			return true
-		}
-	} else if p.onMessagesTab() {
-		if ev.Key() == tcell.KeyEnter && ev.Modifiers() == tcell.ModNone {
-			if row, _ := p.messages.CursorPos(); p.goToMessageLine(row) {
-				return true
-			}
-		}
-		if p.messages.HandleKey(ev) {
-			return true
-		}
-	} else if p.results.HandleKey(ev) {
+	}
+	if p.tabs.HandleKey(ev) {
 		return true
 	}
 	if ev.Key() == tcell.KeyEscape {
@@ -83,55 +62,49 @@ func (p *QueryPanel) HandleKey(ev *tcell.EventKey) bool {
 	return false
 }
 
-// OverlayActive implements layout.OverlayPanel: the grid's popup or the
-// editor's completion is open.
+// OverlayActive implements layout.OverlayPanel: the active results page's
+// popup or the editor's completion is open.
 func (p *QueryPanel) OverlayActive() bool {
-	return (p.gridTabActive() && p.results.OverlayActive()) ||
-		(p.planTabActive() && p.planView.OverlayActive()) || p.editor.OverlayActive()
+	return p.resultsShown && p.tabs.OverlayActive() || p.editor.OverlayActive()
 }
 
 // HandleMouse routes mouse events to the splitter, the result tabs, the
 // editor or the results area.
 func (p *QueryPanel) HandleMouse(ev *tcell.EventMouse) bool {
-	// An open popup gets every event, as in HandleKey.
-	if p.gridTabActive() && p.results.OverlayActive() {
-		p.setResultsFocused(true)
-		return p.results.HandleMouse(ev)
+	// A release goes to every latch owner wherever it lands, so a drag that
+	// left its widget still ends; the group passes it to its active page
+	// only, so a hidden page (the plan's detail hover, gossms 2ef900f) never
+	// sees it. An open popup's owner gets the real event, the rest a release
+	// nowhere.
+	if ev.Buttons() == tcell.ButtonNone {
+		p.dragZone.Release()
+		editorEv, groupEv, splitterEv := ev, ev, ev
+		if p.resultsShown && p.tabs.OverlayActive() {
+			editorEv, splitterEv = core.ReleaseNowhere(ev), core.ReleaseNowhere(ev)
+		} else if p.editor.OverlayActive() {
+			groupEv, splitterEv = core.ReleaseNowhere(ev), core.ReleaseNowhere(ev)
+		}
+		if !p.resultsShown {
+			groupEv = core.ReleaseNowhere(ev)
+		}
+		handled := p.splitter.HandleMouse(splitterEv)
+		if handled {
+			p.layoutChildren()
+		}
+		handled = p.editor.HandleMouse(editorEv) || handled
+		return p.tabs.HandleMouseWithFresh(groupEv, false) || handled
 	}
-	if p.planTabActive() && p.planView.OverlayActive() {
+	_, held := p.dragZone.Owner()
+	// An open popup gets every event, as in HandleKey.
+	if p.resultsShown && p.tabs.OverlayActive() {
+		p.dragZone.Arm(ev, qZoneResults)
 		p.setResultsFocused(true)
-		return p.planView.HandleMouse(ev)
+		return p.tabs.HandleMouseWithFresh(ev, !held)
 	}
 	if p.editor.OverlayActive() {
 		return p.editor.HandleMouse(ev)
 	}
 	mx, my := ev.Position()
-	// A release goes to every latch owner wherever it lands, so a drag that
-	// left its widget still ends.
-	if ev.Buttons() == tcell.ButtonNone {
-		handled := false
-		if p.splitter.HandleMouse(ev) {
-			p.layoutChildren()
-			handled = true
-		}
-		if p.editor.HandleMouse(ev) {
-			handled = true
-		}
-		if p.messages.HandleMouse(ev) {
-			handled = true
-		}
-		if p.resultsText.HandleMouse(ev) {
-			handled = true
-		}
-		if p.results.HandleMouse(ev) {
-			handled = true
-		}
-		if p.planView != nil && p.planView.HandleMouse(ev) {
-			handled = true
-		}
-		p.dragZone.Release()
-		return handled
-	}
 	// From the arming press to its release, events belong to the sub-region
 	// that claimed it, wherever the pointer drifts.
 	if p.dragZone.Route(ev, p.routeDrag) {
@@ -150,11 +123,6 @@ func (p *QueryPanel) HandleMouse(ev *tcell.EventMouse) bool {
 		p.dragZone.Arm(ev, qZoneTools)
 		return true
 	}
-	if p.tabRect.H == 1 && my == p.tabRect.Y && ev.Buttons() == tcell.Button1 {
-		p.dragZone.Arm(ev, qZoneTabs)
-		p.tabBar().HandleMouse(ev)
-		return true
-	}
 	// A left or right click decides which sub-region has the keyboard.
 	if ev.Buttons() == tcell.Button1 || ev.Buttons() == tcell.Button2 {
 		if p.editor.HandleMouse(ev) {
@@ -163,11 +131,17 @@ func (p *QueryPanel) HandleMouse(ev *tcell.EventMouse) bool {
 			return true
 		}
 		p.wentToLine = false
-		if p.resultsShown && p.resultsHandleMouse(ev) {
+		if p.resultsShown && p.tabs.Bounds().Contains(mx, my) {
 			p.dragZone.Arm(ev, qZoneResults)
-			// Except a double-click on an error that sent the caret to its line.
-			p.setResultsFocused(!p.wentToLine)
-			return true
+			contentPress := p.tabs.Rects().Content.Contains(mx, my)
+			handled := p.tabs.HandleMouseWithFresh(ev, true)
+			// A press on the content takes focus, except a double-click on an
+			// error that sent the caret to its line; a strip press only
+			// switches the tab.
+			if handled && contentPress {
+				p.setResultsFocused(!p.wentToLine)
+			}
+			return handled
 		}
 		p.dragZone.Arm(ev, qZoneUnclaimed)
 		return false
@@ -175,24 +149,12 @@ func (p *QueryPanel) HandleMouse(ev *tcell.EventMouse) bool {
 	if p.editor.HandleMouse(ev) {
 		return true
 	}
-	return p.resultsShown && p.resultsHandleMouse(ev)
-}
-
-// resultsHandleMouse dispatches to the results widget showing.
-func (p *QueryPanel) resultsHandleMouse(ev *tcell.EventMouse) bool {
-	switch {
-	case p.onMessagesTab():
-		return p.messages.HandleMouse(ev)
-	case p.planTabActive():
-		return p.planView.HandleMouse(ev)
-	case p.textTabActive():
-		return p.resultsText.HandleMouse(ev)
-	}
-	return p.results.HandleMouse(ev)
+	return p.resultsShown && p.tabs.HandleMouseWithFresh(ev, true)
 }
 
 // routeDrag delivers a held-Button1 event to the sub-region that armed the
-// gesture; the tab bar and an unclaimed press swallow it.
+// gesture; an unclaimed press swallows it. The group owns capture within
+// the results area, its strip included.
 func (p *QueryPanel) routeDrag(ev *tcell.EventMouse, zone queryDragZone) {
 	switch zone {
 	case qZoneSplitter:
@@ -202,6 +164,6 @@ func (p *QueryPanel) routeDrag(ev *tcell.EventMouse, zone queryDragZone) {
 	case qZoneEditor:
 		p.editor.HandleMouse(ev)
 	case qZoneResults:
-		p.resultsHandleMouse(ev)
+		p.tabs.HandleMouseWithFresh(ev, false)
 	}
 }
