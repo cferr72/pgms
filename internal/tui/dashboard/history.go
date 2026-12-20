@@ -4,7 +4,6 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/tuikit/charts"
 	"github.com/radix29/tuikit/core"
-	"github.com/radix29/tuikit/theme"
 )
 
 // Fixed scales for the History panels. Most panels auto-scale since data varies
@@ -18,6 +17,9 @@ var (
 
 // IOTimingOffNote is what the latency panels say when track_io_timing is off.
 const IOTimingOffNote = "track_io_timing is off"
+
+// IOLatencyUnavailableNote is used when the interval straddles a statistics reset or timing change.
+const IOLatencyUnavailableNote = "latency unavailable for this interval"
 
 // DrawHistory renders the History dashboard into r, top to bottom: server
 // activity, waits, data I/O, checkpoints and WAL. Each section is a title bar
@@ -58,18 +60,6 @@ func drawStackedChart(s tcell.Screen, panel core.Rect, title string, c charts.St
 	inner := charts.DrawPanelTitle(s, panel, title)
 	plot, timeRow := c.DrawFrame(s, inner)
 	addHit(hits, title, plot, timeRow, c.Series)
-}
-
-// drawNote draws a titled panel holding one centred line instead of a chart:
-// a figure the server does not collect, said rather than drawn as zero.
-func drawNote(s tcell.Screen, panel core.Rect, title, note string) {
-	inner := charts.DrawPanelTitle(s, panel, title)
-	if inner.W <= 0 || inner.H <= 0 {
-		return
-	}
-	w := min(core.DisplayWidth(note), inner.W)
-	core.DrawTextClipped(s, inner.X+(inner.W-w)/2, inner.Y+inner.H/2, w,
-		theme.StylePanel().Foreground(theme.Active().TextDim), note)
 }
 
 // section draws one section's bar and returns the body rect under it plus
@@ -154,16 +144,9 @@ func historyIO(s tcell.Screen, r core.Rect, y int, v HistoryView, hits *[]charts
 		Interval:  v.Interval,
 	}, hits)
 	if len(cols) > 1 {
-		if v.IOTimingOff {
-			drawNote(s, cols[1], "LATENCY MS", IOTimingOffNote)
-		} else {
-			drawChart(s, cols[1], "LATENCY MS", charts.HistoryChart{
-				Series:    v.IOLatency,
-				Scale:     latencyScale,
-				TimeLabel: v.Header.SampleTime,
-				Interval:  v.Interval,
-			}, hits)
-		}
+		drawChart(s, cols[1], "LATENCY EST: MAY UNDERESTIMATE", charts.HistoryChart{
+			Series: v.IOLatency, Scale: latencyScale, TimeLabel: v.Header.SampleTime, Interval: v.Interval,
+		}, hits)
 	}
 	if len(cols) > 2 {
 		drawChart(s, cols[2], "BLOCK LOOKUPS/SEC", charts.HistoryChart{

@@ -49,6 +49,7 @@ func counterSource(v pgmo.ServerVersion, n int64) *fakeSource {
 	f := &fakeSource{
 		version:   v,
 		blockSize: "8192",
+		ioTiming:  "on",
 		sessions:  fixtureSessions(),
 		databases: []*pgmo.DatabaseStats{
 			{DatabaseOID: 0, BlocksRead: 10 * k, BlocksHit: 90 * k, SampledAt: at},

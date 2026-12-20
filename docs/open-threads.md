@@ -681,8 +681,8 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **No per-relation I/O on 15**: `pg_statio_*` is per database; the
   cluster's I/O there is `pg_stat_database`'s and `pg_stat_bgwriter`'s
   blocks, with no extends, evictions or writebacks.
-- **Latencies read 0 unless `track_io_timing` is on** (off on the lab
-  clusters); the dashboards say so rather than draw 0 ms (P11.2).
+- **Latency timing coverage is unverified**: session settings may differ, so
+  the observed ratios can underestimate latency; unavailable intervals are gaps.
 - **`pgbench` is not installed** on the development machine
   (`pg_wrapper: pgbench was not found in /usr/lib/postgresql/18/bin`),
   though `testing.md` lists it; P11's 30-minute exit run needs it, or
@@ -690,6 +690,12 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P11.2 dashboards: what they leave out
 
+- **Investigate small latency values rounded to 0.0 ms**: manual B07
+  acceptance observed values displayed as 0.0 ms, possibly due to rounding.
+  Positive latency rendering was not conclusively verified visually.
+- **Investigate visibility on the latency history scale**: the fixed 0–50 ms
+  scale may make small positive values invisible. Manual B07 acceptance did
+  not conclusively verify positive latency rendering on the chart.
 - **No per-relation I/O view on 15** (`pg_statio_*`): it is per database,
   so a cluster-wide view needs a pool per database; the plan's "`pg_statio_*`
   on 15" is the cluster's blocks from `pg_stat_database` and

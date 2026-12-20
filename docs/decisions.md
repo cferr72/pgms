@@ -992,10 +992,11 @@ P11.2.
   need horizontal history), Data I/O, Checkpoints / WAL. Tuples written are
   one series (inserted + updated + deleted) on History so the legend fits;
   Sample splits them.
-- **Latency says when it is not measured**: with `track_io_timing` off the
-  server times nothing, and a 0 ms line would read as fast storage; the
-  latency panels say "track_io_timing is off" instead. The collector reads
-  the setting each tick, since a reload can turn it on.
+- **Latency is an estimate**: the monitoring session's `track_io_timing`
+  setting does not establish timing coverage for other sessions. Partial
+  coverage can underestimate observed time per operation. PostgreSQL 15 write
+  latency is unavailable because its time and count populations do not match;
+  intervals with incompatible reset epochs or missing denominators are gaps.
 - **Sessions by state**: Active (with fastpath), Idle in transaction, Idle
   in transaction (aborted), Idle; Disabled is in the Sessions total only.
   Hidden sessions (no `pg_read_all_stats`) are a KPI shown only when there

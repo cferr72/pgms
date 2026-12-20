@@ -62,9 +62,10 @@ type HistoryView struct {
 	IOLatency    []charts.Series // ms/read, ms/write
 	// IOTimingOff is track_io_timing off: the latency panel says so rather
 	// than plot a flat 0 ms that reads as fast storage.
-	IOTimingOff  bool
-	BlockLookups []charts.Series // shared buffer hits, blocks read per second
-	IOKPIs       []charts.KPI
+	IOTimingOff          bool
+	IOLatencyUnavailable bool            // timing was enabled, but this interval cannot be compared
+	BlockLookups         []charts.Series // shared buffer hits, blocks read per second
+	IOKPIs               []charts.KPI
 
 	// CHECKPOINTS / WAL section.
 	BuffersWritten []charts.Series // by checkpoints, background writer, backends — stacked
@@ -105,12 +106,13 @@ type SampleView struct {
 	WaitEvents BarPanel // the commonest wait events, labelled rows
 
 	// DATA I/O section.
-	ReadMB        string
-	WriteMB       string
-	IOThroughput  BarPanel // read, write, extend MB/sec
-	IOLatency     BarPanel // ms/read, ms/write
-	IOTimingOff   bool     // see HistoryView.IOTimingOff
-	DatabaseReads BarPanel // the databases reading most blocks, labelled rows
+	ReadMB               string
+	WriteMB              string
+	IOThroughput         BarPanel // read, write, extend MB/sec
+	IOLatency            BarPanel // ms/read, ms/write
+	IOTimingOff          bool     // see HistoryView.IOTimingOff
+	IOLatencyUnavailable bool
+	DatabaseReads        BarPanel // the databases reading most blocks, labelled rows
 
 	// CHECKPOINTS / WAL section.
 	TimedCheckpoints     string

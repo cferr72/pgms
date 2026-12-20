@@ -82,15 +82,11 @@ func sampleIO(s tcell.Screen, r core.Rect, y int, v SampleView) int {
 
 	drawBarPanel(s, cols[0], "THROUGHPUT MB/SEC", v.IOThroughput)
 	if len(cols) > 1 {
-		if v.IOTimingOff {
-			drawNote(s, cols[1], "LATENCY MS", IOTimingOffNote)
-		} else {
-			lat := v.IOLatency
-			if lat.Scale.IsZero() {
-				lat.Scale = latencyScale
-			}
-			drawBarPanel(s, cols[1], "LATENCY MS", lat)
+		lat := v.IOLatency
+		if lat.Scale.IsZero() {
+			lat.Scale = latencyScale
 		}
+		drawBarPanel(s, cols[1], "LATENCY EST: MAY UNDERESTIMATE", lat)
 	}
 	if len(cols) > 2 {
 		charts.BarChart{Bars: v.DatabaseReads.Bars, Scale: v.DatabaseReads.Scale, ShowValues: true}.

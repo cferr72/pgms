@@ -136,7 +136,6 @@ func (am *ActivityMonitor) buildHistoryView() dashboard.HistoryView {
 		v.IOThroughput = append(v.IOThroughput,
 			series("Extend MB/sec", "Extend", green, func(s activity.Sample) float64 { return s.IO.ExtendMBSec }))
 	}
-	v.IOTimingOff = !latest.IOTiming
 
 	v.ActivityKPIs = []charts.KPI{
 		{Label: "Sessions", Value: number(latest.Sessions.Clients())},

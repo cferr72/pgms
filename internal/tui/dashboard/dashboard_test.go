@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -74,7 +75,7 @@ func TestDrawHistoryDrawsEverySectionAndPanel(t *testing.T) {
 	for _, want := range []string{
 		"SERVER ACTIVITY", "SESSIONS", "TRANSACTIONS/SEC", "CACHE HIT %", "TUPLES/SEC", "TEMP FILES MB/SEC",
 		"WAITS", "ACTIVE SESSIONS BY WAIT TYPE",
-		"DATA I/O", "THROUGHPUT MB/SEC", "LATENCY MS", "BLOCK LOOKUPS/SEC",
+		"DATA I/O", "THROUGHPUT MB/SEC", "LATENCY EST", "BLOCK LOOKUPS/SEC",
 		"CHECKPOINTS / WAL", "BUFFERS WRITTEN/SEC", "WAL MB/SEC", "WAL WRITES / SYNCS",
 	} {
 		if !rowsContain(rows, want) {
@@ -160,24 +161,11 @@ func TestDrawHistoryEmptyViewDrawsChrome(t *testing.T) {
 	}
 }
 
-// With track_io_timing off the latency panel says so: a flat 0 ms line would
-// read as fast storage. It draws no chart, so a click there pins nothing.
-func TestDrawHistoryLatencyWithTimingOff(t *testing.T) {
+func TestDrawHistoryLatencyEstimate(t *testing.T) {
 	v := fullHistory()
 	v.IOTimingOff = true
-	c := core.NewBuffer(HistoryCanvasW, HistoryCanvasH)
-	hits := DrawHistory(c, c.Rect(), v)
-
-	if !rowsContain(c.Rows(), IOTimingOffNote) {
-		t.Error("the latency panel does not say track_io_timing is off")
-	}
-	for _, h := range hits {
-		if h.Title == "LATENCY MS" {
-			t.Error("the latency panel reported a hit with timing off")
-		}
-	}
-	if rowsContain(renderHistory(fullHistory()).Rows(), IOTimingOffNote) {
-		t.Error("the note is drawn with timing on")
+	if !rowsContain(renderHistory(v).Rows(), "LATENCY EST") {
+		t.Error("missing estimate label")
 	}
 }
 
@@ -258,7 +246,7 @@ func TestDrawSampleDrawsSectionsAndKPIs(t *testing.T) {
 		"SERVER ACTIVITY", "WAITS", "DATA I/O", "CHECKPOINTS / WAL",
 		"SESSIONS", "TRANSACTIONS/SEC", "CACHE HIT %", "TUPLES/SEC",
 		"ACTIVE SESSIONS BY WAIT TYPE", "TOP WAIT EVENTS",
-		"THROUGHPUT MB/SEC", "LATENCY MS", "BLOCKS READ/SEC BY DATABASE",
+		"THROUGHPUT MB/SEC", "LATENCY EST", "BLOCKS READ/SEC BY DATABASE",
 		"BUFFERS WRITTEN/SEC", "WAL RECORDS/SEC", "WAL WRITES / SYNCS",
 		"Sessions", "151", "Blocked", "TPS", "1234",
 		"Active Sessions", "CPU % of Active", "Read MB/sec", "12.5",
@@ -283,11 +271,11 @@ func TestDrawSampleHiddenOnlyWhenSome(t *testing.T) {
 	}
 }
 
-func TestDrawSampleLatencyWithTimingOff(t *testing.T) {
+func TestDrawSampleLatencyEstimate(t *testing.T) {
 	v := fullSample()
 	v.IOTimingOff = true
-	if !rowsContain(renderSample(v), IOTimingOffNote) {
-		t.Error("the latency panel does not say track_io_timing is off")
+	if !rowsContain(renderSample(v), "LATENCY EST") {
+		t.Error("missing estimate label")
 	}
 }
 
@@ -386,5 +374,14 @@ func TestDrawHistoryHitBucketMapsColumnsToSamples(t *testing.T) {
 		if got := h.Bucket(h.Plot.X); got != -1 {
 			t.Errorf("a column predating the data = bucket %d, want -1", got)
 		}
+	}
+}
+
+func TestSampleLatencyReadSurvivesUnavailableWrite(t *testing.T) {
+	v := fullSample()
+	v.IOLatency.Bars = []charts.Bar{{Label: "read", Short: "Read", Value: 2.5}, {Label: "write", Short: "Write", Value: math.NaN()}}
+	rows := renderSample(v)
+	if !rowsContain(rows, "2.5") || !rowsContain(rows, "n/a") {
+		t.Errorf("expected read estimate and unavailable write: %v", rows)
 	}
 }

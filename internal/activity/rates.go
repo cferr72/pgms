@@ -29,8 +29,7 @@ type Sample struct {
 	// (ioFromCounters), where IOFromBlocks is set.
 	IO           IOActivity
 	IOFromBlocks bool
-	// IOTiming is track_io_timing at the read: off, IO's latencies are 0
-	// because nothing was timed, not because the I/O was fast.
+	// IOTiming is the monitoring session setting, not global timing coverage.
 	IOTiming bool
 
 	Checkpoints CheckpointActivity
@@ -79,6 +78,7 @@ func Derive(prev, cur *Snapshot) Sample {
 	var walWrites, walSyncs, backendSec float64
 	if cur.Version >= pgmo.PostgreSQL16 {
 		d.IOByProcess, s.IO, walWrites, walSyncs = ioDeltas(prev.IO, cur.IO)
+
 		backendSec = backendWritesSec(prev.IO, cur.IO, cur.BlockSize)
 	} else {
 		s.IO, s.IOFromBlocks = ioFromCounters(prev, cur), true
