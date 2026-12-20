@@ -16,7 +16,7 @@ import (
 // newFrameApp is an App as Run leaves it before the first event: buildUI and
 // layoutAll over a w×h test screen.
 func newFrameApp(w, h int) *App {
-	a := &App{cfg: &config.Config{}, focus: focusOnExplorer, statusText: readyStatus}
+	a := &App{cfg: &config.Config{}, statusText: readyStatus}
 	a.setScreen(frameScreen{tuikittest.NewScreen(w, h)})
 	a.buildUI()
 	a.layoutAll()

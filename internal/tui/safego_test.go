@@ -56,6 +56,8 @@ func newTestApp() *App {
 	a := &App{cfg: &config.Config{}}
 	a.explorer = NewObjectExplorer(a)
 	a.panels = layout.NewPanelManager()
+	// The production framed manager: its Focused() is the root focus bit.
+	a.panels.SetFramed(true)
 	// As App.buildUI does; a nil one crashes instead of failing the assertion.
 	a.contextMenu = new(controls.ContextMenu{})
 	a.wireTasks()

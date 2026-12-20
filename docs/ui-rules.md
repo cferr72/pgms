@@ -55,7 +55,7 @@ Added as code lands. Expected first entries:
 
 - **One line between frames, never two or three** (gossms `dbcbd7c`,
   `856b76f`, `8547c18`). The panels share one frame (tuikit
-  `PanelManager.SetFramed`, its focus set by `syncActivePanelFocus`), and
+  `PanelManager.SetFramed`), and
   Object Explorer's frame and theirs share the splitter bar as one border
   (`newVerticalSplitter`, `Splitter.SetJoinedFrames`), drawn after both
   frames so it joins their lines. The explorer's scrollbar is inset
@@ -171,13 +171,26 @@ Added as code lands. Expected first entries:
 - **Object Explorer hides its selection while unfocused**
   (`SetHideInactiveSelection`): the highlight marks where the keys and the
   footer's actions go.
+- **The framed PanelManager's `Focused()` is the only root focus bit**
+  (gossms `6047c02`): true, the panels have the keyboard; false, Object
+  Explorer. App keeps no mirror field. Only `focusPanels`
+  (`explorer.Focus(false)`, then `panels.Focus(true)`) and `focusExplorer`
+  (`explorer.Focus(true)`, `panels.Focus(false)`, then `showExplorer`)
+  change it; the manager activates a newly selected panel with it, so
+  Next/Prev/Ctrl+digit need no resync. Deferred checks snapshot it as a
+  bool (`statusContext.panelsFocused`). Test fixtures use the framed
+  manager (`newTestApp`). The Ctrl+Tab cycle's inner stops are the Query
+  panel's (`enterCtrlCycle`, `stepCtrlCycle`).
 - **Tab routing keeps panel overlays ahead of the main focus ring**
-  (gossms `a048389`). Tab and Shift+Tab (KeyTab+Shift or Backtab) enter
-  Details at its first/last visible part (`focusTabEntry`; a role's tabs at
-  strip/page) and return to Explorer at the opposite boundary; parts the
-  size leaves undrawn are skipped (`objectDetailPane.tabStops`). A hidden
-  Explorer stays skipped, the SQL editor keeps indent/dedent, and an open
-  panel menu takes even Ctrl+Tab.
+  (gossms `a048389`, `2b5ebf9`). Tab and Shift+Tab (KeyTab+Shift or
+  Backtab) enter a panel with several stops through `core.FocusEntrant` —
+  its first stop or its last — and return to Explorer at the opposite
+  boundary: Details (a role's tabs at strip/page; parts the size leaves
+  undrawn are skipped, `objectDetailPane.tabStops`), Plan Compare, Top
+  Queries and Replication. A new multi-stop panel implements `FocusEntry`
+  and joins the assertions in `panel_focus_entry_test.go`. A hidden
+  Explorer stays skipped (the panel's ring wraps), the SQL editor keeps
+  indent/dedent, and an open panel menu takes even Ctrl+Tab.
 - **Below 20x5 the frame is only a resize hint** (`App.screenTooSmall`,
   `undersizeHint`), saying when a dialog is waiting. Keys other than Escape
   and Ctrl+Q do nothing and the clipboard has no target; Escape still

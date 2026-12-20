@@ -87,12 +87,12 @@ func (a *App) handleKey(ev *tcell.EventKey) (quit bool) {
 
 	// Explorer splitter resize (Ctrl+Left/Right), only with explorer focus so
 	// the editor keeps word jump.
-	if a.focus == focusOnExplorer && a.explorerSplit.HandleKey(ev) {
+	if !a.panels.Focused() && a.explorerSplit.HandleKey(ev) {
 		a.layoutAll()
 		return false
 	}
 
-	if a.focus == focusOnExplorer {
+	if !a.panels.Focused() {
 		a.explorer.HandleKey(ev)
 	} else {
 		a.panels.HandleKey(ev)
@@ -132,7 +132,7 @@ func (a *App) handleGlobalKey(ev *tcell.EventKey) (handled, quit bool) {
 			a.panels.HandleKey(ev)
 			return true, false
 		}
-		if a.focus == focusOnExplorer {
+		if !a.panels.Focused() {
 			a.refreshSelected()
 			return true, false
 		}
@@ -158,18 +158,16 @@ func (a *App) handleGlobalKey(ev *tcell.EventKey) (handled, quit bool) {
 		// reserve Ctrl+Tab, they look like plain Tab; Ctrl+Shift+Right/Left and
 		// Ctrl+0..9 are the reliable alternatives.
 		switch {
-		case ev.Modifiers()&tcell.ModCtrl != 0 && reverse:
-			a.cycleFocusReverse()
-			return true, false
 		case ev.Modifiers()&tcell.ModCtrl != 0:
-			a.cycleFocus()
+			a.cycleFocus(reverse)
 			return true, false
-		case a.focus == focusOnExplorer:
-			// Tab enters a panel with parts (Details) at its first, Shift+Tab
-			// at its last (gossms a048389).
+		case !a.panels.Focused():
 			a.focusPanels()
-			if panel, ok := a.panels.ActivePanel().(interface{ focusTabEntry(bool) }); ok {
-				panel.focusTabEntry(reverse)
+			// The panel picks its entry stop by direction: Shift+Tab lands on
+			// its last stop, the one a Tab out of it would leave from
+			// (gossms a048389, 2b5ebf9).
+			if panel, ok := a.panels.ActivePanel().(core.FocusEntrant); ok {
+				panel.FocusEntry(reverse)
 			}
 			return true, false
 		}
@@ -201,7 +199,7 @@ func (a *App) handleGlobalKey(ev *tcell.EventKey) (handled, quit bool) {
 		}
 		// Ctrl+0..9 jumps to panel N from the left, only while a panel has
 		// focus.
-		if a.focus == focusOnPanels && ev.Modifiers()&tcell.ModCtrl != 0 {
+		if a.panels.Focused() && ev.Modifiers()&tcell.ModCtrl != 0 {
 			if r := core.EvRune(ev); r >= '0' && r <= '9' {
 				a.jumpToPanel(int(r - '0'))
 				return true, false
@@ -351,7 +349,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	left := a.explorerSplit.FirstRect()
 	if mx < left.Right() {
 		a.gestureOwner.Arm(ev, ownerExplorer)
-		if a.focus != focusOnExplorer {
+		if a.panels.Focused() {
 			a.focusExplorer()
 		}
 		a.explorer.HandleMouse(ev)
@@ -373,7 +371,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	if db := a.detailBrowser; db != nil && a.panels.ActivePanel() == db && ev.Buttons() == tcell.Button1 {
 		inertParent = db.inertParentAt(mx, my)
 	}
-	if a.focus != focusOnPanels && !inertParent {
+	if !a.panels.Focused() && !inertParent {
 		a.focusPanels()
 	}
 	a.panels.HandleMouse(ev)

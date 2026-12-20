@@ -81,7 +81,7 @@ func TestPanelPopupOwnsKeysAboveExplorerFocus(t *testing.T) {
 	db.grid.SetData([]string{"Value"}, [][]string{{"x"}})
 	a.draw()
 	db.grid.ShowValue()
-	a.focus = focusOnExplorer
+	a.focusExplorer()
 	split := a.explorerSplit.SplitPos()
 	for _, k := range []*tcell.EventKey{key(tcell.KeyRight, tcell.ModCtrl), key(tcell.KeyF5), key(tcell.KeyDown)} {
 		a.handleKey(k)

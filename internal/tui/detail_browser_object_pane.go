@@ -328,10 +328,10 @@ func (p *objectDetailPane) tabStops() []objectDetailZone {
 	return stops
 }
 
-// focusTabEntry lands focus on the view's first visible part (Tab from
-// Object Explorer) or its last (Shift+Tab); a role's tabs enter at their
+// FocusEntry implements core.FocusEntrant: it lands focus on the view's first
+// visible part (Tab from Object Explorer) or its last (Shift+Tab); a role's tabs enter at their
 // strip or page. A plain list or a definition-only view keeps its one part.
-func (db *DetailBrowser) focusTabEntry(reverse bool) {
+func (db *DetailBrowser) FocusEntry(reverse bool) {
 	if p := db.principalPane; p != nil {
 		p.group.FocusEntry(reverse)
 		return
@@ -518,7 +518,7 @@ func drawClipped(s tcell.Screen, r core.Rect, draw func(tcell.Screen)) {
 // the panel to move to, they belong to the App's focus cycle. A composite
 // declines Tab from its last part and Shift+Tab from its first while Object
 // Explorer shows, so the App moves the focus there; it re-enters through
-// focusTabEntry (gossms 30c4947, a048389).
+// FocusEntry (gossms 30c4947, a048389).
 func (p *objectDetailPane) handleKey(ev *tcell.EventKey) bool {
 	db := p.db
 	// A key between two clicks on /.. makes them no double-click.

@@ -162,11 +162,11 @@ func TestTableDetailsComposite(t *testing.T) {
 	if db.HandleKey(paneKey(tcell.KeyBacktab)) || p.focused != objectChild {
 		t.Error("Shift+Tab from the first part kept the focus in the panel")
 	}
-	db.focusTabEntry(false)
+	db.FocusEntry(false)
 	if p.focused != objectSelector {
 		t.Error("Tab entry did not land on the selector")
 	}
-	db.focusTabEntry(true)
+	db.FocusEntry(true)
 	if p.focused != objectChild {
 		t.Error("Shift+Tab entry did not land on the child grid")
 	}

@@ -290,21 +290,21 @@ func TestQueryStatusActions(t *testing.T) {
 func TestQueryCycleFocus(t *testing.T) {
 	a, qp := newQueryApp(t)
 	a.focusExplorer()
-	a.cycleFocus()
-	if a.focus != focusOnPanels || qp.resultsFocused {
+	a.cycleFocus(false)
+	if !a.panels.Focused() || qp.resultsFocused {
 		t.Fatal("explorer -> editor")
 	}
-	a.cycleFocus()
-	if a.focus != focusOnExplorer {
+	a.cycleFocus(false)
+	if a.panels.Focused() {
 		t.Fatal("no results yet: editor -> explorer")
 	}
 	qp.setResult(testResult(), false)
-	a.cycleFocus()
-	a.cycleFocus()
-	if a.focus != focusOnPanels || !qp.resultsFocused {
+	a.cycleFocus(false)
+	a.cycleFocus(false)
+	if !a.panels.Focused() || !qp.resultsFocused {
 		t.Fatal("editor -> results")
 	}
-	a.cycleFocusReverse()
+	a.cycleFocus(true)
 	if qp.resultsFocused {
 		t.Error("reverse: results -> editor")
 	}

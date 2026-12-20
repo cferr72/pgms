@@ -128,9 +128,6 @@ type App struct {
 	// saves is the background config saves (app_saves.go).
 	saves appSaves
 
-	// focus is which half of the window has the keyboard.
-	focus appFocus
-
 	// events is the event loop (tuikit's loop.EventLoop, wired by
 	// eventLoop): it drains wake, coalesces pointer motion and draws. Its
 	// LastButtons is the previous mouse event's button state, which tells a
@@ -177,7 +174,6 @@ const readyStatus = "Ready"
 // NewApp constructs the application.
 func NewApp() *App {
 	a := new(App{
-		focus:      focusOnExplorer,
 		statusText: readyStatus,
 		cfg:        config.Load(),
 	})

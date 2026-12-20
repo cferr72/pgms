@@ -428,6 +428,24 @@ func (p *QueryPanel) setResultsFocused(v bool) {
 	p.syncFocusVisuals()
 }
 
+// enterCtrlCycle selects the stop App's Ctrl+Tab cycle enters the panel at:
+// the results in reverse when there are results to show, otherwise the
+// editor (gossms 6047c02).
+func (p *QueryPanel) enterCtrlCycle(reverse bool) {
+	p.setResultsFocused(reverse && p.tabCount() > 0)
+}
+
+// stepCtrlCycle takes the cycle's inner step: results to editor in reverse,
+// or editor to results forward when there are results. false, with the
+// selection unchanged, means the cycle leaves the panel.
+func (p *QueryPanel) stepCtrlCycle(reverse bool) bool {
+	if reverse != p.resultsFocused || !reverse && p.tabCount() == 0 {
+		return false
+	}
+	p.setResultsFocused(!reverse)
+	return true
+}
+
 // activeResultSet returns the result set the active tab shows, or ok false
 // when the active tab is Messages or there is no result.
 func (p *QueryPanel) activeResultSet() (query.ResultSet, bool) {

@@ -10,7 +10,7 @@ import (
 	"github.com/radix29/tuikit/tuikittest"
 )
 
-// activePanel is a panel that records what syncActivePanelFocus tells it.
+// activePanel is a panel that records what PanelManager tells it.
 type activePanel struct {
 	fakeQueryPanel
 	active bool
@@ -34,12 +34,12 @@ func TestTabTogglesExplorerAndPanels(t *testing.T) {
 	a.focusExplorer()
 
 	a.handleKey(key(tcell.KeyTab))
-	if a.focus != focusOnPanels || !p.active {
-		t.Fatalf("Tab from Explorer: focus %v, panel active %v", a.focus, p.active)
+	if !a.panels.Focused() || !p.active {
+		t.Fatalf("Tab from Explorer: panels focused %v, panel active %v", a.panels.Focused(), p.active)
 	}
 	a.handleKey(key(tcell.KeyTab))
-	if a.focus != focusOnExplorer || p.active {
-		t.Fatalf("Tab from a refusing panel: focus %v, panel active %v", a.focus, p.active)
+	if a.panels.Focused() || p.active {
+		t.Fatalf("Tab from a refusing panel: panels focused %v, panel active %v", a.panels.Focused(), p.active)
 	}
 }
 
@@ -51,12 +51,12 @@ func TestCycleFocusTwoWay(t *testing.T) {
 	for _, mod := range []tcell.ModMask{tcell.ModCtrl, tcell.ModCtrl | tcell.ModShift} {
 		a.focusExplorer()
 		a.handleKey(key(tcell.KeyTab, mod))
-		if a.focus != focusOnPanels {
-			t.Fatalf("mod %v: first step left focus on %v", mod, a.focus)
+		if !a.panels.Focused() {
+			t.Fatalf("mod %v: first step left panels focused %v", mod, a.panels.Focused())
 		}
 		a.handleKey(key(tcell.KeyTab, mod))
-		if a.focus != focusOnExplorer {
-			t.Fatalf("mod %v: second step left focus on %v", mod, a.focus)
+		if a.panels.Focused() {
+			t.Fatalf("mod %v: second step left panels focused %v", mod, a.panels.Focused())
 		}
 	}
 }
@@ -67,20 +67,20 @@ func TestCycleFocusTwoWay(t *testing.T) {
 func TestHiddenExplorerStaysHiddenUntilAskedFor(t *testing.T) {
 	a := newFrameApp(100, 30)
 	a.hideExplorer()
-	if !a.explorerHidden() || a.focus != focusOnPanels {
+	if !a.explorerHidden() || !a.panels.Focused() {
 		t.Fatal("hideExplorer did not hide it and focus the panels")
 	}
 	if r := a.panels.Bounds(); r.X != 0 || r.W != 100 {
 		t.Errorf("panels at %+v with the explorer hidden, want the full width", r)
 	}
 	a.handleKey(key(tcell.KeyTab))
-	a.cycleFocus()
-	a.cycleFocusReverse()
-	if !a.explorerHidden() || a.focus != focusOnPanels {
+	a.cycleFocus(false)
+	a.cycleFocus(true)
+	if !a.explorerHidden() || !a.panels.Focused() {
 		t.Fatal("Tab or the focus cycle reopened the hidden explorer")
 	}
 	a.focusExplorer()
-	if a.explorerHidden() || a.focus != focusOnExplorer {
+	if a.explorerHidden() || a.panels.Focused() {
 		t.Fatal("View > Object Explorer did not show and focus it")
 	}
 }
@@ -95,9 +95,9 @@ func TestNextPrevPanelSyncActiveFocus(t *testing.T) {
 
 	a.focusExplorer()
 	a.nextPanel()
-	if a.panels.ActiveIndex() != 2 || p2.active || a.focus != focusOnExplorer {
-		t.Fatalf("nextPanel from Explorer: index %d, p2.active %v, focus %v",
-			a.panels.ActiveIndex(), p2.active, a.focus)
+	if a.panels.ActiveIndex() != 2 || p2.active || a.panels.Focused() {
+		t.Fatalf("nextPanel from Explorer: index %d, p2.active %v, panels focused %v",
+			a.panels.ActiveIndex(), p2.active, a.panels.Focused())
 	}
 	a.prevPanel()
 	if a.panels.ActiveIndex() != 1 || p1.active {
@@ -171,7 +171,7 @@ type entryPanel struct {
 	entries []bool
 }
 
-func (p *entryPanel) focusTabEntry(reverse bool) { p.entries = append(p.entries, reverse) }
+func (p *entryPanel) FocusEntry(reverse bool) { p.entries = append(p.entries, reverse) }
 
 // Tab from Explorer enters a panel with parts at its first, Shift+Tab (as
 // KeyTab+ModShift or Backtab) at its last (gossms a048389).
@@ -182,8 +182,8 @@ func TestTabFromExplorerEntersAtTheBoundary(t *testing.T) {
 	for _, ev := range []*tcell.EventKey{key(tcell.KeyTab), key(tcell.KeyTab, tcell.ModShift), key(tcell.KeyBacktab)} {
 		a.focusExplorer()
 		a.handleKey(ev)
-		if a.focus != focusOnPanels || !p.active {
-			t.Fatalf("%v from Explorer: focus %v, panel active %v", ev.Name(), a.focus, p.active)
+		if !a.panels.Focused() || !p.active {
+			t.Fatalf("%v from Explorer: panels focused %v, panel active %v", ev.Name(), a.panels.Focused(), p.active)
 		}
 	}
 	if want := []bool{false, true, true}; !slices.Equal(p.entries, want) {
@@ -191,8 +191,8 @@ func TestTabFromExplorerEntersAtTheBoundary(t *testing.T) {
 	}
 	// A panel refusing Shift+Tab hands the focus back to Explorer.
 	a.handleKey(key(tcell.KeyBacktab))
-	if a.focus != focusOnExplorer {
-		t.Errorf("Shift+Tab from a refusing panel left focus on %v", a.focus)
+	if a.panels.Focused() {
+		t.Errorf("Shift+Tab from a refusing panel left panels focused %v", a.panels.Focused())
 	}
 }
 
@@ -211,7 +211,7 @@ func TestUndersizeShowsTheHintAndBlocksInput(t *testing.T) {
 				a.handleKey(ev)
 			}
 			a.modals.Sync()
-			if a.focus != focusOnExplorer || a.menuBar.OverlayActive() || a.panels.Count() != n ||
+			if a.panels.Focused() || a.menuBar.OverlayActive() || a.panels.Count() != n ||
 				a.modals.Top() != nil || a.activeClipboardTarget() != nil {
 				t.Fatal("an undersize App acted on input it does not show")
 			}

@@ -53,7 +53,7 @@ func (d *ReplicationDashboard) SetBounds(x, y, w, h int) {
 		sec.grid.SetBounds(sec.rect.X, sec.rect.Y, sec.rect.W, sec.rect.H)
 	}
 	if !rdGridHasDataSpace(d.sections[d.focus].rect) {
-		d.focusTabEntry(false)
+		d.FocusEntry(false)
 	}
 }
 
@@ -241,9 +241,9 @@ func (d *ReplicationDashboard) shownSections() []int {
 	return out
 }
 
-// focusTabEntry lands focus on the first shown section, or the last when
-// reverse (Shift+Tab from Object Explorer).
-func (d *ReplicationDashboard) focusTabEntry(reverse bool) {
+// FocusEntry implements core.FocusEntrant: it lands focus on the first shown
+// section (Tab from Object Explorer), or the last when reverse (Shift+Tab).
+func (d *ReplicationDashboard) FocusEntry(reverse bool) {
 	shown := d.shownSections()
 	switch {
 	case len(shown) == 0:

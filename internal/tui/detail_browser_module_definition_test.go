@@ -195,7 +195,7 @@ func TestObjectDefinitionThroughTheApp(t *testing.T) {
 	}
 
 	a.handleKey(key(tcell.KeyTab))
-	if a.focus != focusOnExplorer || ed.Focused() {
+	if a.panels.Focused() || ed.Focused() {
 		t.Error("Tab did not return the focus to Object Explorer")
 	}
 }

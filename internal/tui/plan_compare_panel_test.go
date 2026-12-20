@@ -107,7 +107,7 @@ func TestComparePanelSaysWhenNothingDiffers(t *testing.T) {
 }
 
 // TestComparePanelTabLeavesOnTheSecondPress — App only moves focus out of a
-// panel that declines the key.
+// panel that declines the key, and enters it again through FocusEntry.
 func TestComparePanelTabLeavesOnTheSecondPress(t *testing.T) {
 	a := newTestApp()
 	plan := mustParsePlan(t, comparePlanJSON("orders_date", 10, 1))
@@ -125,8 +125,10 @@ func TestComparePanelTabLeavesOnTheSecondPress(t *testing.T) {
 	if tab() {
 		t.Error("the second Tab was consumed — the panel is a keyboard trap")
 	}
+	// Re-entry is App's FocusEntry, by direction (gossms 2b5ebf9).
+	p.FocusEntry(false)
 	if p.focusOps {
-		t.Error("leaving did not reset focus to the property grid")
+		t.Error("Tab entry did not land on the property grid")
 	}
 }
 

@@ -25,15 +25,8 @@ func (p *TopQueriesPanel) HandleKey(ev *tcell.EventKey) bool {
 		p.sel.RunCell(tqToolRefresh)
 		return true
 	}
-	// Tab: the ranking -> the details -> out of the panel (false, so App
-	// moves focus on).
-	if ev.Key() == tcell.KeyTab {
-		if p.focus == tqFocusReport {
-			p.setFocus(tqFocusDetails)
-			return true
-		}
-		p.setFocus(tqFocusReport)
-		return false
+	if dir := core.TabDirection(ev); dir != 0 {
+		return p.tab(dir < 0)
 	}
 	if p.chartSplit.HandleKey(ev) || p.detailSplit.HandleKey(ev) {
 		p.layoutChildren()
@@ -69,6 +62,33 @@ func (p *TopQueriesPanel) focusedGrid() *controls.DataGrid {
 func (p *TopQueriesPanel) setFocus(f tqFocus) {
 	p.focus = f
 	p.applyFocus()
+}
+
+// tab steps Tab (the ranking -> the details) or Shift+Tab (back) and is
+// false past either end, so App moves focus to Object Explorer; it re-enters
+// through FocusEntry. With Explorer hidden the step wraps instead.
+func (p *TopQueriesPanel) tab(reverse bool) bool {
+	switch {
+	case !reverse && p.focus == tqFocusReport:
+		p.setFocus(tqFocusDetails)
+	case reverse && p.focus == tqFocusDetails:
+		p.setFocus(tqFocusReport)
+	case p.app.explorerHidden():
+		p.FocusEntry(reverse)
+	default:
+		return false
+	}
+	return true
+}
+
+// FocusEntry implements core.FocusEntrant: Tab from Object Explorer enters
+// the ranking, Shift+Tab the details (gossms 2b5ebf9).
+func (p *TopQueriesPanel) FocusEntry(reverse bool) {
+	if reverse {
+		p.setFocus(tqFocusDetails)
+	} else {
+		p.setFocus(tqFocusReport)
+	}
 }
 
 // HandleMouse routes a mouse event to the sub-region that owns it: a press

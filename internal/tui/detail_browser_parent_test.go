@@ -209,8 +209,8 @@ func TestDetailsInertParentClickKeepsTheExplorerFocus(t *testing.T) {
 	a.focusExplorer()
 	b := pane.grid.Bounds()
 	a.testClickAt(b.X+1, b.Y+1)
-	if a.focus != focusOnExplorer || a.explorer.Selected() != st.root || pane.currentNode != st.root {
-		t.Fatalf("an inert /.. click moved the focus (%v) or the selection (%v)", a.focus, a.explorer.Selected().label)
+	if a.panels.Focused() || a.explorer.Selected() != st.root || pane.currentNode != st.root {
+		t.Fatalf("an inert /.. click moved the focus (panels %v) or the selection (%v)", a.panels.Focused(), a.explorer.Selected().label)
 	}
 }
 

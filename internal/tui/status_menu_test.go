@@ -255,8 +255,8 @@ func TestStatusHiddenExplorerOffersObjectExplorer(t *testing.T) {
 		t.Fatalf("hidden explorer: %v has no ObjectExplorer", statusLabels(a))
 	}
 	a.statusMenu.RunCell(i)
-	if a.explorerHidden() || a.focus != focusOnExplorer {
-		t.Fatalf("ObjectExplorer: hidden %v, focus %v", a.explorerHidden(), a.focus)
+	if a.explorerHidden() || a.panels.Focused() {
+		t.Fatalf("ObjectExplorer: hidden %v, panels focused %v", a.explorerHidden(), a.panels.Focused())
 	}
 }
 

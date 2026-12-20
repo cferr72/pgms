@@ -510,13 +510,8 @@ func (p *PlanComparePanel) HandleKey(ev *tcell.EventKey) bool {
 			return true
 		}
 	}
-	if ev.Key() == tcell.KeyTab {
-		if !p.focusOps {
-			p.setFocus(true)
-			return true
-		}
-		p.setFocus(false)
-		return false
+	if dir := core.TabDirection(ev); dir != 0 {
+		return p.tab(dir < 0)
 	}
 	if p.split.HandleKey(ev) {
 		p.layoutChildren()
@@ -549,6 +544,25 @@ func (p *PlanComparePanel) setFocus(ops bool) {
 	p.focusOps = ops
 	p.applyFocus()
 }
+
+// tab steps Tab (the properties -> the operators) or Shift+Tab (back) and is
+// false past either end, so App moves focus to Object Explorer; it re-enters
+// through FocusEntry. With Explorer hidden the step wraps instead.
+func (p *PlanComparePanel) tab(reverse bool) bool {
+	switch {
+	case reverse == p.focusOps:
+		p.setFocus(!reverse)
+	case p.app.explorerHidden():
+		p.FocusEntry(reverse)
+	default:
+		return false
+	}
+	return true
+}
+
+// FocusEntry implements core.FocusEntrant: Tab from Object Explorer enters
+// the first grid, Shift+Tab the last (gossms 2b5ebf9).
+func (p *PlanComparePanel) FocusEntry(reverse bool) { p.setFocus(reverse) }
 
 // HandleMouse routes by sub-region: the press claims the gesture, and the
 // release goes to every latch-bearing child wherever the pointer ended up.
