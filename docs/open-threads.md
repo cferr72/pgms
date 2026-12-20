@@ -690,12 +690,12 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P11.2 dashboards: what they leave out
 
-- **Investigate small latency values rounded to 0.0 ms**: manual B07
-  acceptance observed values displayed as 0.0 ms, possibly due to rounding.
-  Positive latency rendering was not conclusively verified visually.
-- **Investigate visibility on the latency history scale**: the fixed 0–50 ms
-  scale may make small positive values invisible. Manual B07 acceptance did
-  not conclusively verify positive latency rendering on the chart.
+- **Latency history outliers compress small values**: the adaptive scale
+  includes all retained values, so a large outlier can make smaller values
+  difficult to see until it leaves history. Scale contraction after removing
+  an outlier was not independently verified visually during B08 acceptance.
+- **Latency Sample bars retain a 0–50 ms reference scale**: values beyond
+  the scale are clipped as bars, though their numeric readouts remain visible.
 - **No per-relation I/O view on 15** (`pg_statio_*`): it is per database,
   so a cluster-wide view needs a pool per database; the plan's "`pg_statio_*`
   on 15" is the cluster's blocks from `pg_stat_database` and
