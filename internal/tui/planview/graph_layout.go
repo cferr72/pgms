@@ -41,6 +41,8 @@ type graphLayout struct {
 	rects   map[int]core.Rect // node ID -> placed rect, for hit-testing/navigation
 	canvasW int
 	canvasH int
+	lines   map[graphPoint]uint8
+	arrows  []graphPoint
 }
 
 // layoutGraph places root's node tree on a virtual canvas. A pure function
@@ -93,5 +95,82 @@ func layoutGraph(root *explain.Node, tileH int) *graphLayout {
 			})
 		}
 	}
+	g.buildConnectors()
 	return g
+}
+
+type graphPoint struct{ x, y int }
+
+const (
+	lineLeft uint8 = 1 << iota
+	lineRight
+	lineUp
+	lineDown
+)
+
+func (g *graphLayout) buildConnectors() {
+	g.lines = make(map[graphPoint]uint8)
+	link := func(x, y, endX, endY int) {
+		dx, dy := 0, 0
+		forward, back := lineRight, lineLeft
+		switch {
+		case x < endX:
+			dx = 1
+		case x > endX:
+			dx, forward, back = -1, lineLeft, lineRight
+		case y < endY:
+			dy, forward, back = 1, lineDown, lineUp
+		case y > endY:
+			dy, forward, back = -1, lineUp, lineDown
+		}
+		for x != endX || y != endY {
+			g.lines[graphPoint{x, y}] |= forward
+			x, y = x+dx, y+dy
+			g.lines[graphPoint{x, y}] |= back
+		}
+	}
+	// Each parent's children are adjacent in edges. Draw their common trunk
+	// once, joining direction bits instead of overwriting elbows and tees.
+	for i := 0; i < len(g.edges); {
+		e := g.edges[i]
+		j, top, bottom := i, e.y1, e.y1
+		for j < len(g.edges) && g.edges[j].x1 == e.x1 && g.edges[j].y1 == e.y1 {
+			top, bottom = min(top, g.edges[j].y2), max(bottom, g.edges[j].y2)
+			j++
+		}
+		link(e.x1, e.y1, e.midX, e.y1)
+		link(e.midX, top, e.midX, bottom)
+		g.arrows = append(g.arrows, graphPoint{e.x1, e.y1})
+		for _, child := range g.edges[i:j] {
+			link(child.midX, child.y2, child.x2-1, child.y2)
+		}
+		i = j
+	}
+}
+
+func connectorRune(bits uint8) rune {
+	switch bits {
+	case lineUp, lineDown, lineUp | lineDown:
+		return '│'
+	case lineRight | lineDown:
+		return '┌'
+	case lineLeft | lineDown:
+		return '┐'
+	case lineRight | lineUp:
+		return '└'
+	case lineLeft | lineUp:
+		return '┘'
+	case lineUp | lineDown | lineRight:
+		return '├'
+	case lineUp | lineDown | lineLeft:
+		return '┤'
+	case lineLeft | lineRight | lineDown:
+		return '┬'
+	case lineLeft | lineRight | lineUp:
+		return '┴'
+	case lineLeft | lineRight | lineUp | lineDown:
+		return '┼'
+	default:
+		return '─'
+	}
 }

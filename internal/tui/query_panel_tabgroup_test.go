@@ -94,20 +94,29 @@ func TestQueryResultsTabGroupHostsAllViewsThroughApp(t *testing.T) {
 					t.Fatal("an active-strip click took focus or changed the selection")
 				}
 				click(a, rects.Content.X+5, rects.Content.Y+2+index)
+				// A plan page is a clipboard host: the target is its own focused
+				// child (the operator page), as gossms routes it.
+				wantTarget := any(child)
+				if child == qp.planView {
+					wantTarget = qp.planView.FocusedClipboardTarget()
+				}
 				if !qp.resultsHasFocus() || !child.(core.Focusable).Focused() ||
-					qp.editor.Focused() || any(a.activeClipboardTarget()) != child {
+					qp.editor.Focused() || wantTarget == nil || any(a.activeClipboardTarget()) != wantTarget {
 					t.Fatalf("page %d does not own focus and the clipboard", index)
 				}
 				click(a, bar.Segments()[index][0].X+1, bar.Bounds().Y)
-				if !child.(core.Focusable).Focused() || any(a.activeClipboardTarget()) != child {
+				if !child.(core.Focusable).Focused() || any(a.activeClipboardTarget()) != wantTarget {
 					t.Fatal("a strip click introduced a hidden inner focus stop")
 				}
 				switch index {
 				case 2:
-					a.handleKey(tuikitKeyRune('3'))
+					clickPlanViewTab(t, qp.planView, "JSON", func(ev *tcell.EventMouse) bool {
+						a.handleMouse(ev)
+						return true
+					})
 					a.draw()
 					if !strings.Contains(screen.Snapshot(), `"Node Type"`) {
-						t.Fatal("the hosted plan did not take its JSON-tab key")
+						t.Fatal("the hosted PlanView did not select or draw JSON")
 					}
 					a.handleKey(key(tcell.KeyEscape))
 				case 3:

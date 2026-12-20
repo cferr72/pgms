@@ -56,11 +56,14 @@ func main() {
 			w, h := s.Size()
 			view.SetBounds(0, 0, w, h)
 		case *tcell.EventKey:
-			// 'q' is the harness's; the control shouldn't own it.
-			if e.Key() == tcell.KeyCtrlQ || (core.EvRune(e) == 'q' && e.Modifiers() == 0) {
+			// Ctrl+Q is the harness's, and so is a 'q' the control declines:
+			// typed into Find, a 'q' is the query's.
+			if e.Key() == tcell.KeyCtrlQ {
 				return
 			}
-			view.HandleKey(e)
+			if !view.HandleKey(e) && core.EvRune(e) == 'q' && e.Modifiers() == 0 {
+				return
+			}
 		case *tcell.EventMouse:
 			view.HandleMouse(e)
 		}

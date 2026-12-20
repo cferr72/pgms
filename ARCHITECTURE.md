@@ -153,7 +153,7 @@ pgms/
 │       ├── generate_scripts_dialog.go # Generate Scripts... on a database: General (engine pgMS or the local pg_dump --schema-only, privileges, query window or file) and Objects (scripting.ObjectGroups ticks); runs as a Background Task
 │       ├── sqledit/         # what makes a tuikit editor a PostgreSQL editor: highlighter, line states, Ctrl+Enter statement, indent, word rules
 │       ├── sqlparse/        # completion scope: tokens, cursor context, the query tree (CTEs, derived tables, aliases, set operations, DML targets), clause state, the incremental statement-span cache
-│       ├── planview/        # EXPLAIN viewer control: graph, tree, JSON, text tabs
+│       ├── planview/        # EXPLAIN viewer control: a native TabGroup of Plan, Tree, JSON, Text and Summary pages; Plan/Tree share one operator child (operator_page.go) with Node Properties; toolbar commands (commands.go)
 │       ├── dashboard/       # Activity Monitor dashboard layouts over a plain view model
 │       ├── gate/            # may this connection be offered this action? privileges and role attributes; fails open
 │       │
@@ -282,14 +282,14 @@ pgms/
 │       ├── profile_dialog.go # names a saved connection for the command line and sets its operation ceiling (Connect's Profile...)
 │       ├── plan_compare_open.go # Compare Showplan... (against a .json plan) and Compare with ▸ (another open plan): the Query menu's and a plan's right-click menu
 │       ├── plan_compare_panel.go # PlanComparePanel: two plans' statement properties and paired nodes (explain.CompareStatements), per-side statement pickers, Enter opens a side's plan at the node
-│       ├── plan_panel.go    # PlanPanel: a top-level window over one planview.PlanView (Top Queries' Show Plan, the Execution Plan tab's Expand, File > Open of a .json plan), openPlanPanel; Save writes its .json
+│       ├── plan_panel.go    # PlanPanel: a top-level window over one planview.PlanView (Top Queries' Show Plan, the Execution Plan tab's Open Source Plan in New Panel, File > Open of a .json plan), openPlanPanel; Save writes its .json
 │       ├── progress_job.go  # runWithProgress: a menu-driven write behind tuikit's progress dialog (Cancel, the reveal delay, serverWriteTimeout)
 │       ├── query_panel.go   # QueryPanel (P9.4): editor over results behind a splitter, its connection/session/transaction-state fields, Results To Grid/Text/File mode, Dirty/Text, layout, focus
 │       ├── query_panel_draw.go # the connection bar (server | user (pid) | database | transaction state), the results status line (the grid's own row, the TabGroup's footer under the other pages) and its Max fetch rows alert
 │       ├── query_panel_exec.go # Execute/Execute Selection on the session in the background, Cancel (cancel request), Reconnect, Close, endTransaction, setResult
 │       ├── query_panel_input.go # keys (F5, Ctrl+Enter, Ctrl+R, Ctrl+PgUp/PgDn, splitter) and mouse routing with drag zones: editor, splitter, toolbar, or the results TabGroup (which owns capture inside the results area)
 │       ├── query_panel_export.go # Results To File (the destination asked first, rows streamed to CSV through a temp file committed only by a clean run) and Export Results (the set on screen, in the order shown, to CSV/TSV/JSON/XML; gokit export, kinds by type OID)
-│       ├── query_panel_plan.go # Query > Estimated Execution Plan and Actual Execution Plan (toolbar Est.Plan / Act.Plan): the Execution Plan tab (a planview.PlanView, Expand to a PlanPanel), the prompt before an actual plan of a script that writes
+│       ├── query_panel_plan.go # Query > Estimated Execution Plan and Actual Execution Plan (toolbar Est.Plan / Act.Plan): the Execution Plan tab (a planview.PlanView, Open Source Plan in New Panel to a PlanPanel at the selected node), the prompt before an actual plan of a script that writes
 │       ├── query_panel_session.go # the session settings toolbar under the connection bar (P9.8): Database picker (a new connection — no USE; Use Database on a database node, the active window's database emphasised), search_path and statement_timeout (set_config, set again on the next session), Autocommit off (psql's); the Query menu's items for them
 │       ├── query_panel_sort.go # the results grid's native sort bound to typed comparison (DataGrid.OnSortRequest): by type OID (integers, floats, numeric exactly, timestamptz by instant, NULL last), display-only permutation, large sets off the UI goroutine
 │       ├── query_panel_tabs.go # result tabs as one persistent controls.TabGroup (bindResultTabs): a page per set borrowing the shared grid (or text), the Execution Plan and Messages as children of their own (error lines coloured, Enter/double-click goes to the error's line), alignment by column kind

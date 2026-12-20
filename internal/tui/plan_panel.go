@@ -4,13 +4,14 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/explain"
 	"github.com/radix29/pgms/internal/tui/planview"
+	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/layout"
 )
 
 // PlanPanel is a top-level window showing one EXPLAIN plan in its own
 // planview.PlanView: Top Queries' Show Plan and a query window's Execution
-// Plan tab's "[ Expand ]" open one (gossms's PlanPanel).
+// Plan tab's Open Source Plan in New Panel open one (gossms's PlanPanel).
 // Every Show Plan creates a new PlanPanel. It's an ordinary closable panel
 // (no Closable() override), so it gets the tab bar's [x] like a Query window.
 type PlanPanel struct {
@@ -33,8 +34,8 @@ func NewPlanPanel(app *App, title string, plan *explain.Plan) *PlanPanel {
 	v.OnStatus = app.setStatus
 	v.SetPlan(plan)
 	pp := new(PlanPanel{title: title, planView: v, frame: layout.NewTitleFrame(v)})
-	v.OnContextMenu = func(x, y int) { app.showPlanContextMenu(x, y, pp) }
-	v.OnTextContextMenu = func(x, y int) { app.showClipboardMenu(v, x, y) }
+	v.OnContextMenu = func(x, y int, items []controls.MenuItem) { app.showPlanContextMenu(x, y, pp, items...) }
+	v.OnTextContextMenu = app.showClipboardMenu
 	return pp
 }
 
@@ -50,11 +51,14 @@ func (a *App) openPlanPanel(title string, data []byte) error {
 }
 
 // openParsedPlanPanel opens plan, already parsed, in a new PlanPanel titled
-// title, focused: the Execution Plan tab's "[ Expand ]" hands its own over.
-func (a *App) openParsedPlanPanel(title string, plan *explain.Plan) {
-	a.panels.SetActiveIndex(a.panels.AddPanel(NewPlanPanel(a, title, plan)))
+// title, focused, and returns it: the Execution Plan tab's Open Source Plan
+// in New Panel hands its own over, then selects the node it had selected.
+func (a *App) openParsedPlanPanel(title string, plan *explain.Plan) *PlanPanel {
+	pp := NewPlanPanel(a, title, plan)
+	a.panels.SetActiveIndex(a.panels.AddPanel(pp))
 	a.focusPanels()
 	a.setStatus("Opened " + title)
+	return pp
 }
 
 // Title returns the panel's tab/window title (Panel interface).
@@ -98,6 +102,8 @@ func (pp *PlanPanel) HandleMouse(ev *tcell.EventMouse) bool { return pp.planView
 // OverlayActive implements layout.OverlayPanel (PlanView's summary popup).
 func (pp *PlanPanel) OverlayActive() bool { return pp.planView.OverlayActive() }
 
-// FocusedClipboardTarget implements core.ClipboardHost: the wrapped PlanView,
-// whose text views are the panel's only copyable content.
-func (pp *PlanPanel) FocusedClipboardTarget() core.ClipboardTarget { return pp.planView }
+// FocusedClipboardTarget implements core.ClipboardHost for the current plan
+// child (PlanView.FocusedClipboardTarget).
+func (pp *PlanPanel) FocusedClipboardTarget() core.ClipboardTarget {
+	return pp.planView.FocusedClipboardTarget()
+}

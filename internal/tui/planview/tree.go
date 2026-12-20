@@ -13,339 +13,304 @@ import (
 	"github.com/radix29/tuikit/theme"
 )
 
-// bottomSectionHeight caps the Properties/Summary section's rows, even on a
-// tall terminal; it's supplementary.
-const bottomSectionHeight = 12
-
-// bottomMode selects what the Tree tab's bottom section shows; 'o' cycles it.
-type bottomMode int
-
-const (
-	bottomHidden bottomMode = iota
-	bottomProperties
-	bottomSummary
-)
-
 // treeRow is one visible row of the flattened node tree.
 type treeRow struct {
-	node    *explain.Node
-	depth   int
-	lastSib bool // true if this is the last child of its parent
-	// continuation has length depth-1 (empty for depth 0 and 1): for each
-	// ancestor strictly between the root and this node's parent, whether it
-	// still has a pending sibling, i.e. "│" (true) or blank (false) there.
-	continuation []bool
+	node      *explain.Node
+	depth     int
+	prefix    string
+	widthKey  treeWidthKey
+	textWidth int
 }
 
-var treePrefixLayout = core.TreePrefixLayout{ChildLeaf: 3, LevelWidth: 3}
+type treeWidthKey struct {
+	nodeType, joinType, strategy, subplan string
+	relation, schema, alias, index, badge string
+	share, planRows, actualRows           float64
+	loops                                 int64
+	processes, properties                 int
+	analyzed, parallel, collapsed         bool
+}
 
-// treeState holds the Tree tab's view state: flattened rows, scroll, collapsed
-// nodes.
+// Indent 1 and LevelWidth 4 put each child's connector under the parent's +/- sign
+// (the row text is "[-] ", so the sign sits one column right of the "[").
+var treePrefixLayout = core.TreePrefixLayout{Indent: 1, ChildLeaf: 3, LevelWidth: 4}
+
 type treeState struct {
 	rows      []treeRow
-	scroll    int
-	collapsed map[int]bool // node ID -> collapsed; absent = expanded (default)
+	vp        core.Viewport
+	collapsed map[int]bool
 }
 
-// rebuildTreeRows re-flattens the statement's tree, respecting collapsed state,
-// on any plan, statement or expand/collapse change.
+func (v *PlanView) treeView() *core.Viewport {
+	vp := &v.treeSt.vp
+	oldW, oldH := vp.Visible()
+	idx := v.selectedRowIndex()
+	wasVisible := idx >= vp.Y && idx < vp.Y+oldH
+	var title core.Rect
+	if wasVisible {
+		title = v.treeRowTitleRect(idx)
+		right := min(title.Right(), vp.X+oldW)
+		title.X = max(title.X, vp.X)
+		title.W = right - title.X
+	}
+	vp.View = v.operators.surfaceRect
+	vp.BarsInside = vp.View.W > 2 && vp.View.H > 1
+	vp.FrameRight, vp.FrameBottom = true, v.frameBottom
+	vp.ContentW, vp.ContentH = 0, len(v.treeSt.rows)
+	for i := range v.treeSt.rows {
+		row := &v.treeSt.rows[i]
+		n := row.node
+		share := v.nodeShare(n)
+		// The fields the row's text is made of, not the text: formatting it
+		// for every row of an unchanged viewport is what the key saves.
+		key := treeWidthKey{nodeType: n.NodeType, joinType: n.JoinType, strategy: n.Strategy,
+			subplan: n.SubplanName, relation: n.RelationName, schema: n.Schema, alias: n.Alias,
+			index: n.IndexName, badge: operatorBadge(n, share), share: share, planRows: n.PlanRows,
+			actualRows: n.ActualRows, loops: n.ActualLoops, processes: n.Processes,
+			properties: len(n.Properties), analyzed: n.Analyzed, parallel: n.ParallelAware,
+			collapsed: v.treeSt.collapsed[n.ID]}
+		if row.textWidth == 0 || row.widthKey != key {
+			row.widthKey = key
+			row.textWidth = core.DisplayWidth(v.treeRowText(*row))
+		}
+		vp.ContentW = max(vp.ContentW, row.textWidth)
+	}
+	vp.Clamp()
+	w, h := vp.Visible()
+	if wasVisible && h < oldH {
+		vp.EnsureVisible(core.Rect{X: vp.X, Y: idx, W: 1, H: 1})
+	}
+	if wasVisible && w > 0 && w < oldW && title.W > 0 {
+		vp.EnsureVisible(title)
+	}
+	return vp
+}
+
 func (v *PlanView) rebuildTreeRows() {
-	v.treeSt.rows = v.treeSt.rows[:0]
+	v.treeSt.rows = nil
 	st := v.currentStatement()
 	if st == nil || st.Root == nil {
 		return
 	}
-	var walk func(n *explain.Node, depth int, lastSib bool, cont []bool)
-	walk = func(n *explain.Node, depth int, lastSib bool, cont []bool) {
-		v.treeSt.rows = append(v.treeSt.rows, treeRow{node: n, depth: depth, lastSib: lastSib, continuation: cont})
+	var depths []int
+	var walk func(*explain.Node, int)
+	walk = func(n *explain.Node, depth int) {
+		v.treeSt.rows = append(v.treeSt.rows, treeRow{node: n, depth: depth})
+		depths = append(depths, depth)
 		if v.treeSt.collapsed[n.ID] {
 			return
 		}
-		var childCont []bool
-		if depth > 0 { // the root contributes no continuation column — see the doc above
-			childCont = append(append([]bool(nil), cont...), !lastSib)
-		}
-		for i, c := range n.Children {
-			walk(c, depth+1, i == len(n.Children)-1, childCont)
+		for _, child := range n.Children {
+			walk(child, depth+1)
 		}
 	}
-	walk(st.Root, 0, true, nil)
-	// Clamped to the last full page, not len(rows): scrolled to 1, a collapse
-	// that lets every row fit otherwise hid the first row with no scrollbar
-	// drawn. Before the first layout H is 0, which bounds scroll by len(rows);
-	// ensureTreeRowVisible clamps again on the next move.
-	v.treeSt.scroll = core.Clamp(v.treeSt.scroll, 0, max(0, len(v.treeSt.rows)-v.treePaneRect.H))
-}
-
-// layoutTree computes the Tree tab's layout: a 1-row metrics header, a
-// tree|details split, and (unless bottomMode is hidden) a bottom section.
-func (v *PlanView) layoutTree() {
-	r := v.contentRect
-	if r.H <= 0 || r.W <= 0 {
-		v.treeHeaderRect, v.treePaneRect, v.detailsPaneRect = core.Rect{}, core.Rect{}, core.Rect{}
-		v.detailsHeaderRect, v.detailsContentRect = core.Rect{}, core.Rect{}
-		v.bottomHeaderRect, v.bottomRect = core.Rect{}, core.Rect{}
-		return
+	walk(st.Root, 0)
+	for row, prefix := range treePrefixLayout.Prefixes(depths) {
+		v.treeSt.rows[row].prefix = prefix
 	}
-	y := r.Y
-	v.treeHeaderRect = core.Rect{X: r.X, Y: y, W: r.W, H: 1}
-	y++
-
-	remaining := r.Bottom() - y
-	bottomTotal := 0
-	if v.bottomMode != bottomHidden && remaining > 4 {
-		bottomTotal = core.Clamp(remaining/3, 4, bottomSectionHeight)
-	}
-	midH := remaining - bottomTotal
-
-	v.treeSplit.SetBounds(r.X, y, r.W, midH)
-	v.treePaneRect = v.treeSplit.FirstRect()
-	v.detailsPaneRect = v.treeSplit.SecondRect()
-	v.detailsHeaderRect, v.detailsContentRect = core.Rect{}, core.Rect{}
-	if dr := v.detailsPaneRect; dr.H > 1 {
-		v.detailsHeaderRect = core.Rect{X: dr.X, Y: dr.Y, W: dr.W, H: 1}
-		v.detailsContentRect = core.Rect{X: dr.X, Y: dr.Y + 1, W: dr.W, H: dr.H - 1}
-	} else {
-		v.detailsContentRect = dr
-	}
-	y += midH
-
-	v.bottomHeaderRect, v.bottomRect = core.Rect{}, core.Rect{}
-	if bottomTotal > 1 {
-		v.bottomHeaderRect = core.Rect{X: r.X, Y: y, W: r.W, H: 1}
-		v.bottomRect = core.Rect{X: r.X, Y: y + 1, W: r.W, H: bottomTotal - 1}
-	}
-	// The summary grid is bounded here, not in drawSummary: mouse routing
-	// hit-tests the grid's rect, so a click before the first frame would hit
-	// stale bounds.
-	v.summarySt.grid.SetBounds(v.bottomRect.X, v.bottomRect.Y, v.bottomRect.W, v.bottomRect.H)
+	v.treeView()
 }
 
 // expensiveCostThreshold is the share cutoff above which a node is flagged
 // expensive (🔴 badge, red border/text) on Plan tiles and Tree rows, as in
 // gossms. Half and a quarter of it add 🟠 and 🟡 badges only (no border or
-// text color), and lose to a ⚠ warning badge where 🔴 wins over it.
+// text color).
 const expensiveCostThreshold = 0.80
 
 // costAtLeast reports whether share fraction pct reaches threshold as the
-// views display it: the whole percent "%.0f" prints, not the raw fraction.
+// rounded percentage shown beside it does, so badge and figure agree.
 // Compared raw, a 19.6% node showed "(20%)" without its 🟡 and a 79.6% one
-// "80%" without 🔴. RoundToEven is fmt's own rounding of an exact half.
+// "(80%)" without its 🔴.
 func costAtLeast(pct, threshold float64) bool {
 	return math.RoundToEven(pct*100) >= math.RoundToEven(threshold*100)
+}
+
+// operatorBadge is a node's badge: at most one of share and warning, the 🔴
+// of an expensive node first, then a warning's ⚠, then 🟠 and 🟡 for half and
+// a quarter of the expensive share; "" for none.
+func operatorBadge(n *explain.Node, share float64) string {
+	switch {
+	case costAtLeast(share, expensiveCostThreshold):
+		return "🔴"
+	case len(n.Warnings) > 0:
+		return "⚠"
+	case costAtLeast(share, expensiveCostThreshold/2):
+		return "🟠"
+	case costAtLeast(share, expensiveCostThreshold/4):
+		return "🟡"
+	default:
+		return ""
+	}
+}
+
+// shareCache memoizes Statement.TimeShare's denominator, the statement's
+// total own time, for the statement and root it was counted on: nodeShare
+// runs for every row and tile drawn, and recounting it each time made a
+// frame quadratic in the plan's size.
+type shareCache struct {
+	st    *explain.Statement
+	root  *explain.Node
+	timed bool
+	total time.Duration
 }
 
 // nodeShare returns n's share of the statement, the figure tiles and rows
 // show and badges rank by: of its time on a timed plan (EXPLAIN ANALYZE),
 // where time is what a reader is after, else of its estimated cost; 0 if no
-// statement.
+// statement. The time share is Statement.TimeShare's, its total memoized.
 func (v *PlanView) nodeShare(n *explain.Node) float64 {
 	st := v.currentStatement()
 	if st == nil {
 		return 0
 	}
-	if share, ok := st.TimeShare(n); ok {
-		return share
+	c := &v.shares
+	if c.st != st || c.root != st.Root {
+		*c = shareCache{st: st, root: st.Root, timed: st.Root != nil && st.Root.Timed()}
+		if c.timed {
+			for _, m := range st.Nodes() {
+				c.total += m.ExclusiveTime
+			}
+		}
 	}
-	return n.Cost(st.TotalCost())
+	if !c.timed {
+		return n.Cost(st.TotalCost())
+	}
+	if c.total <= 0 {
+		return 0
+	}
+	return float64(n.ExclusiveTime) / float64(c.total)
 }
 
-// tileRowsText renders a tile's row-count line: the rows returned over every
-// loop when the plan was analyzed, unless showEstimated ('p'); else the
-// planner's estimate per loop, "~" before it.
+// tileRowsText renders a node's row count: the rows returned over every loop
+// when the plan was analyzed, else the planner's estimate per loop, "~"
+// before it.
 func (v *PlanView) tileRowsText(n *explain.Node) string {
-	if !v.showEstimated && n.Analyzed {
+	if n.Analyzed {
 		return explain.FormatCount(n.ActualRowsTotal()) + " rows"
 	}
 	return "~" + explain.FormatCount(int64(math.Round(n.PlanRows))) + " rows"
 }
 
-// drawTreeTab renders the statement metrics header, the tree|details
-// split, and the bottom section (if shown).
 func (v *PlanView) drawTreeTab(s tcell.Screen) {
-	st := v.currentStatement()
-	if st == nil || st.Root == nil {
+	if st := v.currentStatement(); st == nil || st.Root == nil {
 		v.drawMessage(s, "No plan tree for this statement")
 		return
 	}
-	v.drawTreeHeader(s, st)
 	v.drawTreePane(s)
-	v.treeSplit.Draw(s)
-	n := v.selectedNode()
-	// Content first: its Draw clamps a scroll left stale by a resize, which the
-	// header's ▲/▼ then reflects.
-	drawDetails(s, v.detailsContentRect, &v.detailsPane, n, st)
-	total := len(detailLines(n, st))
-	p := &v.detailsPane
-	drawDetailsHeader(s, v.detailsHeaderRect, "Node Details", p.CanUp(), p.CanDown(total, v.detailsContentRect.H))
-	v.drawBottomSection(s)
+	v.drawDetails(s)
 }
 
-// drawTreeHeader renders the statement-level metrics row: the estimated
+// drawStatementMetrics renders the statement-level metrics row: the estimated
 // cost, the planning and execution times when EXPLAIN reported them, and the
 // query identifier (VERBOSE).
-func (v *PlanView) drawTreeHeader(s tcell.Screen, st *explain.Statement) {
+func (v *PlanView) drawStatementMetrics(s tcell.Screen, st *explain.Statement) {
+	r := v.metricsRect
 	hs := tcell.StyleDefault.Background(theme.Active().PanelBg).Foreground(theme.Active().TextHighlight)
-	core.FillRect(s, v.treeHeaderRect, ' ', hs)
+	core.FillRect(s, r, ' ', hs)
 	text := fmt.Sprintf("Cost: %.2f  Planning: %s  Execution: %s  Query Id: %s",
 		st.TotalCost(), durationOrDash(st.PlanningTime), durationOrDash(st.ExecutionTime), queryIDOrDash(st.QueryIdentifier))
-	core.DrawTextClipped(s, v.treeHeaderRect.X+1, v.treeHeaderRect.Y, v.treeHeaderRect.W-2, hs, text)
+	core.DrawTextClipped(s, r.X+1, r.Y, max(0, r.W-2), hs, text)
 }
 
-// drawTreePane renders the visible tree rows, highlighting the selected
-// node and color-coding expensive/warned ones.
 func (v *PlanView) drawTreePane(s tcell.Screen) {
 	pal := theme.Active()
-	bg := theme.StylePanel()
-	r := v.treePaneRect
+	bg, r := theme.StylePanel(), v.operators.surfaceRect
 	core.FillRect(s, r, ' ', bg)
-	if r.H <= 0 {
+	if r.H <= 0 || r.W <= 0 {
 		return
 	}
-	rows := v.treeSt.rows[min(v.treeSt.scroll, len(v.treeSt.rows)):]
-	rows = rows[:min(len(rows), r.H)]
+	vp := v.treeView()
+	w, h := vp.Visible()
+	rows := v.treeSt.rows[min(vp.Y, len(v.treeSt.rows)):]
+	rows = rows[:min(len(rows), h)]
 	for row, tr := range rows {
-		y := r.Y + row
 		style := bg
 		switch {
 		case tr.node.ID == v.selectedID:
 			style = theme.StyleTreeSelected()
 		case costAtLeast(v.nodeShare(tr.node), expensiveCostThreshold):
-			style = tcell.StyleDefault.Background(pal.PanelBg).Foreground(pal.Error)
+			style = bg.Foreground(pal.Error)
 		case len(tr.node.Warnings) > 0:
-			style = tcell.StyleDefault.Background(pal.PanelBg).Foreground(pal.Warning)
+			style = bg.Foreground(pal.Warning)
 		case tr.node.Analyzed && !tr.node.Executed():
-			style = tcell.StyleDefault.Background(pal.PanelBg).Foreground(pal.TextDim) // never executed
+			style = bg.Foreground(pal.TextDim) // never executed
 		}
-		core.FillRect(s, core.Rect{X: r.X, Y: y, W: r.W, H: 1}, ' ', style)
-		core.DrawTextClipped(s, r.X, y, r.W, style, v.treeRowText(tr))
+		core.FillRect(s, core.Rect{X: r.X, Y: r.Y + row, W: w, H: 1}, ' ', style)
+		core.DrawTextOffset(s, r.X, r.Y+row, vp.X, w, style, v.treeRowText(tr))
 	}
-	if len(v.treeSt.rows) > r.H {
-		sbStyle := tcell.StyleDefault.Background(pal.PanelBg).Foreground(pal.Border)
-		sbThumb := tcell.StyleDefault.Background(pal.BorderActive).Foreground(pal.BorderActive)
-		core.DrawScrollbar(s, r.Right()-1, r.Y, r.H, len(v.treeSt.rows), r.H, v.treeSt.scroll, sbStyle, sbThumb)
+	if vp.BarsInside {
+		vp.DrawScrollbars(s, bg.Foreground(pal.Border), bg.Foreground(pal.BorderActive).Background(pal.BorderActive))
 	}
 }
 
-// treeRowText builds one row: ancestor continuation bars, the node's
-// connector, the subplan it heads, its operation, share%, badge and
-// parallelism, then what it reads.
+// treeRowTitle is a row's title, what a resize keeps in view: the badge, the
+// subplan the node heads, its operation.
+func (v *PlanView) treeRowTitle(tr treeRow) string {
+	title := tr.node.DisplayOp()
+	if tr.node.SubplanName != "" {
+		title = tr.node.SubplanName + ": " + title
+	}
+	if badge := operatorBadge(tr.node, v.nodeShare(tr.node)); badge != "" {
+		title = badge + " " + title
+	}
+	return title
+}
+
+// treeRowText builds one row: the native tree prefix, the expander, the
+// title, share%, parallelism, what the node reads and its rows.
 func (v *PlanView) treeRowText(tr treeRow) string {
 	var sb strings.Builder
-	core.AppendTreePrefix(&sb, core.TreePrefixRow{
-		Depth: tr.depth, LastSibling: tr.lastSib,
-		Continuation: tr.continuation,
-	}, treePrefixLayout)
-	if tr.node.SubplanName != "" {
-		sb.WriteString(tr.node.SubplanName + ": ")
+	sb.WriteString(tr.prefix)
+	if len(tr.node.Children) > 0 {
+		if v.treeSt.collapsed[tr.node.ID] {
+			sb.WriteString("[+] ")
+		} else {
+			sb.WriteString("[-] ")
+		}
+	} else {
+		sb.WriteString("    ")
 	}
-	sb.WriteString(tr.node.DisplayOp())
-	share := v.nodeShare(tr.node)
-	fmt.Fprintf(&sb, " (%.0f%%)", share*100)
-	switch {
-	case costAtLeast(share, expensiveCostThreshold):
-		sb.WriteString(" 🔴")
-	case len(tr.node.Warnings) > 0:
-		sb.WriteString(" ⚠")
-	case costAtLeast(share, expensiveCostThreshold/2):
-		sb.WriteString(" 🟠")
-	case costAtLeast(share, expensiveCostThreshold/4):
-		sb.WriteString(" 🟡")
-	}
+	sb.WriteString(v.treeRowTitle(tr))
+	fmt.Fprintf(&sb, " (%.0f%%)", v.nodeShare(tr.node)*100)
 	if isParallel(tr.node) {
 		sb.WriteString(" ⇄")
 	}
 	if obj := nodeObject(tr.node); obj != "" {
-		sb.WriteString("  ")
-		sb.WriteString(obj)
+		sb.WriteString("  " + obj)
 	}
+	sb.WriteString("  " + v.tileRowsText(tr.node))
 	return sb.String()
 }
 
-// drawBottomSection renders the Properties/Summary title row and the
-// active bottom view, while bottomMode isn't hidden.
-func (v *PlanView) drawBottomSection(s tcell.Screen) {
-	if v.bottomMode == bottomHidden || v.bottomHeaderRect.H == 0 {
-		return
-	}
-	hs := theme.StyleMenuBar()
-	title := "Properties  ('o' to cycle)"
-	if v.bottomMode == bottomSummary {
-		hs, title = v.summaryHeaderStyleAndText()
-	}
-	// Content first: drawProperties clamps a scroll left stale by a resize, which
-	// the header's ▲/▼ then reflects.
-	switch v.bottomMode {
-	case bottomProperties:
-		drawProperties(s, v.bottomRect, &v.propsPane, v.selectedNode())
-	case bottomSummary:
-		v.drawSummary(s, v.bottomRect)
-	}
-	core.FillRect(s, v.bottomHeaderRect, ' ', hs)
-	text := title
-	if v.bottomMode == bottomProperties {
-		total := len(nodePropsForDisplay(v.selectedNode()))
-		p := &v.propsPane
-		text = detailsHeaderText(title, v.bottomHeaderRect.W-2, p.CanUp(), p.CanDown(total, v.bottomRect.H))
-	}
-	core.DrawTextClipped(s, v.bottomHeaderRect.X+1, v.bottomHeaderRect.Y, v.bottomHeaderRect.W-2, hs, text)
-}
-
-// cycleBottomMode advances the bottom section hidden → properties →
-// summary → hidden, and re-lays-out to match.
-func (v *PlanView) cycleBottomMode() {
-	switch v.bottomMode {
-	case bottomHidden:
-		v.bottomMode = bottomProperties
-	case bottomProperties:
-		v.bottomMode = bottomSummary
-	default:
-		v.bottomMode = bottomHidden
-	}
-	v.bottomFocused = false
-	v.layoutTree()
-}
-
-// selectedRowIndex returns the flat-row index of the current selection,
-// or -1 if it isn't in the (possibly collapsed) visible list.
 func (v *PlanView) selectedRowIndex() int {
-	for i, r := range v.treeSt.rows {
-		if r.node.ID == v.selectedID {
+	for i, row := range v.treeSt.rows {
+		if row.node.ID == v.selectedID {
 			return i
 		}
 	}
 	return -1
 }
 
-// ensureTreeRowVisible scrolls the tree pane so the current selection is
-// on-screen — called whenever the selection changes (see selectNode).
 func (v *PlanView) ensureTreeRowVisible() {
-	idx := v.selectedRowIndex()
-	h := v.treePaneRect.H
-	if idx < 0 || h <= 0 {
-		return
-	}
-	if idx < v.treeSt.scroll {
-		v.treeSt.scroll = idx
-	}
-	if idx >= v.treeSt.scroll+h {
-		v.treeSt.scroll = idx - h + 1
+	if idx := v.selectedRowIndex(); idx >= 0 && v.operators.surfaceRect.H > 0 {
+		v.treeView().EnsureVisible(v.treeRowTitleRect(idx))
 	}
 }
 
-// expandSelected, collapseSelected, and toggleSelectedExpand change the
-// selected node's collapsed state, if it has children, and
-// re-flatten the row list to match.
+func (v *PlanView) treeRowTitleRect(idx int) core.Rect {
+	row := v.treeSt.rows[idx]
+	start, width := treePrefixLayout.PrefixColumns(core.TreePrefixRow{Depth: row.depth})
+	return core.Rect{X: start + width + 4, Y: idx, W: core.DisplayWidth(v.treeRowTitle(row)), H: 1}
+}
+
 func (v *PlanView) expandSelected() {
 	n := v.selectedNode()
-	if n == nil || len(n.Children) == 0 || !v.treeSt.collapsed[n.ID] {
-		return
+	if n != nil && len(n.Children) > 0 && v.treeSt.collapsed[n.ID] {
+		delete(v.treeSt.collapsed, n.ID)
+		v.rebuildTreeRows()
 	}
-	delete(v.treeSt.collapsed, n.ID)
-	v.rebuildTreeRows()
 }
 
-// collapseSelected reports whether it collapsed anything.
 func (v *PlanView) collapseSelected() bool {
 	n := v.selectedNode()
 	if n == nil || len(n.Children) == 0 || v.treeSt.collapsed[n.ID] {
@@ -357,24 +322,13 @@ func (v *PlanView) collapseSelected() bool {
 }
 
 func (v *PlanView) toggleSelectedExpand() {
-	n := v.selectedNode()
-	if n == nil || len(n.Children) == 0 {
-		return
+	if n := v.selectedNode(); n != nil && len(n.Children) > 0 {
+		if !v.collapseSelected() {
+			v.expandSelected()
+		}
 	}
-	if v.treeSt.collapsed[n.ID] {
-		delete(v.treeSt.collapsed, n.ID)
-	} else {
-		v.treeSt.collapsed[n.ID] = true
-	}
-	v.rebuildTreeRows()
 }
 
-// expandAncestorsOf clears the collapsed flag on every ancestor of node id
-// (found walking down from n) so it appears in rebuildTreeRows' list: search/
-// warning jumps (search.go) can land on an node hidden under a collapsed
-// ancestor. The target itself is left as-is (its row is always emitted; its
-// collapsed flag hides only its children). Reports whether id was found in n's
-// subtree; callers rebuildTreeRows afterward if true.
 func (v *PlanView) expandAncestorsOf(n *explain.Node, id int) bool {
 	if n == nil {
 		return false
@@ -382,8 +336,8 @@ func (v *PlanView) expandAncestorsOf(n *explain.Node, id int) bool {
 	if n.ID == id {
 		return true
 	}
-	for _, c := range n.Children {
-		if v.expandAncestorsOf(c, id) {
+	for _, child := range n.Children {
+		if v.expandAncestorsOf(child, id) {
 			delete(v.treeSt.collapsed, n.ID)
 			return true
 		}
@@ -391,39 +345,16 @@ func (v *PlanView) expandAncestorsOf(n *explain.Node, id int) bool {
 	return false
 }
 
-// handleTreeTabKey handles navigation, expand/collapse, and the bottom section's
-// own key handling while the Tree tab is active.
-//
-// The Summary table's sort keys (c/r/t) work whichever pane has focus; they
-// collide with nothing the tree binds. Tab switches focus between the tree and
-// the summary table (Properties has nothing to navigate); while the summary has
-// focus, arrow/PgUp/PgDn/Enter drive its grid and row-jump instead of the tree's
-// (see trySummarySort/bottomFocused).
+// handleTreeTabKey moves through the tree with the navigation keys tuikit
+// defines for every tree (core.TreeNav). A navigation key is always consumed.
 func (v *PlanView) handleTreeTabKey(ev *tcell.EventKey) bool {
-	if core.EvRune(ev) == 'o' {
-		v.cycleBottomMode()
-		return true
-	}
-	if v.bottomMode == bottomSummary {
-		if v.trySummarySort(ev) {
-			return true
-		}
-		if ev.Key() == tcell.KeyTab {
-			v.bottomFocused = !v.bottomFocused
-			return true
-		}
-		if v.bottomFocused {
-			return v.handleSummaryKey(ev)
-		}
-	}
-	// The navigation keys tuikit defines for every tree (core.TreeNav); a
-	// navigation key is always consumed.
 	rows := v.treeSt.rows
+	_, h := v.treeView().Visible()
 	op, i, nav := core.TreeNav(ev, len(rows), func(i int) core.TreeNavRow {
 		n := rows[i].node
 		kids := len(n.Children) > 0
 		return core.TreeNavRow{Depth: rows[i].depth, HasKids: kids, Expanded: kids && !v.treeSt.collapsed[n.ID]}
-	}, v.selectedRowIndex(), v.treePaneRect.H)
+	}, v.selectedRowIndex(), h)
 	switch op {
 	case core.TreeNavSelect:
 		v.selectNode(rows[i].node.ID)
@@ -432,109 +363,39 @@ func (v *PlanView) handleTreeTabKey(ev *tcell.EventKey) bool {
 	case core.TreeNavCollapse:
 		v.collapseSelected()
 	}
-	if nav {
-		return true
-	}
-	switch ev.Key() {
-	case tcell.KeyEnter:
-		v.toggleSelectedExpand()
-		return true
-	}
-	return false
+	return nav
 }
 
-// handleTreeTabMouse handles tree pane scrolling/clicks, the tree|details
-// splitter, and forwards to the summary grid while it's shown.
 func (v *PlanView) handleTreeTabMouse(ev *tcell.EventMouse) bool {
 	mx, my := ev.Position()
-	if d, ok := core.LineWheel(ev, v.detailsPaneRect); ok {
-		v.scrollDetails(d)
+	vp := v.treeView()
+	if !v.operators.surfaceRect.Contains(mx, my) {
+		return false
+	}
+	if wheel, _ := vp.Wheel(ev, core.WheelCells, core.WheelRows); wheel {
 		return true
 	}
-	if v.bottomMode == bottomProperties {
-		if d, ok := core.LineWheel(ev, v.bottomRect); ok {
-			v.scrollBottomProps(d)
-			return true
-		}
+	if ev.Buttons() != tcell.Button1 {
+		return false
 	}
-	switch ev.Buttons() {
-	case tcell.WheelUp:
-		if v.treePaneRect.Contains(mx, my) && v.treeSt.scroll > 0 {
-			v.treeSt.scroll--
-			return true
-		}
-	case tcell.WheelDown:
-		if v.treePaneRect.Contains(mx, my) && v.treeSt.scroll < len(v.treeSt.rows)-v.treePaneRect.H {
-			v.treeSt.scroll++
-			return true
-		}
-	case tcell.ButtonNone:
-		// The splitter needs its own release to clear sp.dragging; otherwise
-		// the next plain click anywhere in the tab is read as a drag
-		// continuation and moves the divider instead of selecting. The summary
-		// grid's selection drag likewise ends wherever the release lands.
-		split := v.treeSplit.HandleMouse(ev)
-		if split {
-			v.layoutTree()
-		}
-		grid := v.handleSummaryMouse(ev)
-		return split || grid
-	case tcell.Button1:
-		// Every Button1 here is a fresh press: PlanView.HandleMouse routes a
-		// held one to the zone this press arms (routeDrag), so a row click
-		// toggles once per press and a drag from a row grabs no scrollbar.
-		if v.treeSplit.HandleMouse(ev) {
-			v.drag.Arm(ev, pzTreeSplit)
-			v.layoutTree()
-			return true
-		}
-		// Scrollbar drag/click outranks row hit-testing: the bar is drawn at
-		// treePaneRect.Right()-1 (see drawTreePane) and would otherwise read as
-		// a click on the row in that column.
-		if core.OnScrollbar(mx, my, v.treePaneRect.Right()-1, v.treePaneRect.Y, v.treePaneRect.H, len(v.treeSt.rows)) {
-			v.drag.Arm(ev, pzTreeBar)
-			v.dragTreeBar(ev)
-			return true
-		}
-		if v.treePaneRect.Contains(mx, my) {
-			v.drag.Arm(ev, pzTreeRow)
-			v.bottomFocused = false
-			idx := v.treeSt.scroll + (my - v.treePaneRect.Y)
-			if idx >= 0 && idx < len(v.treeSt.rows) {
-				n := v.treeSt.rows[idx].node
-				if n.ID == v.selectedID {
-					v.toggleSelectedExpand()
-				} else {
-					v.selectNode(n.ID)
-				}
-			}
-			return true
-		}
-		if v.bottomMode == bottomSummary && v.bottomRect.Contains(mx, my) {
-			v.drag.Arm(ev, pzSummary)
-			v.bottomFocused = true
-		}
+	if vp.BarsInside && vp.HandleScrollbars(ev, true) {
+		v.operators.drag.Arm(ev, pzTreeBar)
+		return true
 	}
-	if v.bottomMode == bottomSummary && v.bottomRect.Contains(mx, my) {
-		// A right-click opens the grid's cell menu, so it takes focus too, or
-		// the tree would still own the menu's keys.
-		if ev.Buttons() == tcell.Button2 {
-			v.bottomFocused = true
-		}
-		return v.handleSummaryMouse(ev)
+	v.operators.drag.Arm(ev, pzTreeRow)
+	_, h := vp.Visible()
+	idx := vp.Y + my - v.operators.surfaceRect.Y
+	if my >= v.operators.surfaceRect.Y+h || idx < 0 || idx >= len(v.treeSt.rows) {
+		return true
 	}
-	return false
-}
-
-// dragTreeBar scrolls the tree pane to the pointer's place on its scrollbar,
-// for the press that claimed the bar (pzTreeBar) and every held repeat, which
-// keeps the bar even once the pointer leaves its column.
-func (v *PlanView) dragTreeBar(ev *tcell.EventMouse) {
-	_, my := ev.Position()
-	r := v.treePaneRect
-	if total := len(v.treeSt.rows); total > r.H && r.H > 0 {
-		v.treeSt.scroll = core.ScrollOffsetForDrag(my-r.Y, r.H, total, r.H)
+	row := v.treeSt.rows[idx]
+	start, width := treePrefixLayout.PrefixColumns(core.TreePrefixRow{Depth: row.depth})
+	x := mx - v.operators.surfaceRect.X + vp.X
+	v.selectNode(row.node.ID)
+	if x >= start+width && x < start+width+3 && len(row.node.Children) > 0 {
+		v.toggleSelectedExpand()
 	}
+	return true
 }
 
 // durationOrDash writes a statement's time, "—" when EXPLAIN did not report

@@ -318,7 +318,7 @@ func (a *App) buildUI() {
 }
 
 // newVerticalSplitter is the app's explorer | panels split: the explorer
-// starts at 30% and can take at most 80%.
+// starts at 25% and can take at most 80%.
 //
 // The bar is the one border the explorer's frame and the panels' frame share
 // (SetJoinedFrames), not a line between two borders of their own, which cost
@@ -326,7 +326,7 @@ func (a *App) buildUI() {
 // keyboard focus is always on one side or the other, and each draws it as
 // part of its box.
 func newVerticalSplitter() *layout.Splitter {
-	sp := layout.NewSplitter(layout.SplitterVertical, 0.3)
+	sp := layout.NewSplitter(layout.SplitterVertical, 0.25)
 	sp.SetLimits(0.1, 0.8)
 	sp.SetJoinedFrames(true)
 	sp.Focus(true)

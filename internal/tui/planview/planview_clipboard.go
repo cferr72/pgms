@@ -2,69 +2,60 @@ package planview
 
 import "github.com/radix29/tuikit/core"
 
-// HasSelection and the SelectedText, Cut, Paste and SelectAll beside it let a
-// host wire PlanView into its App-level Copy/Cut/Paste (see
-// internal/tui/clipboard.go); PlanPanel names it as its core.ClipboardHost
-// target. The JSON and Text tabs forward to their editor's selection; the Plan
-// and Tree tabs report the selected node's details (details.go's
-// formatDetailsText). The summary grid's "Show Value" popup takes precedence
-// while open: DataGrid is then a clipboard target backed by the popup's
-// read-only editor, so Ctrl+C copies its selected text, or — nothing selected
-// in it yet — the cell it shows (the grid's native core.ClipboardCopyText
-// contract, as gossms DG02). With the popup closed this falls through.
-func (v *PlanView) HasSelection() bool {
-	if v.summaryOverlayActive() {
-		_, ok := core.ClipboardCopyText(v.summarySt.grid)
-		return ok
+// FocusedClipboardTarget is what Copy acts on (core.ClipboardHost): the Find
+// input while it is selected, else the active page through the TabGroup — the
+// JSON or Text editor, the Summary grid, or the operator page (the selected
+// node's details, or the Properties value focused).
+func (v *PlanView) FocusedClipboardTarget() core.ClipboardTarget {
+	if v.menu.OverlayActive() {
+		return nil
 	}
-	switch {
-	case v.textEditor() != nil:
-		return v.textEditor().HasSelection()
-	case v.activeTab == TabTree, v.activeTab == TabPlan:
-		return v.selectedNode() != nil
+	if v.findClipboard() {
+		return v.find
 	}
-	return false
+	return v.tabs.FocusedClipboardTarget()
 }
+
+func (v *PlanView) operatorText() string {
+	return formatDetailsText(v.selectedNode(), v.currentStatement())
+}
+
+func (v *PlanView) findClipboard() bool {
+	return v.active && !v.OverlayActive() && v.findSelected && v.findEligible()
+}
+
 func (v *PlanView) SelectedText() string {
-	if v.summaryOverlayActive() {
-		text, _ := core.ClipboardCopyText(v.summarySt.grid)
-		return text
-	}
-	switch {
-	case v.textEditor() != nil:
-		return v.textEditor().SelectedText()
-	case v.activeTab == TabTree, v.activeTab == TabPlan:
-		if n := v.selectedNode(); n != nil {
-			return formatDetailsText(n, v.currentStatement())
-		}
+	text, _ := core.ClipboardCopyText(v.FocusedClipboardTarget())
+	return text
+}
+
+func (v *PlanView) HasSelection() bool { return v.SelectedText() != "" }
+func (v *PlanView) CanCopy() bool      { return v.HasSelection() }
+func (v *PlanView) CanCut() bool       { return v.findClipboard() && v.find.CanCut() }
+func (v *PlanView) CanPaste() bool     { return v.findClipboard() && v.find.CanPaste() }
+
+func (v *PlanView) Cut() string {
+	if v.CanCut() {
+		return v.find.Cut()
 	}
 	return ""
 }
-func (v *PlanView) Cut() string       { return "" } // read-only: nothing cut (Copy takes the text)
-func (v *PlanView) Paste(text string) {}
 
-// CanCopy, CanCut and CanPaste implement core.ClipboardTarget: the view is
-// read-only throughout, copied from wherever HasSelection finds something.
-func (v *PlanView) CanCopy() bool  { return v.HasSelection() }
-func (v *PlanView) CanCut() bool   { return false }
-func (v *PlanView) CanPaste() bool { return false }
-
-// CanSelectAll follows SelectAll below: the summary's open value popup, or a
-// text tab.
-func (v *PlanView) CanSelectAll() bool {
-	return (v.summaryVisible() && v.summarySt.grid.OverlayActive()) || v.textEditor() != nil
+func (v *PlanView) Paste(text string) {
+	if v.CanPaste() {
+		v.find.Paste(text)
+	}
 }
 
-// SelectAll gates on OverlayActive, not the HasSelection its siblings use:
-// nothing is selected yet when Select All is invoked, so HasSelection is false
-// exactly when this must route to the popup. DataGrid.SelectAll is a no-op
-// unless its viewer is open, so the wider gate costs nothing.
-func (v *PlanView) SelectAll() {
-	if v.summaryVisible() && v.summarySt.grid.OverlayActive() {
-		v.summarySt.grid.SelectAll()
-		return
+func (v *PlanView) CanSelectAll() bool {
+	if target := v.FocusedClipboardTarget(); target != nil {
+		return target.CanSelectAll()
 	}
-	if e := v.textEditor(); e != nil {
-		e.SelectAll()
+	return false
+}
+
+func (v *PlanView) SelectAll() {
+	if target := v.FocusedClipboardTarget(); target != nil && target.CanSelectAll() {
+		target.SelectAll()
 	}
 }

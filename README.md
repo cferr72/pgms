@@ -51,8 +51,9 @@ installer, client libraries or separate drivers.
   waits and command progress (`pg_stat_progress_*`), with cancel and
   terminate; top queries from `pg_stat_statements`;
   the server log.
-- **EXPLAIN viewer**: estimated and actual plans as a graph, a tree, JSON and
-  text; saved and opened as `.json`, and two plans compared node by node.
+- **EXPLAIN viewer**: estimated and actual plans as a graph, a tree, JSON,
+  text and a sortable node summary; saved and opened as `.json`, and two plans
+  compared node by node.
 - **Backup and restore** through `pg_dump`, `pg_restore` and `pg_dumpall`: Back Up
   Database... dumps a database to this machine in any of pg_dump's formats
   (custom, directory with parallel jobs, tar, plain SQL), schema or data

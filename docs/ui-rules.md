@@ -214,6 +214,22 @@ Added as code lands. Expected first entries:
   click switches the tab without taking focus, a content click focuses;
   Ctrl+PgUp/PgDn go through `HandleNavigation` from either half. Release
   events reach the group, not each child, so a hidden page sees none.
+- **The plan viewer is gossms's TabGroup PlanView** (gossms `8579388`,
+  `eaa05f4`, `c2a9eca`, `7c815d9`, `cda64db`; its rule "Execution Plan hosts
+  its inner pages in one native TabGroup" applies). Pages Plan / Tree /
+  JSON / Text / Summary: Plan and Tree share one operator child (canvas +
+  vertical Splitter + Node Properties `propsheet.Form`, Enter in, Escape
+  out, `[x]` hides it); JSON and Text are the actual read-only editors;
+  Summary is the actual DataGrid, sorted by its header. No letter or digit
+  keys: the toolbar (Properties, Find Nodes [+], Next Warning, Open Source
+  Plan in New Panel) and the strip are the commands. Node Properties lists
+  explain's derived figures, then every key EXPLAIN reported under one
+  "EXPLAIN properties" section — gossms's Additional XML attributes,
+  without an alias merge (the raw keys are what psql shows). Summary's
+  actual columns (rows, own time, row estimate) appear only on an analyzed
+  plan, own time only on a timed one. Shares are of time on a timed plan:
+  `nodeShare` memoizes the statement's time total, never `TimeShare` per
+  row. The UI says node, PostgreSQL's word, where gossms says operator.
 - **The framed PanelManager's `Focused()` is the only root focus bit**
   (gossms `6047c02`): true, the panels have the keyboard; false, Object
   Explorer. App keeps no mirror field. Only `focusPanels`

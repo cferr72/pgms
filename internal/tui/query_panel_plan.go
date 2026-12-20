@@ -9,6 +9,7 @@ import (
 	"github.com/radix29/pgms/internal/query"
 	"github.com/radix29/pgms/internal/sqltext"
 	"github.com/radix29/pgms/internal/tui/planview"
+	"github.com/radix29/tuikit/controls"
 )
 
 // query_panel_plan.go is a query window's execution plans (gossms's
@@ -135,19 +136,22 @@ func (p *QueryPanel) setResultPlan(res *query.Result) {
 }
 
 // newPlanView is a PlanView wired to the app's status bar and clipboard,
-// whose "[ Expand ]" opens the plan in a window of its own (PlanPanel) and
-// whose right-click is the plan menu (Save, Compare).
+// whose Open Source Plan in New Panel opens the plan in a window of its own
+// (PlanPanel) and whose right-click is the plan menu (the selected node's
+// copy items, Save, Compare).
 func (p *QueryPanel) newPlanView() *planview.PlanView {
 	v := planview.New()
 	v.OnStatus = p.app.setStatus
 	v.OnCopyRequest = p.app.copyWithStatus
 	v.OnExpand = func() {
 		if plan := v.Plan(); plan != nil {
-			p.app.openParsedPlanPanel("Execution Plan — "+p.Title(), plan)
+			stmt, id := v.SelectedOperator()
+			pp := p.app.openParsedPlanPanel("Execution Plan — "+p.Title(), plan)
+			pp.planView.SelectNode(stmt, id)
 		}
 	}
-	v.OnContextMenu = func(x, y int) { p.app.showPlanContextMenu(x, y, p) }
-	v.OnTextContextMenu = func(x, y int) { p.app.showClipboardMenu(v, x, y) }
+	v.OnContextMenu = func(x, y int, items []controls.MenuItem) { p.app.showPlanContextMenu(x, y, p, items...) }
+	v.OnTextContextMenu = p.app.showClipboardMenu
 	return v
 }
 

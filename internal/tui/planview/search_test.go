@@ -1,11 +1,160 @@
 package planview
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/gdamore/tcell/v3"
+	"github.com/radix29/tuikit/tuikittest"
 )
+
+func TestFindCommandShowsAndTogglesExpandedState(t *testing.T) {
+	for _, tab := range []Tab{TabPlan, TabTree} {
+		for _, width := range []int{140, 40} {
+			t.Run(fmt.Sprintf("%s/%d", tabLabels[tab], width), func(t *testing.T) {
+				v := newTreeTabView(t)
+				v.setActiveTab(tab)
+				v.SetBounds(0, 0, width, 24)
+				selected := v.selectedID
+				command := func(open bool, activate bool) {
+					t.Helper()
+					mark := "[+]"
+					if open {
+						mark = "[-]"
+					}
+					label := "Find Nodes " + mark
+					s := tuikittest.NewScreen(width, 24)
+					v.Draw(s)
+					line := s.Row(v.tabs.Rects().Tools.Y)
+					if !strings.Contains(line, label) && !strings.Contains(line, "Find "+mark) {
+						t.Fatalf("Find's visible state is missing from %q", line)
+					}
+					if !activate {
+						return
+					}
+					for _, cell := range v.commandTools().Cells {
+						if cell.Label == label && cell.Rect.W > 0 {
+							v.HandleMouse(tcell.NewEventMouse(cell.Rect.X, cell.Rect.Y, tcell.Button1, 0))
+							v.HandleMouse(tcell.NewEventMouse(cell.Rect.X, cell.Rect.Y, tcell.ButtonNone, 0))
+							return
+						}
+					}
+					t.Fatalf("Find command %q is unreachable", label)
+				}
+				command(false, true)
+				if !v.searchSt.active || v.findRect.H != 1 || focusOf(v) != "find" {
+					t.Fatal("Find [+] did not open and focus the search field")
+				}
+				v.Paste("customers")
+				if len(v.searchSt.matches) == 0 {
+					t.Fatal("fixture did not populate search matches")
+				}
+				command(true, true)
+				if v.searchSt.active || v.findRect.H != 0 || v.find.Value() != "" ||
+					len(v.searchSt.matches) != 0 || v.selectedID != selected {
+					t.Fatal("Find [-] did not close and clear search without changing selection")
+				}
+				command(false, true)
+				v.HandleKey(namedKey(tcell.KeyEscape))
+				command(false, false)
+			})
+		}
+	}
+}
+
+func TestFindInlineNavigation(t *testing.T) {
+	for _, tab := range []Tab{TabPlan, TabTree} {
+		t.Run(tabLabels[tab], func(t *testing.T) {
+			v := newTreeTabView(t)
+			v.setActiveTab(tab)
+			v.openFind()
+			initial := v.selectedID
+			tools := v.findTools()
+			for i, cell := range tools.Cells {
+				if !cell.Disabled || cell.Rect.W == 0 {
+					t.Fatal("empty Find must show disabled navigation buttons")
+				}
+				tools.RunCell(i)
+			}
+			if v.selectedID != initial || v.searchSt.idx != -1 {
+				t.Fatal("disabled navigation changed the operator")
+			}
+			v.Paste("seq scan")
+			if len(v.searchSt.matches) < 2 {
+				t.Fatal("fixture needs multiple matching operators")
+			}
+			tools = v.findTools()
+			for _, cell := range tools.Cells {
+				if cell.Disabled || !v.findRect.Contains(cell.Rect.X, cell.Rect.Y) {
+					t.Fatal("matching Find did not enable its inline buttons")
+				}
+			}
+			tools.RunCell(0)
+			if v.searchSt.idx != len(v.searchSt.matches)-1 {
+				t.Fatal("initial Previous did not select the last match")
+			}
+			next := tools.Cells[1].Rect
+			for _, buttons := range []tcell.ButtonMask{tcell.Button1, tcell.ButtonNone} {
+				v.HandleMouse(tcell.NewEventMouse(next.X+1, next.Y, buttons, 0))
+			}
+			if v.searchSt.idx != 0 || v.selectedID != v.searchSt.matches[0] {
+				t.Fatal("inline Next did not select the first matching operator")
+			}
+			prev := v.findTools().Cells[0].Rect
+			for _, buttons := range []tcell.ButtonMask{tcell.Button1, tcell.ButtonNone} {
+				v.HandleMouse(tcell.NewEventMouse(prev.X+1, prev.Y, buttons, 0))
+			}
+			last := len(v.searchSt.matches) - 1
+			if v.searchSt.idx != last || v.selectedID != v.searchSt.matches[last] {
+				t.Fatal("inline Previous did not wrap to the last matching operator")
+			}
+			stale := tools.Cells[1].Action
+			v.SetPlan(loadTestPlan(t))
+			initial = v.selectedID
+			stale()
+			if v.selectedID != initial || len(v.searchSt.matches) != 0 || v.searchSt.active {
+				t.Fatal("retired Find navigation affected the replacement plan")
+			}
+		})
+	}
+}
+
+func TestFindTabPreservesOuterChords(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		key  tcell.Key
+		mod  tcell.ModMask
+		exit bool
+	}{
+		{"tab", tcell.KeyTab, 0, true},
+		{"backtab", tcell.KeyBacktab, 0, true},
+		{"advanced shift-tab", tcell.KeyTab, tcell.ModShift, true},
+		{"ctrl-tab", tcell.KeyTab, tcell.ModCtrl, false},
+		{"alt-tab", tcell.KeyTab, tcell.ModAlt, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newTreeTabView(t)
+			v.openFind()
+			v.Draw(tuikittest.NewScreen(v.rect.W, v.rect.H))
+			if focusOf(v) != "find" || v.findRect.H <= 0 {
+				t.Fatal("setup: visible Find must own focus")
+			}
+			ev := tcell.NewEventKeyEx(tc.key, "", tc.mod, true, 0, 1)
+			if got := v.HandleKey(ev); got != tc.exit {
+				t.Errorf("HandleKey consumed=%v, want %v", got, tc.exit)
+			}
+			want := "find"
+			if tc.exit {
+				want = "surface"
+			}
+			if focusOf(v) != want {
+				t.Fatalf("focus=%v, want %v", focusOf(v), want)
+			}
+		})
+	}
+}
 
 // typeString feeds each rune of s through HandleKey, as if typed.
 func typeString(v *PlanView, s string) {
@@ -16,18 +165,19 @@ func typeString(v *PlanView, s string) {
 
 func TestSearch_FindsAndJumpsToMatch(t *testing.T) {
 	v := newTreeTabView(t)
-	if !v.HandleKey(keyRune('/')) {
-		t.Fatal("HandleKey('/') returned false")
-	}
+	v.openFind()
 	if !v.searchSt.active {
-		t.Fatal("searchSt.active = false after '/'")
+		t.Fatal("Find command did not open the native field")
 	}
 	typeString(v, "bitmap heap")
+	if v.selectedID != v.currentStatement().Root.ID {
+		t.Fatal("editing Find moved selection before committing")
+	}
 	if !v.HandleKey(namedKey(tcell.KeyEnter)) {
 		t.Fatal("HandleKey(Enter) returned false")
 	}
-	if v.searchSt.active {
-		t.Error("searchSt.active = true after confirming, want false")
+	if focusOf(v) != "surface" || !v.searchSt.active {
+		t.Error("confirming Find must retain the field and return to the surface")
 	}
 	if len(v.searchSt.matches) == 0 {
 		t.Fatal("no matches found for \"bitmap heap\", want the Bitmap Heap Scan")
@@ -42,8 +192,8 @@ func TestSearch_NoMatchesReportsStatus(t *testing.T) {
 	v := newTreeTabView(t)
 	var status string
 	v.OnStatus = func(msg string) { status = msg }
-	v.HandleKey(keyRune('/'))
-	typeString(v, "nonexistentnode")
+	v.openFind()
+	typeString(v, "nonexistentoperator")
 	v.HandleKey(namedKey(tcell.KeyEnter))
 	if len(v.searchSt.matches) != 0 {
 		t.Fatalf("matches = %v, want none", v.searchSt.matches)
@@ -56,7 +206,7 @@ func TestSearch_NoMatchesReportsStatus(t *testing.T) {
 func TestSearch_EscapeCancelsWithoutMovingSelection(t *testing.T) {
 	v := newTreeTabView(t)
 	start := v.selectedID
-	v.HandleKey(keyRune('/'))
+	v.openFind()
 	typeString(v, "doctors")
 	if !v.HandleKey(namedKey(tcell.KeyEscape)) {
 		t.Fatal("HandleKey(Escape) returned false while searching")
@@ -71,64 +221,94 @@ func TestSearch_EscapeCancelsWithoutMovingSelection(t *testing.T) {
 
 func TestSearch_DigitDuringSearchDoesNotSwitchTabs(t *testing.T) {
 	v := newTreeTabView(t)
-	v.HandleKey(keyRune('/'))
-	v.HandleKey(keyRune('1')) // would switch to TabPlan if not swallowed by search
-	if v.activeTab != TabTree {
-		t.Errorf("activeTab = %v after typing '1' during search, want it to stay TabTree", v.activeTab)
+	v.openFind()
+	typeString(v, "123[]/nNwmpcrot")
+	if v.activeTab() != TabTree {
+		t.Errorf("activeTab = %v after typing '1' during search, want it to stay TabTree", v.activeTab())
 	}
-	if v.searchSt.query != "1" {
-		t.Errorf("searchSt.query = %q, want \"1\" to have been appended", v.searchSt.query)
+	if v.find.Value() != "123[]/nNwmpcrot" {
+		t.Errorf("Find did not preserve command characters as text: %q", v.find.Value())
 	}
 }
 
 func TestSearch_NextPreviousCycle(t *testing.T) {
 	v := newTreeTabView(t)
-	v.HandleKey(keyRune('/'))
-	typeString(v, "seq scan") // matches 3 leaf nodes in the fixture
+	v.openFind()
+	typeString(v, "seq scan") // matches 3 scans in the fixture
 	v.HandleKey(namedKey(tcell.KeyEnter))
 	if len(v.searchSt.matches) < 2 {
 		t.Fatalf("matches = %v, want at least 2 to test cycling", v.searchSt.matches)
 	}
 	first := v.selectedID
-	v.HandleKey(keyRune('n'))
+	v.jumpToMatch(1)
 	if v.selectedID == first {
-		t.Error("selectedID unchanged after 'n', want it to advance to the next match")
+		t.Error("Next Match did not advance selection")
 	}
-	v.HandleKey(keyRune('N'))
+	v.jumpToMatch(-1)
 	if v.selectedID != first {
-		t.Errorf("selectedID = %d after 'N', want back to %d", v.selectedID, first)
+		t.Errorf("Previous Match selected %d, want back to %d", v.selectedID, first)
 	}
 }
 
 func TestJumpToWarning_MovesToWarnedOperator(t *testing.T) {
 	v := newTreeTabView(t)
-	// Force a warning onto a specific node, the only one, so the test doesn't
-	// depend on the warnings the fixture happens to carry.
+	// Force a warning onto a specific node so the test doesn't depend on
+	// the fixture happening to carry one.
 	for _, n := range v.currentStatement().Nodes() {
-		n.Warnings = nil
+		n.Warnings = nil // the fixture's own: most time, worst estimate
 	}
 	target := v.currentStatement().Nodes()[5]
 	target.Warnings = []string{"Test Warning"}
-	v.HandleKey(keyRune('w'))
+	v.jumpToWarning(1)
 	if v.selectedID != target.ID {
-		t.Errorf("selectedID = %d after 'w', want %d (the only warned node)", v.selectedID, target.ID)
+		t.Errorf("Next Warning selected %d, want %d (the only warned operator)", v.selectedID, target.ID)
+	}
+
+}
+
+func TestSearchNativeClipboardAndReadonlyOperatorSurface(t *testing.T) {
+	v := newTreeTabView(t)
+	v.openFind()
+	v.Paste("bitmap heap")
+	if v.find.Value() != "bitmap heap" || len(v.searchSt.matches) == 0 {
+		t.Fatal("native paste did not update Find results")
+	}
+	v.SelectAll()
+	if !v.CanCut() || v.SelectedText() != "bitmap heap" || v.Cut() != "bitmap heap" {
+		t.Fatal("Find did not own standard selection and cut")
+	}
+	if v.find.Value() != "" || len(v.searchSt.matches) != 0 {
+		t.Fatal("cut left stale query or matches")
+	}
+	v.Paste("customers")
+	v.HandleKey(namedKey(tcell.KeyEnter))
+	before := v.SelectedText()
+	if v.CanCut() || v.CanPaste() || v.Cut() != "" {
+		t.Fatal("operator surface must remain read-only")
+	}
+	v.Paste("must not edit plan")
+	if v.SelectedText() != before {
+		t.Fatal("paste changed read-only operator data")
+	}
+	v.HandleKey(namedKey(tcell.KeyEscape))
+	if v.find.Value() != "" || len(v.searchSt.matches) != 0 || v.findRect.H != 0 {
+		t.Fatal("Escape did not clear and close Find")
 	}
 }
 
-func TestEstimatedToggle_TileRowsText(t *testing.T) {
+func TestRetiredEstimateToggleDoesNotChangeRows(t *testing.T) {
 	v := newTreeTabView(t)
 	n := v.currentStatement().Nodes()[0]
 	if !n.Analyzed {
 		t.Fatal("fixture's first node was not analyzed — test assumption broken")
 	}
 	before := v.tileRowsText(n)
-	v.HandleKey(keyRune('p'))
-	if !v.showEstimated {
-		t.Fatal("showEstimated = false after 'p', want true")
+	if v.HandleKey(keyRune('p')) {
+		t.Fatal("retired estimate alias was handled")
 	}
 	after := v.tileRowsText(n)
-	if before == after {
-		t.Errorf("tileRowsText unchanged (%q) after toggling showEstimated, want the estimate instead of the actual", before)
+	if before != after {
+		t.Errorf("readonly row caption changed: %q -> %q", before, after)
 	}
 }
 
@@ -136,14 +316,14 @@ func TestEstimatedToggle_TileRowsText(t *testing.T) {
 // one byte, leaving half of a multi-byte character in the query.
 func TestSearch_BackspaceRemovesWholeCharacter(t *testing.T) {
 	v := newTreeTabView(t)
-	v.HandleKey(keyRune('/'))
+	v.openFind()
 	typeString(v, "xé")
 	v.HandleKey(namedKey(tcell.KeyBackspace2))
-	if v.searchSt.query != "x" || !utf8.ValidString(v.searchSt.query) {
-		t.Errorf("query after Backspace = %q, want \"x\"", v.searchSt.query)
+	if v.find.Value() != "x" || !utf8.ValidString(v.find.Value()) {
+		t.Errorf("query after Backspace = %q, want \"x\"", v.find.Value())
 	}
 	v.HandleKey(namedKey(tcell.KeyBackspace2))
-	if v.searchSt.query != "" {
-		t.Errorf("query after second Backspace = %q, want empty", v.searchSt.query)
+	if v.find.Value() != "" {
+		t.Errorf("query after second Backspace = %q, want empty", v.find.Value())
 	}
 }
