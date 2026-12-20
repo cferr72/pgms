@@ -170,6 +170,11 @@ func (db *DetailBrowser) panicRepair(node *explorerNode, seq int) func() {
 // postPartial displays r at once if seq is still current, without caching:
 // a view's rows before its slow cells have landed.
 func (db *DetailBrowser) postPartial(app *App, seq int, r *detailResult) {
+	// Fix the read time before handoff, so the producer's later final result
+	// keeps it. The shallow snapshot isolates scalar fields while the rows
+	// remain shared for progressive updates posted to the UI goroutine.
+	r.stamp()
+	r = r.snapshot()
 	app.postAndWake(func() {
 		if !db.run.Current(seq) {
 			return

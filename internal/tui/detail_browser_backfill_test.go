@@ -472,3 +472,45 @@ func TestMaterializedViewsFolderHasSizeColumns(t *testing.T) {
 		t.Errorf("not the materialized views:\n%s", q.Text)
 	}
 }
+
+// A partial handoff must keep its producer's timestamp and scalar fields
+// private while sharing rows for UI-thread progressive updates.
+func TestPostPartialSnapshotsTimestampAndKeepsProgressiveRows(t *testing.T) {
+	a, db, node := backfillApp()
+	r := &detailResult{cols: []string{"Name", "Size"}, rows: [][]string{{"a", "…"}}}
+	db.postPartial(a, 1, r)
+	if r.at.IsZero() {
+		t.Fatal("partial result was not stamped before publication")
+	}
+	want := r.at
+	r.definition = "producer changed"
+	r.at = want.Add(time.Hour)
+	a.drainPending()
+	if db.loadedAt != want {
+		t.Fatalf("partial timestamp = %v, want %v", db.loadedAt, want)
+	}
+	r.at = want
+	if got := db.grid.Row(0)[1]; got != "…" {
+		t.Fatalf("initial value = %q", got)
+	}
+	a.postAndWake(func() { r.rows[0][1] = "42" })
+	db.cacheOnly(a, node, 1, r)
+	a.drainPending()
+	if got := db.grid.Row(0)[1]; got != "42" {
+		t.Fatalf("progressive value = %q", got)
+	}
+	if got := db.cache[node]; got == nil || got.at != want || got.rows[0][1] != "42" {
+		t.Fatalf("cache = %+v", got)
+	}
+}
+
+func TestPostPartialSnapshotRejectsStaleResult(t *testing.T) {
+	a, db, _ := backfillApp()
+	r := &detailResult{cols: []string{"Name"}, rows: [][]string{{"stale"}}}
+	db.postPartial(a, 1, r)
+	latestAt(&db.run.latest, 2)
+	a.drainPending()
+	if !db.loadedAt.IsZero() {
+		t.Fatalf("stale partial was displayed at %v", db.loadedAt)
+	}
+}
