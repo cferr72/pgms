@@ -9,7 +9,6 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/query"
 	"github.com/radix29/tuikit/core"
-	"github.com/radix29/tuikit/layout"
 	"github.com/radix29/tuikit/theme"
 )
 
@@ -22,7 +21,15 @@ func (p *QueryPanel) Draw(s tcell.Screen) {
 
 // DrawContent is Draw without the overlays (layout.LayeredPanel).
 func (p *QueryPanel) DrawContent(s tcell.Screen) {
-	layout.DrawTitleBar(s, p.rect, p.connInfoText(), p.editorHasFocus(), "")
+	// The connection bar marks where keys go: lit only while the editor, not
+	// the results, holds the panel's focus.
+	p.frame.SetActive(p.editorHasFocus())
+	p.frame.DrawContent(s, p.connInfoText())
+}
+
+// drawBody draws the session toolbar, editor, splitter, results tab bar and
+// the active tab, clipped to the frame's body.
+func (p *QueryPanel) drawBody(s tcell.Screen) {
 	if p.toolRect.H == 1 {
 		p.layoutSessionTools()
 		p.sessionTools.Draw(s, p.toolRect, nil, false)
@@ -54,8 +61,10 @@ func (p *QueryPanel) DrawContent(s tcell.Screen) {
 	}
 }
 
-// DrawOverlay draws the active results tab's popups, then the editor's.
-func (p *QueryPanel) DrawOverlay(s tcell.Screen) {
+func (p *QueryPanel) DrawOverlay(s tcell.Screen) { p.frame.DrawOverlay(s) }
+
+// drawBodyOverlay draws the active results tab's popups, then the editor's.
+func (p *QueryPanel) drawBodyOverlay(s tcell.Screen) {
 	if p.resultsShown {
 		switch {
 		case p.planTabActive():

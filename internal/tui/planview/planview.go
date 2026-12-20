@@ -291,6 +291,9 @@ func (v *PlanView) SetBounds(x, y, w, h int) {
 	v.layout()
 }
 
+// Bounds returns the control's rectangle.
+func (v *PlanView) Bounds() core.Rect { return v.rect }
+
 // layout recomputes tabRect/stmtRect/contentRect from rect and the plan (the
 // statement bar exists only for multi-statement plans), then re-bounds the
 // text editors.
@@ -325,6 +328,10 @@ func (v *PlanView) SetActive(active bool) {
 	v.active = active
 	v.syncFocus()
 }
+
+// Focus is SetActive, for hosts that pass focus through it
+// (layout.TitleFrame).
+func (v *PlanView) Focus(active bool) { v.SetActive(active) }
 
 func (v *PlanView) syncFocus() {
 	v.json.Focus(v.active && v.activeTab == TabJSON)

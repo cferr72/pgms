@@ -188,7 +188,7 @@ func TestRefreshButtonFiresOnceOnPress(t *testing.T) {
 	fired := 0
 	db.OnRefresh = func() { fired++ }
 
-	x, y := db.refreshRect.X, db.refreshRect.Y
+	x, y := db.refreshButton().X, db.refreshButton().Y
 	db.HandleMouse(tcell.NewEventMouse(x, y, tcell.Button1, 0))
 	db.HandleMouse(tcell.NewEventMouse(x, y, tcell.Button1, 0))
 	if fired != 1 {
@@ -208,7 +208,7 @@ func TestRefreshButtonMissDelegatesToGrid(t *testing.T) {
 	db.OnRefresh = func() { t.Error("OnRefresh fired for a press outside the button") }
 	db.grid.SetData(propertyValueColumns, [][]string{{"Name", "a"}, {"Type", "b"}})
 
-	db.HandleMouse(tcell.NewEventMouse(2, db.refreshRect.Y+4, tcell.Button1, 0))
+	db.HandleMouse(tcell.NewEventMouse(2, db.refreshButton().Y+4, tcell.Button1, 0))
 	if db.grid.SelectedRow() != 1 {
 		t.Errorf("grid selected row = %d, want 1 (press should reach the grid)", db.grid.SelectedRow())
 	}

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"github.com/gdamore/tcell/v3"
 	"path/filepath"
 	"time"
 	"unicode/utf8"
@@ -43,7 +44,8 @@ const (
 // QueryPanel holds a SQL editor and its results, on a session of its own.
 // It implements layout.Panel.
 type QueryPanel struct {
-	rect     core.Rect
+	// frame draws the connection bar above the body (queryPanelBody).
+	frame    *layout.TitleFrame
 	title    string
 	editor   *editor.Editor
 	results  *controls.DataGrid
@@ -227,6 +229,7 @@ func NewQueryPanel(app *App, title string) *QueryPanel {
 		splitter: layout.NewStackSplitter("─── Results ─── " + layout.ResizeHint),
 	}
 	results.SetStatusStyle(p.resultsStatusStyle)
+	p.frame = layout.NewTitleFrame(queryPanelBody{p})
 	p.buildSessionTools()
 	p.editor.SetIndentWidth(app.cfg.IndentWidth)
 	p.editor.SetIndentRule(sqledit.IndentRule)
@@ -322,18 +325,23 @@ func docEquals(doc *editor.Document, s string) bool {
 
 // SetBounds positions the panel and lays out the editor, splitter and
 // results.
-func (p *QueryPanel) SetBounds(x, y, w, h int) {
-	p.rect = core.Rect{X: x, Y: y, W: w, H: h}
-	// Row 0 is the connection bar, row 1 the session toolbar; the splitter
-	// manages everything below them.
-	p.toolRect = core.Rect{X: x, Y: y + 1, W: w, H: 1}
-	p.splitter.SetBounds(x, y+queryPanelHeaderRows, w, h-queryPanelHeaderRows)
+func (p *QueryPanel) SetBounds(x, y, w, h int) { p.frame.SetBounds(x, y, w, h) }
+
+// queryPanelBody is the panel below its connection bar: the session toolbar,
+// then the editor and, once shown, the splitter and results.
+type queryPanelBody struct{ p *QueryPanel }
+
+func (b queryPanelBody) SetBounds(x, y, w, h int) {
+	p := b.p
+	rows := min(h, 1)
+	p.toolRect = core.Rect{X: x, Y: y, W: w, H: rows}
+	p.splitter.SetBounds(x, y+rows, w, h-rows)
 	p.layoutChildren()
 	p.layoutSessionTools()
 }
 
-// queryPanelHeaderRows is the connection bar and the session toolbar.
-const queryPanelHeaderRows = 2
+func (b queryPanelBody) Draw(s tcell.Screen)        { b.p.drawBody(s) }
+func (b queryPanelBody) DrawOverlay(s tcell.Screen) { b.p.drawBodyOverlay(s) }
 
 // layoutSessionTools places the toolbar's cells for their current labels.
 func (p *QueryPanel) layoutSessionTools() {
@@ -343,7 +351,8 @@ func (p *QueryPanel) layoutSessionTools() {
 
 func (p *QueryPanel) layoutChildren() {
 	if !p.resultsShown {
-		p.editor.SetBounds(p.rect.X, p.rect.Y+queryPanelHeaderRows, p.rect.W, p.rect.H-queryPanelHeaderRows)
+		r := p.splitter.Bounds()
+		p.editor.SetBounds(r.X, r.Y, r.W, r.H)
 		p.tabRect, p.statusRect = core.Rect{}, core.Rect{}
 		return
 	}

@@ -223,7 +223,7 @@ func TestDetailsParentOnlyGridTakesEnterToTheParent(t *testing.T) {
 	a, pane := st.a, st.a.detailBrowser
 	a.focusPanels()
 	pane.grid.SetSelectedCell(1, 0)
-	r := pane.rect
+	r := pane.frame.Bounds()
 	pane.SetBounds(r.X, r.Y, r.W, 4) // the title row, then header, /.., status
 	if b := pane.grid.Bounds(); b.H != 3 || !pane.grid.ParentRowAt(b.X+1, b.Y+1) {
 		t.Fatalf("grid %v: want three rows with /.. showing", b)

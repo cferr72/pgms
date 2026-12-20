@@ -213,7 +213,7 @@ func (p *QueryPanel) showDatabaseMenu() {
 				return
 			}
 			p.app.setStatus("")
-			x, y := p.sessionTools.MenuAnchor(sessToolDatabase, p.rect)
+			x, y := p.sessionTools.MenuAnchor(sessToolDatabase, p.frame.Bounds())
 			p.app.contextMenu.Show(x, y, p.databaseMenuItems(dbs))
 		})
 	})

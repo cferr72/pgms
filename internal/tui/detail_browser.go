@@ -29,7 +29,9 @@ import (
 // DetailBrowser shows details of the selected Object Explorer node — a Panel
 // wrapping controls.DataGrid with a title bar and the loading logic.
 type DetailBrowser struct {
-	rect  core.Rect
+	// frame places the title bar, which an embedded browser omits, above
+	// the body (detailBody).
+	frame *layout.TitleFrame
 	title string
 	// tabTitle is the fixed tab label; loadedAt the shown result's read time.
 	tabTitle string
@@ -46,9 +48,9 @@ type DetailBrowser struct {
 	// names none.
 	OnRowEnter func(row int) bool
 
-	// refreshRect is the title bar's refresh button, positioned by SetBounds;
-	// zero-width when the panel is too narrow to fit it.
-	refreshRect core.Rect
+	// header is the title bar with the refresh button; it owns the button's
+	// geometry and click.
+	header *controls.HeaderBar
 
 	// dragZone is what claimed the current gesture's press — the grid, or the
 	// panel itself (the refresh button) — and the rest of the gesture goes
@@ -219,6 +221,13 @@ func NewDetailBrowser() *DetailBrowser {
 
 		embeddedFolders: make(map[*explorerNode]map[nodeKey]*explorerNode),
 	})
+	db.frame = layout.NewTitleFrame(detailBody{db})
+	db.header = newRefreshHeader(func() {
+		if db.OnRefresh != nil {
+			db.OnRefresh()
+		}
+	})
+	db.frame.SetHeader(db.header)
 	// Here, not in App.newDetailBrowser: sorting is the pane's own, needing no
 	// app. The grid sorts; the pane only remembers the order per node, and
 	// withholds sorting while a Refresh's old rows wait under "Loading...".
@@ -258,14 +267,34 @@ const refreshButtonLabel = "[⟳]"
 
 // SetBounds positions the panel, reserving the first row for the title bar
 // and its right-aligned refresh button; an embedded browser has neither.
-func (db *DetailBrowser) SetBounds(x, y, w, h int) {
-	db.rect = core.Rect{X: x, Y: y, W: w, H: h}
-	db.layout()
-	db.refreshRect = core.Rect{}
-	if !db.embedded {
-		db.refreshRect = layout.TitleBarRightRect(db.rect, refreshButtonLabel)
-	}
+func (db *DetailBrowser) SetBounds(x, y, w, h int) { db.frame.SetBounds(x, y, w, h) }
+
+// Bounds is the whole panel, title bar included.
+func (db *DetailBrowser) Bounds() core.Rect { return db.frame.Bounds() }
+
+// setEmbedded marks a browser hosted inside another one's detail pane, which
+// omits the title bar and its refresh button.
+func (db *DetailBrowser) setEmbedded(on bool) {
+	db.embedded = on
+	db.frame.SetTitleRow(!on)
 }
+
+// refreshButton is the title bar's refresh button as last placed; zero while
+// the title row is hidden or too narrow for it.
+func (db *DetailBrowser) refreshButton() core.Rect {
+	if db.embedded {
+		return core.Rect{}
+	}
+	return db.header.ActionRect()
+}
+
+// detailBody is the browser below its title bar: the grid and chart strip,
+// or the object view in their place.
+type detailBody struct{ db *DetailBrowser }
+
+func (b detailBody) SetBounds(x, y, w, h int)   { b.db.layout() }
+func (b detailBody) Draw(s tcell.Screen)        { b.db.drawBody(s) }
+func (b detailBody) DrawOverlay(s tcell.Screen) { b.db.drawBodyOverlay(s) }
 
 // SetActive marks this panel focused: the title bar's colour, and the
 // grid's own, so the cursor's row draws as a selection rather than in the
@@ -730,10 +759,14 @@ func (db *DetailBrowser) DrawContent(s tcell.Screen) {
 		return
 	}
 	if !db.embedded {
-		bar := db.titleBar()
-		bar.SetBounds(db.rect.X, db.rect.Y, db.rect.W, min(db.rect.H, 1))
-		bar.Draw(s)
+		db.syncTitleBar()
 	}
+	db.frame.DrawContent(s, "")
+}
+
+// drawBody draws the grid and the chart strip, or the object view in their
+// place, clipped to the frame's body.
+func (db *DetailBrowser) drawBody(s tcell.Screen) {
 	if db.objectPane != nil {
 		db.objectPane.draw(s)
 		return
@@ -752,6 +785,12 @@ func (db *DetailBrowser) DrawOverlay(s tcell.Screen) {
 		db.principalPane.group.DrawOverlay(s)
 		return
 	}
+	db.frame.DrawOverlay(s)
+}
+
+// drawBodyOverlay draws the composite's child popups, the chart readout,
+// then the grid's.
+func (db *DetailBrowser) drawBodyOverlay(s tcell.Screen) {
 	if p := db.objectPane; p != nil && p.config.folders {
 		p.child.DrawOverlay(s)
 	}
@@ -908,25 +947,23 @@ func (db *DetailBrowser) HandleMouse(ev *tcell.EventMouse) bool {
 	strip := db.chartsRect()
 	if ev.Buttons() == tcell.Button1 {
 		// A press elsewhere breaks a /.. double-click in two.
-		if db.tooltip != nil || strip.Contains(mx, my) || db.refreshRect.Contains(mx, my) {
-			db.grid.ResetParentClickPair()
-		}
 		switch {
 		case db.tooltip != nil:
 			// A showing box is dismissed by the next click wherever it lands,
 			// so one click never both closes a box and opens another.
+			db.grid.ResetParentClickPair()
 			db.dragZone.Arm(ev, dbZonePanel)
 			db.tooltip = nil
 			return true
 		case strip.Contains(mx, my):
+			db.grid.ResetParentClickPair()
 			db.dragZone.Arm(ev, dbZonePanel)
 			db.tooltip = db.pinChartTooltip(mx, my)
 			return true
-		case db.refreshRect.Contains(mx, my):
+		case db.frame.HandleHeaderMouse(ev, true):
+			// The header ran its refresh action (or refused a disabled one).
+			db.grid.ResetParentClickPair()
 			db.dragZone.Arm(ev, dbZonePanel)
-			if db.OnRefresh != nil {
-				db.OnRefresh()
-			}
 			return true
 		}
 		db.dragZone.Arm(ev, dbZoneGrid)

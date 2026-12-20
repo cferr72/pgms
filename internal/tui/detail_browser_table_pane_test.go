@@ -86,7 +86,7 @@ func assertDrawsInside(t *testing.T, db *DetailBrowser) {
 		db.Draw(scr)
 		for y := range 40 {
 			for x := range 110 {
-				if text, _, _ := scr.Get(x, y); !db.rect.Contains(x, y) && text != "#" {
+				if text, _, _ := scr.Get(x, y); !db.frame.Bounds().Contains(x, y) && text != "#" {
 					t.Fatalf("a %v panel drew outside its bounds at (%d,%d)", size, x, y)
 				}
 			}
@@ -129,8 +129,8 @@ func TestTableDetailsComposite(t *testing.T) {
 	if r := db.grid.Bounds(); r.W != objectSelectorWidth || r.Y != 1 || p.propsRect.X != r.X+r.W+1 {
 		t.Errorf("selector %v, summary %v: want a %d-wide selector, the summary beside it", r, p.propsRect, objectSelectorWidth)
 	}
-	if c := p.child.rect; c.Y <= db.grid.Bounds().Bottom() || c.Bottom() > db.rect.Bottom() {
-		t.Errorf("child %v not below the selector in %v", c, db.rect)
+	if c := p.child.frame.Bounds(); c.Y <= db.grid.Bounds().Bottom() || c.Bottom() > db.frame.Bounds().Bottom() {
+		t.Errorf("child %v not below the selector in %v", c, db.frame.Bounds())
 	}
 	assertDrawsInside(t, db)
 

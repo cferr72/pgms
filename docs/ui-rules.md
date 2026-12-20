@@ -72,6 +72,19 @@ Added as code lands. Expected first entries:
   Query results and Details read the palette's `ShowGridLeadingSeparator`/
   `ShowGridTrailingSeparator` at draw time (MC Retro hides both), so a theme
   change applies live; the Details leading bar still yields to `SetFrameEdges`.
+- **A panel's title row comes from tuikit `layout.TitleFrame`** (gossms
+  `f3a2af3`). The frame reserves the row, gives the body the rect below it
+  (never a negative height) and clips the body's content draw; overlays draw
+  after it, unclipped. A plain title uses the frame's title bar and
+  `SetActive` (a child with `Focus(bool)` gets it too); a connection title
+  with data or the ⟳ action passes a persistent `controls.HeaderBar`
+  (`newRefreshHeader`, refreshed by `setRefreshHeader`) to `SetHeader`. The
+  header owns the ⟳ click: route presses through
+  `TitleFrame.HandleHeaderMouse`, never hit-test the button yourself. A panel
+  that sometimes has no title row (an embedded Details browser) calls
+  `SetTitleRow`. Do not hand-roll the title with `DrawTitleBar`, a `rect`
+  field and `y+1`/`h-1` in `SetBounds`. A sectional report puts its title
+  row in its `ReportRegions` tree instead. Tests: `panel_frame_test.go`.
 - **Tree style is projected, never stored** (gossms `30e0c2b`, `9c4c5a4`).
   `ObjectExplorer.row` adds the lines style's `/ ` root and `/Folder`
   decorations and drops icons per icon style; `explorerNode.label` stays

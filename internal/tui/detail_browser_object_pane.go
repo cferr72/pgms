@@ -243,7 +243,7 @@ func (db *DetailBrowser) prepareObjectPane(app *App, node *explorerNode) {
 		}
 		if config.folders {
 			p.child = app.newDetailBrowser()
-			p.child.embedded = true
+			p.child.setEmbedded(true)
 			// No /.. on the folder list: the selector's is the pane's.
 			p.child.grid.OnParentClick = nil
 			p.child.sorts = db.sorts
@@ -631,11 +631,8 @@ func (p *objectDetailPane) handleMouse(ev *tcell.EventMouse) bool {
 			p.child.grid.ResetParentClickPair()
 		}
 	}
-	if press && db.refreshRect.Contains(x, y) {
+	if press && db.frame.HandleHeaderMouse(ev, true) {
 		p.gesture.Arm(ev, objectActed)
-		if db.OnRefresh != nil {
-			db.OnRefresh()
-		}
 		return true
 	}
 	if p.propsRect.Contains(x, y) {
@@ -665,7 +662,7 @@ func (p *objectDetailPane) handleMouse(ev *tcell.EventMouse) bool {
 		if press {
 			p.gesture.Arm(ev, objectActed)
 		}
-		return db.rect.Contains(x, y)
+		return db.frame.Bounds().Contains(x, y)
 	case p.split.SecondRect().Contains(x, y):
 		zone = objectChild
 	case p.split.FirstRect().Contains(x, y):
@@ -675,7 +672,7 @@ func (p *objectDetailPane) handleMouse(ev *tcell.EventMouse) bool {
 		p.layout(db.bodyRect())
 		return true
 	default:
-		if press && db.rect.Contains(x, y) {
+		if press && db.frame.Bounds().Contains(x, y) {
 			p.gesture.Arm(ev, objectActed)
 			return true
 		}

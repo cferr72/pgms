@@ -333,7 +333,7 @@ func TestQueryDropInsertsTheName(t *testing.T) {
 	if got := qp.editor.Text(); got != `app."Orders"` {
 		t.Errorf("editor %q", got)
 	}
-	a.dropExplorerNode(n, r.X+2, qp.rect.Y) // the connection bar
+	a.dropExplorerNode(n, r.X+2, qp.frame.Bounds().Y) // the connection bar
 	if !strings.HasPrefix(a.statusText, "Drop into the query editor") {
 		t.Errorf("status %q", a.statusText)
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/radix29/pgmo"
 	dbconn "github.com/radix29/pgms/internal/db"
+	"github.com/radix29/pgms/internal/tui/dashboard"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/theme"
 )
@@ -267,11 +268,12 @@ func (db *DetailBrowser) preparePrincipalPane(app *App, node *explorerNode) bool
 func (db *DetailBrowser) syncPrincipalPane() {
 	g := db.principalPane.group
 	g.BarStyle = theme.StyleChartSectionText()
-	bar := db.titleBar()
+	bar := dashboard.MonitorHeader(db.titleHeader())
 	g.Header.Left, g.Header.Right, g.Header.RightCaption = bar.Left, bar.Right, bar.RightCaption
 	g.Header.Active = db.active
 	g.Header.ActionDisabled = db.OnRefresh == nil
 	g.Header.OnAction = db.OnRefresh
-	g.SetBounds(db.rect.X, db.rect.Y, db.rect.W, db.rect.H)
+	r := db.frame.Bounds()
+	g.SetBounds(r.X, r.Y, r.W, r.H)
 	g.Focus(db.active)
 }

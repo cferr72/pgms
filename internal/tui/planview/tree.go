@@ -317,21 +317,6 @@ func (v *PlanView) selectedRowIndex() int {
 	return -1
 }
 
-// moveTreeSelection shifts the selection by delta rows in the flattened
-// list, clamping at both ends.
-func (v *PlanView) moveTreeSelection(delta int) {
-	if len(v.treeSt.rows) == 0 {
-		return
-	}
-	idx := v.selectedRowIndex()
-	if idx < 0 {
-		idx = 0
-	} else {
-		idx = core.Clamp(idx+delta, 0, len(v.treeSt.rows)-1)
-	}
-	v.selectNode(v.treeSt.rows[idx].node.ID)
-}
-
 // ensureTreeRowVisible scrolls the tree pane so the current selection is
 // on-screen — called whenever the selection changes (see selectNode).
 func (v *PlanView) ensureTreeRowVisible() {
@@ -360,8 +345,7 @@ func (v *PlanView) expandSelected() {
 	v.rebuildTreeRows()
 }
 
-// collapseSelected reports whether it collapsed anything, so Left can fall
-// back to selectParent.
+// collapseSelected reports whether it collapsed anything.
 func (v *PlanView) collapseSelected() bool {
 	n := v.selectedNode()
 	if n == nil || len(n.Children) == 0 || v.treeSt.collapsed[n.ID] {
@@ -370,23 +354,6 @@ func (v *PlanView) collapseSelected() bool {
 	v.treeSt.collapsed[n.ID] = true
 	v.rebuildTreeRows()
 	return true
-}
-
-// selectParent moves the selection to the selected node's parent: the
-// nearest row above with a smaller depth, since rows is the flattened visible
-// tree and a shown child's parent always precedes it. A no-op on the root.
-func (v *PlanView) selectParent() {
-	idx := v.selectedRowIndex()
-	if idx < 0 {
-		return
-	}
-	d := v.treeSt.rows[idx].depth
-	for i := idx - 1; i >= 0; i-- {
-		if v.treeSt.rows[i].depth < d {
-			v.selectNode(v.treeSt.rows[i].node.ID)
-			return
-		}
-	}
 }
 
 func (v *PlanView) toggleSelectedExpand() {
@@ -449,39 +416,26 @@ func (v *PlanView) handleTreeTabKey(ev *tcell.EventKey) bool {
 			return v.handleSummaryKey(ev)
 		}
 	}
-	switch ev.Key() {
-	case tcell.KeyUp:
-		v.moveTreeSelection(-1)
-		return true
-	case tcell.KeyDown:
-		v.moveTreeSelection(1)
-		return true
-	case tcell.KeyPgUp:
-		v.moveTreeSelection(-max(1, v.treePaneRect.H))
-		return true
-	case tcell.KeyPgDn:
-		v.moveTreeSelection(max(1, v.treePaneRect.H))
-		return true
-	case tcell.KeyHome:
-		if len(v.treeSt.rows) > 0 {
-			v.selectNode(v.treeSt.rows[0].node.ID)
-		}
-		return true
-	case tcell.KeyEnd:
-		if len(v.treeSt.rows) > 0 {
-			v.selectNode(v.treeSt.rows[len(v.treeSt.rows)-1].node.ID)
-		}
-		return true
-	case tcell.KeyRight:
+	// The navigation keys tuikit defines for every tree (core.TreeNav); a
+	// navigation key is always consumed.
+	rows := v.treeSt.rows
+	op, i, nav := core.TreeNav(ev, len(rows), func(i int) core.TreeNavRow {
+		n := rows[i].node
+		kids := len(n.Children) > 0
+		return core.TreeNavRow{Depth: rows[i].depth, HasKids: kids, Expanded: kids && !v.treeSt.collapsed[n.ID]}
+	}, v.selectedRowIndex(), v.treePaneRect.H)
+	switch op {
+	case core.TreeNavSelect:
+		v.selectNode(rows[i].node.ID)
+	case core.TreeNavExpand:
 		v.expandSelected()
+	case core.TreeNavCollapse:
+		v.collapseSelected()
+	}
+	if nav {
 		return true
-	case tcell.KeyLeft, tcell.KeyBackspace, tcell.KeyBackspace2:
-		// As in Windows Explorer: collapse an expanded node, otherwise go to
-		// its parent.
-		if !v.collapseSelected() {
-			v.selectParent()
-		}
-		return true
+	}
+	switch ev.Key() {
 	case tcell.KeyEnter:
 		v.toggleSelectedExpand()
 		return true

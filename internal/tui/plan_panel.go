@@ -14,10 +14,9 @@ import (
 // Every Show Plan creates a new PlanPanel. It's an ordinary closable panel
 // (no Closable() override), so it gets the tab bar's [x] like a Query window.
 type PlanPanel struct {
-	rect     core.Rect
 	title    string
 	planView *planview.PlanView
-	active   bool
+	frame    *layout.TitleFrame
 
 	// filePath is the .json plan this panel was opened from, and where Save
 	// writes back without prompting. Empty for a plan that came from a query.
@@ -33,7 +32,7 @@ func NewPlanPanel(app *App, title string, plan *explain.Plan) *PlanPanel {
 	v.OnCopyRequest = app.copyWithStatus
 	v.OnStatus = app.setStatus
 	v.SetPlan(plan)
-	pp := new(PlanPanel{title: title, planView: v})
+	pp := new(PlanPanel{title: title, planView: v, frame: layout.NewTitleFrame(v)})
 	v.OnContextMenu = func(x, y int) { app.showPlanContextMenu(x, y, pp) }
 	v.OnTextContextMenu = func(x, y int) { app.showClipboardMenu(v, x, y) }
 	return pp
@@ -69,17 +68,11 @@ func (pp *PlanPanel) PlanJSON() string {
 	return ""
 }
 
-// SetBounds positions the panel, reserving the first row for the title bar.
-func (pp *PlanPanel) SetBounds(x, y, w, h int) {
-	pp.rect = core.Rect{X: x, Y: y, W: w, H: h}
-	pp.planView.SetBounds(x, y+1, w, max(h-1, 0))
-}
+// SetBounds positions the panel: the title row, then the plan view.
+func (pp *PlanPanel) SetBounds(x, y, w, h int) { pp.frame.SetBounds(x, y, w, h) }
 
-// SetActive marks this panel focused (affects title bar colour).
-func (pp *PlanPanel) SetActive(v bool) {
-	pp.active = v
-	pp.planView.SetActive(v)
-}
+// SetActive applies the workspace focus to the title and the plan view.
+func (pp *PlanPanel) SetActive(v bool) { pp.frame.SetActive(v) }
 
 // Draw renders the title bar and the wrapped PlanView.
 func (pp *PlanPanel) Draw(s tcell.Screen) {
@@ -89,13 +82,12 @@ func (pp *PlanPanel) Draw(s tcell.Screen) {
 
 // DrawContent is Draw without the overlays (layout.LayeredPanel).
 func (pp *PlanPanel) DrawContent(s tcell.Screen) {
-	layout.DrawTitleBar(s, pp.rect, pp.title, pp.active, "")
-	pp.planView.Draw(s)
+	pp.frame.DrawContent(s, pp.title)
 }
 
 // DrawOverlay draws the plan view's popups — see the "overlays drawn last"
 // rule in ~/go/tuikit/ARCHITECTURE.md § Overlays.
-func (pp *PlanPanel) DrawOverlay(s tcell.Screen) { pp.planView.DrawOverlay(s) }
+func (pp *PlanPanel) DrawOverlay(s tcell.Screen) { pp.frame.DrawOverlay(s) }
 
 // HandleKey delegates to the wrapped PlanView.
 func (pp *PlanPanel) HandleKey(ev *tcell.EventKey) bool { return pp.planView.HandleKey(ev) }
