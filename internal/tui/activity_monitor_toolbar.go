@@ -25,31 +25,35 @@ func (am *ActivityMonitor) buildTools() {
 		refresh.Disabled = true
 		refresh.Reason = "Not connected"
 	}
-	off := f.stopped()
 	for i, label := range f.rateLabels {
 		am.tools.Cells = append(am.tools.Cells, controls.ToolCell{
 			Label:    label,
 			Selected: i == f.rateIdx,
-			Disabled: off,
+			Disabled: !am.rateEnabled(),
 			Action:   func() { am.setRate(i) },
 		})
 	}
-	if off {
+	if f.stopped() {
 		// A stopped collector leaves nothing to pause; Retry is the one
-		// control that can act.
-		am.tools.Cells = append(am.tools.Cells, controls.ToolCell{Label: "Retry", Action: am.restartCollector})
+		// control that can act. The distinct IDs keep an open More menu's
+		// Pause from running Retry's slot, or the reverse (gossms 431b8cf).
+		am.tools.Cells = append(am.tools.Cells, controls.ToolCell{ID: "retry", Label: "Retry", Action: am.restartCollector})
 	} else {
 		label := "Pause"
 		if f.paused {
 			label = "Continue"
 		}
 		am.tools.Cells = append(am.tools.Cells, controls.ToolCell{
-			Label: label, Action: func() { am.setPaused(!f.paused) },
+			ID: "pause", Label: label, Action: func() { am.setPaused(!f.paused) },
 		})
 	}
 	am.layoutTools()
 	am.syncLoading()
 }
+
+// rateEnabled reports whether the active feed's rate may change: the toolbar's
+// rate cells and the +/- keys share it.
+func (am *ActivityMonitor) rateEnabled() bool { return !am.feed().stopped() }
 
 // buildProcTools is a process tab's row: its switches, each re-reading, so
 // they wait for an in-flight read as Refresh does.

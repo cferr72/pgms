@@ -138,11 +138,9 @@ func (p *TopQueriesPanel) actReason(i int) string {
 	return ""
 }
 
-// popMenu shows items under selector cell i, or at the panel's top-left if
-// that cell is behind More.
+// popMenu shows items as selector cell i's menu (ToolRow.ShowMenu).
 func (p *TopQueriesPanel) popMenu(i int, items []controls.MenuItem) {
-	x, y := p.sel.MenuAnchor(i, p.rect)
-	p.app.contextMenu.Show(x, y, items)
+	p.sel.ShowMenu(p.app.contextMenu, i, p.rect, items)
 }
 
 func (p *TopQueriesPanel) showOrderMenu() {

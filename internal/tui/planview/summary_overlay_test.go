@@ -165,6 +165,25 @@ func TestSummaryViewerOwnsClipboardWhileOpen(t *testing.T) {
 	}
 }
 
+// The open viewer follows the grid's native Copy contract (gossms DG02):
+// nothing selected in it yet copies the cell it shows, a selection copies
+// the selection.
+func TestSummaryClipboardUsesNativeUnselectedViewerFallback(t *testing.T) {
+	v := newSummaryTabView(t)
+	want := v.summarySt.grid.SelectedCellsText()
+	if want == "" {
+		t.Fatal("fixture has no source cell")
+	}
+	v.summarySt.grid.ShowText("Preview", "viewer text")
+	if got := v.SelectedText(); got != want {
+		t.Fatalf("unselected viewer Copy = %q, want the native cell fallback %q", got, want)
+	}
+	v.SelectAll()
+	if got := v.SelectedText(); got != "viewer text" {
+		t.Fatalf("selected viewer Copy = %q, want viewer text", got)
+	}
+}
+
 // openShowValue picks "Show Value" out of the open cell menu with the
 // keyboard, the way a user does. ContextMenu.Show starts with nothing
 // hovered, so the first Down lands on the first item; "Copy" precedes

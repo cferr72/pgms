@@ -1,5 +1,7 @@
 package planview
 
+import "github.com/radix29/tuikit/core"
+
 // HasSelection and the SelectedText, Cut, Paste and SelectAll beside it let a
 // host wire PlanView into its App-level Copy/Cut/Paste (see
 // internal/tui/clipboard.go); PlanPanel names it as its core.ClipboardHost
@@ -7,11 +9,13 @@ package planview
 // and Tree tabs report the selected node's details (details.go's
 // formatDetailsText). The summary grid's "Show Value" popup takes precedence
 // while open: DataGrid is then a clipboard target backed by the popup's
-// read-only editor, so Ctrl+C copies its selected text. Its HasSelection is
-// false when the popup is closed, so this falls through.
+// read-only editor, so Ctrl+C copies its selected text, or — nothing selected
+// in it yet — the cell it shows (the grid's native core.ClipboardCopyText
+// contract, as gossms DG02). With the popup closed this falls through.
 func (v *PlanView) HasSelection() bool {
-	if v.summaryVisible() && v.summarySt.grid.HasSelection() {
-		return true
+	if v.summaryOverlayActive() {
+		_, ok := core.ClipboardCopyText(v.summarySt.grid)
+		return ok
 	}
 	switch {
 	case v.textEditor() != nil:
@@ -22,8 +26,9 @@ func (v *PlanView) HasSelection() bool {
 	return false
 }
 func (v *PlanView) SelectedText() string {
-	if v.summaryVisible() && v.summarySt.grid.HasSelection() {
-		return v.summarySt.grid.SelectedText()
+	if v.summaryOverlayActive() {
+		text, _ := core.ClipboardCopyText(v.summarySt.grid)
+		return text
 	}
 	switch {
 	case v.textEditor() != nil:

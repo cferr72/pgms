@@ -215,8 +215,9 @@ func TestDetailsInertParentClickKeepsTheExplorerFocus(t *testing.T) {
 }
 
 // A grid too short for a data row but showing /.. focuses it, keeping the
-// data cursor; Enter there opens the parent, every other key is refused
-// (gossms f47631a with its parent branch).
+// data cursor; Enter there opens the parent, every other key changes nothing
+// (gossms f47631a with its parent branch; the grid owns these keys since
+// 845b3c9).
 func TestDetailsParentOnlyGridTakesEnterToTheParent(t *testing.T) {
 	usePalette(t, theme.MCRetro)
 	st := parentRouterTree(t)
@@ -228,11 +229,30 @@ func TestDetailsParentOnlyGridTakesEnterToTheParent(t *testing.T) {
 	if b := pane.grid.Bounds(); b.H != 3 || !pane.grid.ParentRowAt(b.X+1, b.Y+1) {
 		t.Fatalf("grid %v: want three rows with /.. showing", b)
 	}
-	if pane.HandleKey(key(tcell.KeyDown)) || a.explorer.Selected() != st.login {
-		t.Fatal("a parent-only grid took Down")
+	// An open viewer keeps its keys; closing it does not move the focus to /..
+	// (gossms 845b3c9).
+	pane.grid.ShowValue()
+	if !pane.grid.OverlayActive() {
+		t.Fatal("fixture did not open the value viewer")
 	}
-	if row, _ := pane.grid.CursorCell(); row != 1 {
-		t.Errorf("focusing /.. moved the data cursor to row %d, want 1", row)
+	pane.HandleKey(key(tcell.KeyEscape))
+	if pane.grid.OverlayActive() || pane.grid.SelectedRow() != 1 {
+		t.Fatal("Escape left the viewer open or moved the focus to /..")
+	}
+	for _, k := range []tcell.Key{
+		tcell.KeyDown, tcell.KeyHome, tcell.KeyEnd, tcell.KeyPgUp,
+		tcell.KeyPgDn, tcell.KeyUp, tcell.KeyLeft, tcell.KeyRight,
+	} {
+		pane.HandleKey(key(k))
+		if a.explorer.Selected() != st.login {
+			t.Fatalf("key %v on a parent-only grid moved the Explorer", k)
+		}
+		if row, col := pane.grid.CursorCell(); row != 1 || col != 0 {
+			t.Errorf("key %v moved the remembered data cursor to (%d,%d), want (1,0)", k, row, col)
+		}
+		if pane.grid.SelectedRow() != -1 {
+			t.Errorf("key %v exposed the hidden data selection", k)
+		}
 	}
 	if !pane.HandleKey(key(tcell.KeyEnter)) || a.explorer.Selected() != st.roles {
 		t.Fatalf("Enter on a parent-only grid selected %v, want Roles", a.explorer.Selected().label)

@@ -9,6 +9,7 @@ import (
 	"github.com/radix29/pgms/internal/version"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/controls/editor"
+	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/dialogs"
 	"github.com/radix29/tuikit/layout"
 )
@@ -59,7 +60,7 @@ func (a *App) buildMenus() []controls.Menu {
 			{Label: "Cut", Shortcut: "Ctrl+X", Action: func() { a.cutSelection() },
 				Enabled: func() bool { t := a.activeClipboardTarget(); return t != nil && t.HasSelection() }},
 			{Label: "Copy", Shortcut: "Ctrl+C", Action: func() { a.copySelection() },
-				Enabled: func() bool { t := a.activeClipboardTarget(); return t != nil && t.HasSelection() }},
+				Enabled: func() bool { return core.ClipboardCanCopy(a.activeClipboardTarget()) }},
 			{Label: "Paste", Shortcut: "Ctrl+V", Action: func() { a.pasteFromClipboard() },
 				Enabled: func() bool { return a.activeClipboardTarget() != nil }},
 			{Divider: true},

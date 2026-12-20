@@ -570,7 +570,7 @@ func (p *objectDetailPane) handleKey(ev *tcell.EventKey) bool {
 	if p.focused == objectChild {
 		return p.child.HandleKey(ev)
 	}
-	if db.refusesHiddenRowKey(ev) {
+	if db.refusesHiddenRowKey() {
 		return false
 	}
 	return db.grid.HandleKey(ev)

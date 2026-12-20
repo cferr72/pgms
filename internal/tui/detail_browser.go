@@ -821,7 +821,7 @@ func (db *DetailBrowser) HandleKey(ev *tcell.EventKey) bool {
 		db.tooltip = nil
 		return true
 	}
-	if db.refusesHiddenRowKey(ev) {
+	if db.refusesHiddenRowKey() {
 		return false
 	}
 	if db.grid.HandleKey(ev) {
@@ -847,31 +847,16 @@ func gridShowsNoRows(g *controls.DataGrid) bool {
 // shows no data row (gossms f47631a): its selected row is hidden, and the
 // key would act on what the user cannot see — Enter open an unseen child,
 // an arrow change which folder a composite shows, Ctrl+Space, Shift+F10 or
-// the Menu key a menu for it. When the /.. row still shows, it takes the focus, keeping the data
-// cursor for when rows show again, and Enter there opens the parent. An
+// the Menu key a menu for it. When the /.. row still shows, the grid owns
+// the key itself (tuikit's parent-only handling, gossms 845b3c9): it focuses
+// the /.. row keeping the data cursor, and Enter there opens the parent. An
 // open popup still takes its keys.
-func (db *DetailBrowser) refusesHiddenRowKey(ev *tcell.EventKey) bool {
+func (db *DetailBrowser) refusesHiddenRowKey() bool {
 	if db.grid.OverlayActive() || !gridShowsNoRows(db.grid) {
 		return false
 	}
 	r := db.grid.Bounds()
-	if !db.grid.ParentRowAt(r.X, r.Y+1) {
-		return true
-	}
-	db.focusParentKeepingCursor()
-	return ev.Key() != tcell.KeyEnter || ev.Modifiers() != tcell.ModNone
-}
-
-// focusParentKeepingCursor moves the grid's focus to its /.. row without
-// moving the remembered data cursor (gossms f47631a).
-func (db *DetailBrowser) focusParentKeepingCursor() {
-	if db.grid.SelectedRow() < 0 {
-		return
-	}
-	row, col := db.grid.CursorCell()
-	db.grid.SetSelectedRow(0)
-	db.grid.HandleKey(tcell.NewEventKey(tcell.KeyUp, "", 0))
-	db.grid.SetCursorCell(row, col)
+	return !db.grid.ParentRowAt(r.X, r.Y+1)
 }
 
 // refreshFolderPrefix re-measures the columns when the palette's folder

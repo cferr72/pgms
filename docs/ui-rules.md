@@ -152,6 +152,25 @@ Added as code lands. Expected first entries:
   leaves the focus on the tree. A test that
   drives a grid's keys gives it a visible size first — a panel added to an
   unlaid-out manager is 0×0.
+- **A grid too short for a data row but showing `/..` owns its keys**
+  (tuikit's parent-only handling, gossms `845b3c9`): it focuses `/..`
+  keeping the data cursor, Enter opens the parent, other keys change
+  nothing. Details only refuses keys when no `/..` row shows either
+  (`refusesHiddenRowKey`); it never moves the grid's focus itself
+  (`TestDetailsParentOnlyGridTakesEnterToTheParent`).
+- **tuikit resolves a grid's Copy, not the App** (gossms `113b234`, DG02):
+  `copySelection` goes through `core.ClipboardCopyText` and Edit > Copy's
+  gate through `core.ClipboardCanCopy`. A DataGrid copies its viewer's
+  selection, else its cell, block or marked rows; an empty cell copies "",
+  an empty grid nothing; a password field still refuses
+  (`clipboard_native_test.go`). Which widget is the target stays the
+  host's: Details names its grid only while the viewer is open (as gossms).
+- **A toolbar menu opens through `ToolRow.ShowMenu`**, never
+  `MenuAnchor` + `contextMenu.Show` (gossms `431b8cf`). A cell whose action
+  or gate changes in place (Activity Monitor Pause ↔ Retry, Server Log
+  Rotate) sets a `ToolCell.ID`, so an open More menu acts on the live cell
+  and shows its live reason; a key doing a cell's job runs it with `RunID`
+  and shares its gate (`p`, `+`/`-`; `toolbar_menus_test.go`).
 
 ### Footer
 
