@@ -99,7 +99,7 @@ func TestDetailChartStripDroppedWhenItWouldCrowdTheGrid(t *testing.T) {
 // Two panels share the width when both fit and the strip drops the second
 // rather than halving itself into two unreadable slivers.
 func TestDetailChartPanelsDropWhatCannotFit(t *testing.T) {
-	strip := core.Rect{X: 0, Y: 0, W: 2*detailChartMinPanelW + detailChartGutter, H: 4 + detailChartSectionH}
+	strip := core.Rect{X: 0, Y: 0, W: 2*detailChartMinPanelW + 1, H: 4 + detailChartSectionH}
 	body, got := detailChartPanels(strip, 2)
 	if len(got) != 2 {
 		t.Fatalf("panels at exactly two minimum widths = %d, want 2", len(got))
@@ -109,12 +109,12 @@ func TestDetailChartPanelsDropWhatCannotFit(t *testing.T) {
 		t.Errorf("body %+v, first panel %+v: want both to start below the section bar", body, got[0])
 	}
 	strip.W--
-	_, got = detailChartPanels(strip, 2)
+	body, got = detailChartPanels(strip, 2)
 	if len(got) != 1 {
 		t.Fatalf("panels one column short = %d, want 1", len(got))
 	}
-	if got[0].W < detailChartMinPanelW {
-		t.Errorf("the surviving panel is %d wide, want at least %d", got[0].W, detailChartMinPanelW)
+	if got[0] != body {
+		t.Errorf("the surviving panel is %+v, want the whole body %+v", got[0], body)
 	}
 }
 
@@ -248,7 +248,7 @@ func TestDetailChartTooltipDismissal(t *testing.T) {
 	}
 
 	clickAt(db, x, y)
-	if !clickAt(db, db.rect.X+2, db.rect.Y+3) {
+	if !clickAt(db, db.frame.Bounds().X+2, db.frame.Bounds().Y+3) {
 		t.Error("a click on the grid with a box showing was not claimed to dismiss it")
 	}
 	if db.tooltip != nil {

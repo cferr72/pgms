@@ -20,6 +20,56 @@ func addPlanPanel(t *testing.T, a *App, title, doc string) *PlanPanel {
 	return pp
 }
 
+// Shift+F10 on a plan opens the host's one menu: the selected node's copy
+// items joined to Save and Compare, each once (gossms 8579388, 7c815d9).
+func TestPlanContextCopyJoinsTheExistingSaveCompareMenu(t *testing.T) {
+	a, _ := newStatusTestApp(t, 140, 35)
+	pp := addPlanPanel(t, a, "source.json", comparePlanJSON("ix_source", 3, 1))
+	a.focusPanels()
+	a.layoutAll()
+	a.handleKey(tcell.NewEventKey(tcell.KeyEnter, "", tcell.ModNone)) // strip → content
+	a.handleKey(tcell.NewEventKey(tcell.KeyF10, "", tcell.ModShift))
+	a.modals.Sync()
+	if !a.contextMenu.OverlayActive() || pp.planView.OverlayActive() {
+		t.Fatal("node copy did not use the existing host context menu exclusively")
+	}
+	for _, label := range []string{"Copy Node Details", "Copy Property Value", "Save Execution Plan As...", "Compare Showplan..."} {
+		count := 0
+		for _, item := range a.contextMenu.Items() {
+			if item.Label == label {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("existing context menu contains %d copies of %q, want one", count, label)
+		}
+	}
+}
+
+// Save from the plan menu saves the plan the menu opened on, even after the
+// panel shows another and another panel is active, and does not mark the
+// replacement saved (gossms 8579388).
+func TestPlanContextSaveKeepsTheMenuSourceAfterReplacement(t *testing.T) {
+	a := newTestApp()
+	installDialog(a, dialogs.NewFileDialog())
+	from := addPlanPanel(t, a, "source.json", comparePlanJSON("ix_source", 3, 1))
+	doc := from.PlanJSON()
+	a.showPlanContextMenu(1, 1, from)
+	save := a.contextMenu.Items()[0].Action
+	from.planView.SetPlan(mustParsePlan(t, comparePlanJSON("ix_replacement", 9, 2)))
+	addPlanPanel(t, a, "unrelated.json", comparePlanJSON("ix_other", 30, 8))
+	save()
+	path := filepath.Join(t.TempDir(), "captured.json")
+	a.fileDialog().OnChoose(path)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSuffix(string(data), "\n") != strings.TrimSuffix(doc, "\n") || from.filePath != "" {
+		t.Fatalf("Save retargeted the replacement/active plan or marked a replacement document saved: filePath %q, saved %.60q, want %.60q", from.filePath, data, doc)
+	}
+}
+
 // Compare with ▸ offers every other open plan — a query panel's plan tab
 // included, the plan's own panel and a panel without a plan not — and choosing
 // one compares the active plan as A against it as B.
@@ -314,7 +364,7 @@ func TestPlanContextMenu(t *testing.T) {
 	a := newTestApp()
 	addPlanPanel(t, a, "other.json", comparePlanJSON("orders_customer", 4000, 8))
 	pp := addPlanPanel(t, a, "this.json", comparePlanJSON("orders_date", 10, 1))
-	pp.planView.OnContextMenu(5, 5)
+	pp.planView.OnContextMenu(5, 5, nil)
 	if !a.contextMenu.OverlayActive() {
 		t.Fatal("no menu")
 	}

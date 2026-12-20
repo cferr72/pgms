@@ -1,0 +1,173 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/radix29/pgms/internal/activity"
+	"github.com/radix29/tuikit/controls"
+	"github.com/radix29/tuikit/tuikittest"
+)
+
+// Toolbar popups (gossms 431b8cf, P05): what an open More menu does when the
+// row changes under it, and which toolbar gates the keys follow.
+
+func openMenuLabels(a *App) []string {
+	var labels []string
+	for _, it := range a.contextMenu.Items() {
+		labels = append(labels, it.Label)
+	}
+	return labels
+}
+
+// openMenuItem is the open context menu's item whose label contains label.
+func openMenuItem(t *testing.T, a *App, label string) controls.MenuItem {
+	t.Helper()
+	for _, it := range a.contextMenu.Items() {
+		if strings.Contains(it.Label, label) {
+			return it
+		}
+	}
+	t.Fatalf("the open menu has no %q item; it holds %q", label, openMenuLabels(a))
+	return controls.MenuItem{}
+}
+
+// More is open with Pause folded into it; the collector stops and Retry takes
+// Pause's slot. The open menu's Pause must be refused rather than pause a feed
+// that no longer collects — and the reverse for Retry.
+func TestStoppedFeedDisablesOpenMorePause(t *testing.T) {
+	am := hostedActivityMonitor(t, 100, 30)
+	a := am.app
+	am.setTab(amTabHistory)
+	f := &am.act
+	c := activity.NewCollector(nil, nil, nil)
+	f.runner, f.started, f.collecting, f.paused = c, true, true, false
+
+	folded := false
+	for w := 20; w <= 100 && !folded; w++ {
+		am.SetBounds(0, 0, w, 30)
+		am.buildTools()
+		pause := amToolLabelled(am, "Pause")
+		folded = pause != nil && pause.Rect.IsZero() && !am.tools.More.Rect.IsZero()
+	}
+	if !folded {
+		t.Fatal("no width folds Pause into a visible More")
+	}
+	am.tools.OverflowMenu(a.contextMenu, am.toolRect)
+	if !a.contextMenu.OverlayActive() {
+		t.Fatal("More opened no menu")
+	}
+	if it := openMenuItem(t, a, "Pause"); it.Enabled != nil && !it.Enabled() {
+		t.Fatal("Pause is withheld while the collector runs")
+	}
+
+	am.feedStopped(f, c)
+	if !a.contextMenu.OverlayActive() {
+		t.Fatal("the collector stopping closed the open menu, so this proves nothing")
+	}
+	if amToolLabelled(am, "Retry") == nil || amToolLabelled(am, "Pause") != nil {
+		t.Fatal("the stopped collector's toolbar does not offer Retry in Pause's place")
+	}
+	it := openMenuItem(t, a, "Pause")
+	if it.Enabled == nil || it.Enabled() {
+		t.Error("the open menu still offers Pause for a stopped collector")
+	}
+	it.Action()
+	if f.paused {
+		t.Error("the open menu's Pause paused a stopped collector")
+	}
+
+	// The reverse: Retry is folded at the same width, and the collector runs
+	// again before the open menu's Retry is used.
+	am.tools.OverflowMenu(a.contextMenu, am.toolRect)
+	retry := openMenuItem(t, a, "Retry")
+	f.collecting, f.status = true, ""
+	am.buildTools()
+	if amToolLabelled(am, "Pause") == nil {
+		t.Fatal("the running collector's toolbar does not offer Pause in Retry's place")
+	}
+	retry.Action()
+	if retry.Enabled == nil || retry.Enabled() || f.paused {
+		t.Errorf("the open menu's Retry is offered or paused the feed (paused %v)", f.paused)
+	}
+}
+
+// A stopped collector's toolbar offers only Retry, so p, + and - do nothing;
+// a running one's pause and slow it.
+func TestActivityKeysFollowTheToolbar(t *testing.T) {
+	am := hostedActivityMonitor(t, 120, 30)
+	am.setTab(amTabHistory)
+	f := &am.act
+	c := activity.NewCollector(nil, nil, nil)
+	f.runner, f.started, f.collecting, f.paused, f.rateIdx = c, true, true, false, 1
+	if len(f.rates) < 3 {
+		t.Fatal("the feed has no faster and slower rate, so this proves nothing")
+	}
+	am.buildTools()
+
+	am.feedStopped(f, c)
+	if amToolLabelled(am, "Retry") == nil {
+		t.Fatal("the stopped collector's toolbar does not offer Retry")
+	}
+	am.handleRune('p')
+	am.handleRune('+')
+	am.handleRune('-')
+	if f.paused || f.rateIdx != 1 {
+		t.Errorf("stopped: p, + and - left paused %v, rate %d; want neither changed", f.paused, f.rateIdx)
+	}
+
+	f.collecting, f.status = true, ""
+	am.buildTools()
+	am.handleRune('p')
+	am.handleRune('-')
+	if !f.paused || f.rateIdx != 2 {
+		t.Errorf("running: p and - left paused %v, rate %d; want paused at rate 2", f.paused, f.rateIdx)
+	}
+}
+
+// More opens while a read is out, so Rotate is grey for that alone and names
+// no right. The read ends with More still open: Rotate stays grey, now because
+// the role may not rotate, and the same open menu says so when drawn again
+// (the keyed cell, ToolCell.ID "rotate").
+func TestOpenMoreUpdatesRotateRefusal(t *testing.T) {
+	l := newFakeLog()
+	l.add("log/a.log", logLine(0, 1, "LOG", "x"), true)
+	lv := hostedLogViewer(t, l)
+	a := lv.app
+	if !lv.toolDisabled(logToolRotate) {
+		t.Fatal("the fixture role may rotate, so this proves nothing")
+	}
+	folded := false
+	for w := 30; w <= 160 && !folded; w++ {
+		lv.SetBounds(0, 0, w, 40)
+		lv.refreshToolLabels()
+		lv.layoutTools()
+		folded = lv.tools.Cells[logToolRotate].Rect.IsZero() && !lv.tools.More.Rect.IsZero()
+	}
+	if !folded {
+		t.Fatal("no width folds Rotate into a visible More")
+	}
+	rotateRow := func() string {
+		s := tuikittest.NewScreen(200, 40)
+		a.contextMenu.DrawOverlay(s)
+		if y := s.RowOf("Rotate"); y >= 0 {
+			return s.Row(y)
+		}
+		t.Fatalf("the open More menu draws no Rotate row; it holds %q", openMenuLabels(a))
+		return ""
+	}
+
+	lv.busy = true
+	lv.tools.OverflowMenu(a.contextMenu, lv.rect)
+	if row := rotateRow(); strings.Contains(row, "pg_rotate_logfile") {
+		t.Fatalf("while busy Rotate reads %q, want no right named", row)
+	}
+
+	lv.busy = false
+	if it := openMenuItem(t, a, "Rotate"); it.Enabled == nil || it.Enabled() {
+		t.Fatal("Rotate is offered to a role that may not rotate")
+	}
+	if row := rotateRow(); !strings.Contains(row, "pg_rotate_logfile") {
+		t.Errorf("after the read the same More menu draws Rotate as %q, want the refusal", row)
+	}
+}

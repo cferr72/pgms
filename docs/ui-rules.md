@@ -33,11 +33,29 @@ Added as code lands. Expected first entries:
 - **Transaction state is shown, not guessed**: the status bar reads it from
   pgconn's `TxStatus` after each statement (`I`, `T`, `E`).
 
+### Keys and the event loop
+
+- **An app-wide key with a menu item is that item's `Global: true`**
+  (`menu.go`, gossms `f915ccf`), not a `handleGlobalKey` case:
+  `MenuBar.DispatchShortcut` runs it from the `Shortcut` text under the
+  item's own `Enabled`, and a greyed item's key reports "<Label> is not
+  available" (`reportDisabledShortcut`). `handleGlobalKey` keeps keys with no
+  item (F10, Tab, Alt/Ctrl+digits) and keys that deliberately do more than
+  their item (F5 asks the panel first, Ctrl+Q reports the quit). Add the key
+  to F1 help too (`menu_shortcut_test.go`: `TestEveryMenuShortcutParses`,
+  `TestEveryGlobalShortcutIsInHelp`, `TestGlobalShortcutFollowsItsGate`).
+- **The event loop is tuikit's `loop.EventLoop`** (`App.eventLoop`, gossms
+  `24b9517`): it drains `wake`, coalesces motion-only frames while more is
+  queued, and draws. pgMS's own hook is the filter's first test — a drained
+  callback that quit (`SaveOnSignal`) ends the dispatch before anything is
+  routed or drawn on the finalized screen. The previous mouse mask is
+  `a.events.LastButtons()`; tests dispatch through `App.handleEvent`.
+
 ### Panels
 
 - **One line between frames, never two or three** (gossms `dbcbd7c`,
   `856b76f`, `8547c18`). The panels share one frame (tuikit
-  `PanelManager.SetFramed`, its focus set by `syncActivePanelFocus`), and
+  `PanelManager.SetFramed`), and
   Object Explorer's frame and theirs share the splitter bar as one border
   (`newVerticalSplitter`, `Splitter.SetJoinedFrames`), drawn after both
   frames so it joins their lines. The explorer's scrollbar is inset
@@ -54,6 +72,19 @@ Added as code lands. Expected first entries:
   Query results and Details read the palette's `ShowGridLeadingSeparator`/
   `ShowGridTrailingSeparator` at draw time (MC Retro hides both), so a theme
   change applies live; the Details leading bar still yields to `SetFrameEdges`.
+- **A panel's title row comes from tuikit `layout.TitleFrame`** (gossms
+  `f3a2af3`). The frame reserves the row, gives the body the rect below it
+  (never a negative height) and clips the body's content draw; overlays draw
+  after it, unclipped. A plain title uses the frame's title bar and
+  `SetActive` (a child with `Focus(bool)` gets it too); a connection title
+  with data or the ⟳ action passes a persistent `controls.HeaderBar`
+  (`newRefreshHeader`, refreshed by `setRefreshHeader`) to `SetHeader`. The
+  header owns the ⟳ click: route presses through
+  `TitleFrame.HandleHeaderMouse`, never hit-test the button yourself. A panel
+  that sometimes has no title row (an embedded Details browser) calls
+  `SetTitleRow`. Do not hand-roll the title with `DrawTitleBar`, a `rect`
+  field and `y+1`/`h-1` in `SetBounds`. A sectional report puts its title
+  row in its `ReportRegions` tree instead. Tests: `panel_frame_test.go`.
 - **Tree style is projected, never stored** (gossms `30e0c2b`, `9c4c5a4`).
   `ObjectExplorer.row` adds the lines style's `/ ` root and `/Folder`
   decorations and drops icons per icon style; `explorerNode.label` stays
@@ -121,6 +152,25 @@ Added as code lands. Expected first entries:
   leaves the focus on the tree. A test that
   drives a grid's keys gives it a visible size first — a panel added to an
   unlaid-out manager is 0×0.
+- **A grid too short for a data row but showing `/..` owns its keys**
+  (tuikit's parent-only handling, gossms `845b3c9`): it focuses `/..`
+  keeping the data cursor, Enter opens the parent, other keys change
+  nothing. Details only refuses keys when no `/..` row shows either
+  (`refusesHiddenRowKey`); it never moves the grid's focus itself
+  (`TestDetailsParentOnlyGridTakesEnterToTheParent`).
+- **tuikit resolves a grid's Copy, not the App** (gossms `113b234`, DG02):
+  `copySelection` goes through `core.ClipboardCopyText` and Edit > Copy's
+  gate through `core.ClipboardCanCopy`. A DataGrid copies its viewer's
+  selection, else its cell, block or marked rows; an empty cell copies "",
+  an empty grid nothing; a password field still refuses
+  (`clipboard_native_test.go`). Which widget is the target stays the
+  host's: Details names its grid only while the viewer is open (as gossms).
+- **A toolbar menu opens through `ToolRow.ShowMenu`**, never
+  `MenuAnchor` + `contextMenu.Show` (gossms `431b8cf`). A cell whose action
+  or gate changes in place (Activity Monitor Pause ↔ Retry, Server Log
+  Rotate) sets a `ToolCell.ID`, so an open More menu acts on the live cell
+  and shows its live reason; a key doing a cell's job runs it with `RunID`
+  and shares its gate (`p`, `+`/`-`; `toolbar_menus_test.go`).
 
 ### Footer
 
@@ -153,13 +203,53 @@ Added as code lands. Expected first entries:
 - **Object Explorer hides its selection while unfocused**
   (`SetHideInactiveSelection`): the highlight marks where the keys and the
   footer's actions go.
+- **Query results are one persistent `TabGroup`** (gossms `a7538d2`):
+  result pages borrow the shared grid or Results To Text editor; Messages
+  and the Execution Plan are children of their own. `tabs.ActiveIndex()`
+  is the only selection — no `activeTab` mirror; rebuild the pages through
+  `bindResultTabs` whenever the result, plan or mode changes. The group
+  owns the strip, child geometry, input, overlays and clipboard target;
+  grid pages hide its footer (the grid draws its own status row).
+  `ContentFocusOnly` keeps the editor/results ring the panel's: a strip
+  click switches the tab without taking focus, a content click focuses;
+  Ctrl+PgUp/PgDn go through `HandleNavigation` from either half. Release
+  events reach the group, not each child, so a hidden page sees none.
+- **The plan viewer is gossms's TabGroup PlanView** (gossms `8579388`,
+  `eaa05f4`, `c2a9eca`, `7c815d9`, `cda64db`; its rule "Execution Plan hosts
+  its inner pages in one native TabGroup" applies). Pages Plan / Tree /
+  JSON / Text / Summary: Plan and Tree share one operator child (canvas +
+  vertical Splitter + Node Properties `propsheet.Form`, Enter in, Escape
+  out, `[x]` hides it); JSON and Text are the actual read-only editors;
+  Summary is the actual DataGrid, sorted by its header. No letter or digit
+  keys: the toolbar (Properties, Find Nodes [+], Next Warning, Open Source
+  Plan in New Panel) and the strip are the commands. Node Properties lists
+  explain's derived figures, then every key EXPLAIN reported under one
+  "EXPLAIN properties" section — gossms's Additional XML attributes,
+  without an alias merge (the raw keys are what psql shows). Summary's
+  actual columns (rows, own time, row estimate) appear only on an analyzed
+  plan, own time only on a timed one. Shares are of time on a timed plan:
+  `nodeShare` memoizes the statement's time total, never `TimeShare` per
+  row. The UI says node, PostgreSQL's word, where gossms says operator.
+- **The framed PanelManager's `Focused()` is the only root focus bit**
+  (gossms `6047c02`): true, the panels have the keyboard; false, Object
+  Explorer. App keeps no mirror field. Only `focusPanels`
+  (`explorer.Focus(false)`, then `panels.Focus(true)`) and `focusExplorer`
+  (`explorer.Focus(true)`, `panels.Focus(false)`, then `showExplorer`)
+  change it; the manager activates a newly selected panel with it, so
+  Next/Prev/Ctrl+digit need no resync. Deferred checks snapshot it as a
+  bool (`statusContext.panelsFocused`). Test fixtures use the framed
+  manager (`newTestApp`). The Ctrl+Tab cycle's inner stops are the Query
+  panel's (`enterCtrlCycle`, `stepCtrlCycle`).
 - **Tab routing keeps panel overlays ahead of the main focus ring**
-  (gossms `a048389`). Tab and Shift+Tab (KeyTab+Shift or Backtab) enter
-  Details at its first/last visible part (`focusTabEntry`; a role's tabs at
-  strip/page) and return to Explorer at the opposite boundary; parts the
-  size leaves undrawn are skipped (`objectDetailPane.tabStops`). A hidden
-  Explorer stays skipped, the SQL editor keeps indent/dedent, and an open
-  panel menu takes even Ctrl+Tab.
+  (gossms `a048389`, `2b5ebf9`). Tab and Shift+Tab (KeyTab+Shift or
+  Backtab) enter a panel with several stops through `core.FocusEntrant` —
+  its first stop or its last — and return to Explorer at the opposite
+  boundary: Details (a role's tabs at strip/page; parts the size leaves
+  undrawn are skipped, `objectDetailPane.tabStops`), Plan Compare, Top
+  Queries and Replication. A new multi-stop panel implements `FocusEntry`
+  and joins the assertions in `panel_focus_entry_test.go`. A hidden
+  Explorer stays skipped (the panel's ring wraps), the SQL editor keeps
+  indent/dedent, and an open panel menu takes even Ctrl+Tab.
 - **Below 20x5 the frame is only a resize hint** (`App.screenTooSmall`,
   `undersizeHint`), saying when a dialog is waiting. Keys other than Escape
   and Ctrl+Q do nothing and the clipboard has no target; Escape still

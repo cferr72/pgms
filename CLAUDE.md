@@ -49,7 +49,8 @@ git -C ~/go/tuikit log --oneline --no-merges 54225788557f..origin/main
 
 Triage each commit as port / n/a / already, port with the upstream sha in the
 commit message, log the review in `docs/PLAN.md` § Upstream sync log, then
-move the baseline here and in the plan.
+move the baseline here and in the plan. Port a test from gossms's file at
+`origin/main`, not from the commit's diff: later commits revise it (W27).
 
 ## Required reading by task
 

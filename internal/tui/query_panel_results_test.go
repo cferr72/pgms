@@ -121,7 +121,7 @@ func TestQueryResultsModeText(t *testing.T) {
 	res := testResult()
 	res.Sets[0].Truncated = true
 	qp.setResult(res, false)
-	qp.setActiveTab(0)
+	qp.tabs.SetActiveIndex(0)
 	qp.SetResultsMode(ResultsModeText)
 	if !qp.textTabActive() || qp.gridTabActive() {
 		t.Fatal("text tab not active")

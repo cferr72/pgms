@@ -4,6 +4,7 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/dialogs"
+	"github.com/radix29/tuikit/loop"
 )
 
 // handleKey processes keyboard events; returns true to quit.
@@ -68,6 +69,11 @@ func (a *App) handleKey(ev *tcell.EventKey) (quit bool) {
 		return false
 	}
 
+	// Menu items marked Global own their Shortcut app-wide, gated as the
+	// menu row is (menu.go); handleGlobalKey has the rest.
+	if a.menuBar.DispatchShortcut(ev) {
+		return false
+	}
 	if handled, quit := a.handleGlobalKey(ev); handled {
 		return quit
 	}
@@ -81,12 +87,12 @@ func (a *App) handleKey(ev *tcell.EventKey) (quit bool) {
 
 	// Explorer splitter resize (Ctrl+Left/Right), only with explorer focus so
 	// the editor keeps word jump.
-	if a.focus == focusOnExplorer && a.explorerSplit.HandleKey(ev) {
+	if !a.panels.Focused() && a.explorerSplit.HandleKey(ev) {
 		a.layoutAll()
 		return false
 	}
 
-	if a.focus == focusOnExplorer {
+	if !a.panels.Focused() {
 		a.explorer.HandleKey(ev)
 	} else {
 		a.panels.HandleKey(ev)
@@ -94,18 +100,17 @@ func (a *App) handleKey(ev *tcell.EventKey) (quit bool) {
 	return false
 }
 
-// handleGlobalKey runs the app-wide shortcuts that apply whatever has focus,
-// once no overlay or dialog has taken the key. handled is false for a key that
-// is not one, or a modifier variant that falls through to the focused half
+// handleGlobalKey runs the app-wide shortcuts no Global menu item owns
+// (MenuBar.DispatchShortcut runs those first): keys with no menu item (F10),
+// keys that do more than their item (Ctrl+Q reports the quit; F5 asks the
+// panel first), and focus traversal. handled is false for a key that is not
+// one, or a modifier variant that falls through to the focused half
 // (Shift+F10, plain Ctrl+Left).
 //
 // gossms's bindings, kept to the ones whose action exists; each further one
 // arrives with its action (docs/open-threads.md § P7.4).
 func (a *App) handleGlobalKey(ev *tcell.EventKey) (handled, quit bool) {
 	switch ev.Key() {
-	case tcell.KeyF1:
-		a.helpDialog().Show()
-		return true, false
 	case tcell.KeyF10:
 		// Plain F10 opens the menu bar (the OverlayActive check above handles
 		// closing). Shift+F10 is the context menu and falls through.
@@ -119,15 +124,6 @@ func (a *App) handleGlobalKey(ev *tcell.EventKey) (handled, quit bool) {
 		// Returns true only if quitting went through; a prompt quits from its
 		// callback.
 		return true, a.requestQuit()
-	case tcell.KeyCtrlW:
-		a.closeActivePanel()
-		return true, false
-	case tcell.KeyF9:
-		a.connectDialog().Show()
-		return true, false
-	case tcell.KeyCtrlN:
-		a.newQueryPanel()
-		return true, false
 	case tcell.KeyF5:
 		// A panel's open popup owns F5 even while Explorer keeps the
 		// underlying focus. Explorer focused: refresh the selection.
@@ -136,23 +132,18 @@ func (a *App) handleGlobalKey(ev *tcell.EventKey) (handled, quit bool) {
 			a.panels.HandleKey(ev)
 			return true, false
 		}
-		if a.focus == focusOnExplorer {
+		if !a.panels.Focused() {
 			a.refreshSelected()
 			return true, false
 		}
 	case tcell.KeyCtrlO:
-		// Ctrl+Shift+O arrives as KeyCtrlO+ModShift only via core.NormalizeKey
-		// on modern-protocol terminals; elsewhere it's plain Ctrl+O (open
-		// file). F9 works everywhere.
+		// File > Open owns plain Ctrl+O. Ctrl+Shift+O arrives as
+		// KeyCtrlO+ModShift only via core.NormalizeKey on modern-protocol
+		// terminals; elsewhere it's plain Ctrl+O. F9 works everywhere.
 		if ev.Modifiers()&tcell.ModShift != 0 {
 			a.connectDialog().Show()
-		} else {
-			a.openQueryFile()
+			return true, false
 		}
-		return true, false
-	case tcell.KeyCtrlS:
-		a.saveQuery(false)
-		return true, false
 	case tcell.KeyTab, tcell.KeyBacktab:
 		// A panel's open popup owns Tab even while Explorer keeps the
 		// underlying focus.
@@ -167,18 +158,16 @@ func (a *App) handleGlobalKey(ev *tcell.EventKey) (handled, quit bool) {
 		// reserve Ctrl+Tab, they look like plain Tab; Ctrl+Shift+Right/Left and
 		// Ctrl+0..9 are the reliable alternatives.
 		switch {
-		case ev.Modifiers()&tcell.ModCtrl != 0 && reverse:
-			a.cycleFocusReverse()
-			return true, false
 		case ev.Modifiers()&tcell.ModCtrl != 0:
-			a.cycleFocus()
+			a.cycleFocus(reverse)
 			return true, false
-		case a.focus == focusOnExplorer:
-			// Tab enters a panel with parts (Details) at its first, Shift+Tab
-			// at its last (gossms a048389).
+		case !a.panels.Focused():
 			a.focusPanels()
-			if panel, ok := a.panels.ActivePanel().(interface{ focusTabEntry(bool) }); ok {
-				panel.focusTabEntry(reverse)
+			// The panel picks its entry stop by direction: Shift+Tab lands on
+			// its last stop, the one a Tab out of it would leave from
+			// (gossms a048389, 2b5ebf9).
+			if panel, ok := a.panels.ActivePanel().(core.FocusEntrant); ok {
+				panel.FocusEntry(reverse)
 			}
 			return true, false
 		}
@@ -191,19 +180,6 @@ func (a *App) handleGlobalKey(ev *tcell.EventKey) (handled, quit bool) {
 			a.focusExplorer()
 		}
 		return true, false
-	case tcell.KeyLeft:
-		// Ctrl+Shift+Left: previous panel. Plain Ctrl+Left falls through
-		// (explorer resize, word jump).
-		if ev.Modifiers()&tcell.ModCtrl != 0 && ev.Modifiers()&tcell.ModShift != 0 {
-			a.prevPanel()
-			return true, false
-		}
-	case tcell.KeyRight:
-		// Ctrl+Shift+Right switches to the next panel/tab.
-		if ev.Modifiers()&tcell.ModCtrl != 0 && ev.Modifiers()&tcell.ModShift != 0 {
-			a.nextPanel()
-			return true, false
-		}
 	case tcell.KeyRune:
 		// Alt+1..9 and Alt+0 (the tenth, as F10 follows F9) press the
 		// numbered footer buttons; a panel's open menu takes them first.
@@ -221,26 +197,9 @@ func (a *App) handleGlobalKey(ev *tcell.EventKey) (handled, quit bool) {
 				return true, false
 			}
 		}
-		// Alt+G is View > Group by Schema, whatever has focus — SSMS has no
-		// key for it; G for Group. Alt+Shift+G arrives as 'G' and counts
-		// too; Ctrl+Alt+G (AltGr on many layouts) does not.
-		if ev.Modifiers()&^tcell.ModShift == tcell.ModAlt {
-			if r := core.EvRune(ev); r == 'g' || r == 'G' {
-				a.toggleGroupBySchema()
-				return true, false
-			}
-			// Alt+Shift+F is Edit > Format Document, as in VS Code; plain
-			// Alt+F counts too. A no-op without a query panel.
-			if r := core.EvRune(ev); r == 'f' || r == 'F' {
-				if a.activeQueryPanel() != nil {
-					a.formatActiveDocument()
-				}
-				return true, false
-			}
-		}
 		// Ctrl+0..9 jumps to panel N from the left, only while a panel has
 		// focus.
-		if a.focus == focusOnPanels && ev.Modifiers()&tcell.ModCtrl != 0 {
+		if a.panels.Focused() && ev.Modifiers()&tcell.ModCtrl != 0 {
 			if r := core.EvRune(ev); r >= '0' && r <= '9' {
 				a.jumpToPanel(int(r - '0'))
 				return true, false
@@ -291,7 +250,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			a.discardMouseGesture = false
 			a.drag.Release()
 			a.routeRelease(core.ReleaseNowhere(ev))
-		} else if ev.Buttons()&^wheelButtons != tcell.ButtonNone {
+		} else if ev.Buttons()&^loop.WheelButtons != tcell.ButtonNone {
 			a.discardMouseGesture = true
 		}
 		return
@@ -322,7 +281,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	// (openDialogClipboardMenu) ahead of the dialog's own routing, which mostly
 	// answers Button1 alone. Only the press: a held right button resends Button2
 	// on every motion, and the menu, once open, takes those above.
-	if ev.Buttons() == tcell.Button2 && a.lastButtons != tcell.Button2 && a.openDialogClipboardMenu(mx, my) {
+	if ev.Buttons() == tcell.Button2 && a.events.LastButtons() != tcell.Button2 && a.openDialogClipboardMenu(mx, my) {
 		return
 	}
 	if a.modals.HandleMouse(ev) {
@@ -390,7 +349,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	left := a.explorerSplit.FirstRect()
 	if mx < left.Right() {
 		a.gestureOwner.Arm(ev, ownerExplorer)
-		if a.focus != focusOnExplorer {
+		if a.panels.Focused() {
 			a.focusExplorer()
 		}
 		a.explorer.HandleMouse(ev)
@@ -412,7 +371,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	if db := a.detailBrowser; db != nil && a.panels.ActivePanel() == db && ev.Buttons() == tcell.Button1 {
 		inertParent = db.inertParentAt(mx, my)
 	}
-	if a.focus != focusOnPanels && !inertParent {
+	if !a.panels.Focused() && !inertParent {
 		a.focusPanels()
 	}
 	a.panels.HandleMouse(ev)

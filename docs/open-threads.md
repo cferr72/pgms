@@ -113,15 +113,6 @@ TLSv1.3. Left for the author to update (that file is preserved as is).
 Code copied from gossms (`PLAN.md` P7.2.4) and the gokit extraction (D11) drift from their source. The
 upstream check (`CLAUDE.md` § Upstream baseline) is how it is caught.
 
-**gossms commits reviewed 2026-12-08 (`PLAN.md` § Upstream sync log) and not
-yet ported**, in areas pgms has built:
-
-- **Details pane titles** (`4cbf700`, its Details half): the connection
-  caption with edition, the last-refresh time and a Refresh icon in the
-  panel title (`panel_title.go`); no duplicate server identity in the root
-  heading.
-- **Grid edges from the theme** (`bab00df`, its Details half).
-
 **tuikit/gokit features reviewed 2026-12-10 and not yet adopted**: none
 left — the footer's Tab entry and too-small gating (gossms `a048389`) were
 ported 2026-12-15.

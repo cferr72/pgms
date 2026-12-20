@@ -5,7 +5,6 @@ import (
 
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/gokit/textutil"
-	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/theme"
 )
@@ -13,28 +12,63 @@ import (
 // Draw renders the tab bar, statement selector (when shown), and the
 // active tab's content.
 func (v *PlanView) Draw(s tcell.Screen) {
-	v.tabBar().Draw(s)
+	clip := core.NewClipScreen(s)
+	clip.SetClip(v.rect)
+	s = clip
+	v.commandTools()
+	v.syncSummaryCopyHook()
+	v.tabs.ToolsText = v.notice
+	switch v.activeTab() {
+	case TabJSON:
+		v.tabs.ToolsText = "Full plan JSON (all statements)"
+	case TabText:
+		v.tabs.ToolsText = "Full plan text (all statements)"
+	}
+	v.tabs.Right = ""
+	if v.active && !v.tabs.ContentFocused() {
+		v.tabs.Right = "Left/Right: view"
+	}
+	v.tabs.DrawContent(s)
 	v.drawStatementBar(s)
+	if st := v.currentStatement(); st != nil && v.metricsRect.H > 0 {
+		v.drawStatementMetrics(s, st)
+	}
+	if v.findRect.H > 0 {
+		core.FillRect(s, v.findRect, ' ', theme.StyleMenuBar())
+		if v.findRect.W >= 10 {
+			v.find.Draw(s)
+			x := v.find.Bounds().Right() + 1
+			if v.findToolsRect.W > 0 {
+				findTools := v.findTools()
+				findTools.Draw(s, v.findToolsRect, nil, false)
+				x = v.findToolsRect.Right() + 1
+			}
+			core.DrawTextClipped(s, x, v.findRect.Y, max(0, v.findRect.Right()-x), theme.StyleMenuDim(), v.searchIndicatorText())
+		}
+	}
+	if v.summaryHeaderRect.H > 0 {
+		drawPaneHeader(s, v.summaryHeaderRect, v.summaryCaption()+"  |  Enter: Show in Plan", "")
+	}
 	switch {
 	case v.err != nil:
 		v.drawWrappedMessage(s, fmt.Sprintf("Error parsing the plan: %v", v.err))
 	case v.plan == nil:
 		v.drawMessage(s, "No plan loaded")
-	case v.textEditor() != nil:
-		v.textEditor().Draw(s)
-	case v.activeTab == TabTree:
-		v.drawTreeTab(s)
-	default: // TabPlan
-		v.drawGraphTab(s)
+	}
+	if v.plan == nil && v.active {
+		s.HideCursor()
 	}
 }
 
-// DrawOverlay renders the summary grid's right-click menu and "Show Value"
-// popup, if open. Call it after every other widget in the frame has drawn: both
+// DrawOverlay renders Form tooltips and the summary grid's
+// popups. Call it after every other widget in the frame has drawn: they
 // float free of the grid's rect, so later drawing paints over them. Hosts
 // call it at the end of their Draw, as for DataGrid/Editor overlays.
 func (v *PlanView) DrawOverlay(s tcell.Screen) {
-	v.drawSummaryOverlay(s)
+	if !v.menu.OverlayActive() {
+		v.tabs.DrawOverlay(s)
+	}
+	v.menu.DrawOverlay(s)
 }
 
 // OverlayActive reports whether one of those popups is showing. It carries
@@ -43,15 +77,15 @@ func (v *PlanView) DrawOverlay(s tcell.Screen) {
 // meant for a popup goes to whatever sits under it. PlanView applies the same
 // rule in HandleKey/HandleMouse.
 func (v *PlanView) OverlayActive() bool {
-	return v.summaryOverlayActive()
+	return v.menu.OverlayActive() || v.tabs.OverlayActive()
 }
 
 // drawMessage fills the content area with one line of placeholder or error text.
 func (v *PlanView) drawMessage(s tcell.Screen, msg string) {
 	st := theme.StylePanel()
-	core.FillRect(s, v.contentRect, ' ', st)
-	if v.contentRect.H > 0 && v.contentRect.W > 2 {
-		core.DrawTextClipped(s, v.contentRect.X+1, v.contentRect.Y, v.contentRect.W-2, st, msg)
+	core.FillRect(s, v.tabs.Rects().Content, ' ', st)
+	if v.tabs.Rects().Content.H > 0 && v.tabs.Rects().Content.W > 2 {
+		core.DrawTextClipped(s, v.tabs.Rects().Content.X+1, v.tabs.Rects().Content.Y, v.tabs.Rects().Content.W-2, st, msg)
 	}
 }
 
@@ -59,57 +93,13 @@ func (v *PlanView) drawMessage(s tcell.Screen, msg string) {
 // error), wrapped to the content width.
 func (v *PlanView) drawWrappedMessage(s tcell.Screen, msg string) {
 	st := theme.StylePanel()
-	core.FillRect(s, v.contentRect, ' ', st)
-	if v.contentRect.W <= 2 {
+	core.FillRect(s, v.tabs.Rects().Content, ' ', st)
+	if v.tabs.Rects().Content.W <= 2 {
 		return
 	}
-	for i, line := range core.WrapTextLimit(msg, v.contentRect.W-2, v.contentRect.H) {
-		core.DrawTextClipped(s, v.contentRect.X+1, v.contentRect.Y+i, v.contentRect.W-2, st, line)
+	for i, line := range core.WrapTextLimit(msg, v.tabs.Rects().Content.W-2, v.tabs.Rects().Content.H) {
+		core.DrawTextClipped(s, v.tabs.Rects().Content.X+1, v.tabs.Rects().Content.Y+i, v.tabs.Rects().Content.W-2, st, line)
 	}
-}
-
-// expandLabel is the tab bar's right-aligned Expand button, offered when
-// OnExpand is set and no search is showing.
-const expandLabel = "[ Expand ]"
-
-// tabBar returns the Plan/Tree/JSON/Text tab bar, built fresh each call so
-// draw and hit-test share one layout. Its right cell is the search indicator
-// while one shows (it takes priority), else the Expand button when OnExpand
-// is set.
-func (v *PlanView) tabBar() *controls.TabBar {
-	b := &controls.TabBar{
-		Labels:   tabLabels[:],
-		Active:   int(v.activeTab),
-		Inset:    1,
-		Right:    v.searchIndicatorText(),
-		OnSelect: func(i int) { v.setActiveTab(Tab(i)) },
-	}
-	if b.Right == "" && v.OnExpand != nil {
-		b.Right = expandLabel
-	}
-	b.SetBounds(v.tabRect.X, v.tabRect.Y, v.tabRect.W)
-	return b
-}
-
-// expandRect returns where the Expand button is drawn, or the zero Rect when
-// it isn't (no OnExpand, a search indicator in its place, or no room).
-func (v *PlanView) expandRect() core.Rect {
-	if b := v.tabBar(); b.Right == expandLabel {
-		return b.RightRect()
-	}
-	return core.Rect{}
-}
-
-// searchIndicatorText returns the tab bar's search display: "/query_" while
-// typing, "/query (i/n)" once confirmed with matches, else "".
-func (v *PlanView) searchIndicatorText() string {
-	switch {
-	case v.searchSt.active:
-		return "/" + v.searchSt.query + "_"
-	case len(v.searchSt.matches) > 0:
-		return fmt.Sprintf("/%s (%d/%d)", v.searchSt.query, v.searchSt.idx+1, len(v.searchSt.matches))
-	}
-	return ""
 }
 
 // arrowRects returns the ◀ and ▶ hit-test rectangles for the statement

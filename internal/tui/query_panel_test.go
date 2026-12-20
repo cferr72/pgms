@@ -209,7 +209,7 @@ func TestQuerySetResult(t *testing.T) {
 		t.Errorf("caret at %d,%d, want 2,2 without a selection", row, col)
 	}
 	// Ctrl+PgUp to the grid: numeric columns right-aligned, NULLs marked.
-	qp.setActiveTab(0)
+	qp.tabs.SetActiveIndex(0)
 	if set, ok := qp.activeResultSet(); !ok || !set.IsNull(1, 1) {
 		t.Fatal("grid tab has no set")
 	}
@@ -290,21 +290,21 @@ func TestQueryStatusActions(t *testing.T) {
 func TestQueryCycleFocus(t *testing.T) {
 	a, qp := newQueryApp(t)
 	a.focusExplorer()
-	a.cycleFocus()
-	if a.focus != focusOnPanels || qp.resultsFocused {
+	a.cycleFocus(false)
+	if !a.panels.Focused() || qp.resultsFocused {
 		t.Fatal("explorer -> editor")
 	}
-	a.cycleFocus()
-	if a.focus != focusOnExplorer {
+	a.cycleFocus(false)
+	if a.panels.Focused() {
 		t.Fatal("no results yet: editor -> explorer")
 	}
 	qp.setResult(testResult(), false)
-	a.cycleFocus()
-	a.cycleFocus()
-	if a.focus != focusOnPanels || !qp.resultsFocused {
+	a.cycleFocus(false)
+	a.cycleFocus(false)
+	if !a.panels.Focused() || !qp.resultsFocused {
 		t.Fatal("editor -> results")
 	}
-	a.cycleFocusReverse()
+	a.cycleFocus(true)
 	if qp.resultsFocused {
 		t.Error("reverse: results -> editor")
 	}
@@ -333,7 +333,7 @@ func TestQueryDropInsertsTheName(t *testing.T) {
 	if got := qp.editor.Text(); got != `app."Orders"` {
 		t.Errorf("editor %q", got)
 	}
-	a.dropExplorerNode(n, r.X+2, qp.rect.Y) // the connection bar
+	a.dropExplorerNode(n, r.X+2, qp.frame.Bounds().Y) // the connection bar
 	if !strings.HasPrefix(a.statusText, "Drop into the query editor") {
 		t.Errorf("status %q", a.statusText)
 	}

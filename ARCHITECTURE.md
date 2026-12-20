@@ -153,7 +153,7 @@ pgms/
 │       ├── generate_scripts_dialog.go # Generate Scripts... on a database: General (engine pgMS or the local pg_dump --schema-only, privileges, query window or file) and Objects (scripting.ObjectGroups ticks); runs as a Background Task
 │       ├── sqledit/         # what makes a tuikit editor a PostgreSQL editor: highlighter, line states, Ctrl+Enter statement, indent, word rules
 │       ├── sqlparse/        # completion scope: tokens, cursor context, the query tree (CTEs, derived tables, aliases, set operations, DML targets), clause state, the incremental statement-span cache
-│       ├── planview/        # EXPLAIN viewer control: graph, tree, JSON, text tabs
+│       ├── planview/        # EXPLAIN viewer control: a native TabGroup of Plan, Tree, JSON, Text and Summary pages; Plan/Tree share one operator child (operator_page.go) with Node Properties; toolbar commands (commands.go)
 │       ├── dashboard/       # Activity Monitor dashboard layouts over a plain view model
 │       ├── gate/            # may this connection be offered this action? privileges and role attributes; fails open
 │       │
@@ -169,12 +169,12 @@ pgms/
 │       ├── activity_monitor_toolbar.go # its rate/Pause/Retry row (a process tab's switches), placed by the group with the title's Refresh; the first-load spinner, header()
 │       ├── activity_monitor_waits.go # the grid tabs' wait hints: a heavyweight-lock wait per event (lockWaits), any other by the server's description (pg_wait_events, read once per server, 17+) and its type (waitTypes); the blockers with their state (hintGridRows, a CellTooltipSource: the wait_event of Processes, Blocking and Progress, an awaited lock's locktype on Locks)
 │       ├── activity_monitor_tooltip.go # a History chart's pinned readout (charts.Pin): bucket times, follow, drop
-│       ├── app.go           # root App: NewApp, Run (event loop, frame coalescing), buildUI, layoutAll, draw, wake queue (postAndWake, drainPending), quit, setStatus/logStatus
+│       ├── app.go           # root App: NewApp, Run (tuikit loop.EventLoop via eventLoop), buildUI, layoutAll, draw, wake queue (postAndWake, drainPending), quit, setStatus/logStatus
 │       ├── app_connections.go # Object Explorer's connections: connectServer (background dial, cancel), rememberConnection, Disconnect, closeConnections; activeServerConn/connOrFirst; connectForActivityMonitor (the panel's own RoleActivityMonitor connection)
 │       ├── app_dialogs.go   # dialogOf lazy slots: one accessor per dialog type, registered in App.modals on first use; setScreen, builtDialog
 │       ├── app_explorer_data.go # the App's side of Object Explorer: loadChildren (background, latest, repair on panic), selection → status bar, database-privilege priming and Details, the node context menu, refreshSelected
 │       ├── app_events.go    # handleKey/handleGlobalKey (app-wide bindings), handleMouse, routeRelease, gesture ownership, overlay snapshot
-│       ├── app_focus.go     # explorer/panels focus, hiding and showing Object Explorer, Ctrl+Tab cycle, next/prev/jump panel
+│       ├── app_focus.go     # which half has the keyboard (PanelManager.Focused()): explorer/panels focus, hiding and showing Object Explorer, Ctrl+Tab cycle, next/prev/jump panel
 │       ├── app_panel_actions.go # File > Open (openPath: a query file decoded by its BOM, a .json that parses as an EXPLAIN plan in a plan panel, or a picture file by its bytes), Save Execution Plan As... and a plan panel's Save, `pgms file.sql` (OpenAtStartup, connected by the first connect)
 │       ├── app_panel_close.go # closing a panel (Disposable, memory reclaim), Ctrl+W and requestQuit with their open-transaction and unsaved-text prompts
 │       ├── app_query_actions.go # query panels from the App: New Query, connectForQueryPanel/dialQueryPanel (own RoleQuery connection + session), File > Save/Save As (writeQueryFile, the file's own encoding and line ends), the Query menu, toolbar buttons, confirmOpenTransaction
@@ -248,7 +248,7 @@ pgms/
 │       ├── log_viewer_rows.go # its grid columns (optional ones by what the entries carry), the filter, the summary line, the sort
 │       ├── log_viewer_toolbar.go # its toolbar cells, Rotate's gate (ServerLog.CanRotate), the selectors' labels
 │       ├── maintenance.go   # Object Explorer's Maintenance cascade (database, table, materialized view, index): verbs, gate (owner, database owner, MAINTAIN/pg_maintain on 17+), confirmation with Script, the run behind the progress dialog, server notices shown after (NoticesDialog)
-│       ├── menu.go          # the menu bar (buildMenus), Edit's Undo/Redo, About pgMS
+│       ├── menu.go          # the menu bar (buildMenus, newMenuBar; Global items own their shortcut, reportDisabledShortcut), Edit's Undo/Redo, About pgMS
 │       ├── new_cron_job_dialog.go # New Job (pg_cron): name, schedule, command, database, user, active — one cron.schedule or cron.schedule_in_database
 │       ├── new_database_dialog.go # New Database: General (name, owner, template, tablespace, strategy, encoding and locale), Options (connections, Is template) — one CREATE DATABASE — Privileges, Comment
 │       ├── new_extension_dialog.go # New Extension: an extension the database has not installed, its version, schema and CASCADE (the control file's facts shown), Comment; an untrusted one refused to a non-superuser
@@ -269,7 +269,7 @@ pgms/
 │       ├── new_view_dialog.go # New View (columns, check option, security barrier/invoker, the query) and New Materialized View (columns, WITH NO DATA, the query, Storage) — one CREATE — Privileges, Comment
 │       ├── object_explorer.go # Object Explorer pane: explorerNode, the TreeView driven by a controls.TreeModel (rows, Reload, SetChildren, selection survival by nodeKey), roots per connection, node paths
 │       ├── options_dialog.go # Tools > Options (icons, color theme, cell/text lengths, indent, fetch rows, IntelliSense, export) and applyColorTheme
-│       ├── panel_title.go   # connectionHeader: a monitor's server and release for its title (dashboard.MonitorHeader, drawn by its TabGroup's HeaderBar)
+│       ├── panel_title.go   # connectionHeader, and the ⟳ title HeaderBar a TitleFrame panel keeps (newRefreshHeader, setRefreshHeader, panelHeader)
 │       ├── prop_apply.go    # the Properties OK/Apply/Script Changes pipeline: dirty pages' applies in order, pgmo's statement observer telling which reached the server (those reload), Details staleness; the script opened in a query window on the dialog's connection and database
 │       ├── prop_comment.go  # the Comment page every sheet shows (COMMENT ON; clearing removes it)
 │       ├── prop_dialog.go   # PropDialog: the Properties dialog over tuikit's propsheet.PropertySheet — propPage, show, page loads (latest per page, repair on panic), requireConn
@@ -282,17 +282,17 @@ pgms/
 │       ├── profile_dialog.go # names a saved connection for the command line and sets its operation ceiling (Connect's Profile...)
 │       ├── plan_compare_open.go # Compare Showplan... (against a .json plan) and Compare with ▸ (another open plan): the Query menu's and a plan's right-click menu
 │       ├── plan_compare_panel.go # PlanComparePanel: two plans' statement properties and paired nodes (explain.CompareStatements), per-side statement pickers, Enter opens a side's plan at the node
-│       ├── plan_panel.go    # PlanPanel: a top-level window over one planview.PlanView (Top Queries' Show Plan, the Execution Plan tab's Expand, File > Open of a .json plan), openPlanPanel; Save writes its .json
+│       ├── plan_panel.go    # PlanPanel: a top-level window over one planview.PlanView (Top Queries' Show Plan, the Execution Plan tab's Open Source Plan in New Panel, File > Open of a .json plan), openPlanPanel; Save writes its .json
 │       ├── progress_job.go  # runWithProgress: a menu-driven write behind tuikit's progress dialog (Cancel, the reveal delay, serverWriteTimeout)
 │       ├── query_panel.go   # QueryPanel (P9.4): editor over results behind a splitter, its connection/session/transaction-state fields, Results To Grid/Text/File mode, Dirty/Text, layout, focus
-│       ├── query_panel_draw.go # the connection bar (server | user (pid) | database | transaction state), the results status line and its Max fetch rows alert
+│       ├── query_panel_draw.go # the connection bar (server | user (pid) | database | transaction state), the results status line (the grid's own row, the TabGroup's footer under the other pages) and its Max fetch rows alert
 │       ├── query_panel_exec.go # Execute/Execute Selection on the session in the background, Cancel (cancel request), Reconnect, Close, endTransaction, setResult
-│       ├── query_panel_input.go # keys (F5, Ctrl+Enter, Ctrl+R, Ctrl+PgUp/PgDn, splitter) and mouse routing with drag zones
+│       ├── query_panel_input.go # keys (F5, Ctrl+Enter, Ctrl+R, Ctrl+PgUp/PgDn, splitter) and mouse routing with drag zones: editor, splitter, toolbar, or the results TabGroup (which owns capture inside the results area)
 │       ├── query_panel_export.go # Results To File (the destination asked first, rows streamed to CSV through a temp file committed only by a clean run) and Export Results (the set on screen, in the order shown, to CSV/TSV/JSON/XML; gokit export, kinds by type OID)
-│       ├── query_panel_plan.go # Query > Estimated Execution Plan and Actual Execution Plan (toolbar Est.Plan / Act.Plan): the Execution Plan tab (a planview.PlanView, Expand to a PlanPanel), the prompt before an actual plan of a script that writes
+│       ├── query_panel_plan.go # Query > Estimated Execution Plan and Actual Execution Plan (toolbar Est.Plan / Act.Plan): the Execution Plan tab (a planview.PlanView, Open Source Plan in New Panel to a PlanPanel at the selected node), the prompt before an actual plan of a script that writes
 │       ├── query_panel_session.go # the session settings toolbar under the connection bar (P9.8): Database picker (a new connection — no USE; Use Database on a database node, the active window's database emphasised), search_path and statement_timeout (set_config, set again on the next session), Autocommit off (psql's); the Query menu's items for them
 │       ├── query_panel_sort.go # the results grid's native sort bound to typed comparison (DataGrid.OnSortRequest): by type OID (integers, floats, numeric exactly, timestamptz by instant, NULL last), display-only permutation, large sets off the UI goroutine
-│       ├── query_panel_tabs.go # result tabs: a grid (or text) per set, the Execution Plan, Messages (error lines coloured, Enter/double-click goes to the error's line), alignment by column kind
+│       ├── query_panel_tabs.go # result tabs as one persistent controls.TabGroup (bindResultTabs): a page per set borrowing the shared grid (or text), the Execution Plan and Messages as children of their own (error lines coloured, Enter/double-click goes to the error's line), alignment by column kind
 │       ├── query_panel_text.go # Results To Text: a set in psql's aligned format (centred headers, numbers right, "+" continuations, "(n rows)"), large sets formatted off the UI goroutine
 │       ├── replication_dashboard.go # Replication Dashboard (P14.3, gossms's Always On dashboard): state, the refresh loop and its reads, rows applied in place, Show Dashboard's entry point
 │       ├── replication_dashboard_draw.go # its layout (header, three section grids sized to their rows), drawing, keys, mouse and the Enter drill between senders, slots and subscriptions

@@ -167,21 +167,29 @@ func (a *App) savePlanPanel(pp *PlanPanel, saveAs bool) {
 // a plan panel and from a query panel's Execution Plan tab alike — unlike
 // Save, which in a query panel means the script.
 func (a *App) saveExecutionPlanAs() {
-	switch p := a.panels.ActivePanel().(type) {
-	case *PlanPanel:
-		a.savePlanPanel(p, true)
-	case *QueryPanel:
-		plan := a.activePlan()
-		if plan == nil {
-			a.setStatus("No execution plan to save")
-			return
-		}
-		a.fileDialog().ShowSave("Save Execution Plan", core.SafeFileName(p.Title())+planFileExt, func(path string) {
-			a.writePlanFile(path, plan.JSON)
-		})
-	default:
+	from, ok := panelPlan(a.panels.ActivePanel())
+	if !ok {
 		a.setStatus("No execution plan to save")
+		return
 	}
+	a.saveExecutionPlanSource(from)
+}
+
+// saveExecutionPlanSource saves the plan from shows, the plan it held when
+// the menu opened: a plan panel's offers its own file (and becomes it), a
+// query panel's the panel's title.
+func (a *App) saveExecutionPlanSource(from openPlan) {
+	initial := core.SafeFileName(from.panel.Title()) + planFileExt
+	pp, detached := from.panel.(*PlanPanel)
+	if detached && pp.filePath != "" {
+		initial = pp.filePath
+	}
+	doc := from.plan.JSON
+	a.fileDialog().ShowSave("Save Execution Plan", initial, func(path string) {
+		if a.writePlanFile(path, doc) && detached && pp.planView.Plan() == from.plan {
+			pp.filePath = path
+		}
+	})
 }
 
 // activePlan returns the plan the active panel is showing — a plan panel's,

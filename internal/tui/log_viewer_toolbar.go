@@ -30,7 +30,8 @@ func (lv *LogViewer) buildTools() {
 		{Action: lv.showLogFileMenu},
 		{Label: "Refresh", Action: lv.Refresh},
 		{Action: func() { lv.setFollow(!lv.follow) }},
-		{Label: "Rotate...", Action: lv.rotate},
+		// The ID lets an open More item name the live refusal (ToolCell.ID).
+		{ID: "rotate", Label: "Rotate...", Action: lv.rotate},
 		{Label: "Export...", Action: lv.export},
 	}
 	lv.tools.Disabled, lv.tools.Reason, lv.tools.Status = lv.toolDisabled, lv.toolReason, lv.setStatus

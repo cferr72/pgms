@@ -16,7 +16,7 @@ import (
 // newFrameApp is an App as Run leaves it before the first event: buildUI and
 // layoutAll over a w×h test screen.
 func newFrameApp(w, h int) *App {
-	a := &App{cfg: &config.Config{}, focus: focusOnExplorer, statusText: readyStatus}
+	a := &App{cfg: &config.Config{}, statusText: readyStatus}
 	a.setScreen(frameScreen{tuikittest.NewScreen(w, h)})
 	a.buildUI()
 	a.layoutAll()
@@ -67,7 +67,7 @@ func TestFrameDrawsEveryRegion(t *testing.T) {
 	if y := scr.RowOf("Object Explorer"); y != 1 {
 		t.Errorf("Object Explorer title on row %d, want 1", y)
 	}
-	if x, y, ok := scr.Find("Object Explorer Details"); !ok || y < 1 || y >= 29 || x < 30 {
+	if x, y, ok := scr.Find("Object Explorer Details"); !ok || y < 1 || y >= 29 || x < 25 {
 		t.Errorf("Object Explorer Details at (%d,%d), found %v; want in the panel area", x, y, ok)
 	}
 	if y := scr.RowOf("Ready"); y != 28 {

@@ -69,34 +69,14 @@ func (a *App) activeClipboardTarget() clipboardTarget {
 	return nil
 }
 
-// copySelection runs Copy (Ctrl+C / Edit > Copy): if the resolved target
-// has a selection, its text is sent to the clipboard.
+// copySelection runs Copy (Ctrl+C / Edit > Copy) using the target's native
+// copy contract (core.ClipboardCopyText: a DataGrid copies its viewer
+// selection, else its cells, blocks or marked rows). The host owns delivery
+// and status, not widget selection rules.
 func (a *App) copySelection() {
-	target := a.activeClipboardTarget()
-	if target == nil {
-		return
+	if text, ok := core.ClipboardCopyText(a.activeClipboardTarget()); ok {
+		a.copyWithStatus(text)
 	}
-	// A focused grid has no "selection" in the clipboardTarget sense unless its
-	// content viewer is open, but always has a cell or block under its cursor:
-	// copy that, matching its right-click "Copy".
-	if g, ok := target.(*controls.DataGrid); ok && !g.HasSelection() {
-		// A grid with no rows has no cell under its cursor: leave the clipboard alone.
-		if g.SelectedRowCount() > 0 {
-			a.copyWithStatus(g.SelectedCellsText())
-		}
-		return
-	}
-	if !target.HasSelection() {
-		return
-	}
-	// A selection can still yield no text: a password field refuses to hand over
-	// its plaintext. Leave the clipboard as it was rather than overwrite it with "".
-	text := target.SelectedText()
-	if text == "" {
-		return
-	}
-	a.writeClipboard(text)
-	a.setStatus("Copied to clipboard")
 }
 
 // cutSelection runs Cut (Ctrl+X / Edit > Cut): like copySelection, but

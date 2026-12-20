@@ -243,7 +243,7 @@ func (db *DetailBrowser) prepareObjectPane(app *App, node *explorerNode) {
 		}
 		if config.folders {
 			p.child = app.newDetailBrowser()
-			p.child.embedded = true
+			p.child.setEmbedded(true)
 			// No /.. on the folder list: the selector's is the pane's.
 			p.child.grid.OnParentClick = nil
 			p.child.sorts = db.sorts
@@ -328,10 +328,10 @@ func (p *objectDetailPane) tabStops() []objectDetailZone {
 	return stops
 }
 
-// focusTabEntry lands focus on the view's first visible part (Tab from
-// Object Explorer) or its last (Shift+Tab); a role's tabs enter at their
+// FocusEntry implements core.FocusEntrant: it lands focus on the view's first
+// visible part (Tab from Object Explorer) or its last (Shift+Tab); a role's tabs enter at their
 // strip or page. A plain list or a definition-only view keeps its one part.
-func (db *DetailBrowser) focusTabEntry(reverse bool) {
+func (db *DetailBrowser) FocusEntry(reverse bool) {
 	if p := db.principalPane; p != nil {
 		p.group.FocusEntry(reverse)
 		return
@@ -518,7 +518,7 @@ func drawClipped(s tcell.Screen, r core.Rect, draw func(tcell.Screen)) {
 // the panel to move to, they belong to the App's focus cycle. A composite
 // declines Tab from its last part and Shift+Tab from its first while Object
 // Explorer shows, so the App moves the focus there; it re-enters through
-// focusTabEntry (gossms 30c4947, a048389).
+// FocusEntry (gossms 30c4947, a048389).
 func (p *objectDetailPane) handleKey(ev *tcell.EventKey) bool {
 	db := p.db
 	// A key between two clicks on /.. makes them no double-click.
@@ -570,7 +570,7 @@ func (p *objectDetailPane) handleKey(ev *tcell.EventKey) bool {
 	if p.focused == objectChild {
 		return p.child.HandleKey(ev)
 	}
-	if db.refusesHiddenRowKey(ev) {
+	if db.refusesHiddenRowKey() {
 		return false
 	}
 	return db.grid.HandleKey(ev)
@@ -631,11 +631,8 @@ func (p *objectDetailPane) handleMouse(ev *tcell.EventMouse) bool {
 			p.child.grid.ResetParentClickPair()
 		}
 	}
-	if press && db.refreshRect.Contains(x, y) {
+	if press && db.frame.HandleHeaderMouse(ev, true) {
 		p.gesture.Arm(ev, objectActed)
-		if db.OnRefresh != nil {
-			db.OnRefresh()
-		}
 		return true
 	}
 	if p.propsRect.Contains(x, y) {
@@ -665,7 +662,7 @@ func (p *objectDetailPane) handleMouse(ev *tcell.EventMouse) bool {
 		if press {
 			p.gesture.Arm(ev, objectActed)
 		}
-		return db.rect.Contains(x, y)
+		return db.frame.Bounds().Contains(x, y)
 	case p.split.SecondRect().Contains(x, y):
 		zone = objectChild
 	case p.split.FirstRect().Contains(x, y):
@@ -675,7 +672,7 @@ func (p *objectDetailPane) handleMouse(ev *tcell.EventMouse) bool {
 		p.layout(db.bodyRect())
 		return true
 	default:
-		if press && db.rect.Contains(x, y) {
+		if press && db.frame.Bounds().Contains(x, y) {
 			p.gesture.Arm(ev, objectActed)
 			return true
 		}

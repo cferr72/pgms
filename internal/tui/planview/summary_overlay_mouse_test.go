@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/gdamore/tcell/v3"
+	"github.com/radix29/pgms/internal/explain"
 	"github.com/radix29/tuikit/tuikittest"
 )
 
@@ -11,20 +12,51 @@ import (
 // centres the popup for a view of exactly this size.
 const planViewScreenW, planViewScreenH = 120, 40
 
+func TestSummaryCancellationDiscardsHeldInputAndAllowsFreshSelection(t *testing.T) {
+	for _, transition := range []string{"refresh", "hide", "resize"} {
+		t.Run(transition, func(t *testing.T) {
+			var kids []*explain.Node
+			for i := 1; i < 30; i++ {
+				kids = append(kids, pnode(i, "Scan", 0))
+			}
+			root := pnode(0, "Root", 10, kids...)
+			v := summaryPageFixture(root)
+			grid := v.summarySt.grid
+			r := grid.Bounds()
+			v.HandleMouse(tcell.NewEventMouse(r.X+2, r.Y+2, tcell.Button1, 0))
+			switch transition {
+			case "refresh":
+				v.refreshSummary(true)
+			case "hide":
+				v.SetActive(false)
+				v.SetActive(true)
+			case "resize":
+				v.SetBounds(0, 0, 90, 22)
+				v.SetBounds(0, 0, 150, 35)
+			}
+			r = grid.Bounds()
+			before := grid.SelectedRow()
+			v.HandleMouse(tcell.NewEventMouse(r.X+2, r.Y+5, tcell.Button1, 0))
+			if grid.SelectedRow() != before {
+				t.Fatal("held input selected replacement Summary content")
+			}
+			v.HandleMouse(tcell.NewEventMouse(r.X+2, r.Y+5, tcell.ButtonNone, 0))
+			v.HandleMouse(tcell.NewEventMouse(r.X+2, r.Y+4, tcell.Button1, 0))
+			r0, c0, r1, c1 := grid.SelectionBounds()
+			if grid.SelectedRow() != 2 || r0 != r1 || c0 != c1 {
+				t.Fatal("fresh press continued a retired Summary drag")
+			}
+		})
+	}
+}
+
 // openShowValueDrawn opens the cell viewer and draws one frame, returning
-// the popup's centre. That point is inside the popup's read-only editor
-// and — the part these tests turn on — outside v.bottomRect: the popup is
-// centred on the whole screen while the summary strip sits along the
-// bottom, so it is where an ordinary drag inside the popup both starts and
-// ends.
+// the popup's centre, inside its read-only editor.
 func openShowValueDrawn(t *testing.T, v *PlanView) (int, int) {
 	t.Helper()
 	openShowValue(t, v)
 	v.DrawOverlay(tuikittest.NewScreen(planViewScreenW, planViewScreenH))
 	cx, cy := planViewScreenW/2, planViewScreenH/2
-	if v.bottomRect.Contains(cx, cy) {
-		t.Fatalf("popup centre (%d,%d) is inside bottomRect %+v — these tests need it outside", cx, cy, v.bottomRect)
-	}
 	return cx, cy
 }
 
@@ -32,9 +64,8 @@ func openShowValueDrawn(t *testing.T, v *PlanView) (int, int) {
 // release has to reach the grid: DataGrid hands it to the popup's editor,
 // whose HandleMouse clears mouseDragging on a release regardless of
 // position, precisely so a drag terminates cleanly wherever it ends.
-// Routing the release by screen position instead never reaches the grid —
-// the popup is centred on the whole screen, nowhere near the summary strip
-// — so the latch stays armed and the *next* press is read as more of the
+// Losing the release would leave the latch armed, making the next press
+// look like more of the
 // same drag, extending the selection instead of re-anchoring it.
 func TestSummaryViewerReleaseClearsDragLatch(t *testing.T) {
 	v := newSummaryTabView(t)
@@ -80,7 +111,7 @@ func TestSummaryViewerReleaseKeepsPopupAndClearsOwnLatch(t *testing.T) {
 	if !v.summarySt.grid.OverlayActive() {
 		t.Error("releasing inside the cell viewer closed it")
 	}
-	if v.mouseDragging {
+	if _, held := v.operators.drag.Owner(); held {
 		t.Error("PlanView kept its own drag latch armed after the release")
 	}
 }

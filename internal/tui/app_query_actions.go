@@ -365,7 +365,7 @@ func queryReconnectable(qp *QueryPanel) bool {
 func (a *App) queryMenu() controls.Menu {
 	anyPanel := func() bool { return a.activeQueryPanel() != nil }
 	return controls.Menu{Label: "Query", Items: append(append([]controls.MenuItem{
-		{Label: "New Query", Shortcut: "Ctrl+N", Action: a.newQueryPanel},
+		{Label: "New Query", Shortcut: "Ctrl+N", Global: true, Action: a.newQueryPanel},
 		{Divider: true},
 		{Label: "Execute", Shortcut: "F5", Action: a.executeActiveQuery, Enabled: anyPanel},
 		{Label: "Execute at Cursor", Shortcut: "Ctrl+Enter", Action: a.selectStatementAtCursor, Enabled: anyPanel},

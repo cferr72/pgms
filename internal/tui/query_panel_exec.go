@@ -243,13 +243,12 @@ func (p *QueryPanel) clearResultData() {
 func (p *QueryPanel) clearResults() {
 	p.clearResultData()
 	p.planView = nil
-	p.activeTab = 0
 	p.messages.SetText("")
 	p.messageErrorLines = nil
 	p.messageLines = nil
 	p.messageCols = nil
 	p.messageNotices = nil
-	p.layoutChildren() // the tab bar's row goes back to the results area
+	p.bindResultTabs(0) // the tab bar's row goes back to the results area
 }
 
 // runQuery runs text, taken from the editor at origin (so an error's line
@@ -480,18 +479,16 @@ func (p *QueryPanel) setResult(res *query.Result, cancelled bool) {
 	p.result = res
 	p.showResultsPane()
 	p.setResultPlan(res)
-	p.activeTab = 0
+	selected := 0
 	switch {
 	case res.HasErrors():
-		p.activeTab = p.messagesTabIndex()
+		selected = p.messagesTabIndex()
 	case len(res.Sets) == 0 && p.planView != nil:
-		p.activeTab = len(res.Sets) // the plan is what the run produced
+		selected = len(res.Sets) // the plan is what the run produced
 	case len(res.Sets) == 0:
-		p.activeTab = p.messagesTabIndex()
+		selected = p.messagesTabIndex()
 	}
-	p.layoutChildren()
-	p.renderActiveTab()
-	p.syncFocusVisuals()
+	p.bindResultTabs(selected)
 
 	elapsed := res.Elapsed.Round(time.Millisecond)
 	switch {

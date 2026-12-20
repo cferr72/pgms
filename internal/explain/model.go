@@ -36,8 +36,12 @@ type Statement struct {
 }
 
 // Nodes returns every node of the statement in preorder, which is the order
-// EXPLAIN lists them in: Node.ID indexes it.
+// EXPLAIN lists them in: Node.ID indexes it. None for a statement without a
+// tree.
 func (s *Statement) Nodes() []*Node {
+	if s.Root == nil {
+		return nil
+	}
 	var out []*Node
 	var walk func(n *Node)
 	walk = func(n *Node) {

@@ -6,7 +6,7 @@ import (
 	"github.com/radix29/pgms/internal/explain"
 )
 
-// buildTestTree constructs a small synthetic node tree (no JSON
+// buildTestTree constructs a small synthetic operator tree (no XML
 // parsing needed) shaped like the real fixture's shallow subtrees:
 //
 //	root
@@ -116,6 +116,6 @@ func TestLayoutGraph_ParentTopAlignedWithFirstChild(t *testing.T) {
 		t.Errorf("node a's Y = %d, want %d (top-aligned with first child a1)", a.Y, a1.Y)
 	}
 	if root.Y != 0 {
-		t.Errorf("root's Y = %d, want 0 (root sits on the canvas's first row, as in gossms)", root.Y)
+		t.Errorf("root's Y = %d, want 0 (root sits on the canvas's first row, as in SSMS)", root.Y)
 	}
 }

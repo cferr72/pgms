@@ -45,11 +45,11 @@ func TestEntraProfileLabelsAndDatabasePicker(t *testing.T) {
 // starts under it.
 func TestSessionToolbarLayout(t *testing.T) {
 	_, qp := newQueryApp(t)
-	if qp.toolRect.Y != qp.rect.Y+1 || qp.toolRect.H != 1 {
-		t.Fatalf("toolbar rect %+v under panel %+v", qp.toolRect, qp.rect)
+	if qp.toolRect.Y != qp.frame.Bounds().Y+1 || qp.toolRect.H != 1 {
+		t.Fatalf("toolbar rect %+v under panel %+v", qp.toolRect, qp.frame.Bounds())
 	}
-	if r := qp.editor.Bounds(); r.Y != qp.rect.Y+2 {
-		t.Errorf("editor at row %d, want %d", r.Y, qp.rect.Y+2)
+	if r := qp.editor.Bounds(); r.Y != qp.frame.Bounds().Y+2 {
+		t.Errorf("editor at row %d, want %d", r.Y, qp.frame.Bounds().Y+2)
 	}
 	if r := qp.sessionTools.Cells[sessToolDatabase].Rect; r.W == 0 {
 		t.Error("the Database cell was not placed")

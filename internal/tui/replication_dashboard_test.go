@@ -497,7 +497,7 @@ func TestRDDrill(t *testing.T) {
 // first leaves too.
 func TestRDTab(t *testing.T) {
 	d := rdTestDashboard(t, rdTestSnapshot(), 120, 40)
-	d.focusTabEntry(false)
+	d.FocusEntry(false)
 	for _, want := range []int{rdSlots, rdSubscriptions} {
 		if !d.HandleKey(key(tcell.KeyTab)) || d.focus != want {
 			t.Fatalf("Tab: focus %d, want %d", d.focus, want)
@@ -512,7 +512,7 @@ func TestRDTab(t *testing.T) {
 	if d.HandleKey(key(tcell.KeyBacktab)) {
 		t.Error("Shift+Tab before the first section stayed in the panel")
 	}
-	d.focusTabEntry(true)
+	d.FocusEntry(true)
 	if d.focus != rdSubscriptions {
 		t.Errorf("reverse entry: focus %d, want the last", d.focus)
 	}

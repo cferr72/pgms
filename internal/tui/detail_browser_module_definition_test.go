@@ -130,7 +130,7 @@ func TestObjectDetailsShowTheDefinition(t *testing.T) {
 				db.Draw(scr)
 				for y := range 35 {
 					for x := range 100 {
-						if text, _, _ := scr.Get(x, y); !db.rect.Contains(x, y) && text != "#" {
+						if text, _, _ := scr.Get(x, y); !db.frame.Bounds().Contains(x, y) && text != "#" {
 							t.Fatalf("a %v panel drew outside its bounds at (%d,%d)", size, x, y)
 						}
 					}
@@ -195,7 +195,7 @@ func TestObjectDefinitionThroughTheApp(t *testing.T) {
 	}
 
 	a.handleKey(key(tcell.KeyTab))
-	if a.focus != focusOnExplorer || ed.Focused() {
+	if a.panels.Focused() || ed.Focused() {
 		t.Error("Tab did not return the focus to Object Explorer")
 	}
 }

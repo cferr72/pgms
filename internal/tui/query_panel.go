@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"github.com/gdamore/tcell/v3"
 	"path/filepath"
 	"time"
 	"unicode/utf8"
@@ -43,7 +44,8 @@ const (
 // QueryPanel holds a SQL editor and its results, on a session of its own.
 // It implements layout.Panel.
 type QueryPanel struct {
-	rect     core.Rect
+	// frame draws the connection bar above the body (queryPanelBody).
+	frame    *layout.TitleFrame
 	title    string
 	editor   *editor.Editor
 	results  *controls.DataGrid
@@ -143,12 +145,12 @@ type QueryPanel struct {
 	// estimated plan's, its notes in planMessages (resultTabs).
 	planView     *planview.PlanView
 	planMessages []query.Message
-	activeTab    int       // see resultTabs: the grids, the Execution Plan, then Messages
-	tabRect      core.Rect // the results tab bar's row; zero while hidden
-
-	// statusRect is the results area's bottom row, where drawResultsStatus
-	// paints the status line on the Messages tab (the grid draws its own).
-	statusRect core.Rect
+	// tabs hosts the results area (gossms a7538d2): one page per resultTabs
+	// label, its ActiveIndex the only selection authority. Result pages
+	// borrow the shared grid or resultsText; Messages and the plan are
+	// children of their own. It draws the strip and, for the pages the grid
+	// does not cover, the status footer.
+	tabs *controls.TabGroup
 
 	// execStart is when the run in flight began, for the elapsed timer the
 	// execDone ticker repaints.
@@ -205,7 +207,6 @@ type queryDragZone int
 const (
 	qZoneSplitter queryDragZone = iota
 	qZoneTools
-	qZoneTabs
 	qZoneEditor
 	qZoneResults
 	qZoneUnclaimed
@@ -227,6 +228,7 @@ func NewQueryPanel(app *App, title string) *QueryPanel {
 		splitter: layout.NewStackSplitter("─── Results ─── " + layout.ResizeHint),
 	}
 	results.SetStatusStyle(p.resultsStatusStyle)
+	p.frame = layout.NewTitleFrame(queryPanelBody{p})
 	p.buildSessionTools()
 	p.editor.SetIndentWidth(app.cfg.IndentWidth)
 	p.editor.SetIndentRule(sqledit.IndentRule)
@@ -253,6 +255,15 @@ func NewQueryPanel(app *App, title string) *QueryPanel {
 	results.OnMenuItems = p.gridExportMenuItems
 	results.OnGridMenuItems = p.gridExportMenuItems
 	p.editor.OnRightClick = func(x, y int) { app.showClipboardMenu(p.editor, x, y) }
+	p.tabs = controls.NewTabGroupWithPages([]controls.TabPage{{HideFooter: true}}, func(int) {
+		p.renderActiveTab()
+	})
+	p.tabs.Layout = controls.TabGroupLayout{FooterRows: 1, MinHeight: 2, Hidden: true}
+	p.tabs.Navigation = controls.TabNavigation{ConsumeBoundary: true}
+	p.tabs.ActiveSummary = false
+	p.tabs.ContentFocusOnly = true
+	p.tabs.SetSharedContent(results)
+	results.OnSourceChanging = func() { p.tabs.CancelPageInput(p.tabs.ActiveIndex()) }
 	app.installCompletion(p.editor, func() (*db.ServerConn, string) { return p.conn, p.database }).path = p.sessionPath
 	return p
 }
@@ -322,18 +333,23 @@ func docEquals(doc *editor.Document, s string) bool {
 
 // SetBounds positions the panel and lays out the editor, splitter and
 // results.
-func (p *QueryPanel) SetBounds(x, y, w, h int) {
-	p.rect = core.Rect{X: x, Y: y, W: w, H: h}
-	// Row 0 is the connection bar, row 1 the session toolbar; the splitter
-	// manages everything below them.
-	p.toolRect = core.Rect{X: x, Y: y + 1, W: w, H: 1}
-	p.splitter.SetBounds(x, y+queryPanelHeaderRows, w, h-queryPanelHeaderRows)
+func (p *QueryPanel) SetBounds(x, y, w, h int) { p.frame.SetBounds(x, y, w, h) }
+
+// queryPanelBody is the panel below its connection bar: the session toolbar,
+// then the editor and, once shown, the splitter and results.
+type queryPanelBody struct{ p *QueryPanel }
+
+func (b queryPanelBody) SetBounds(x, y, w, h int) {
+	p := b.p
+	rows := min(h, 1)
+	p.toolRect = core.Rect{X: x, Y: y, W: w, H: rows}
+	p.splitter.SetBounds(x, y+rows, w, h-rows)
 	p.layoutChildren()
 	p.layoutSessionTools()
 }
 
-// queryPanelHeaderRows is the connection bar and the session toolbar.
-const queryPanelHeaderRows = 2
+func (b queryPanelBody) Draw(s tcell.Screen)        { b.p.drawBody(s) }
+func (b queryPanelBody) DrawOverlay(s tcell.Screen) { b.p.drawBodyOverlay(s) }
 
 // layoutSessionTools places the toolbar's cells for their current labels.
 func (p *QueryPanel) layoutSessionTools() {
@@ -343,35 +359,15 @@ func (p *QueryPanel) layoutSessionTools() {
 
 func (p *QueryPanel) layoutChildren() {
 	if !p.resultsShown {
-		p.editor.SetBounds(p.rect.X, p.rect.Y+queryPanelHeaderRows, p.rect.W, p.rect.H-queryPanelHeaderRows)
-		p.tabRect, p.statusRect = core.Rect{}, core.Rect{}
+		r := p.splitter.Bounds()
+		p.editor.SetBounds(r.X, r.Y, r.W, r.H)
+		p.tabs.SetBounds(0, 0, 0, 0)
 		return
 	}
 	top := p.splitter.FirstRect()
 	bottom := p.splitter.SecondRect()
 	p.editor.SetBounds(top.X, top.Y, top.W, top.H)
-	// Once a result exists, the results area's first row is its tab bar.
-	respY, respH := bottom.Y, bottom.H
-	if p.tabCount() > 0 && bottom.H > 1 {
-		p.tabRect = core.Rect{X: bottom.X, Y: bottom.Y, W: bottom.W, H: 1}
-		respY, respH = bottom.Y+1, bottom.H-1
-	} else {
-		p.tabRect = core.Rect{}
-	}
-	// The grid draws its own status line on its last row; Messages gets one
-	// row less and drawResultsStatus paints the same line there.
-	p.statusRect = core.Rect{}
-	msgH := respH
-	if respH > 1 {
-		msgH = respH - 1
-		p.statusRect = core.Rect{X: bottom.X, Y: respY + respH - 1, W: bottom.W, H: 1}
-	}
-	p.results.SetBounds(bottom.X, respY, bottom.W, respH)
-	p.messages.SetBounds(bottom.X, respY, bottom.W, msgH)
-	p.resultsText.SetBounds(bottom.X, respY, bottom.W, msgH)
-	if p.planView != nil {
-		p.planView.SetBounds(bottom.X, respY, bottom.W, msgH)
-	}
+	p.tabs.SetBounds(bottom.X, bottom.Y, bottom.W, bottom.H)
 }
 
 // SetResultsMode changes how results show (Query > Results To …); the
@@ -384,7 +380,7 @@ func (p *QueryPanel) SetResultsMode(m ResultsMode) {
 		ResultsModeText: "Results To Text",
 		ResultsModeFile: "Results To File",
 	}[m]
-	p.renderActiveTab()
+	p.bindResultTabs(p.tabs.ActiveIndex())
 	p.app.setStatus(label + " selected for " + p.Title())
 }
 
@@ -410,16 +406,11 @@ func (p *QueryPanel) editorHasFocus() bool  { return p.active && !p.resultsFocus
 func (p *QueryPanel) resultsHasFocus() bool { return p.active && p.resultsFocused }
 
 // syncFocusVisuals applies editorHasFocus/resultsHasFocus to the editor's
-// cursor, the grid's selection and the Messages cursor, so at most one
-// sub-region shows as focused.
+// cursor and the active results page (the group focuses only that child),
+// so at most one sub-region shows as focused.
 func (p *QueryPanel) syncFocusVisuals() {
 	p.editor.Focus(p.editorHasFocus())
-	p.results.Focus(p.resultsHasFocus())
-	p.messages.Focus(p.resultsHasFocus())
-	p.resultsText.Focus(p.resultsHasFocus())
-	if p.planView != nil {
-		p.planView.SetActive(p.resultsHasFocus() && p.planTabActive())
-	}
+	p.tabs.Focus(p.resultsHasFocus())
 }
 
 // setResultsFocused moves keyboard focus between the editor and results.
@@ -428,32 +419,43 @@ func (p *QueryPanel) setResultsFocused(v bool) {
 	p.syncFocusVisuals()
 }
 
+// enterCtrlCycle selects the stop App's Ctrl+Tab cycle enters the panel at:
+// the results in reverse when there are results to show, otherwise the
+// editor (gossms 6047c02).
+func (p *QueryPanel) enterCtrlCycle(reverse bool) {
+	p.setResultsFocused(reverse && p.tabCount() > 0)
+}
+
+// stepCtrlCycle takes the cycle's inner step: results to editor in reverse,
+// or editor to results forward when there are results. false, with the
+// selection unchanged, means the cycle leaves the panel.
+func (p *QueryPanel) stepCtrlCycle(reverse bool) bool {
+	if reverse != p.resultsFocused || !reverse && p.tabCount() == 0 {
+		return false
+	}
+	p.setResultsFocused(!reverse)
+	return true
+}
+
 // activeResultSet returns the result set the active tab shows, or ok false
-// when the active tab is Messages or there is no result.
+// when the active tab is Messages or the plan, or there is no result. The
+// group's ActiveIndex is the only selection authority.
 func (p *QueryPanel) activeResultSet() (query.ResultSet, bool) {
-	if p.result == nil || p.activeTab < 0 || p.activeTab >= len(p.result.Sets) {
+	index := p.tabs.ActiveIndex()
+	if p.result == nil || index < 0 || index >= len(p.result.Sets) {
 		return query.ResultSet{}, false
 	}
-	return p.result.Sets[p.activeTab], true
+	return p.result.Sets[index], true
 }
 
 // FocusedClipboardTarget implements core.ClipboardHost: Copy/Cut/Paste act
-// on the editor, or on the results area's widget showing.
+// on the editor, or on the results page showing (the group answers with
+// its actual child) while the results hold focus. A results page's overlay
+// (the grid's Show Value viewer) outranks the editor whichever half has
+// focus, as it keeps its own selection while open.
 func (p *QueryPanel) FocusedClipboardTarget() core.ClipboardTarget {
-	if !p.resultsFocused {
-		return p.editor
+	if p.resultsShown && (p.resultsHasFocus() || p.tabs.OverlayActive()) {
+		return p.tabs.FocusedClipboardTarget()
 	}
-	if p.onMessagesTab() {
-		return p.messages
-	}
-	if p.textTabActive() {
-		return p.resultsText
-	}
-	if p.planTabActive() {
-		return p.planView
-	}
-	if _, ok := p.activeResultSet(); ok {
-		return p.results
-	}
-	return nil
+	return p.editor
 }
