@@ -192,10 +192,11 @@ pgms/
 │       ├── completion_keywords.go # IntelliSense's keyword lists per position: a statement's first word, after a FROM item, beside an expression's columns
 │       ├── completion_provider.go # the SQL editor's completion provider (installCompletion): the cursor's statement and scope (sqlparse), then relations, columns, members, types or keywords by position
 │       ├── completion_relations.go # resolving a statement's references to columns: relations through the search_path, CTEs ahead of tables, derived tables' and CTE bodies' select lists, functions' result columns, alias column lists
-│       ├── connect_dialog.go # Connect to Server: fields, Service and SSL Mode choices, the editable Connection String tab (pgmo.ParseConnectionString), the attempt's spinner and cancel
-│       ├── connect_dialog_draw.go # its layout (two panes or one by terminal width), tab bar, password hint, spinner
+│       ├── connect_dialog.go # Connect to Server: the properties and Connection String pages (propsheet.Form in a controls.TabGroup) per authentication method, Service and SSL Mode choices (typed dropdown bindings), the editable string (pgmo.ParseConnectionString), the attempt's spinner and cancel
+│       ├── connect_dialog_buttons.go # its button row: the native ButtonGroup's actions and gates, Connect from the form
+│       ├── connect_dialog_draw.go # its layout (two panes or one by terminal width), Custom Properties or Entra guidance, spinner
 │       ├── connect_dialog_history.go # its History pane: saved connections, row labels, Delete and Profile...
-│       ├── connect_dialog_input.go # its keys and mouse: focus ring, tabs, buttons, dropdown overlays, field gestures
+│       ├── connect_dialog_input.go # its keys and mouse: the outer ring (History, the pages, Custom Properties, buttons), one gesture owner per press
 │       ├── device_code_dialog.go # attempt-scoped Entra Device Code prompt: provider URL/code, Copy Code and Cancel Sign-in; no terminal stdout instructions
 │       ├── cron_job_props.go # Job Properties of a pg_cron job (P14.5, gossms's agent_job_props*.go): General (schedule, command, database, user, active through one cron.alter_job; the latest run), History (its runs, the selected one's detail, View Full History)
 │       ├── database_props.go # Database Properties: General (owner, encoding/locale, size), Options (ALLOW_CONNECTIONS, CONNECTION LIMIT, IS_TEMPLATE), Parameters, Privileges, Default Privileges (read-only), Comment

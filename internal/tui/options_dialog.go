@@ -8,7 +8,7 @@ import (
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/tuikit/controls/editor"
 	"github.com/radix29/tuikit/core"
-	"github.com/radix29/tuikit/dialogs"
+	"github.com/radix29/tuikit/propsheet"
 	"github.com/radix29/tuikit/theme"
 	"github.com/radix29/tuikit/widgets"
 )
@@ -19,7 +19,7 @@ import (
 // capacity (no counterpart), with a Client Tools section of pgMS's own: the
 // directory pg_dump, pg_restore and pg_dumpall are run from (P13.1).
 type OptionsDialog struct {
-	dialogs.ModalDialog
+	*propsheet.FormDialog
 	app *App
 
 	ddTheme        *widgets.DropDown
@@ -37,20 +37,11 @@ type OptionsDialog struct {
 	// the one for ddTheme's selection, and apply saves them all. Show fills it
 	// from the config.
 	treeStyles map[config.ColorTheme]config.TreeStyle
-
-	// focusable is the Tab order, top to bottom as sections lays them out;
-	// Tab/Backtab, hit-testing and the clipboard target derive from it, so a new
-	// control is one entry here plus its row in sections. ring is the focus ring
-	// over it and optionsButtons; its default button is OK (0), so Enter from a
-	// field applies.
-	focusable []focusable
-	ring      dialogs.FieldRing
 }
 
 // NewOptionsDialog creates the Options dialog.
 func NewOptionsDialog(app *App) *OptionsDialog {
 	d := &OptionsDialog{app: app}
-	d.InitModal("Options", optionsWidth, optionsHeight)
 
 	themes := config.AllColorThemes()
 	themeLabels := make([]string, len(themes))
@@ -91,22 +82,29 @@ func NewOptionsDialog(app *App) *OptionsDialog {
 	for _, f := range []*widgets.InputField{d.fIndentWidth, d.fMaxCellLen, d.fMaxTextLen, d.fMaxFetchRows} {
 		f.SetInputKind(widgets.InputDigits)
 	}
-	d.focusable = []focusable{
-		d.ddTheme, d.ddTreeStyle, d.ddIconStyle,
-		d.fIndentWidth, d.cbIntelliSense,
-		d.fMaxCellLen, d.fMaxTextLen, d.fMaxFetchRows, d.cbNeutralize,
-		d.fToolsDir,
+	form := propsheet.NewForm()
+	for _, section := range []struct {
+		title  string
+		fields []propsheet.Field
+	}{
+		{"Appearance", []propsheet.Field{d.ddTheme, d.ddTreeStyle, d.ddIconStyle}},
+		{"Query Editor", []propsheet.Field{d.fIndentWidth, d.cbIntelliSense}},
+		{"Results", []propsheet.Field{d.fMaxCellLen, d.fMaxTextLen, d.fMaxFetchRows, d.cbNeutralize}},
+		{"Client Tools (pg_dump, pg_restore, pg_dumpall)", []propsheet.Field{d.fToolsDir}},
+	} {
+		form.Add(propsheet.Section(section.title))
+		for _, field := range section.fields {
+			form.Add(propsheet.NewFieldRow(field))
+		}
 	}
-	d.ring = dialogs.FieldRing{
-		Fields:  func() []focusable { return d.focusable },
-		Buttons: func() []string { return optionsButtons },
-		Press:   d.doButton,
-		Dismiss: d.Hide,
-	}
+	d.FormDialog = propsheet.NewFormDialog("Options", optionsWidth, optionsHeight, form, optionsButtons)
+	d.InitialButton = 0
+	d.PaddingX, d.PaddingTop = 3, 0
+	d.OnButton = d.doButton
 	return d
 }
 
-// Show opens the dialog with the color theme focused, pre-filling every
+// Show opens the dialog with OK focused, pre-filling every
 // control from the current config.
 func (d *OptionsDialog) Show() {
 	for i, st := range config.AllIconStyles() {
@@ -133,9 +131,7 @@ func (d *OptionsDialog) Show() {
 	d.cbIntelliSense.SetChecked(!d.app.cfg.IntelliSenseDisabled)
 	d.cbNeutralize.SetChecked(!d.app.cfg.ExportKeepFormulas)
 	d.fToolsDir.SetValue(d.app.cfg.ClientToolsDir)
-	d.ring.Reset()
-	d.ModalDialog.Show()
-	d.layout()
+	d.FormDialog.Show()
 }
 
 // selectedTheme is ddTheme's selection.
@@ -180,106 +176,8 @@ func optionsLabel(s string) string {
 	return s + strings.Repeat(" ", max(optionsLabelWidth-core.DisplayWidth(s), 0))
 }
 
-// optionsControl is what a section lays out and draws.
-type optionsControl interface {
-	SetBounds(x, y int)
-	Draw(s tcell.Screen)
-}
-
-// optionsSection is one titled group of controls.
-type optionsSection struct {
-	title    string
-	controls []optionsControl
-}
-
-// sections is the dialog's grouping, top to bottom; layout and Draw both walk
-// it, and its control order is the focusable order.
-func (d *OptionsDialog) sections() []optionsSection {
-	return []optionsSection{
-		{"Appearance", []optionsControl{d.ddTheme, d.ddTreeStyle, d.ddIconStyle}},
-		{"Query Editor", []optionsControl{d.fIndentWidth, d.cbIntelliSense}},
-		{"Results", []optionsControl{d.fMaxCellLen, d.fMaxTextLen, d.fMaxFetchRows, d.cbNeutralize}},
-		{"Client Tools (pg_dump, pg_restore, pg_dumpall)", []optionsControl{d.fToolsDir}},
-	}
-}
-
-// layout positions every control: a titled rule per section, its controls on
-// the rows below, indented two columns, and a blank row between sections.
-// Show runs it so hit-testing works before the first frame; Draw runs it every
-// frame, after a Relayout may have moved the dialog. It returns the rule rows.
-func (d *OptionsDialog) layout() []int {
-	inner := d.InnerRect()
-	y := inner.Y + 1
-	var rules []int
-	for _, sec := range d.sections() {
-		rules = append(rules, y)
-		y++
-		for _, c := range sec.controls {
-			c.SetBounds(inner.X+3, y)
-			y++
-		}
-		y++
-	}
-	return rules
-}
-
-// Draw renders the dialog.
-func (d *OptionsDialog) Draw(s tcell.Screen) {
-	if !d.Visible() {
-		return
-	}
-	d.DrawBase(s)
-	inner := d.InnerRect()
-	ruleStyle, titleStyle := theme.StyleDialogLine(), theme.StyleDialogHighlight()
-	sections := d.sections()
-	for i, y := range d.layout() {
-		// The rule spans the inner width less a column each side, as the
-		// Connect dialog's section rules do.
-		core.DrawHLine(s, inner.X+1, y, inner.W-2, ruleStyle)
-		core.DrawText(s, inner.X+2, y, titleStyle, " "+sections[i].title+" ")
-		for _, c := range sections[i].controls {
-			c.Draw(s)
-		}
-	}
-
-	d.DrawSeparator(s)
-	activeIdx := -1
-	if d.ring.OnButtons() {
-		activeIdx = d.ring.BtnFocus
-	}
-	d.DrawButtons(s, optionsButtons, activeIdx)
-	// An open list overlaps the controls below it, so the lists are painted last.
-	for _, dd := range d.dropDowns() {
-		dd.DrawOverlay(s)
-	}
-}
-
-// dropDowns are the dialog's dropdowns, top to bottom. Their open lists overlap
-// the controls below them, so Draw paints them last.
-func (d *OptionsDialog) dropDowns() []*widgets.DropDown {
-	return []*widgets.DropDown{d.ddTheme, d.ddTreeStyle, d.ddIconStyle}
-}
-
-// HandleKey processes keyboard events through the focus ring. An open
-// dropdown is the focused control (DropDown.Focus(false) closes it), so Escape
-// closes its list only and Up/Down move in it rather than between controls.
-func (d *OptionsDialog) HandleKey(ev *tcell.EventKey) bool {
-	if !d.Visible() {
-		return false
-	}
-	return d.ring.Key(ev)
-}
-
 // optionsButtons is the button row, drawn and hit-tested alike.
 var optionsButtons = []string{"OK", "Cancel"}
-
-// HandleMouse is the focus ring's (dialogs.RingMouse).
-func (d *OptionsDialog) HandleMouse(ev *tcell.EventMouse) bool {
-	if !d.Visible() {
-		return false
-	}
-	return d.ring.Mouse(ev, &d.ModalDialog)
-}
 
 func (d *OptionsDialog) doButton(btn int) {
 	switch btn {
@@ -363,18 +261,6 @@ func (d *OptionsDialog) apply() {
 			d.app.logStatus("save config: %v", err)
 		}
 	})
-}
-
-// FocusClipboardTargetAt implements core.ClipboardFocuser: a right-click on a
-// number field focuses it.
-func (d *OptionsDialog) FocusClipboardTargetAt(x, y int) bool {
-	return d.ring.FocusClipboardTargetAt(x, y)
-}
-
-// FocusedClipboardTarget implements core.ClipboardHost: whichever input field
-// has focus. The dropdowns, checkboxes and button row answer nil.
-func (d *OptionsDialog) FocusedClipboardTarget() core.ClipboardTarget {
-	return d.ring.FocusedClipboardTarget()
 }
 
 // applyColorTheme makes t's palette the active one, and s's default style its

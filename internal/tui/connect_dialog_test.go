@@ -18,6 +18,7 @@ import (
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/dialogs"
+	"github.com/radix29/tuikit/propsheet"
 	"github.com/radix29/tuikit/tuikittest"
 )
 
@@ -53,14 +54,12 @@ func TestEntraFormPreservesSavedProfileAndHidesOrdinaryControls(t *testing.T) {
 		t.Fatal("Entra form retained ordinary credentials or resolution inputs")
 	}
 	for _, field := range []focusable{d.history, d.fPassword, d.cbRemember, d.ddSSLMode, d.ddService, d.fExtraProps, d.fConnStr} {
-		for _, visible := range d.focusable {
-			if visible == field {
-				t.Fatalf("ordinary control %T remains reachable", field)
-			}
+		if connectReachable(d, field) {
+			t.Fatalf("ordinary control %T remains reachable", field)
 		}
 	}
 	d.setTab(connectTabString)
-	if d.tab != connectTabProperties || d.fConnStr.Text() != "" || d.applyConnString("host=other") == nil {
+	if d.tab() != connectTabProperties || d.fConnStr.Text() != "" || d.applyConnString("host=other") == nil {
 		t.Fatal("Entra connection-string path was available")
 	}
 	d.deleteSelectedHistory()
@@ -143,19 +142,19 @@ func TestEntraFabricScopeLayoutAndQueryOnlyRestriction(t *testing.T) {
 	a, d := entraConnectDialog(t)
 	d.fHost.SetValue("item--x.2.daily.horizondb.fabric.microsoft.com")
 	d.layoutFields()
-	if dialogs.IndexOfFocusable(d.focusable, d.fScope) < 0 || d.fScope.Bounds().Y >= d.ButtonRowY()-1 {
+	if !connectReachable(d, d.fScope) || d.fScope.Bounds().Y >= d.ButtonRowY()-1 {
 		t.Fatal("Fabric scope is not a reachable field above the buttons")
 	}
 	d.fHost.SetValue("fixture.postgres.database.azure.com")
 	d.layoutFields()
-	if dialogs.IndexOfFocusable(d.focusable, d.fScope) >= 0 {
+	if connectReachable(d, d.fScope) {
 		t.Fatal("Azure retained the Fabric-only scope field")
 	}
 	d.Hide()
 	qp := a.openQueryWithText(nil, "", "")
 	d.ShowForQueryPanel(qp, nil)
 	d.setAuthentication(config.AuthEntraMFA)
-	if d.usingEntra() || dialogs.IndexOfFocusable(d.focusable, d.ddAuth) >= 0 {
+	if d.usingEntra() || connectReachable(d, d.ddAuth) {
 		t.Fatal("standalone query window offers Entra")
 	}
 }
@@ -245,8 +244,7 @@ func TestEntraWithoutRegistrationReachesSignIn(t *testing.T) {
 				calls.Add(1)
 				return nil, errors.New("fixture default SDK sign-in reached")
 			}
-			d.btnFocus = connectBtnConnect
-			d.doButton()
+			d.ButtonGroup().Run(connectBtnConnect)
 			drainUntil(t, a, func() bool { return calls.Load() == 1 && !d.connecting }, "SDK sign-in without registration fields")
 		})
 	}
@@ -266,18 +264,23 @@ func TestEntraFabricWithoutScopeReachesSignIn(t *testing.T) {
 				calls.Add(1)
 				return nil, errors.New("fixture default HorizonDB sign-in reached")
 			}
-			d.btnFocus = connectBtnConnect
-			d.doButton()
+			d.ButtonGroup().Run(connectBtnConnect)
 			drainUntil(t, a, func() bool { return calls.Load() == 1 && !d.connecting }, "HorizonDB sign-in without scope override")
 		})
 	}
 }
 
-func TestAuthenticationOverlayIsVisibleOnConnectionStringTab(t *testing.T) {
+// Authentication sits on the properties page (the string tab is ordinary
+// authentication only): focusing it from the string tab switches pages, and
+// its open list is drawn over the fields below it.
+func TestAuthenticationListDrawsOverTheFields(t *testing.T) {
 	_, d := newConnectApp(t)
 	d.Show()
 	d.setTab(connectTabString)
-	d.setFocus(dialogs.IndexOfFocusable(d.focusable, d.ddAuth))
+	d.focusWidget(d.ddAuth)
+	if d.tab() != connectTabProperties || d.focusedWidget() != focusable(d.ddAuth) {
+		t.Fatalf("focusing Authentication left tab %d, focus %T", d.tab(), d.focusedWidget())
+	}
 	d.HandleKey(key(tcell.KeyEnter))
 	if !d.ddAuth.OverlayActive() {
 		t.Fatal("authentication dropdown did not open")
@@ -286,7 +289,7 @@ func TestAuthenticationOverlayIsVisibleOnConnectionStringTab(t *testing.T) {
 	d.Draw(screen)
 	rows := strings.Join(screen.Rows(), "\n")
 	if !strings.Contains(rows, "Microsoft Entra MFA") || !strings.Contains(rows, "Microsoft Entra Device Code") {
-		t.Fatal("authentication options were not drawn over the connection-string editor")
+		t.Fatal("authentication options were not drawn over the fields")
 	}
 	d.Hide()
 }
@@ -312,8 +315,7 @@ func TestEntraInvalidInputNeverStartsAcquisition(t *testing.T) {
 			case "port":
 				d.fPort.SetValue("0")
 			}
-			d.btnFocus = connectBtnConnect
-			d.doButton()
+			d.ButtonGroup().Run(connectBtnConnect)
 			if calls.Load() != 0 || a.entraAttempt != nil || d.connecting {
 				t.Fatal("invalid configuration reached acquisition or reserved the slot")
 			}
@@ -621,6 +623,24 @@ func newConnectApp(t *testing.T, saved ...config.Connection) (*App, *ConnectDial
 	return a, d
 }
 
+// connectReachable reports whether w is a stop of the outer ring or a row of
+// the properties page.
+func connectReachable(d *ConnectDialog, w focusable) bool {
+	if dialogs.IndexOfFocusable(d.focusable, w) >= 0 {
+		return true
+	}
+	field, ok := w.(propsheet.Field)
+	if !ok {
+		return false
+	}
+	for _, row := range d.properties.Rows() {
+		if fr, ok := row.(*propsheet.FieldRow); ok && fr.Field == field {
+			return true
+		}
+	}
+	return false
+}
+
 // History rows fit the pane, and the port and user — what tells two entries
 // for one host apart — are never cut, a profile prefix included.
 func TestMatchLabelKeepsPortAndUser(t *testing.T) {
@@ -716,8 +736,8 @@ func TestLeavingTheStringTabAppliesIt(t *testing.T) {
 	d.setTab(connectTabString)
 	d.fConnStr.SetText("host=db9 dbname=x")
 	d.setTab(connectTabProperties)
-	if d.tab != connectTabProperties || d.fHost.Value() != "db9" || d.fDatabase.Value() != "x" {
-		t.Fatalf("tab %v, host %q, database %q", d.tab, d.fHost.Value(), d.fDatabase.Value())
+	if d.tab() != connectTabProperties || d.fHost.Value() != "db9" || d.fDatabase.Value() != "x" {
+		t.Fatalf("tab %v, host %q, database %q", d.tab(), d.fHost.Value(), d.fDatabase.Value())
 	}
 	d.setTab(connectTabString)
 	if got := d.fConnStr.Text(); got != "host=db9 dbname=x" {
@@ -725,8 +745,8 @@ func TestLeavingTheStringTabAppliesIt(t *testing.T) {
 	}
 	d.fConnStr.SetText("host='unterminated")
 	d.setTab(connectTabProperties)
-	if d.tab != connectTabString || d.connStrErr == "" {
-		t.Errorf("a bad string left the tab (%v) or showed no error (%q)", d.tab, d.connStrErr)
+	if d.tab() != connectTabString || d.connStrErr == "" {
+		t.Errorf("a bad string left the tab (%v) or showed no error (%q)", d.tab(), d.connStrErr)
 	}
 	if d.fHost.Value() != "db9" {
 		t.Errorf("a bad string changed Host to %q", d.fHost.Value())
@@ -793,8 +813,7 @@ func TestDeleteRemovesTheHighlightedEntry(t *testing.T) {
 	if d.fHost.Value() != "second" {
 		t.Fatalf("prefilled %q", d.fHost.Value())
 	}
-	d.btnFocus = connectBtnDelete
-	d.doButton()
+	d.ButtonGroup().Run(connectBtnDelete)
 	a.modals.Sync()
 	if len(a.cfg.Connections) != 2 {
 		t.Fatal("deleted before the confirmation")
@@ -818,14 +837,13 @@ func TestCancelAbortsTheAttempt(t *testing.T) {
 	// A dial that waits for its context: a non-routable address with no
 	// timeout of its own before the attempt's.
 	d.fHost.SetValue("10.255.255.1")
-	d.btnFocus = connectBtnConnect
-	d.doButton()
+	d.ButtonGroup().Run(connectBtnConnect)
 	if !d.connecting {
 		t.Fatal("Connect did not start an attempt")
 	}
-	gated := d.buttonsDisabled()
-	if !gated[connectBtnConnect] || !gated[connectBtnNew] || gated[connectBtnCancel] {
-		t.Errorf("gating while connecting: %v", gated)
+	if g := d.ButtonGroup(); g.Enabled(connectBtnConnect) || g.Enabled(connectBtnNew) || !g.Enabled(connectBtnCancel) {
+		t.Errorf("gating while connecting: Connect %v, New %v, Cancel %v",
+			g.Enabled(connectBtnConnect), g.Enabled(connectBtnNew), g.Enabled(connectBtnCancel))
 	}
 	d.fHost.SetValue("x")
 	d.HandleKey(tuikittest.Rune('y'))

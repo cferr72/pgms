@@ -1,13 +1,16 @@
 package tui
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/tuikit/controls/editor"
+	"github.com/radix29/tuikit/propsheet"
 	"github.com/radix29/tuikit/theme"
 	"github.com/radix29/tuikit/tuikittest"
 	"github.com/radix29/tuikit/widgets"
@@ -150,34 +153,323 @@ func TestOptionsApplyReadsEveryField(t *testing.T) {
 	}
 }
 
-// Show lays the controls out where Draw puts them, so a press focuses the
-// control under it before the first frame: the dropdowns by their value box,
-// not their padded label.
+// optionsFocusName names what has keyboard focus on the Options dialog.
+func optionsFocusName(d *OptionsDialog) string {
+	if i := d.FocusedButton(); i >= 0 {
+		return fmt.Sprintf("button%d", i)
+	}
+	row, ok := d.Form.FocusedRow().(*propsheet.FieldRow)
+	if !ok {
+		return "?"
+	}
+	switch row.Field {
+	case d.ddTheme:
+		return "theme"
+	case d.ddTreeStyle:
+		return "tree"
+	case d.ddIconStyle:
+		return "icons"
+	case d.fMaxCellLen:
+		return "cell"
+	case d.fMaxTextLen:
+		return "text"
+	case d.fIndentWidth:
+		return "indent"
+	case d.fMaxFetchRows:
+		return "fetchrows"
+	case d.cbIntelliSense:
+		return "intellisense"
+	case d.cbNeutralize:
+		return "neutralize"
+	case d.fToolsDir:
+		return "tools"
+	}
+	return "?"
+}
+
+// The keyboard walk through the Options dialog: after each key, what has
+// focus, whether the dialog consumed the key, and whether Copy/Paste has a
+// target. Tab and Backtab wrap through the button row as one stop,
+// Right/Left walk the row, Up/Down leave it as Backtab/Tab do, and leaving it
+// resets OK; the focused control gets Up/Down first (an open dropdown moves
+// in its list) and Up/Down move focus when it declines, Escape on an open
+// list closes the list only, and every key is consumed.
+func TestOptionsDialogKeyboardWalk(t *testing.T) {
+	a := newTestApp()
+	a.setScreen(tuikittest.NewScreen(100, 40))
+	d := withScreen(NewOptionsDialog(a), a.screen)
+	d.Show()
+	type key struct {
+		n string
+		k tcell.Key
+	}
+	tab, backtab := key{"Tab", tcell.KeyTab}, key{"Backtab", tcell.KeyBacktab}
+	up, down := key{"Up", tcell.KeyUp}, key{"Down", tcell.KeyDown}
+	left, right := key{"Left", tcell.KeyLeft}, key{"Right", tcell.KeyRight}
+	enter, esc, f5 := key{"Enter", tcell.KeyEnter}, key{"Esc", tcell.KeyEscape}, key{"F5", tcell.KeyF5}
+	keys := []key{
+		tab,                                                   // from the default OK button to the first field
+		tab, tab, tab, tab, tab, tab, tab, tab, tab, tab, tab, // every stop, round to theme
+		backtab, right, left, left, tab, backtab, // the row: Tab off resets OK
+		up, up, down, down, f5, // Up/Down leave the row as Backtab/Tab; it swallows the rest
+		backtab, up, up, down, // fields: Up/Down move focus
+		tab, tab, tab, // round to the first dropdown
+		enter, down, esc, // an open list takes Down; Escape closes it only
+		down, up, // a closed dropdown declines Up/Down
+	}
+	var b strings.Builder
+	b.WriteString(optionsFocusName(d))
+	for _, k := range keys {
+		ok := d.HandleKey(tcell.NewEventKey(k.k, "", tcell.ModNone))
+		fmt.Fprintf(&b, " %s>%s(%v,%v)", k.n, optionsFocusName(d), ok, d.FocusedClipboardTarget() != nil)
+		if k == enter && !d.Form.OverlayActive() {
+			t.Fatalf("Enter on a dropdown left its list closed")
+		}
+	}
+	if !d.Visible() {
+		t.Fatalf("Escape on an open list closed the dialog")
+	}
+	const want = "button0 Tab>theme(true,false) Tab>tree(true,false) Tab>icons(true,false) Tab>indent(true,true) " +
+		"Tab>intellisense(true,false) Tab>cell(true,true) Tab>text(true,true) Tab>fetchrows(true,true) " +
+		"Tab>neutralize(true,false) Tab>tools(true,true) " +
+		"Tab>button0(true,false) Tab>theme(true,false) Backtab>button0(true,false) Right>button1(true,false) " +
+		"Left>button0(true,false) Left>button0(true,false) Tab>theme(true,false) Backtab>button0(true,false) " +
+		"Up>tools(true,true) Up>neutralize(true,false) Down>tools(true,true) Down>button0(true,false) " +
+		"F5>button0(true,false) Backtab>tools(true,true) Up>neutralize(true,false) Up>fetchrows(true,true) " +
+		"Down>neutralize(true,false) Tab>tools(true,true) Tab>button0(true,false) Tab>theme(true,false) " +
+		"Enter>theme(true,false) Down>theme(true,false) Esc>theme(true,false) Down>tree(true,false) " +
+		"Up>theme(true,false)"
+	if got := b.String(); got != want {
+		t.Errorf("keyboard walk:\n got %s\nwant %s", got, want)
+	}
+}
+
+// Show focuses OK, however the last showing left the focus, so Enter accepts
+// the dialog as it stands.
+func TestOptionsDialogShowFocusesOK(t *testing.T) {
+	scratchConfigHome(t)
+	saved := *theme.Active()
+	t.Cleanup(func() {
+		theme.SetPalette(saved)
+		editor.SetDefaultIndentWidth(editor.DefaultIndentWidth)
+	})
+	for _, tc := range []struct {
+		name     string
+		keys     []tcell.Key
+		disabled bool
+	}{
+		{"initial", nil, false},
+		{"initial-disabled", nil, true},
+		{"after-field", []tcell.Key{tcell.KeyTab}, false},
+		{"after-cancel", []tcell.Key{tcell.KeyRight}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newTestApp()
+			a.cfg.MaxCellLength = 128
+			a.cfg.IntelliSenseDisabled = tc.disabled
+			d := withScreen(NewOptionsDialog(a), a.screen)
+			d.Show()
+			if len(tc.keys) > 0 {
+				for _, key := range tc.keys {
+					d.HandleKey(tcell.NewEventKey(key, "", tcell.ModNone))
+				}
+				d.HandleKey(tcell.NewEventKey(tcell.KeyEscape, "", tcell.ModNone))
+				d.Show()
+			}
+			if got := optionsFocusName(d); got != "button0" {
+				t.Fatalf("Show() focused %s, want OK", got)
+			}
+			d.fMaxCellLen.SetValue("512")
+			d.HandleKey(tcell.NewEventKey(tcell.KeyEnter, "", tcell.ModNone))
+			if d.Visible() {
+				t.Error("Enter on the default OK button did not close the dialog")
+			}
+			if got := a.cfg.MaxCellLength; got != 512 {
+				t.Errorf("Enter did not apply MaxCellLength: got %d, want 512", got)
+			}
+			if a.cfg.IntelliSenseDisabled != tc.disabled {
+				t.Error("accepting the dialog changed the IntelliSense setting")
+			}
+		})
+	}
+}
+
+// A press focuses the control under it: each input field, the checkbox, and
+// a dropdown by its value box, not its padded label.
 func TestOptionsDialogPressFocusesTheControlUnderIt(t *testing.T) {
 	a := newTestApp()
 	a.setScreen(tuikittest.NewScreen(100, 40))
 	d := withScreen(NewOptionsDialog(a), a.screen)
 	d.Show()
+	d.Draw(a.screen)
 	for _, tc := range []struct {
 		name string
 		x, y int
-		want focusable
 	}{
-		{"indent", d.fIndentWidth.InputX() + 1, d.fIndentWidth.Bounds().Y, d.fIndentWidth},
-		{"text", d.fMaxTextLen.InputX() + 1, d.fMaxTextLen.Bounds().Y, d.fMaxTextLen},
-		{"intellisense", d.cbIntelliSense.Bounds().X + 1, d.cbIntelliSense.Bounds().Y, d.cbIntelliSense},
-		{"icons", d.ddIconStyle.Bounds().Right() - 3, d.ddIconStyle.Bounds().Y, d.ddIconStyle},
-		{"cell", d.fMaxCellLen.InputX() + 1, d.fMaxCellLen.Bounds().Y, d.fMaxCellLen},
-		{"tools", d.fToolsDir.InputX() + 1, d.fToolsDir.Bounds().Y, d.fToolsDir},
+		{"indent", d.fIndentWidth.InputX() + 1, d.fIndentWidth.Bounds().Y},
+		{"text", d.fMaxTextLen.InputX() + 1, d.fMaxTextLen.Bounds().Y},
+		{"intellisense", d.cbIntelliSense.Bounds().X + 1, d.cbIntelliSense.Bounds().Y},
+		{"icons", d.ddIconStyle.Bounds().Right() - 3, d.ddIconStyle.Bounds().Y},
+		{"cell", d.fMaxCellLen.InputX() + 1, d.fMaxCellLen.Bounds().Y},
+		{"tools", d.fToolsDir.InputX() + 1, d.fToolsDir.Bounds().Y},
 	} {
 		d.HandleMouse(tcell.NewEventMouse(tc.x, tc.y, tcell.Button1, tcell.ModNone))
 		d.HandleMouse(tcell.NewEventMouse(tc.x, tc.y, tcell.ButtonNone, tcell.ModNone))
 		if d.ddIconStyle.OverlayActive() {
 			d.ddIconStyle.Focus(false) // the press opened its list; close it for the next
 		}
-		if d.ring.Focused() != tc.want {
-			t.Errorf("press on %s focused %T", tc.name, d.ring.Focused())
+		if got := optionsFocusName(d); got != tc.name {
+			t.Errorf("a press on %s focused %s", tc.name, got)
 		}
+	}
+}
+
+// A screen too short for the form scrolls it: the last field comes into view
+// above the buttons when focused, Tab round from the buttons reveals the
+// first, and reopening resets the scroll and focuses OK.
+func TestOptionsDialogShortViewportKeepsFieldsReachable(t *testing.T) {
+	a := newTestApp()
+	s := tuikittest.NewScreen(100, 16)
+	a.setScreen(s)
+	d := withScreen(NewOptionsDialog(a), s)
+	d.Show()
+	d.Draw(s)
+	const last = "Directory (empty = PATH):"
+	if s.RowOf(last) >= 0 {
+		t.Fatal("the last field is already visible; the fixture does not need scrolling")
+	}
+
+	key := func(k tcell.Key) {
+		t.Helper()
+		if !d.HandleKey(tcell.NewEventKey(k, "", tcell.ModNone)) {
+			t.Fatalf("key %v was not consumed", k)
+		}
+		d.Draw(s)
+	}
+	key(tcell.KeyUp)
+	y := s.RowOf(last)
+	if y < d.InnerRect().Y || y >= d.ButtonRowY()-1 {
+		t.Fatalf("last field at row %d is not visible above the buttons:\n%s", y, s.Snapshot())
+	}
+	if d.FocusedClipboardTarget() != d.fToolsDir {
+		t.Fatal("the visible last field is not the clipboard target")
+	}
+	if !d.FocusClipboardTargetAt(d.fToolsDir.InputX()+1, y) {
+		t.Fatal("the scrolled last field cannot be focused for the clipboard")
+	}
+
+	key(tcell.KeyTab)
+	if d.FocusedClipboardTarget() != nil {
+		t.Fatal("the button row exposes the previous field as its clipboard target")
+	}
+	key(tcell.KeyTab)
+	if s.RowOf("Color theme:") < d.InnerRect().Y || optionsFocusName(d) != "theme" {
+		t.Fatalf("wrapping from the buttons did not reveal the first field:\n%s", s.Snapshot())
+	}
+
+	key(tcell.KeyBacktab)
+	key(tcell.KeyBacktab)
+	d.Hide()
+	d.Show()
+	d.Draw(s)
+	if optionsFocusName(d) != "button0" || s.RowOf("Appearance") < d.InnerRect().Y {
+		t.Fatalf("reopening did not reset the form and focus OK:\n%s", s.Snapshot())
+	}
+}
+
+// The icon style list drops over the Query Editor rows below it; a click on
+// one of its items picks the item rather than focusing the row underneath.
+func TestOptionsDialogOpenIconListTakesTheClick(t *testing.T) {
+	a := newTestApp()
+	s := tuikittest.NewScreen(100, 40)
+	a.setScreen(s)
+	d := withScreen(NewOptionsDialog(a), a.screen)
+	d.Show()
+	d.ddIconStyle.SetSelected(0)
+	d.Draw(s)                                                          // positions the controls
+	x, y := d.ddIconStyle.Bounds().Right()-6, d.ddIconStyle.Bounds().Y // the value box, not the label
+	click := func(x, y int) {
+		d.HandleMouse(tcell.NewEventMouse(x, y, tcell.Button1, tcell.ModNone))
+		d.HandleMouse(tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone))
+	}
+	click(x, y)
+	if !d.ddIconStyle.OverlayActive() {
+		t.Fatal("a click on the icon style dropdown did not open it")
+	}
+	d.Draw(s)
+	click(x+1, y+2) // the second item, over the Query Editor heading
+	if d.ddIconStyle.OverlayActive() || d.ddIconStyle.Selected() != 1 || optionsFocusName(d) != "icons" {
+		t.Errorf("after clicking item 2: open %v, selected %d, focus %s; want closed, 1, icons",
+			d.ddIconStyle.OverlayActive(), d.ddIconStyle.Selected(), optionsFocusName(d))
+	}
+}
+
+// A right-click on an open list's item focuses nothing under it.
+func TestOptionsDialogRightClickDoesNotFocusThroughOpenList(t *testing.T) {
+	a := newTestApp()
+	s := tuikittest.NewScreen(100, 40)
+	a.setScreen(s)
+	d := withScreen(NewOptionsDialog(a), s)
+	d.Show()
+	d.HandleKey(tcell.NewEventKey(tcell.KeyTab, "", tcell.ModNone))
+	d.HandleKey(tcell.NewEventKey(tcell.KeyEnter, "", tcell.ModNone))
+	d.Draw(s)
+	if !d.ddTheme.OverlayActive() {
+		t.Fatal("the theme list did not open")
+	}
+	x, y := d.ddTheme.Bounds().Right()-3, d.ddTheme.Bounds().Y+1
+	if d.FocusClipboardTargetAt(x, y) {
+		t.Fatal("the open list exposed a covered clipboard target")
+	}
+	d.HandleMouse(tcell.NewEventMouse(x, y, tcell.Button2, tcell.ModNone))
+	d.HandleMouse(tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone))
+	if !d.ddTheme.OverlayActive() || optionsFocusName(d) != "theme" {
+		t.Fatalf("right-click through the list: open=%v, focus=%s",
+			d.ddTheme.OverlayActive(), optionsFocusName(d))
+	}
+}
+
+// A dialog dismissed mid-press reopens with the borrowed controls' latches
+// cleared: the first fresh click on the checkbox or dropdown takes effect.
+func TestOptionsDialogReopenClearsBorrowedPressLatches(t *testing.T) {
+	for _, control := range []string{"checkbox", "dropdown"} {
+		t.Run(control, func(t *testing.T) {
+			d := newOptionsForDrag(t)
+			var x, y int
+			if control == "checkbox" {
+				x, y = d.cbIntelliSense.Bounds().X+1, d.cbIntelliSense.Bounds().Y
+				d.HandleMouse(tcell.NewEventMouse(x, y, tcell.Button1, tcell.ModNone))
+			} else {
+				x, y = d.ddTheme.Bounds().Right()-3, d.ddTheme.Bounds().Y
+				d.HandleMouse(tcell.NewEventMouse(x, y, tcell.Button1, tcell.ModNone))
+				d.HandleMouse(tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone))
+				d.Draw(d.app.screen)
+				if !d.ddTheme.OverlayActive() {
+					t.Fatal("the theme list did not open")
+				}
+				d.HandleMouse(tcell.NewEventMouse(x, y+1, tcell.Button1, tcell.ModNone))
+				if d.ddTheme.OverlayActive() {
+					t.Fatal("the theme list did not close after picking an item")
+				}
+			}
+			d.HandleKey(tcell.NewEventKey(tcell.KeyEscape, "", tcell.ModNone))
+			if d.Visible() {
+				t.Fatal("Escape did not dismiss Options mid-press")
+			}
+			d.HandleMouse(tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone))
+			d.Show()
+			d.Draw(d.app.screen)
+			d.HandleMouse(tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone))
+			before := d.cbIntelliSense.Checked()
+			d.HandleMouse(tcell.NewEventMouse(x, y, tcell.Button1, tcell.ModNone))
+			d.HandleMouse(tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone))
+			if control == "checkbox" && d.cbIntelliSense.Checked() == before {
+				t.Fatal("the first fresh checkbox click after reopening was ignored")
+			}
+			if control == "dropdown" && !d.ddTheme.OverlayActive() {
+				t.Fatal("the first fresh dropdown click after reopening was ignored")
+			}
+		})
 	}
 }
 
