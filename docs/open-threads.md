@@ -712,13 +712,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## Found in W33 (2026-12-22)
 
-- **A held right button is resent to the panels.** gossms's `handleMouse`
-  drops a Button2 event while the button was already down (`24b9517`,
-  `a.events.LastButtons()&tcell.Button2 != 0`); W21 ported the event loop
-  without that gate. The four W33 panels hold their own gesture and are
-  unaffected; its test is
-  `TestPlanCompareAppRouteRightClickFallThroughAndResendGate`, ported here
-  without the App half.
 - **Topology with its details collapsed still draws their empty box**, over
   the row above the help line (`DrawBox` on a zero-height `graphDetail`).
 

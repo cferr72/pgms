@@ -537,8 +537,14 @@ and IntelliSense all walk text with it.
   as psql does (a `pg_hint_plan` hint lives there).
 - **Ctrl+Enter right after a `;` picks the statement it ends** (`SELECT 1;|`),
   where goSSMS picks the next one; every PostgreSQL statement ends in `;`, so
-  the goSSMS rule would select the wrong one after typing a statement. A
-  cursor in white space between statements still picks the next.
+  the goSSMS rule would select the wrong one after typing a statement. So does
+  a cursor on the rest of that row when it holds only white space or comments
+  (`SELECT 1; -- o|ne`, gossms `20c3378`, 2026-12-22). A cursor in white space
+  on a later row still picks the next.
+- **A statement picked with the mouse** (triple-click, or double-click on a
+  line number) follows the same rules, but a blank row picks nothing.
+  goSSMS's rule for a click in the indentation is not needed: without its
+  verb-based cut, that gap already belongs to the statement after it.
 - **Token edges are the server's, not the previous byte's.** A prefix (`E'`,
   `N'`, `B'`, `X'`, `U&'`, `U&"`), `$n` or dollar quote starts only where
   scan.l starts a token. Since PostgreSQL 15 a word glued to a number or `$n`

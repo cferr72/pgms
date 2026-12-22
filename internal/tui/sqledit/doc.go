@@ -18,5 +18,5 @@
 //   - highlighter.go — Highlighter, LineState and the keyword test
 //   - keywords.go    — the keyword, type and aggregate names it colours
 //   - editor.go      — Configure, CompletionTrigger, IndentRule,
-//     SelectStatementAtCursor
+//     SelectStatementAtCursor, SelectStatementAt
 package sqledit

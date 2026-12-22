@@ -46,6 +46,27 @@ func TestPressDismissingCompletionStillDrags(t *testing.T) {
 			t.Errorf("selected %q (popup open %v), want the 5 characters dragged over", got, qp.editor.OverlayActive())
 		}
 	})
+	t.Run("text over the splitter", func(t *testing.T) {
+		_, qp, mouse := setup(t)
+		r, first := qp.editor.Bounds(), qp.splitter.FirstRect()
+		mouse(r.X+30, r.Y+1, tcell.Button1)
+		mouse(r.X+30, first.Bottom(), tcell.Button1)
+		mouse(r.X+30, first.Bottom()+4, tcell.Button1)
+		mouse(r.X+30, first.Bottom()+4, tcell.ButtonNone)
+		if got := qp.splitter.FirstRect().H; got != first.H {
+			t.Errorf("editor height %d, want %d: the selection's drag moved the splitter", got, first.H)
+		}
+	})
+	t.Run("text into Object Explorer", func(t *testing.T) {
+		a, qp, mouse := setup(t)
+		r := qp.editor.Bounds()
+		mouse(r.X+30, r.Y+1, tcell.Button1)
+		mouse(2, r.Y+1, tcell.Button1)
+		mouse(2, r.Y+1, tcell.ButtonNone)
+		if !a.panels.Focused() || !qp.editor.HasSelection() {
+			t.Errorf("panel focused %v, selected %q: the drag went to the explorer", a.panels.Focused(), qp.editor.SelectedText())
+		}
+	})
 	t.Run("splitter", func(t *testing.T) {
 		_, qp, mouse := setup(t)
 		r := qp.splitter.FirstRect()
