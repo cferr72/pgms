@@ -1467,7 +1467,10 @@ P13.3.
   failure's message; warnings are listed on success.
 - **Patterns are comma-separated**, a comma inside double quotes part of the
   name, each passed as its own argument: pg_dump folds and matches them
-  (psql's rules), so the dialog does not.
+  (psql's rules), so the dialog does not. Each included one must match
+  something (`--strict-names`): by default pg_dump fails only when none
+  does, and a mistyped table was missing from a backup reported as done.
+  Tables are not included together with schemas, which pg_dump ignores then.
 
 ## Restore dialog: gossms's dialog over pg_restore, the target created or recreated, refusals greyed (2026-12-16)
 
