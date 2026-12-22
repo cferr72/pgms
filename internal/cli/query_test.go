@@ -120,6 +120,7 @@ func (s *fakeSession) Close() { s.closed = true }
 type queryHarness struct {
 	sess    *fakeSession
 	dialled int
+	role    db.Role // of the last dial
 	cfg     *config.Config
 	audit   string
 }
@@ -135,8 +136,9 @@ func newQueryHarness(t *testing.T) *queryHarness {
 func (h *queryHarness) deps(t *testing.T) cmd.Deps {
 	return cmd.Deps{
 		LoadConfig: func() (*config.Config, error) { return h.cfg, nil },
-		Connect: func(context.Context, config.Connection, db.Role) (*db.ServerConn, error) {
+		Connect: func(_ context.Context, _ config.Connection, role db.Role) (*db.ServerConn, error) {
 			h.dialled++
+			h.role = role
 			return &db.ServerConn{Server: pgmotest.New(t).Server()}, nil
 		},
 		OpenSession: func(context.Context, *db.ServerConn, string) (cmd.Session, error) { return h.sess, nil },
@@ -159,6 +161,40 @@ func (h *queryHarness) run(t *testing.T, stdin string, argv ...string) runResult
 	}
 	exit := run(context.Background(), newCommandTree(h.deps(t)), argv, env)
 	return runResult{exit, stdout.String(), stderr.String()}
+}
+
+// TestReadOnlySession: a run held at read connects read-only, whatever else
+// does not, and a write the server refuses there says why.
+func TestReadOnlySession(t *testing.T) {
+	for _, tc := range []struct {
+		argv []string
+		want db.Role
+	}{
+		{[]string{"query", "run", "-p", "dev", "--sql", "SELECT 1"}, db.RoleCLIRead},
+		{[]string{"query", "run", "-p", "dev", "--sql", "SELECT 1", "--allow", "write"}, db.RoleCLI},
+		{[]string{"query", "run", "-p", "dev", "--sql", "DELETE FROM t", "--allow", "write"}, db.RoleCLI},
+		{[]string{"plan", "actual", "-p", "dev", "--sql", "SELECT 1"}, db.RoleCLIRead},
+		{[]string{"plan", "actual", "-p", "dev", "--sql", "SELECT 1", "--allow", "write"}, db.RoleCLI},
+		{[]string{"plan", "estimated", "-p", "dev", "--sql", "DELETE FROM t"}, db.RoleCLI},
+		{[]string{"data", "export", "-p", "dev", "--sql", "SELECT 1", "--out-file", filepath.Join(t.TempDir(), "x.csv")}, db.RoleCLIRead},
+	} {
+		h := newQueryHarness(t)
+		h.sess.result = query.Result{Messages: []query.Message{{IsError: true,
+			Err: &pgconn.PgError{Code: "25006", Severity: "ERROR", Message: "cannot execute INSERT in a read-only transaction"}}}}
+		r := h.run(t, "", tc.argv...)
+		if h.dialled != 1 || h.role != tc.want {
+			t.Errorf("%v: %d dials, role %d, want %d\n%s", tc.argv, h.dialled, h.role, tc.want, r.stdout)
+		}
+		if got := strings.Contains(r.stdout+r.stderr, "classed read, so it ran on a read-only session"); got != (tc.want == db.RoleCLIRead) {
+			t.Errorf("%v: hint %v\n%s%s", tc.argv, got, r.stdout, r.stderr)
+		}
+	}
+	// The profile's ceiling holds a run at read whatever --allow says.
+	h := newQueryHarness(t)
+	h.cfg.Connections[0].MaxAllow = config.AllowRead
+	if h.run(t, "", "query", "run", "-p", "dev", "--sql", "SELECT 1", "--allow", "admin"); h.role != db.RoleCLIRead {
+		t.Errorf("under a read ceiling: role %d", h.role)
+	}
 }
 
 func TestQueryClassify(t *testing.T) {

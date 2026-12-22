@@ -380,6 +380,13 @@ They are options of the commands that connect, not globals: `pgms version
   and the TUI never saves them; a saved connection always dials with
   ordinary authentication.
 - The session's `application_name` is `pgMS - CLI`.
+- **A run held at `read` sends `default_transaction_read_only=on`** (§
+  Safety) as a startup parameter. A pooler that refuses startup parameters
+  it does not know must be told to take it (PgBouncer's
+  `ignore_startup_parameters`, which drops it: the server then holds
+  nothing). `target_session_attrs` `read-write` and `read-only`, from the
+  service file or `PGTARGETSESSIONATTRS`, test that setting, so for such a
+  run they mean `primary` and `standby`.
 
 A failed connect maps to an exit code by SQLSTATE and error type, never by
 message text: `28P01` (wrong password) and `28000` (no `pg_hba.conf` entry,
@@ -996,7 +1003,8 @@ and nothing carries across calls.
    same classification and check, and connects to nothing.
 2. A script above `read` checks the audit log is writable first (§ Audit
    log).
-3. It connects, opens a session in the database, and sends each statement
+3. It connects — read-only when the run is held at `read` (§ Safety) —,
+   opens a session in the database, and sends each statement
    through the extended protocol, results in text format. The rows stream
    to the output Sink as they arrive, so the output limits bound memory
    (§ Limits).
@@ -1574,7 +1582,7 @@ whose escapes cannot be read counts as the higher class.
 
 | Class | Statements |
 |---|---|
-| read | `SELECT`, `VALUES`, `TABLE`, `WITH`, `SHOW`, `EXPLAIN` without `ANALYZE` (nothing runs), `DECLARE`, `FETCH`, `MOVE`, `CLOSE`, `LISTEN`, `UNLISTEN`, `PREPARE` (nothing runs until `EXECUTE`), `DEALLOCATE`, `DISCARD`, `RESET`, `SET` (a session or transaction setting, `SET ROLE` included, as gossms's `EXECUTE AS`), `SAVEPOINT`, `RELEASE`, `ROLLBACK TO SAVEPOINT`, `COPY … TO STDOUT` |
+| read | `SELECT`, `VALUES`, `TABLE`, `WITH`, `SHOW`, `EXPLAIN` without `ANALYZE` (nothing runs), `DECLARE`, `FETCH`, `MOVE`, `CLOSE`, `LISTEN`, `UNLISTEN`, `PREPARE` (nothing runs until `EXECUTE`), `DEALLOCATE`, `DISCARD`, `RESET`, `SET` (a session or transaction setting, `SET ROLE` included, as gossms's `EXECUTE AS`; the exceptions are below), `SAVEPOINT`, `RELEASE`, `ROLLBACK TO SAVEPOINT`, `COPY … TO STDOUT` |
 | write | `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY … FROM STDIN`, `LOCK`, `NOTIFY`, `CALL` (its body is unseen), `DO` (code the classifier cannot see), `EXECUTE` of a statement not prepared in the script, `BEGIN`/`START TRANSACTION`/`COMMIT`/`END`/`ROLLBACK`/`ABORT` (as gossms's `BEGIN TRAN`) |
 | ddl | `CREATE`, `ALTER`, `DROP` of anything not admin, `SELECT … INTO`, `TRUNCATE`, `VACUUM`, `ANALYZE`, `CLUSTER`, `REINDEX`, `REFRESH MATERIALIZED VIEW`, `COMMENT ON`, `IMPORT FOREIGN SCHEMA` |
 | admin | `CREATE`/`ALTER`/`DROP` of a database, role, user, group, tablespace, subscription, publication, server, foreign-data wrapper, user mapping, extension (its script runs as its installer), event trigger, language or access method; `ALTER SYSTEM`; `ALTER DEFAULT PRIVILEGES`; `DROP OWNED`; `REASSIGN OWNED`; `GRANT`; `REVOKE`; `SECURITY LABEL`; `CHECKPOINT`; `LOAD`; `REINDEX SYSTEM`/`DATABASE`; `PREPARE TRANSACTION`; `COMMIT`/`ROLLBACK PREPARED`; `COPY` to or from a server file or `PROGRAM`; `SET session_replication_role`, quoted or not, or by `set_config` (it switches off triggers and foreign-key checks) |
@@ -1592,7 +1600,11 @@ a view's or a function's body runs later, and is not.
 Turning `standard_conforming_strings` off, by `SET` or `set_config`, is
 `write` with `dynamic-sql`: a backslash then escapes a quote, so the
 classifier cannot tell where a literal ends. A `set_config` whose setting is
-not a literal is `write`.
+not a literal is `write`. So is what could lift a read-only session: `SET`,
+`RESET` or `set_config` of `transaction_read_only` or
+`default_transaction_read_only`, to any value, and `SET TRANSACTION` or `SET
+SESSION CHARACTERISTICS` with `READ WRITE`. `RESET ALL` and `DISCARD ALL`
+return to read-only and stay `read`.
 
 **Function calls.** A PostgreSQL function can write, so a `SELECT` is `read`
 only when every function it calls is a built-in that cannot:
@@ -1631,6 +1643,19 @@ operator, a cast, a view or `t.f` (the attribute notation of `f(t)`); one
 that shadows a built-in through `search_path`, or on an older server has the
 name of a newer one's keyword (`json_exists` on 15); and a server, database
 or role that sets `standard_conforming_strings` off before the script starts.
+
+**A read run is read-only on the server too.** When the allowed class (the
+lower of `--allow` and the ceiling) is `read`, `query run` and `plan actual`
+open their session with `default_transaction_read_only` on, and `data top`,
+`sample`, `count`, `profile` and `export` always do. The server then refuses
+what the classifier missed — table writes, DDL, `nextval`, row locks — with
+`25006`: `SQL_ERROR`, exit 5, hinted. With `--allow write` the session is an
+ordinary one, whatever the script's class, and a script classed `read` is
+still not audited. A read-only transaction does not stop `NOTIFY`, the
+administration functions (`pg_terminate_backend`), a change of settings
+(hidden in a function, one that lifts it for the statements after),
+temporary tables' rows, or what a function does over another connection
+(`dblink`) or outside the database.
 
 **The floor.** An `INSERT`, `UPDATE`, `DELETE` or `MERGE` anywhere in a
 reading statement raises it to `write` (a data-modifying `WITH`, `COPY

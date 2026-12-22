@@ -32,9 +32,58 @@ func TestRoleApplicationNames(t *testing.T) {
 		RoleExplorer:        "pgMS",
 		RoleQuery:           "pgMS - Query",
 		RoleActivityMonitor: "pgMS - Activity Monitor",
+		RoleCLI:             "pgMS - CLI",
+		RoleCLIRead:         "pgMS - CLI",
 	} {
 		if got := r.ApplicationName(); got != want {
 			t.Errorf("Role(%d) = %q, want %q", r, got, want)
+		}
+	}
+}
+
+// TestReadOnlyRole: RoleCLIRead alone sends default_transaction_read_only,
+// over the connection's own, and keeps target_session_attrs from testing it.
+func TestReadOnlyRole(t *testing.T) {
+	home := clearLibpqEnv(t)
+	svc := filepath.Join(home, "services")
+	if err := os.WriteFile(svc, []byte("[rw]\nhost=db1\ntarget_session_attrs=read-write\n[plain]\nhost=db1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PGSERVICEFILE", svc)
+	c := config.Connection{Host: "db1", ExtraProperties: "Default_Transaction_Read_Only=off;work_mem=1MB"}
+	o, err := ToOptions(c, RoleCLIRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"default_transaction_read_only": "on", "work_mem": "1MB"}; !maps.Equal(o.Params, want) {
+		t.Errorf("Params %v, want %v", o.Params, want)
+	}
+	if o, _ := ToOptions(c, RoleCLI); o.Params["Default_Transaction_Read_Only"] != "off" || len(o.Params) != 2 {
+		t.Errorf("RoleCLI's Params %v", o.Params)
+	}
+	for _, tc := range []struct {
+		service, env string
+		want         pgmo.TargetSessionAttrs
+	}{
+		{"", "", ""},
+		{"", "any", ""},
+		{"", "read-write", pgmo.TargetSessionPrimary},
+		{"", "read-only", pgmo.TargetSessionStandby},
+		{"", "prefer-standby", ""},
+		{"rw", "", pgmo.TargetSessionPrimary},
+		{"rw", "read-only", pgmo.TargetSessionPrimary}, // the service wins
+		{"plain", "read-only", pgmo.TargetSessionStandby},
+	} {
+		t.Setenv("PGTARGETSESSIONATTRS", tc.env)
+		if tc.env == "" {
+			os.Unsetenv("PGTARGETSESSIONATTRS")
+		}
+		c := config.Connection{Service: tc.service}
+		if o, err := ToOptions(c, RoleCLIRead); err != nil || o.TargetSessionAttrs != tc.want {
+			t.Errorf("service %q, env %q: %q, %v; want %q", tc.service, tc.env, o.TargetSessionAttrs, err, tc.want)
+		}
+		if o, _ := ToOptions(c, RoleCLI); o.TargetSessionAttrs != "" {
+			t.Errorf("RoleCLI: target_session_attrs %q", o.TargetSessionAttrs)
 		}
 	}
 }

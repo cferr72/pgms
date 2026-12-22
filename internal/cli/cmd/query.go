@@ -343,8 +343,9 @@ func (c *connected) close() {
 
 // connectSession connects as inv asks and opens the query session; res's
 // header names the target from the start, so a failure says where it failed.
-func (d Deps) connectSession(ctx context.Context, inv *spec.Invocation, cfg *config.Config, profile string, res *output.Result) (*connected, error) {
-	t, sc, err := d.dial(ctx, inv, cfg, profile, res)
+// readOnly is dial's.
+func (d Deps) connectSession(ctx context.Context, inv *spec.Invocation, cfg *config.Config, profile string, readOnly bool, res *output.Result) (*connected, error) {
+	t, sc, err := d.dial(ctx, inv, cfg, profile, readOnly, res)
 	if err != nil {
 		return nil, err
 	}
@@ -449,7 +450,9 @@ func (d Deps) runScript(ctx context.Context, inv *spec.Invocation, in scriptInpu
 	}
 
 	res = &output.Result{}
-	c, err := d.connectSession(ctx, inv, cfg, profile, res)
+	// Held at read, the server refuses the writes the classifier missed.
+	readOnly := policy.Allowed() == spec.ClassRead
+	c, err := d.connectSession(ctx, inv, cfg, profile, readOnly, res)
 	if err != nil {
 		return res, nil, err
 	}
@@ -504,6 +507,11 @@ func (d Deps) runScript(ctx context.Context, inv *spec.Invocation, in scriptInpu
 
 	qr = exec(rctx, c.sess, in.script, opts)
 	collect(res, qr, rctx.Err() != nil)
+	if readOnly {
+		hintReadOnly(res, "The script was classed read, so it ran on a read-only session, and something in it tried to write: "+
+			"a function the classifier does not see, behind an operator, a cast or a view. "+
+			"If the change is intended, run it with pgms query run --allow write (the profile's ceiling must allow it).")
+	}
 
 	switch {
 	case ctx.Err() != nil:
@@ -753,7 +761,7 @@ func (d Deps) queryParse(ctx context.Context, inv *spec.Invocation) (*output.Res
 	}
 	noteTarget(inv, cfg, profile)
 	res := &output.Result{}
-	c, err := d.connectSession(ctx, inv, cfg, profile, res)
+	c, err := d.connectSession(ctx, inv, cfg, profile, false, res)
 	if err != nil {
 		return res, err
 	}

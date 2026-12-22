@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -43,6 +44,9 @@ const (
 	// process, so agents' sessions are told apart from the TUI's in
 	// pg_stat_activity.
 	RoleCLI
+	// RoleCLIRead is RoleCLI for a call held at reading: its sessions start
+	// read-only (readOnly).
+	RoleCLIRead
 )
 
 // ApplicationName returns the application_name a connection in role r
@@ -53,7 +57,7 @@ func (r Role) ApplicationName() string {
 		return "pgMS - Query"
 	case RoleActivityMonitor:
 		return "pgMS - Activity Monitor"
-	case RoleCLI:
+	case RoleCLI, RoleCLIRead:
 		return "pgMS - CLI"
 	default:
 		return "pgMS"
@@ -122,7 +126,7 @@ func ToOptions(opts config.Connection, role Role) (pgmo.ConnectionOptions, error
 	if err != nil {
 		return pgmo.ConnectionOptions{}, err
 	}
-	return pgmo.ConnectionOptions{
+	co := pgmo.ConnectionOptions{
 		Host:            opts.Host,
 		Port:            opts.Port,
 		Database:        opts.Database,
@@ -134,7 +138,44 @@ func ToOptions(opts config.Connection, role Role) (pgmo.ConnectionOptions, error
 		ApplicationName: role.ApplicationName(),
 		ConnectTimeout:  connectTimeout,
 		Params:          params,
-	}, nil
+	}
+	if role == RoleCLIRead {
+		readOnly(&co)
+	}
+	return co, nil
+}
+
+// readOnly makes every session of co start with default_transaction_read_only
+// on, over a Custom Properties entry of that name. It is a startup parameter,
+// not a SET, so RESET ALL and DISCARD ALL return to it, and it wins over the
+// server's, the database's and the role's own setting.
+//
+// target_session_attrs' read-write and read-only test that very setting, so
+// one would refuse every server and the other accept any: they become primary
+// and standby, which test recovery instead.
+func readOnly(co *pgmo.ConnectionOptions) {
+	const setting = "default_transaction_read_only"
+	params := map[string]string{setting: "on"}
+	for k, v := range co.Params {
+		if !strings.EqualFold(k, setting) {
+			params[k] = v
+		}
+	}
+	co.Params = params
+	cs, err := co.ConnectionString(false)
+	if err != nil {
+		return // the dial says why
+	}
+	cfg, err := pgconn.ParseConfig(cs) // resolves the service file and PGTARGETSESSIONATTRS
+	if err != nil || cfg.ValidateConnect == nil {
+		return
+	}
+	switch reflect.ValueOf(cfg.ValidateConnect).Pointer() {
+	case reflect.ValueOf(pgconn.ValidateConnectTargetSessionAttrsReadWrite).Pointer():
+		co.TargetSessionAttrs = pgmo.TargetSessionPrimary
+	case reflect.ValueOf(pgconn.ValidateConnectTargetSessionAttrsReadOnly).Pointer():
+		co.TargetSessionAttrs = pgmo.TargetSessionStandby
+	}
 }
 
 // BuildConnectionString is the Connect dialog's Connection String tab: opts

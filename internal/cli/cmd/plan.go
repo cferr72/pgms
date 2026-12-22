@@ -165,7 +165,7 @@ func (d Deps) planEstimated(ctx context.Context, inv *spec.Invocation) (*output.
 	}
 	noteTarget(inv, cfg, profile)
 	res := &output.Result{}
-	c, err := d.connectSession(ctx, inv, cfg, profile, res)
+	c, err := d.connectSession(ctx, inv, cfg, profile, false, res)
 	if err != nil {
 		return res, err
 	}

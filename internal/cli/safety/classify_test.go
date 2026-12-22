@@ -135,6 +135,23 @@ func TestClassify(t *testing.T) {
 		{"COPY BINARY t FROM PROGRAM 'x'", spec.ClassAdmin, "COPY FROM PROGRAM", "t", nil, "runs a command"},
 		{"COPY BINARY t FROM STDIN", spec.ClassWrite, "COPY FROM", "t", nil, ""},
 		{"ALTER TABLE t ADD COLUMN c int DEFAULT nextval('s')", spec.ClassDDL, "ALTER TABLE", "t", []string{"sequence-advance"}, ""},
+		// What holds a read run's session (W59).
+		{"SET transaction_read_only = off", spec.ClassWrite, "SET", "transaction_read_only", nil, "read-only session"},
+		{`SET LOCAL "Transaction_Read_Only" TO off`, spec.ClassWrite, "SET", "transaction_read_only", nil, "read-only session"},
+		{"SET SESSION default_transaction_read_only TO DEFAULT", spec.ClassWrite, "SET", "default_transaction_read_only", nil, "read-only session"},
+		{"RESET default_transaction_read_only", spec.ClassWrite, "RESET", "", nil, "read-only session"},
+		{`RESET U&"transaction\005fread_only"`, spec.ClassWrite, "RESET", "", nil, "read-only session"},
+		{`RESET U&"\zz"`, spec.ClassAdmin, "RESET", "", nil, "cannot be read"},
+		{"RESET ALL", spec.ClassRead, "RESET", "", nil, ""},
+		{"RESET work_mem", spec.ClassRead, "RESET", "", nil, ""},
+		{"RESET standard_conforming_strings", spec.ClassRead, "RESET", "", nil, ""},
+		{"RESET session_replication_role", spec.ClassAdmin, "RESET", "", nil, "triggers"},
+		{"SELECT set_config('Default_Transaction_Read_Only', 'off', false)", spec.ClassWrite, "SELECT", "", nil, "read-only session"},
+		{"SET TRANSACTION READ WRITE", spec.ClassWrite, "SET", "transaction", nil, "READ WRITE"},
+		{"SET LOCAL TRANSACTION ISOLATION LEVEL SERIALIZABLE, READ /* */ WRITE", spec.ClassWrite, "SET", "transaction", nil, "READ WRITE"},
+		{"SET SESSION CHARACTERISTICS AS TRANSACTION DEFERRABLE READ WRITE", spec.ClassWrite, "SET", "characteristics", nil, "READ WRITE"},
+		{"SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY", spec.ClassRead, "SET", "transaction", nil, ""},
+		{"SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY", spec.ClassRead, "SET", "characteristics", nil, ""},
 		// Unknown fails closed.
 		{"FROBNICATE t", spec.ClassWrite, "FROBNICATE", "", nil, "not a statement the classifier knows"},
 	} {

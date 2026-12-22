@@ -1665,6 +1665,14 @@ W15, P16.1's first slice (`docs/cli.md`).
 - **`standard_conforming_strings` off is `write` with `dynamic-sql`, not
   `admin`**: like DO, it is SQL the classifier cannot see, not
   administration.
+- **A read run is read-only on the server** (W59, 2026-12-22):
+  `default_transaction_read_only=on` as a startup parameter
+  (`db.RoleCLIRead`), not a `SET`, which `RESET ALL` would undo. It follows
+  the *allowed* class, not the script's: `--allow write` is how a write
+  the classifier cannot see is run on purpose. The whole connection has it,
+  so no pgmo API was needed. `target_session_attrs` `read-write`/`read-only`
+  test this very setting (one would refuse every server, the other take
+  any), so they become `primary`/`standby` for such a run.
 - **Utility statements:** VACUUM, ANALYZE, CLUSTER, REINDEX, TRUNCATE,
   REFRESH are `ddl` (gossms's UPDATE STATISTICS and TRUNCATE TABLE);
   extensions, roles, databases, tablespaces, replication, foreign servers,

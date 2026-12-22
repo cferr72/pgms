@@ -420,7 +420,10 @@ func leaderRule(st *Statement, toks []token, prepared map[string]Statement) int 
 	case "NOTIFY":
 		st.Class = spec.ClassWrite
 		return -1
-	case "SHOW", "RESET", "FETCH", "MOVE", "CLOSE", "LISTEN", "UNLISTEN", "DEALLOCATE":
+	case "RESET":
+		resetStatement(st, toks)
+		return -1
+	case "SHOW", "FETCH", "MOVE", "CLOSE", "LISTEN", "UNLISTEN", "DEALLOCATE":
 		st.Class = spec.ClassRead
 		return -1
 	case "DISCARD":

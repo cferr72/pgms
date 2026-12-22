@@ -183,13 +183,13 @@ func (s *dataSource) close() {
 
 // openDataSource connects, resolves inv's object argument in the
 // connection's database (PostgreSQL has no USE) and checks it is one of
-// dataKinds. The caller closes it.
+// dataKinds. Its sessions are read-only. The caller closes it.
 func (d Deps) openDataSource(ctx context.Context, inv *spec.Invocation, res *output.Result) (*dataSource, error) {
 	cfg, profile, _, err := d.profileCeiling(inv)
 	if err != nil {
 		return nil, err
 	}
-	t, sc, err := d.dial(ctx, inv, cfg, profile, res)
+	t, sc, err := d.dial(ctx, inv, cfg, profile, true, res)
 	if err != nil {
 		return nil, err
 	}
@@ -579,6 +579,8 @@ func (d Deps) runDataSelect(ctx context.Context, s *dataSource, res *output.Resu
 			e.Hint = "Reading " + s.name() + " needs SELECT on it (or on the columns read) and USAGE on its schema."
 		}
 	}
+	hintReadOnly(res, "The data commands' sessions are read-only, and reading "+s.name()+" tried to write: a function behind "+
+		"a view, a policy, an operator or a cast does. If that is intended, run the SELECT with pgms query run --allow write.")
 	if ctx.Err() == nil && errors.Is(rctx.Err(), context.DeadlineExceeded) {
 		res.Errors = append([]*output.Error{timeoutError(timeout)}, res.Errors...)
 	}

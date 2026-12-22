@@ -21,7 +21,8 @@
 - The safety check is a guardrail, not the security boundary — the role's
   privileges are. It fails closed: a function that is not a built-in read
   function, a `DO` block, `CALL` and anything it does not recognise count as
-  `write` at least.
+  `write` at least. Under `--allow read` the session is read-only as well:
+  SQLSTATE `25006` means the script tried a write the check could not see.
 - `pgms query classify --file fix.sql` shows each statement's class and
   why, without connecting.
 - When no password is saved and libpq finds none, pass it as

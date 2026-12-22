@@ -48,7 +48,7 @@ func (d Deps) agentContext(ctx context.Context, inv *spec.Invocation) (*output.R
 	if err != nil {
 		return nil, err
 	}
-	_, sc, err := d.dial(ctx, inv, cfg, profile, res)
+	_, sc, err := d.dial(ctx, inv, cfg, profile, false, res)
 	if err != nil {
 		return res, err
 	}
