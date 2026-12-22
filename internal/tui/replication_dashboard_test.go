@@ -9,6 +9,8 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgms/internal/config"
+	"github.com/radix29/tuikit/core"
+	"github.com/radix29/tuikit/theme"
 	"github.com/radix29/tuikit/tuikittest"
 )
 
@@ -532,6 +534,37 @@ func TestReplicationMenuItems(t *testing.T) {
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("%s offers %v, want %v", nodeTypeName(nt), got, want)
+		}
+	}
+}
+
+// The hint row is a passive menu-bar strip: the whole row on the bar's ground,
+// the key legend one column in and dimmed, nothing outside the row touched, and
+// the legend following the pause state.
+func TestRDHintRowIsADimLegendOnTheMenuBar(t *testing.T) {
+	d := &ReplicationDashboard{}
+	d.paused.Store(true)
+	s := tuikittest.NewScreen(120, 3)
+	r := core.Rect{X: 2, Y: 1, W: 70, H: 1}
+	d.drawHint(s, r)
+
+	bar := theme.StyleMenuBar()
+	dim := bar.Foreground(theme.Active().TextDim)
+	legend := screenRow(s, r.Y, r.X+1, r.Right()-1)
+	if !strings.HasPrefix(legend, "F5 Refresh") || !strings.Contains(legend, "P Resume") {
+		t.Errorf("legend %q, want it to start with F5 Refresh and offer P Resume", legend)
+	}
+	for _, x := range []int{r.X, r.Right() - 1} {
+		if str, st, _ := s.Get(x, r.Y); str != " " || st != bar {
+			t.Errorf("edge cell %d = %q %v, want the bar's blank ground", x, str, st)
+		}
+	}
+	if _, st, _ := s.Get(r.X+1, r.Y); st != dim {
+		t.Errorf("legend style %v, want dim on the menu bar", st)
+	}
+	for _, x := range []int{r.X - 1, r.Right()} {
+		if _, st, _ := s.Get(x, r.Y); st == bar {
+			t.Errorf("cell %d outside the row was painted", x)
 		}
 	}
 }

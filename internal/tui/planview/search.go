@@ -16,6 +16,10 @@ type searchState struct {
 	idx     int
 }
 
+// findMinBox is the narrowest Find box the row's tools leave: the end caret
+// takes a column of its own.
+const findMinBox = 2
+
 // searchEligibleTab reports whether node search/warning-jump apply to the
 // active tab (not the JSON, Text and Summary tabs).
 func (v *PlanView) searchEligibleTab() bool {

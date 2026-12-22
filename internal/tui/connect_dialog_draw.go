@@ -23,7 +23,7 @@ func (d *ConnectDialog) layoutFields() {
 	if shown := d.usingEntra() && d.fabricDraft(); shown != d.scopeShown {
 		d.syncRows()
 	}
-	wasTwoPane := d.twoPane
+	wasHistoryStop := d.historyStop()
 	d.twoPane = d.Rect().W >= connectTwoPaneWidth
 	inner := d.InnerRect()
 	// The last row content may use: the separator sits one above the button
@@ -49,7 +49,7 @@ func (d *ConnectDialog) layoutFields() {
 	d.extraPropsLabelY = max(inner.Y, bottom-3)
 	d.fExtraProps.SetBounds(rx, d.extraPropsLabelY+1, w, max(0, bottom-d.extraPropsLabelY))
 	d.tabs.SetBounds(rx, inner.Y, w, max(0, d.extraPropsLabelY-1-inner.Y))
-	if d.focusable == nil || wasTwoPane != d.twoPane {
+	if d.focusable == nil || wasHistoryStop != d.historyStop() {
 		d.rebuildFocusable()
 	}
 }

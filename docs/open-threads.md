@@ -111,8 +111,8 @@ TLSv1.3. Left for the author to update (that file is preserved as is).
 Code copied from gossms (`PLAN.md` P7.2.4) drifts from its source. The
 upstream check (`CLAUDE.md` § Upstream baseline) is how it is caught.
 
-As of 2026-12-22 the baselines are gossms `ca4a721`, gosmo `e8305ff`, tuikit
-`fc69f5c` and gotuipic `f552036`. What was left unported from the reviewed
+As of 2026-12-22 the baselines are gossms `19cf0d0`, gosmo `e8305ff`, tuikit
+`f900877` and gotuipic `f552036`. What was left unported from the reviewed
 ranges is under its feature's section below (§ P8.4c).
 
 ## Shared with gossms (checked 2026-12-22)

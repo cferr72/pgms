@@ -481,3 +481,39 @@ func TestConnectChoicesRefreshTheString(t *testing.T) {
 		t.Errorf("after picking service %q the string is %q", d.service(), got)
 	}
 }
+
+// A terminal wide enough for two panes but too short for a History row must
+// not leave the empty list as the first stop: Down and Enter there would pick
+// and connect to a saved entry nobody can see.
+func TestConnectDialogShortTerminalKeepsAnEmptyHistoryOutOfTheRing(t *testing.T) {
+	a, d := newConnectApp(t, config.Connection{Host: "unseen", User: "u"}, config.Connection{Host: "other", User: "u"})
+	scr := screenOf(a)
+	scr.SetSize(120, 7)
+	d.Show()
+	defer d.Hide()
+	d.layoutFields()
+
+	if !d.twoPane || d.history.Bounds().H != 0 {
+		t.Fatalf("setup: twoPane=%v History rows=%d, want two panes with no History row",
+			d.twoPane, d.history.Bounds().H)
+	}
+	if i := dialogs.IndexOfFocusable(d.focusable, d.history); i >= 0 {
+		t.Errorf("an empty History pane is in the focus ring at %d", i)
+	}
+	if d.focusedWidget() != focusable(d.fHost) {
+		t.Errorf("focus = %T, want the Host field", d.focusedWidget())
+	}
+	before := d.history.Selected()
+	d.HandleKey(tcell.NewEventKey(tcell.KeyDown, "", tcell.ModNone))
+	if got := d.history.Selected(); got != before {
+		t.Errorf("Down moved the unseen History selection %d -> %d", before, got)
+	}
+
+	// Growing the terminal gives History rows, and the ring takes it back.
+	scr.SetSize(120, 30)
+	d.Relayout()
+	d.layoutFields()
+	if d.history.Bounds().H == 0 || dialogs.IndexOfFocusable(d.focusable, d.history) < 0 {
+		t.Errorf("History has %d rows but is not in the focus ring", d.history.Bounds().H)
+	}
+}

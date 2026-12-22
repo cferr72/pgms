@@ -11,6 +11,7 @@ import (
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgms/internal/config"
 	dbconn "github.com/radix29/pgms/internal/db"
+	"github.com/radix29/tuikit/charts"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/layout"
@@ -110,7 +111,7 @@ type DetailBrowser struct {
 
 	// tooltip is the chart readout pinned by the last click on the strip,
 	// nil when none shows — see detail_browser_charts.go.
-	tooltip *detailTooltip
+	tooltip *charts.Pin
 
 	// sorts remembers the order picked (by column name, the grid's GridSort)
 	// for every node, so reselecting one and a Refresh keep it. Keyed by what
