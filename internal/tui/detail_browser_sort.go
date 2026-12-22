@@ -39,11 +39,8 @@ type detailRows struct {
 // ones; everything else starts at the top. Index alone is not enough: the
 // reload may add or drop rows above it, or reorder a sorted view.
 func (db *DetailBrowser) showRows(cols []string, rows [][]string, objs []nodeData) {
-	// A composite's selector shows its folder once every row is in, not
-	// for each cursor move installing them makes.
-	db.settingRows = true
+	// A composite shows its folder once every row is in.
 	defer func() {
-		db.settingRows = false
 		if db.objectPane != nil {
 			db.objectPane.selectFolder()
 		}
@@ -54,6 +51,11 @@ func (db *DetailBrowser) showRows(cols []string, rows [][]string, objs []nodeDat
 	db.reload = nil
 	db.base = detailRows{cols: cols, rows: rows, objs: objs}
 	db.setRowObjects(rows, objs)
+	// A composite's folders are its tabs (gossms 8953d7ef), not grid rows.
+	if db.objectPane != nil && db.objectPane.tabs != nil {
+		db.objectPane.setFolderTabs()
+		return
+	}
 	pv := isPropertyValueColumns(cols)
 	db.grid.SetView(controls.GridData{
 		Columns:  cols,

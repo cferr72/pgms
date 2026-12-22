@@ -361,12 +361,13 @@ func (a *App) detailParent(d *DetailBrowser) *explorerNode {
 }
 
 // statusDetailsSource is the grid Details' keys go to and its selected row:
-// the composite's child grid while it has the focus, -1 for the row while the
-// definition or the selector has it (neither names a row's object).
+// the composite's child grid while its folder tabs have the focus, -1 for
+// the row while the definition or the properties have it (neither names a
+// row's object).
 func statusDetailsSource(d *DetailBrowser) (*DetailBrowser, int) {
 	source := d
 	p := d.objectPane
-	if p != nil && p.child != nil && p.focused == objectChild {
+	if p != nil && p.child != nil && p.focusGroup.Selected() == objectChild {
 		source = p.child
 	}
 	row, _ := source.grid.SelectedCell()

@@ -23,7 +23,8 @@ import (
 // DataGrid.SelectedRows, never a rectangle: Ctrl+click builds a selection no
 // rectangle describes.
 func (db *DetailBrowser) selectedRowObjects() []nodeData {
-	if len(db.rowObjs) == 0 || db.rowObjsNode != db.currentNode {
+	// A composite's folders are tabs, not grid rows (gossms 8953d7ef).
+	if db.objectPane != nil || len(db.rowObjs) == 0 || db.rowObjsNode != db.currentNode {
 		return nil
 	}
 	rows := db.grid.SelectedRows()
