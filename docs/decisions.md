@@ -1222,7 +1222,9 @@ viewer unchanged. What the package adds is what a viewer derives:
   Cond (Order By, TID Cond) of a Nested Loop's inner side goes to the
   Nested Loop: those keys are evaluated on rescan, which the Nested Loop
   does before the scan is timed (live on pg16/pg17, the scan took less
-  than the InitPlan). Last, on a timed plan, a node that took less than
+  than the InitPlan). A reference below a Gather goes to the Gather, which
+  evaluates what its input needs before it starts the workers; up to 16 its
+  "Params Evaluated" says so, from 17 nothing does. Last, on a timed plan, a node that took less than
   the InitPlan moves the charge up. Unreferenced (an Output-only use
   without VERBOSE): the node it is listed under.
 - **Own cost is gossms's**: total less the children's. A SubPlan's cost is
