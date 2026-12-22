@@ -162,7 +162,10 @@ PostgreSQL's rules:
   (`pgmo.IsQueryCanceled`) and the session survives with its state (inside a
   transaction: *failed*). Never close or reopen the tab's session to cancel.
   pgmo's own reads also carry `context.Canceled`; a raw session's error is
-  the 57014 alone. pgmo `ARCHITECTURE.md` § Cancel.
+  the 57014 alone. A cancelled statement returns only once its cancel
+  request is over (at most 5 s), so it cannot hit the tab's next statement:
+  never install pgx's own `CancelRequestContextWatcherHandler`, use
+  `pgmo.UseCancelRequests`. pgmo `ARCHITECTURE.md` § Cancel.
 - After an error inside a transaction the session is in the *failed* state;
   pgMS shows it and does not auto-rollback.
 - pgMS's own reads on a tab's session are statements of the user's
