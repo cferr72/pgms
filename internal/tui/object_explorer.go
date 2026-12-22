@@ -296,12 +296,14 @@ func (oe *ObjectExplorer) RefreshSelected() {
 // ones are retired and released by controls.TreeModel.Reload, or every
 // Refresh leaked them.
 //
-// On the server node the cached capability answers are re-read too: a grant
-// to the connected role takes effect on its existing sessions, so a Refresh
-// that re-reads the objects must re-read what may be done with them. The
-// per-database answers are dropped (and the selection's re-primed); the
-// cluster-scope set is re-probed off the UI goroutine. A database created
-// since the connect is known only after this.
+// The cached capability answers are re-read too: a grant to the connected
+// role takes effect on its existing sessions, so a Refresh that re-reads the
+// objects must re-read what may be done with them. On the server node, a
+// databases folder or a database the per-database answers are dropped (and
+// the selection's re-primed): gossms forgets one database's
+// (ForgetDatabaseCapabilities), but here one read answers for all. A database
+// created since the last read is known only after this. The cluster-scope set
+// is re-probed on the server node alone, off the UI goroutine.
 func (oe *ObjectExplorer) Reload(n *explorerNode) {
 	if n != nil && n.data.Type == NodeSchemaGroup {
 		// A schema group is a regrouping of its folder's children with no
@@ -311,12 +313,15 @@ func (oe *ObjectExplorer) Reload(n *explorerNode) {
 	if n == nil || n.Retired() {
 		return
 	}
-	if sc := resolveConn(n); n.data.Type == NodeServer && sc != nil {
-		sc.ClearCapabilityCache()
-		if sel := oe.Selected(); sel != nil {
-			oe.app.primeDatabasePrivileges(sel)
+	if sc := resolveConn(n); sc != nil {
+		switch n.data.Type {
+		case NodeServer, NodeDatabases, NodeTemplateDatabases, NodeDatabase:
+			sc.ClearCapabilityCache()
+			if sel := oe.Selected(); sel != nil {
+				oe.app.primeDatabasePrivileges(sel)
+			}
 		}
-		if sc.Server != nil {
+		if n.data.Type == NodeServer && sc.Server != nil {
 			oe.app.safego("re-reading server capabilities", func() { sc.ProbeCapabilities(sc.Server.Context()) })
 		}
 	}

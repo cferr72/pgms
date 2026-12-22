@@ -174,6 +174,10 @@ Added as code lands.
   `b3b4501`): a loader that turns a failed read into N/A sets `uncacheable`
   through `summaryRetryable`, passing each error by itself. A lasting
   refusal is the answer and is cached.
+- **A Details record's slow figures are written into the rows on screen**
+  (`postUsage`, a database's size and strip), never by a second
+  `applyResult`: that would close an open cell menu and move the cursor. The
+  strip shrinks the grid, so the cursor is scrolled back into view.
 - **A node press is read before the tree acts on it** (gossms `e1059aa`):
   collapsing can scroll another row under the pointer, and the drag must
   arm what was pressed. A key, or any overlay, ends a drag; a release under an

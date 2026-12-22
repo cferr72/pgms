@@ -129,6 +129,14 @@ func (db *DetailBrowser) fetch(fetchCtx context.Context, app *App, sc *dbconn.Se
 		ctx, cancel := context.WithTimeout(fetchCtx, childFetchTimeout)
 		defer cancel()
 		r := load(ctx)
+		if usage := r.usage; usage != nil {
+			// The folders and properties at once, the size and strip when
+			// the server has read every file (gossms af66b15).
+			r.usage = nil
+			db.postPartial(app, seq, r)
+			db.postUsage(app, node, seq, r, usage(ctx))
+			return
+		}
 		if r.fill == nil {
 			db.postFinalResult(app, node, seq, r)
 			return
@@ -180,6 +188,28 @@ func (db *DetailBrowser) postPartial(app *App, seq int, r *detailResult) {
 			return
 		}
 		db.applyResult(r)
+	})
+}
+
+// postUsage completes the database record r, on screen since postPartial,
+// with its size and chart strip, and caches it. The size is written into the
+// row the grid is showing, on the UI goroutine, as runFill's cells are:
+// applyResult would close an open cell menu and move the cursor.
+func (db *DetailBrowser) postUsage(app *App, node *explorerNode, seq int, r *detailResult, u databaseUsage) {
+	r = r.snapshot()
+	r.charts, r.uncacheable = u.charts, u.uncacheable
+	app.postAndWake(func() {
+		r.rows[len(r.rows)-1][1] = u.size
+		db.cacheIfCurrent(node, seq, r)
+		if db.run.Current(seq) {
+			db.grid.RefreshColumnWidths()
+			db.setCharts(r.charts)
+			// The strip takes the grid's bottom rows: the cursor may have
+			// been moved onto one while the size was read.
+			if row, col := db.grid.SelectedCell(); row >= 0 && db.grid.SelectedRowCount() <= 1 {
+				db.grid.SetCursorCell(row, col)
+			}
+		}
 	})
 }
 

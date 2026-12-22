@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gdamore/tcell/v3"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/radix29/pgmo/pgmotest"
@@ -330,7 +331,69 @@ func databaseRecord(t *testing.T, f *pgmotest.Fake) *detailResult {
 	if r.err != nil {
 		t.Fatal(r.err)
 	}
+	if got := recordValue(r, "Size"); got != "…" {
+		t.Errorf("Size before the usage read = %q, want the placeholder", got)
+	}
+	u := r.usage(l.ctx)
+	r.rows[len(r.rows)-1][1], r.charts, r.uncacheable = u.size, u.charts, u.uncacheable
 	return r
+}
+
+// A database's properties show before its size reads answer, uncached; the
+// size and the strip then land in the rows on screen, under the cursor and
+// an open cell menu, and only that is cached (gossms af66b15).
+func TestDatabaseDetailsShowPropertiesBeforeTheSize(t *testing.T) {
+	i8 := []uint32{pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID}
+	f := pgmotest.New(t)
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	f.On("FROM pg_catalog.pg_database d", rowsOf(databaseTypes, databaseRow("app", false, true, -1)))
+	other := f.Database("app")
+	other.On("'main'", pgmotest.Hold(gate, rowsOf(i8, []any{int64(3 << 20), int64(1 << 20), int64(1 << 20), int64(0)})))
+	other.On("n_live_tup", rowsOf(i8[:2], []any{int64(9), int64(1)}))
+	a, db, sc := detailsApp(f)
+	db.SetBounds(0, 0, 100, 40)
+	node := &explorerNode{label: "app", data: nodeData{Type: NodeDatabase, DBName: "app", Name: "app", conn: sc}}
+	node.Parent = &explorerNode{label: "Databases", data: nodeData{Type: NodeDatabases, conn: sc}}
+	value := func(prop string) string {
+		return recordValue(&detailResult{rows: db.base.rows}, prop)
+	}
+
+	db.ShowNodeDetails(a, node)
+	drainUntil(t, a, func() bool { return value("Owner") != "" }, "the properties before the size")
+	if got := value("Size"); got != "…" {
+		t.Fatalf("Size before its read = %q, want the placeholder", got)
+	}
+	if db.run.Idle() || len(db.charts) != 0 || db.cache[node] != nil {
+		t.Fatalf("the partial record ended the load, drew the strip or was cached: idle %v, charts %d", db.run.Idle(), len(db.charts))
+	}
+
+	// The last row, which the strip is about to push out of the viewport.
+	last := len(db.base.rows) - 1
+	db.SetBounds(0, 0, 100, len(db.base.rows)+5)
+	db.grid.SetSelectedRow(last)
+	db.grid.HandleKey(tcell.NewEventKey(tcell.KeyRune, " ", tcell.ModCtrl))
+	if !db.grid.OverlayActive() {
+		t.Fatal("setup: no cell menu")
+	}
+	release()
+	drainUntil(t, a, func() bool { return db.run.Idle() }, "the size")
+	if got := value("Size"); got != "3.0 MB" || len(db.charts) != 2 {
+		t.Errorf("Size = %q with %d charts, want 3.0 MB and both bars", got, len(db.charts))
+	}
+	if db.grid.SelectedRow() != last || !db.grid.OverlayActive() {
+		t.Errorf("the size moved the cursor to row %d or closed the cell menu", db.grid.SelectedRow())
+	}
+	if db.chartsRect().IsZero() {
+		t.Fatal("setup: no strip in the panel")
+	}
+	if shown := db.grid.ScrollRow() + db.grid.Bounds().H - 3; last >= shown {
+		t.Errorf("the strip hid the cursor: row %d, rows shown end at %d", last, shown)
+	}
+	if c := db.cache[node]; c == nil || recordValue(c, "Size") != "3.0 MB" || len(c.charts) != 2 {
+		t.Errorf("cached %+v, want the complete record", c)
+	}
 }
 
 // recordValue is the record's value for prop, "" for none.

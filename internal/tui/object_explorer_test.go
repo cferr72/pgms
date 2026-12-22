@@ -2,12 +2,16 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gdamore/tcell/v3"
+	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/radix29/pgmo/pgmotest"
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
 )
@@ -306,5 +310,67 @@ func TestNodePathUsesProfileName(t *testing.T) {
 	got := st.a.nodePath(st.bob)
 	if want := "prod > Roles > Login Roles > bob"; got != want {
 		t.Errorf("nodePath = %q, want %q", got, want)
+	}
+}
+
+// A Refresh of the server, a databases folder or a database asks again what
+// the role may do with each database, so a grant made since is seen; one of
+// anything below keeps the cached answer.
+func TestRefreshRereadsDatabasePrivileges(t *testing.T) {
+	for _, c := range []struct {
+		node   nodeData
+		reread bool
+	}{
+		{nodeData{Type: NodeServer}, true},
+		{nodeData{Type: NodeDatabases}, true},
+		{nodeData{Type: NodeTemplateDatabases}, true},
+		{nodeData{Type: NodeDatabase, DBName: "app", Name: "app"}, true},
+		{nodeData{Type: NodeSchemas, DBName: "app"}, false},
+	} {
+		t.Run(nodeTypeName(c.node.Type), func(t *testing.T) {
+			f := pgmotest.New(t)
+			var granted atomic.Bool
+			f.On("pg_has_role", pgmotest.Fail(errors.New("not under test")))
+			f.On("pg_catalog.has_database_privilege", func(pgmotest.Query) pgmotest.Result {
+				return pgmotest.Result{
+					Types: []uint32{pgtype.TextOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID},
+					Rows:  [][]any{{"app", granted.Load(), true, true, true, false}},
+				}
+			})
+			a := newTestApp()
+			sc := &db.ServerConn{Server: f.Server()}
+			a.explorer.AddRoot(sc)
+			root := a.explorer.tree.Roots()[0]
+			a.explorer.tree.Load = func(*explorerNode) {}
+			root.Expanded = true
+			n := root
+			if c.node.Type != NodeServer {
+				n = &explorerNode{label: "n", data: c.node}
+			}
+			// The selection whose answer the Refresh re-primes.
+			sel := &explorerNode{label: "Schemas", data: nodeData{Type: NodeSchemas, DBName: "app", conn: sc}}
+			children := []*explorerNode{sel}
+			if n != root {
+				children = append(children, n)
+			}
+			a.explorer.SetChildren(root, children)
+			if p, known := sc.DatabasePrivileges(t.Context(), "app"); !known || p.Create {
+				t.Fatalf("setup: %+v, known %v before the grant", p, known)
+			}
+			if n != root { // a server's reload replaces every node below it
+				a.explorer.tree.Select(sel)
+			}
+
+			granted.Store(true)
+			a.explorer.Reload(n)
+			if n != root && c.reread {
+				drainUntil(t, a, func() bool { p, known := sc.CachedDatabasePrivileges("app"); return known && p.Create },
+					"the selection's privileges to be read again")
+			}
+			if p, _ := sc.DatabasePrivileges(t.Context(), "app"); p.Create != c.reread {
+				t.Errorf("CREATE after the Refresh = %v, want %v", p.Create, c.reread)
+			}
+			settleDetails(a) // the server's own probe, before the fake closes
+		})
 	}
 }

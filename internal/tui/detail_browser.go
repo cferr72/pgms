@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"github.com/radix29/pgms/internal/tui/dashboard"
@@ -175,6 +176,9 @@ type detailResult struct {
 	// shows the rows, runs it, and caches the result once it has landed
 	// (detail_browser_backfill.go). Never set on a cached result.
 	fill *detailFill
+	// usage reads a database record's size and chart strip, its last row
+	// "…" until they land (postUsage). Never set on a cached result.
+	usage func(ctx context.Context) databaseUsage
 	// definition is an object view's text (objectDetailConfig): the
 	// definition, or why it could not be read.
 	definition string

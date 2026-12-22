@@ -139,7 +139,10 @@ func objectDetails(l loaderCtx, node, listing *explorerNode) *detailResult {
 		rows = append(rows, c.detailProps(folderColumns(listing.data.Type))...)
 		r := &detailResult{cols: propertyValueColumns, rows: rows}
 		if node.data.Type == NodeDatabase {
-			addDatabaseUsage(l, node.data.DBName, r)
+			r.rows = append(r.rows, []string{"Size", "…"})
+			r.usage = func(ctx context.Context) databaseUsage {
+				return readDatabaseUsage(loaderCtx{ctx: ctx, sc: l.sc}, node.data.DBName)
+			}
 		}
 		return r
 	}
@@ -147,14 +150,23 @@ func objectDetails(l loaderCtx, node, listing *explorerNode) *detailResult {
 		nodeTypeName(node.data.Type), node.label, listing.label)}
 }
 
-// addDatabaseUsage adds to a database's record r its size and the chart
-// strip: two reads in the database's own pool, each read on demand as the
-// server stats every file. A database that takes no connections (template0)
+// databaseUsage is the slow half of a database's record: its size and the
+// chart strip.
+type databaseUsage struct {
+	size   string
+	charts []detailChart
+	// uncacheable: a transient failure cut the reads short.
+	uncacheable bool
+}
+
+// readDatabaseUsage reads a database's size and chart strip: two reads in
+// the database's own pool, each read on demand as the server stats every
+// file, so the record is shown before them (postUsage). A database that takes no connections (template0)
 // answers neither: its size is then Database.Size's, read from this
 // connection as the Databases folder's is, and the strip is left off, as
 // the properties are still worth showing. A read that did answer keeps its
 // bar; a size no read answers is N/A.
-func addDatabaseUsage(l loaderCtx, dbName string, r *detailResult) {
+func readDatabaseUsage(l loaderCtx, dbName string) databaseUsage {
 	d := l.database(dbName)
 	size := "N/A"
 	var spp *pgmo.DatabaseSpace
@@ -175,9 +187,11 @@ func addDatabaseUsage(l loaderCtx, dbName string, r *detailResult) {
 	}
 	// Only a transient failure keeps the record out of the cache (gossms
 	// b3b4501); template0's refusal is the answer.
-	r.uncacheable = l.ctx.Err() != nil || summaryRetryable(spaceErr, sizeErr, rowsErr)
-	r.rows = append(r.rows, []string{"Size", size})
-	r.charts = databaseCharts(spp, rowsp)
+	return databaseUsage{
+		size:        size,
+		charts:      databaseCharts(spp, rowsp),
+		uncacheable: l.ctx.Err() != nil || summaryRetryable(spaceErr, sizeErr, rowsErr),
+	}
 }
 
 // serverDetails is the server node's record: its folders, then what

@@ -21,7 +21,8 @@ PostgreSQL's rules:
   copy.
 - **Gate on Object Explorer's connection**, never a panel's own dial: its
   probe is the one `ServerConn.Capabilities` caches (Connect and a
-  server-node Refresh).
+  server-node Refresh). `DatabasePrivileges` is dropped by a Refresh of the
+  server, a databases folder or a database: one read answers for all (W43).
 - **A page is gated inside its load**, not before it as goSSMS's
   `requires`: ownership needs the owner the load reads. A gated page keeps
   its rows but is read-only under the banner and returns no apply.

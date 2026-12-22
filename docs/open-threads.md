@@ -178,8 +178,9 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **`DatabasePrivileges` gates two actions**: Rename on a schema
   (`gate.DatabaseCreate`, P8.7a) and New Schema / New Extension (P8.7b),
   reading `known` before withholding.
-- A database created through pgMS is unknown — offered — until a
-  server-node Refresh: `DatabasePrivileges` does not re-probe for a name it did not see.
+- A database created outside pgMS is unknown — offered — until a Refresh of
+  the server, a databases folder or a database: `DatabasePrivileges` does not
+  re-probe for a name it did not see.
 
 ## P8.1 Object Explorer: what the tree leaves out
 
@@ -261,8 +262,8 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   partitions, which the Tables folder does not list (pgmo
   `OPEN-THREADS.md` § databases: summing the tree is a pgmo feature first).
 - **A database's record reads its size on every fetch**: `SpaceByKind`
-  stats every file of the database, as `pg_database_size` does; on a
-  database of very many relations the record waits on it. The Databases
+  stats every file of the database, as `pg_database_size` does; its size and
+  strip land after the rest (W43). The Databases
   folder fans one `Database.Size` per row (8 at a time), not one read for
   all.
 - **ROWS counts estimates** (`n_live_tup`/`n_dead_tup`), up to a second
@@ -460,10 +461,8 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   a role's drop (pgmo has `Database.ReassignOwned`/`DropOwned`).
 - **One object at a time from the tree** (a single selection), a batch from
   the Details pane; Rename and Move are the tree's alone, as gossms.
-- **Session state keyed by a database's name** (saved folder filters,
-  `DatabasePrivileges`) is not moved by its rename: the renamed database's
-  folders start unfiltered, and its privileges are unknown (offered) until a
-  server-node Refresh.
+- **Session state keyed by a database's name** (saved folder filters) is not
+  moved by its rename: the renamed database's folders start unfiltered.
 
 ## P8.7b New dialogs: what they leave out
 
@@ -483,9 +482,8 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   memberships take the server's default options (16: INHERIT from the new
   role's Inherit, SET true); Role Properties' Member Of sets them per grant.
 - **The selection does not follow the created object** to its new node; the
-  folder reloads (gossms does the same). A database or role created here is
-  unknown to the gate's per-database and role probes — offered — until a
-  server-node Refresh (§ P7.6).
+  folder reloads (gossms does the same). A role created here is unknown to the
+  gate's role probe — offered — until a server-node Refresh.
 - **New Tablespace was driven only to the server's refusal** (a missing
   directory): creating one needs an empty directory the server's account
   owns on the lab hosts, which pgMS's sessions cannot make. Its statement is
