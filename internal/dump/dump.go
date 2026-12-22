@@ -339,7 +339,7 @@ func (c *Client) command(ctx context.Context, co pgmo.ConnectionOptions, args []
 	if err != nil {
 		return nil, nil, err
 	}
-	env := os.Environ()
+	env := messagesInC(os.Environ())
 	cleanup := func() {}
 	if password != "" {
 		path, err := writePassFile(password)
@@ -364,6 +364,25 @@ func (c *Client) command(ctx context.Context, co pgmo.ConnectionOptions, args []
 	cmd.Cancel = func() error { return interrupt(cmd.Process) }
 	cmd.WaitDelay = 5 * time.Second
 	return cmd, cleanup, nil
+}
+
+// messagesInC is env with the tools' messages untranslated: pgMS reads them
+// — "error: ", "warning: ", "creating ", pg_restore's count of ignored errors
+// — and a tool installed with its translations writes them in the user's
+// language. LC_ALL, which overrides LC_MESSAGES, gives way to LC_CTYPE, so
+// the character set stays the user's. The server's own messages follow its
+// lc_messages, which only a superuser may set.
+func messagesInC(env []string) []string {
+	ctype := ""
+	for _, kv := range env {
+		if name, val, _ := strings.Cut(kv, "="); strings.EqualFold(name, "LC_ALL") {
+			ctype = val
+		}
+	}
+	if ctype != "" {
+		env = append(withoutEnv(env, "LC_ALL", "LC_CTYPE"), "LC_CTYPE="+ctype)
+	}
+	return append(withoutEnv(env, "LC_ALL", "LC_MESSAGES", "LANGUAGE"), "LC_MESSAGES=C")
 }
 
 // interrupt sends p SIGINT, or kills it where there is none (Windows).

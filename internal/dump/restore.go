@@ -160,6 +160,7 @@ func (c *Client) List(ctx context.Context, path string) (*Archive, error) {
 	}
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, cl.Path, "--list", path)
+	cmd.Env = messagesInC(os.Environ())
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
