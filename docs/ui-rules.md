@@ -273,7 +273,9 @@ Added as code lands.
   into `sorts`), the rows' objects in the loader's order, read through
   `rowObject` (`SourceRow`) — never index `rowObjs` by grid row — and
   `CanSort` withholding the sort while a Refresh's old rows wait; a Refresh
-  keeps the cursor on its row by `RowKey`. Results: typed comparison through
+  keeps the cursor on its row by `RowKey`: a list without row objects needs
+  its identifying columns named in `detailRowIDOf`, unless the first cell is
+  unique, and never a column a reload may change. Results: typed comparison through
   `OnSortRequest` (`setResultSort`), large sets off the UI goroutine, a tab's
   order cached per result (`SetSortedView`, `ApplySort`, `SetPendingSort`).
 - **A grid showing no data row claims no key** (gossms `f47631a`). Its
