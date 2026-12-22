@@ -11,6 +11,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/radix29/pgmo/pgmotest"
 	dbconn "github.com/radix29/pgms/internal/db"
+	"github.com/radix29/tuikit/controls"
+	"github.com/radix29/tuikit/core"
+	"github.com/radix29/tuikit/propsheet"
 )
 
 // ---- a role's tabbed Details (gossms's detail_browser_roles_test.go) ----
@@ -262,11 +265,77 @@ func TestRoleDetailsPartialPageIsReadAgain(t *testing.T) {
 	if p.pages[4].ready || !strings.Contains(p.group.Grid(4).Status(), "partial") {
 		t.Fatalf("a partial page was taken as final: ready %v, status %q", p.pages[4].ready, p.group.Grid(4).Status())
 	}
-	if _, cached := browser.cache[p.pages[4].currentNode]; cached {
+	if _, cached := browser.childCache[p.pages[4].currentNode]; cached {
 		t.Error("the partial page was cached")
 	}
 	srv.failSecondDatabase = false
 	p.group.SetActiveIndex(0)
 	p.group.SetActiveIndex(4)
 	drainUntil(t, a, func() bool { return p.pages[4].ready }, "the reread Ownership")
+}
+
+// General is a read-only form of the role's properties, not a grid: its rows
+// take the clipboard, and Tab enters and leaves it as it does a grid
+// (gossms 2f6a416).
+func TestRoleGeneralIsAForm(t *testing.T) {
+	_, browser, _, _ := newRoleDetailsBrowser(t)
+	p := browser.principalPane
+	form := p.pages[0].form
+	if form == nil || p.group.Grid(0) != nil || p.group.ActiveContent() != controls.TabContent(form) || !form.ReadOnly() {
+		t.Fatal("General is not the read-only form")
+	}
+	values := map[string]string{}
+	for _, row := range form.Rows() {
+		if r, ok := row.(*propsheet.StaticRow); ok {
+			values[r.Label()] = r.Value()
+		}
+	}
+	if values["Role name"] != "app" || values["Role type"] != "Login role" || values["Direct members"] != "1" {
+		t.Errorf("General shows %v", values)
+	}
+	browser.FocusEntry(true)
+	if !form.Focused() {
+		t.Fatal("Shift+Tab entry did not land on the form")
+	}
+	if text, ok := core.ClipboardCopyText(browser.FocusedClipboardTarget()); !ok || text == "" {
+		t.Errorf("the focused property copied %q, %v", text, ok)
+	}
+	p.setPageStatus(0, "Unavailable - load cancelled")
+	if p.pages[0].note.Text() != "Unavailable - load cancelled" {
+		t.Error("the page status did not reach the form")
+	}
+}
+
+// Every page's description is two lines that fit the pane of an 100-column
+// terminal, so none pushes the grid down or is cut (gossms 7f04fad).
+func TestRoleDetailsDescriptionsAreTwoShortLines(t *testing.T) {
+	for tab, label := range roleDetailTabs {
+		lines := strings.Split(roleDetailsInfo(nil, tab), "\n")
+		if len(lines) != 2 {
+			t.Errorf("%s: %d lines, want 2", label, len(lines))
+		}
+		for _, line := range lines {
+			if core.DisplayWidth(line) > 66 {
+				t.Errorf("%s: %d columns: %q", label, core.DisplayWidth(line), line)
+			}
+		}
+	}
+}
+
+// Refreshing a role while another node is shown drops every page it had
+// read, not General alone: coming back reads them again.
+func TestRefreshingAnUnshownRoleDropsItsPages(t *testing.T) {
+	a, browser, _, node := newRoleDetailsBrowser(t)
+	p := browser.principalPane
+	p.group.SetActiveIndex(1)
+	drainUntil(t, a, func() bool { return p.pages[1].ready }, "Members")
+	members := p.pages[1].currentNode
+	browser.ShowNodeDetails(a, nil)
+	if browser.childCache[members] == nil {
+		t.Fatal("fixture: Members was not cached")
+	}
+	browser.Invalidate(a, node)
+	if browser.childCache[members] != nil || browser.childCache[node] != nil {
+		t.Error("the role's Refresh left a page cached")
+	}
 }

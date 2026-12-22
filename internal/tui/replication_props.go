@@ -145,17 +145,9 @@ func pagePublicationTables(find func(context.Context) (*pgmo.Publication, error)
 			// a long one.
 			columns := propsheet.Static("Columns", "")
 			filter := propsheet.Static("Row filter", "")
-			sync := func(row int) {
-				if row < 0 || row >= len(tables) {
-					columns.SetValue("")
-					filter.SetValue("")
-					return
-				}
-				columns.SetValue(publishedColumns(tables[row]))
-				filter.SetValue(orNone(tables[row].RowFilter))
-			}
-			grid.OnSelectRow = sync
-			sync(0)
+			propsheet.NewStaticBlock(columns, filter).BindGrid(grid, func(row int) []string {
+				return []string{publishedColumns(tables[row]), orNone(tables[row].RowFilter)}
+			})
 
 			rows := []propsheet.Row{
 				propsheet.Section("Tables (FOR TABLE): " + strconv.Itoa(len(tables))),

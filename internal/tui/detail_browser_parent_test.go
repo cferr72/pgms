@@ -258,19 +258,3 @@ func TestDetailsParentOnlyGridTakesEnterToTheParent(t *testing.T) {
 		t.Fatalf("Enter on a parent-only grid selected %v, want Roles", a.explorer.Selected().label)
 	}
 }
-
-// A composite's summary draws in the item colour, as the grid's ordinary
-// rows do (gossms a894673).
-func TestCompositeSummaryUsesTheItemColour(t *testing.T) {
-	usePalette(t, theme.MCRetro)
-	f := compositeFake(t)
-	a, db, _ := showComposite(t, f, nodeData{Type: NodeTable, Schema: "app", Name: "orders"})
-	p := db.objectPane
-	drainUntil(t, a, func() bool { return propertyValue(p, "Name") != "" }, "the summary")
-	s := tuikittest.NewScreen(100, 30)
-	db.Draw(s)
-	r := p.propsRect
-	if _, style, _ := s.Get(r.X, r.Y); style.GetForeground() != theme.StyleGridItem().GetForeground() {
-		t.Errorf("summary label foreground %v, want the item colour %v", style.GetForeground(), theme.StyleGridItem().GetForeground())
-	}
-}

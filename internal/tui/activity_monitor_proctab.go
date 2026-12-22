@@ -689,15 +689,9 @@ func (pt *amProcTab) amTab() amTab {
 	return amTabProcesses
 }
 
-// SetBounds gives the grid the tab's page; it draws its own status bar. The
-// showing tab's page is the panel's content area, with no dashboard
-// viewport.
+// SetBounds gives the grid the tab's page; it draws its own status bar.
 func (pt *amProcTab) SetBounds(x, y, w, h int) {
 	pt.rect = core.Rect{X: x, Y: y, W: w, H: h}
-	if pt == pt.am.procTab() {
-		pt.am.contentRect = pt.rect
-		pt.am.viewRect = core.Rect{}
-	}
 	if pt.grid != nil {
 		pt.grid.SetBounds(pt.rect.X, pt.rect.Y, pt.rect.W, pt.rect.H)
 	}

@@ -7,23 +7,72 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/config"
+	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/tuikit/core"
+	"github.com/radix29/tuikit/propsheet"
+	"github.com/radix29/tuikit/theme"
+	"github.com/radix29/tuikit/widgets"
 )
 
 // backup_common.go holds what the Backup (backup_dialog.go) and Restore
 // (restore_dialog.go) dialogs share (gossms 1613e24866d7, backup_common.go):
-// the status line's wrapping, the progress view's wording (the view is
+// the form's rows and status line, the progress view's wording (the view is
 // dialogs.DrawTaskProgress), and the throttle on a client tool's progress
 // lines; and the local backup history (P13.6) they write and read.
 
-// wrapMessage lays text out over at most maxLines lines of w columns,
-// clipping the last one with "…" when even that isn't enough. pg_dump's and
-// libpq's errors run long ("connection to server at … failed: … Is the
-// server running on that host and accepting TCP/IP connections?"): drawn on
-// one clipped line, the part saying what went wrong is cut off.
-func wrapMessage(text string, w, maxLines int) []string {
-	return core.WrapTextLimit(text, w, maxLines)
+// drawFormStatus draws a form's status line in the footer rows the dialog
+// reserves above the separator, wrapped and bottom-aligned. pg_dump's and
+// libpq's errors run long ("connection to server at … failed: … Is the server
+// running on that host and accepting TCP/IP connections?"), and so does
+// Validate's command line: on one clipped line, the part saying what went
+// wrong is cut off.
+func drawFormStatus(s tcell.Screen, d *propsheet.FormDialog, text string, isErr bool) {
+	frame := widgets.StateFrame{Text: text}
+	if isErr {
+		frame.Severity = widgets.StateError
+	}
+	inner := d.InnerRect()
+	height := min(d.FooterRows, max(0, d.ButtonRowY()-1-inner.Y))
+	widgets.StateRegion{
+		Rect:         core.Rect{X: inner.X + 1, Y: d.ButtonRowY() - 1 - height, W: inner.W - 2, H: height},
+		StateOptions: widgets.StateOptions{State: frame, Wrap: true, Bottom: true},
+	}.Draw(s)
+}
+
+// serverRow is a form's first line: the connection, clipped rather than
+// wrapped, so a long host name does not push the form into scrolling.
+func serverRow(sc *db.ServerConn) *styledLinesRow {
+	return &styledLinesRow{lines: [][]textSpan{{
+		{style: theme.StyleDialog, text: backupLabel("Server:") + sc.Label()},
+	}}}
+}
+
+// fieldRows borrows each field as a form row of its own.
+func fieldRows(fields ...propsheet.Field) []propsheet.Row {
+	rows := make([]propsheet.Row, len(fields))
+	for i, f := range fields {
+		rows[i] = propsheet.NewFieldRow(f)
+	}
+	return rows
+}
+
+// pathRow is a path field taking the width its buttons leave.
+func pathRow(path *widgets.InputField, buttons ...*widgets.Button) propsheet.Row {
+	cols := []propsheet.FormColumn{{MinWidth: 20, Rows: fieldRows(path)}}
+	for _, b := range buttons {
+		cols = append(cols, propsheet.FormColumn{Width: b.Width(), Rows: fieldRows(b)})
+	}
+	return propsheet.Columns(cols...)
+}
+
+// besideRow puts right gap columns after left, on one line.
+func besideRow(left propsheet.Field, gap int, right propsheet.Field) propsheet.Row {
+	return propsheet.Columns( // Columns leaves one column between them itself
+		propsheet.FormColumn{Width: left.Bounds().W + gap - 1, Rows: fieldRows(left)},
+		propsheet.FormColumn{Width: right.Bounds().W, Rows: fieldRows(right)},
+	)
 }
 
 // taskProgressMessage is the progress views' wording

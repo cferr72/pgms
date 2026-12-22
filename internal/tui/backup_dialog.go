@@ -16,6 +16,7 @@ import (
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/dialogs"
 	"github.com/radix29/tuikit/loop"
+	"github.com/radix29/tuikit/propsheet"
 	"github.com/radix29/tuikit/widgets"
 )
 
@@ -27,18 +28,21 @@ import (
 // changes: the destination is on this machine, not the server; the backup
 // type is pg_dump's format and contents; there is no verify, checksum or
 // copy-only; and a dump can be limited to schemas and tables.
+//
+// The form is a propsheet.FormDialog's (gossms daa66e5), its choices typed
+// (ff03fe5); the progress view replaces it in place.
 type BackupDialog struct {
-	dialogs.ModalDialog
+	*propsheet.FormDialog
 	app *App
 	sc  *db.ServerConn
 
 	mode int
 
 	ddDatabase *widgets.DropDown
-	ddFormat   *widgets.DropDown // dump.Format order
+	ddFormat   *widgets.DropDown
 	fJobs      *widgets.InputField
-	ddContents *widgets.DropDown // dump.Contents order
-	ddCompress *widgets.DropDown // backupCompressions order
+	ddContents *widgets.DropDown
+	ddCompress *widgets.DropDown
 	fDest      *widgets.InputField
 	btnBrowse  *widgets.Button
 	fSchemas   *widgets.InputField
@@ -46,17 +50,13 @@ type BackupDialog struct {
 	fTables    *widgets.InputField
 	fExTables  *widgets.InputField
 
-	// ring is the form's focus ring over focusable and backupFormButtons; the
-	// progress view, a mode of its own, drives btnFocus instead.
-	ring      dialogs.FieldRing
-	focusable []focusable
-	btnFocus  int
+	databaseChoice *widgets.DropDownBinding[string]
+	formatChoice   *widgets.DropDownBinding[dump.Format]
+	contentsChoice *widgets.DropDownBinding[dump.Contents]
+	compressChoice *widgets.DropDownBinding[string] // a dump.Compress value
 
 	status    string
 	statusErr bool
-
-	// destLabelY, serverRowY and noteY are rows layoutForm computes for Draw.
-	destLabelY, serverRowY, noteY int
 
 	// lastAutoDest is the destination the dialog last generated; a change of
 	// database, format or compression regenerates the field only while it
@@ -64,8 +64,8 @@ type BackupDialog struct {
 	// prevFormat and prevCompress detect those changes.
 	lastAutoDest string
 	prevDB       string
-	prevFormat   int
-	prevCompress int
+	prevFormat   dump.Format
+	prevCompress string
 	// confirmedDest is a destination whose overwrite the file dialog has
 	// already confirmed, so Start Backup does not ask twice.
 	confirmedDest string
@@ -107,34 +107,62 @@ const (
 	backupModeProgress
 )
 
-// The dialog's geometry: 24 rows fit an 80×24 terminal.
+// The dialog's geometry: 24 rows fit an 80×24 terminal, the form's 15 and
+// backupStatusRows of status exactly.
 const (
-	backupDialogW   = 76
-	backupDialogH   = 24
-	backupDDWidth   = 26
-	backupLabelW    = 18 // "Exclude schemas: ", the longest label, and a space
-	backupJobsWidth = 3
+	backupDialogW    = 76
+	backupDialogH    = 24
+	backupStatusRows = 3
+	backupDDWidth    = 26
+	backupLabelW     = 18 // "Exclude schemas: ", the longest label, and a space
+	backupJobsWidth  = 3
 )
 
-// backupFormButtons is the form's button row; Start Backup is Enter's from a
-// field.
-var backupFormButtons = []string{"Start Backup", "Validate", "Cancel"}
+// backupPatternNote is the line under the schema and table fields.
+const backupPatternNote = `Comma-separated pg_dump patterns: * and ? match, "Quoted" keeps case.`
 
-// The dropdowns' entries: backupFormats in dump.Format order, backupContents
-// in dump.Contents order, backupCompressions' labels beside the dump.Compress
-// value each passes.
+// The dropdowns' choices, in the order listed.
 var (
-	backupFormats = []string{"Custom (pg_restore)", "Directory (pg_restore)", "Tar (pg_restore)",
-		"Plain SQL (psql)"}
-	backupContents     = []string{"Schema and data", "Schema only", "Data only"}
-	backupCompressions = []struct{ label, value string }{
-		{"Default", dump.CompressDefault},
-		{"None", dump.CompressNone},
-		{"gzip", dump.CompressGzip},
-		{"lz4", dump.CompressLZ4},
-		{"zstd", dump.CompressZstd},
-	}
+	backupFormats      = []dump.Format{dump.FormatCustom, dump.FormatDirectory, dump.FormatTar, dump.FormatPlain}
+	backupContents     = []dump.Contents{dump.ContentsAll, dump.ContentsSchema, dump.ContentsData}
+	backupCompressions = []string{dump.CompressDefault, dump.CompressNone, dump.CompressGzip,
+		dump.CompressLZ4, dump.CompressZstd}
 )
+
+func backupFormatLabel(f dump.Format) string {
+	switch f {
+	case dump.FormatDirectory:
+		return "Directory (pg_restore)"
+	case dump.FormatTar:
+		return "Tar (pg_restore)"
+	case dump.FormatPlain:
+		return "Plain SQL (psql)"
+	default:
+		return "Custom (pg_restore)"
+	}
+}
+
+func backupContentsLabel(c dump.Contents) string {
+	switch c {
+	case dump.ContentsSchema:
+		return "Schema only"
+	case dump.ContentsData:
+		return "Data only"
+	default:
+		return "Schema and data"
+	}
+}
+
+func backupCompressionLabel(value string) string {
+	switch value {
+	case dump.CompressDefault:
+		return "Default"
+	case dump.CompressNone:
+		return "None"
+	default:
+		return value
+	}
+}
 
 // backupLabel pads a control label to the shared label column.
 func backupLabel(s string) string {
@@ -144,14 +172,23 @@ func backupLabel(s string) string {
 // NewBackupDialog creates the dialog; its widgets are built per show.
 func NewBackupDialog(app *App) *BackupDialog {
 	d := &BackupDialog{app: app, findPgDump: findPgDump, runDump: runDump}
-	d.InitModal("Back Up Database", backupDialogW, backupDialogH)
-	d.ring = dialogs.FieldRing{
-		Fields:  func() []focusable { return d.focusable },
-		Buttons: func() []string { return backupFormButtons },
-		Press:   func(btn int) { d.btnFocus = btn; d.doFormButton() },
-		Dismiss: d.Hide,
-	}
+	d.FormDialog = propsheet.NewFormDialog("Back Up Database", backupDialogW, backupDialogH, propsheet.NewForm(), nil)
+	d.FooterRows = backupStatusRows
+	d.OnCancel = d.Hide
+	d.setFormButtons()
 	return d
+}
+
+// setFormButtons puts the form's buttons in the footer, in place of a
+// progress view's. Start Backup is Enter's from a field.
+func (d *BackupDialog) setFormButtons() {
+	group := widgets.NewButtonGroup([]widgets.ButtonAction{
+		{ID: "start", Label: "Start Backup", Run: d.startBackup},
+		{ID: "validate", Label: "Validate", Run: d.validate},
+		{ID: "cancel", Label: "Cancel", Run: d.Hide},
+	})
+	group.SetOptions(dialogs.ModalButtonOptions("start", d.Hide, d.FocusForm))
+	d.SetButtonGroup(group)
 }
 
 // showBackupDialog opens Back Up Database on sc, with dbName selected ("" from
@@ -173,7 +210,7 @@ func (a *App) showBackupDialog(sc *db.ServerConn, dbName string) {
 func (d *BackupDialog) show(sc *db.ServerConn, dbName string) {
 	d.sc = sc
 	d.mode = backupModeForm
-	d.btnFocus = 0
+	d.setFormButtons()
 	d.task, d.taskResult = nil, nil
 	d.pgDump, d.toolErr = nil, nil
 	d.confirmedDest = ""
@@ -183,43 +220,71 @@ func (d *BackupDialog) show(sc *db.ServerConn, dbName string) {
 	if dbName != "" {
 		items = []string{dbName}
 	}
-	d.ddDatabase = widgets.NewDropDown(backupLabel("Database:"), items, 40)
-	d.ddFormat = widgets.NewDropDown(backupLabel("Format:"), backupFormats, backupDDWidth)
+	d.ddDatabase = widgets.NewDropDown(backupLabel("Database:"), nil, 40)
+	d.databaseChoice = widgets.BindDropDown(d.ddDatabase, items, nil)
+	d.ddFormat = widgets.NewDropDown(backupLabel("Format:"), nil, backupDDWidth)
+	d.formatChoice = widgets.BindDropDown(d.ddFormat, backupFormats, backupFormatLabel)
 	d.fJobs = widgets.NewInputField("Jobs: ", backupJobsWidth, false)
 	d.fJobs.SetInputKind(widgets.InputDigits)
 	d.fJobs.SetValue("1")
-	d.ddContents = widgets.NewDropDown(backupLabel("Contents:"), backupContents, backupDDWidth)
-	labels := make([]string, len(backupCompressions))
-	for i, c := range backupCompressions {
-		labels[i] = c.label
-	}
-	d.ddCompress = widgets.NewDropDown(backupLabel("Compression:"), labels, backupDDWidth)
+	d.ddContents = widgets.NewDropDown(backupLabel("Contents:"), nil, backupDDWidth)
+	d.contentsChoice = widgets.BindDropDown(d.ddContents, backupContents, backupContentsLabel)
+	d.ddCompress = widgets.NewDropDown(backupLabel("Compression:"), nil, backupDDWidth)
+	d.compressChoice = widgets.BindDropDown(d.ddCompress, backupCompressions, backupCompressionLabel)
 	d.btnBrowse = widgets.NewButton("Browse", d.browseDest)
-	d.fDest = widgets.NewInputField("", backupDialogW-2-2-2-1-d.btnBrowse.Width(), false)
+	// The form narrows a path or pattern field to the width it has.
+	d.fDest = widgets.NewInputField("", backupDialogW, false)
 	pattern := func(label string) *widgets.InputField {
-		// border, margins, brackets: the field ends a column short of the border.
-		return widgets.NewInputField(backupLabel(label), backupDialogW-2-2-2-1-backupLabelW, false)
+		return widgets.NewInputField(backupLabel(label), backupDialogW, false)
 	}
 	d.fSchemas = pattern("Include schemas:")
 	d.fExSchemas = pattern("Exclude schemas:")
 	d.fTables = pattern("Include tables:")
 	d.fExTables = pattern("Exclude tables:")
-	d.focusable = []focusable{
-		d.ddDatabase, d.ddFormat, d.fJobs, d.ddContents, d.ddCompress, d.fDest, d.btnBrowse,
-		d.fSchemas, d.fExSchemas, d.fTables, d.fExTables,
-	}
 
-	d.prevDB, d.prevFormat, d.prevCompress = d.ddDatabase.Value(), 0, 0
+	d.prevDB, d.prevFormat, d.prevCompress = d.ddDatabase.Value(), d.format(), d.compression()
 	d.lastAutoDest = d.autoDest()
 	d.fDest.SetValue(d.lastAutoDest)
 	d.applyFormatRules()
 	d.setStatusMsg("Looking for pg_dump...", false)
 
-	d.ring.Reset()
-	d.ModalDialog.Show()
-	d.layoutForm()
+	d.setFormRows()
+	d.FormDialog.Show()
 	d.loadDatabases()
 	d.loadClient()
+}
+
+func (d *BackupDialog) setFormRows() {
+	rows := []propsheet.Row{
+		serverRow(d.sc),
+		propsheet.NewFieldRow(d.ddDatabase),
+		propsheet.Note(""),
+		besideRow(d.ddFormat, 2, d.fJobs),
+		propsheet.NewFieldRow(d.ddContents),
+		propsheet.NewFieldRow(d.ddCompress),
+		propsheet.Note(""),
+		propsheet.Note("Destination (on this machine):"),
+		pathRow(d.fDest, d.btnBrowse),
+		propsheet.Note(""),
+	}
+	rows = append(rows, fieldRows(d.fSchemas, d.fExSchemas, d.fTables, d.fExTables)...)
+	d.Form.SetRows(append(rows, propsheet.Note(backupPatternNote))...)
+}
+
+// format, contents and compression are the choices made.
+func (d *BackupDialog) format() dump.Format {
+	f, _ := d.formatChoice.Selected()
+	return f
+}
+
+func (d *BackupDialog) contents() dump.Contents {
+	c, _ := d.contentsChoice.Selected()
+	return c
+}
+
+func (d *BackupDialog) compression() string {
+	c, _ := d.compressChoice.Selected()
+	return c
 }
 
 // Hide closes the dialog and abandons its loads. A running backup is a Task,
@@ -227,7 +292,7 @@ func (d *BackupDialog) show(sc *db.ServerConn, dbName string) {
 func (d *BackupDialog) Hide() {
 	d.dbListRun.Abandon()
 	d.toolRun.Abandon()
-	d.ModalDialog.Hide()
+	d.FormDialog.Hide()
 }
 
 func (d *BackupDialog) setStatusMsg(msg string, isErr bool) {
@@ -267,10 +332,10 @@ func (d *BackupDialog) autoDest() string {
 	if d.now != nil {
 		now = d.now
 	}
-	format := dump.Format(d.ddFormat.Selected())
+	format := d.format()
 	name := core.SafeFileName(dbName) + "_" + now().Format("20060102_150405") + format.Ext()
 	if format == dump.FormatPlain {
-		switch backupCompressions[d.ddCompress.Selected()].value {
+		switch d.compression() {
 		case dump.CompressGzip:
 			name += ".gz"
 		case dump.CompressLZ4:
@@ -286,11 +351,11 @@ func (d *BackupDialog) autoDest() string {
 // directory format (pg_dump runs in parallel there alone), Compression for
 // tar (never compressed; the selection falls back to Default).
 func (d *BackupDialog) applyFormatRules() {
-	format := dump.Format(d.ddFormat.Selected())
+	format := d.format()
 	d.fJobs.SetEnabled(format == dump.FormatDirectory)
 	tar := format == dump.FormatTar
 	if tar {
-		d.ddCompress.SetSelected(0)
+		d.compressChoice.Select(dump.CompressDefault)
 	}
 	d.ddCompress.SetEnabled(!tar)
 }
@@ -303,7 +368,7 @@ func (d *BackupDialog) syncForm() {
 		return
 	}
 	d.applyFormatRules()
-	db, format, comp := d.ddDatabase.Value(), d.ddFormat.Selected(), d.ddCompress.Selected()
+	db, format, comp := d.ddDatabase.Value(), d.format(), d.compression()
 	if db != d.prevDB || format != d.prevFormat || comp != d.prevCompress {
 		d.prevDB, d.prevFormat, d.prevCompress = db, format, comp
 		if strings.TrimSpace(d.fDest.Value()) == "" || d.fDest.Value() == d.lastAutoDest {
@@ -356,8 +421,8 @@ func (d *BackupDialog) setDatabaseItems(names []string) {
 	if cur != "" && !slices.Contains(names, cur) {
 		names = append([]string{cur}, names...)
 	}
-	d.ddDatabase.SetItems(names)
-	d.ddDatabase.SetSelected(max(slices.Index(names, cur), 0))
+	d.databaseChoice.SetValues(names)
+	d.databaseChoice.Select(cur)
 	d.syncForm()
 }
 
@@ -406,19 +471,13 @@ func runDump(ctx context.Context, c *dump.Client, sc *db.ServerConn, dbName stri
 	return c.Dump(ctx, co, sc.Server.Version(), dbName, o)
 }
 
-// openDropDown is whichever dropdown has its list open, or nil.
-func (d *BackupDialog) openDropDown() *widgets.DropDown {
-	dd, _ := core.OpenOverlay(d.ddDatabase, d.ddFormat, d.ddContents, d.ddCompress)
-	return dd
-}
-
 // FocusClipboardTargetAt implements core.ClipboardFocuser: a right-click on
 // one of the form's text fields focuses it. The progress view has none.
 func (d *BackupDialog) FocusClipboardTargetAt(x, y int) bool {
 	if d.mode != backupModeForm {
 		return false
 	}
-	return d.ring.FocusClipboardTargetAt(x, y)
+	return d.FormDialog.FocusClipboardTargetAt(x, y)
 }
 
 // FocusedClipboardTarget implements core.ClipboardHost: the focused text
@@ -427,7 +486,7 @@ func (d *BackupDialog) FocusedClipboardTarget() core.ClipboardTarget {
 	if d.mode != backupModeForm {
 		return nil
 	}
-	return d.ring.FocusedClipboardTarget()
+	return d.FormDialog.FocusedClipboardTarget()
 }
 
 // backupRepair finishes a task whose run panicked (safegoRepair): only

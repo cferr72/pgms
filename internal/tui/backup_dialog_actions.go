@@ -18,6 +18,9 @@ import (
 // Start Backup would run.
 const backupValidPrefix = "Valid: "
 
+// backupCancelLabel is the progress view's button that stops the backup.
+const backupCancelLabel = "Cancel Backup"
+
 // browseDest opens the file dialog on this machine's filesystem — pg_dump
 // writes where it runs, unlike SQL Server's BACKUP, which gossms browses the
 // server for.
@@ -27,7 +30,7 @@ func (d *BackupDialog) browseDest() {
 		start = d.autoDest()
 	}
 	title := "Backup Destination"
-	if dump.Format(d.ddFormat.Selected()) == dump.FormatDirectory {
+	if d.format() == dump.FormatDirectory {
 		title = "Backup Destination (a new or empty folder)"
 	}
 	d.app.fileDialog().ShowSave(title, start, func(path string) {
@@ -45,10 +48,10 @@ func (d *BackupDialog) browseDest() {
 // the field that cannot be read.
 func (d *BackupDialog) currentOptions() (dump.DumpOptions, error) {
 	o := dump.DumpOptions{
-		Format:         dump.Format(d.ddFormat.Selected()),
+		Format:         d.format(),
 		Path:           strings.TrimSpace(d.fDest.Value()),
-		Contents:       dump.Contents(d.ddContents.Selected()),
-		Compression:    backupCompressions[d.ddCompress.Selected()].value,
+		Contents:       d.contents(),
+		Compression:    d.compression(),
 		Schemas:        dump.SplitPatterns(d.fSchemas.Value()),
 		ExcludeSchemas: dump.SplitPatterns(d.fExSchemas.Value()),
 		Tables:         dump.SplitPatterns(d.fTables.Value()),
@@ -140,16 +143,18 @@ func (d *BackupDialog) runBackup(o dump.DumpOptions) {
 	task.Progress, task.Message = -1, "Starting "+c.String()+"..."
 	d.task, d.taskResult = task, nil
 	d.taskDB = dbName
-	d.taskFormat = backupFormats[o.Format]
+	d.taskFormat = backupFormatLabel(o.Format)
 	d.taskDest = o.Path
 	d.lastDir = filepath.Dir(o.Path)
 	d.mode = backupModeProgress
-	d.btnFocus = 0
+	d.CancelMouseDrag()
+	d.Form.Focus(false)
+	d.SetButtonGroup(progressButtonGroup(task, backupCancelLabel, d.Hide))
 	d.SetTitle("Back Up Database - Progress")
 
 	entry := config.BackupRecord{Server: sc.ClusterKey(), ServerLabel: sc.Address(), Database: dbName,
 		User: sc.User(), Kind: config.BackupKindDatabase, Format: o.Format.String(),
-		Contents: strings.ToLower(backupContents[o.Contents]), Path: o.Path, Client: c.String()}
+		Contents: strings.ToLower(backupContentsLabel(o.Contents)), Path: o.Path, Client: c.String()}
 	a.safegoRepair("the backup", a.backupRepair(task), func() {
 		p := &throttledProgress{post: func(msg string) { a.tasks.Progress(task, -1, msg) }}
 		tables := 0
@@ -190,28 +195,4 @@ func (d *BackupDialog) backupDoneMessage(t *Task) string {
 		}
 	}
 	return msg
-}
-
-// progressButtons is the progress view's button row: Hide keeps the backup
-// running without the dialog; once it has finished only Close remains.
-func (d *BackupDialog) progressButtons() []string {
-	if d.task != nil && d.task.Done {
-		return []string{"Close"}
-	}
-	return []string{"Hide", "Cancel Backup"}
-}
-
-func (d *BackupDialog) doFormButton() {
-	switch d.btnFocus {
-	case 0:
-		d.startBackup()
-	case 1:
-		d.validate()
-	case 2:
-		d.Hide()
-	}
-}
-
-func (d *BackupDialog) doProgressButton() {
-	runProgressButton(d.task, d.btnFocus, d.Hide)
 }

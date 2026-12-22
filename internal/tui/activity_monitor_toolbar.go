@@ -1,9 +1,11 @@
 package tui
 
 import (
+	"slices"
 	"time"
 
 	"github.com/radix29/pgms/internal/tui/dashboard"
+	"github.com/radix29/tuikit/containers"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/widgets"
 )
@@ -25,13 +27,8 @@ func (am *ActivityMonitor) buildTools() {
 		refresh.Disabled = true
 		refresh.Reason = "Not connected"
 	}
-	for i, label := range f.rateLabels {
-		am.tools.Cells = append(am.tools.Cells, controls.ToolCell{
-			Label:    label,
-			Selected: i == f.rateIdx,
-			Disabled: !am.rateEnabled(),
-			Action:   func() { am.setRate(i) },
-		})
+	if err := am.rateChoice.AppendInline(&am.tools); err != nil {
+		am.app.setStatus(err.Error())
 	}
 	if f.stopped() {
 		// A stopped collector leaves nothing to pause; Retry is the one
@@ -49,6 +46,24 @@ func (am *ActivityMonitor) buildTools() {
 	}
 	am.layoutTools()
 	am.syncLoading()
+}
+
+// bindRateChoice binds the toolbar's rate cells to the active feed's accepted
+// rate (gossms 20534d0): the cells act on a rate, not a position, and only
+// while the tab and panel they were drawn for keep the feed (setTab and
+// SetActive retire them; the next draw offers fresh ones).
+func (am *ActivityMonitor) bindRateChoice() {
+	am.rateChoice.SetConfig(containers.ChoiceConfig[time.Duration]{
+		Values:  func() []time.Duration { return am.feed().rates },
+		Current: func() (time.Duration, bool) { return am.feed().rate(), true },
+		Label: func(rate time.Duration) string {
+			f := am.feed()
+			return f.rateLabels[slices.Index(f.rates, rate)]
+		},
+		Enabled: func(time.Duration) bool { return am.rateEnabled() },
+		Choose:  func(rate time.Duration) { am.setRate(slices.Index(am.feed().rates, rate)) },
+		Context: func() any { return am.feed() },
+	})
 }
 
 // rateEnabled reports whether the active feed's rate may change: the toolbar's

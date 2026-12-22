@@ -41,6 +41,11 @@ type explorerNode struct {
 	// a result arriving after a newer fetch started drops itself, and the
 	// superseded fetch is cancelled outright. See latest.
 	load latest
+
+	// detailsStale marks a relation's part folder (Columns, Indexes…) that an
+	// invalidation of Details left the tree's copy of out of date; the next
+	// Details drill into it reloads it first.
+	detailsStale bool
 }
 
 // snapshot returns a detached copy of n carrying only what a loader reads:
@@ -71,7 +76,7 @@ type ObjectExplorer struct {
 
 	// drill is an Object Explorer Details double-click waiting for its
 	// folder's children to load (detail_browser_drill.go); a selection the
-	// user makes meanwhile drops it.
+	// user makes meanwhile, or a collapse above it, drops it.
 	drill *drillHint
 
 	// follow is a rename's or Move to Schema's forwarding address (Follow),
@@ -106,6 +111,11 @@ func NewObjectExplorer(app *App) *ObjectExplorer {
 	// theme (gossms 30e0c2b, 9c4c5a4).
 	oe.view.SetConnectedBranches(oe.connectedBranches())
 	oe.tree = controls.NewTreeModel[*explorerNode](oe.view)
+	collapse := oe.view.OnCollapse
+	oe.view.OnCollapse = func(id controls.TreeNodeID) {
+		oe.dropDrillUnder(id)
+		collapse(id)
+	}
 	oe.tree.Row = oe.row
 	oe.tree.Placeholder = func(*explorerNode) controls.TreeNode {
 		return controls.TreeNode{Label: "Loading...", Icon: oe.icon(nodeData{Type: NodeLoading}, false)}
@@ -311,8 +321,48 @@ func (oe *ObjectExplorer) Reload(n *explorerNode) {
 		}
 	}
 	n.flat = nil
+	// A collapsed node's reload starts no fetch to supersede one in flight.
+	n.load.Abandon()
 	oe.tree.Reload(n)
 	oe.app.detailBrowser.Invalidate(oe.app, n)
+	n.detailsStale = false // just replaced
+}
+
+// dropDrillUnder drops a pending drill into the node id or below it: the
+// user collapsed where it was going, and its load landing would open that
+// again (gossms 0b0fbee).
+func (oe *ObjectExplorer) dropDrillUnder(id controls.TreeNodeID) {
+	if oe.drill == nil {
+		return
+	}
+	for n := oe.drill.parent; n != nil; n = n.Parent {
+		if n.ID() == id {
+			oe.drill = nil
+			return
+		}
+	}
+}
+
+// staleDetailFolders marks the loaded part folders match takes: Details
+// reads them again now, the tree not until its own Refresh, so a drill from a
+// new row would find no child.
+func (oe *ObjectExplorer) staleDetailFolders(match func(*explorerNode) bool) {
+	var walk func(*explorerNode)
+	walk = func(n *explorerNode) {
+		if n.Retired() {
+			return
+		}
+		if n.data.Relation != 0 && isContainerNode(n.data.Type) {
+			n.detailsStale = n.detailsStale || match(n)
+			return
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	for _, r := range oe.tree.Roots() {
+		walk(r)
+	}
 }
 
 // ReloadFolders reloads every node of sc's tree that match accepts, without
@@ -466,6 +516,7 @@ func (oe *ObjectExplorer) row(n *explorerNode, depth int) controls.TreeNode {
 // handleSelect is a selection the user made, which drops a pending Details
 // drill-down: they moved on.
 func (oe *ObjectExplorer) handleSelect(n *explorerNode) {
+	oe.app.schemaMoveRun.Abandon()
 	oe.drill = nil
 	oe.follow = nil // the user moved on; the selection is no longer the write's
 	oe.app.onNodeSelected(n)

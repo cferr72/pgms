@@ -11,26 +11,35 @@ import (
 )
 
 // detail_browser_table_summary.go is what the composite Table Details shows
-// beside its folders (gossms's detail_browser_table_summary.go at
+// above its folders (gossms's detail_browser_table_summary.go at
 // 1613e24866d7, 7a4eea0): the table's metrics as Property/Value rows. SQL
 // Server's reserved/unused pages and Fabric's health metrics have no
 // PostgreSQL counterpart; a table's are its column count, the statistics
 // system's live and dead row estimates and last maintenance, and its sizes
 // on disk.
 
-// tableSummaryRows is node's metrics. Never fails: a read that does not
-// answer shows N/A in its rows, and a table that cannot be read at all
-// says why in a Status row. Called off the UI goroutine with a snapshot.
-func tableSummaryRows(ctx context.Context, sc *dbconn.ServerConn, node *explorerNode) [][]string {
+// tableSummaryRows is node's metrics. A read that does not answer shows N/A
+// in its rows, and a table that cannot be read at all says why in a Status
+// row; the error returned is the transient one among them, if any, which
+// keeps the rows out of the cache. Called off the UI goroutine with a
+// snapshot.
+func tableSummaryRows(ctx context.Context, sc *dbconn.ServerConn, node *explorerNode) ([][]string, error) {
 	n := node.data
 	rows := [][]string{{"Name", n.Name}, {"Schema", n.Schema}}
 	t, err := sc.Server.DatabaseRef(n.DBName).TableByName(ctx, n.Schema, n.Name)
 	if err != nil {
-		return append(rows, []string{"Status", displayError(err).Error()})
+		return append(rows, []string{"Status", displayError(err).Error()}), err
+	}
+	var transient error
+	failed := func(err error) bool {
+		if summaryRetryable(err) {
+			transient = err
+		}
+		return err != nil
 	}
 	rows = append(rows, []string{"Owner", t.Owner})
 	columns := unavailableValue
-	if cols, err := t.Columns(ctx); err == nil {
+	if cols, err := t.Columns(ctx); !failed(err) {
 		columns = strconv.Itoa(len(cols))
 	}
 	rows = append(rows, []string{"Columns", columns})
@@ -41,24 +50,25 @@ func tableSummaryRows(ctx context.Context, sc *dbconn.ServerConn, node *explorer
 	if t.IsPartitioned() {
 		// Its own counts and sizes are nothing: its rows are its partitions'.
 		return append(rows, []string{"Partition Key", t.PartitionKey},
-			[]string{"Rows (est.)", partitionedValue}, []string{"Total Size", partitionedValue})
+			[]string{"Rows (est.)", partitionedValue}, []string{"Total Size", partitionedValue}), transient
 	}
 
 	live, dead, vacuumed, analyzed := unavailableValue, unavailableValue, unavailableValue, unavailableValue
-	if st, err := t.Stats(ctx); err == nil {
+	if st, err := t.Stats(ctx); !failed(err) {
 		live, dead = core.FormatThousands(st.LiveTuples), core.FormatThousands(st.DeadTuples)
 		vacuumed, analyzed = lastRun(st.LastVacuum, st.LastAutovacuum), lastRun(st.LastAnalyze, st.LastAutoanalyze)
 	}
 	rows = append(rows, []string{"Rows (est.)", live}, []string{"Dead Rows (est.)", dead})
 	size, err := t.Size(ctx)
+	unsized := failed(err)
 	for i, label := range tableSizeColumns {
 		value := unavailableValue
-		if err == nil {
+		if !unsized {
 			value = core.FormatBytes([]int64{size.Data, size.Indexes, size.Total}[i])
 		}
 		rows = append(rows, []string{label, value})
 	}
-	return append(rows, []string{"Last Vacuum", vacuumed}, []string{"Last Analyze", analyzed})
+	return append(rows, []string{"Last Vacuum", vacuumed}, []string{"Last Analyze", analyzed}), transient
 }
 
 // unavailableValue is a metric whose read did not answer.

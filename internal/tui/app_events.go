@@ -9,11 +9,17 @@ import (
 
 // handleKey processes keyboard events; returns true to quit.
 func (a *App) handleKey(ev *tcell.EventKey) (quit bool) {
+	// A key ends an Object Explorer drag, even if what it opens is closed again
+	// before the button is released (gossms e1059aa).
+	a.drag.Cancel()
+	if !a.schemaMoveRun.Idle() {
+		a.schemaMoveRun.Abandon()
+	}
 	// A key between two clicks on Details' /.. row makes them no
 	// double-click (gossms 8032d32).
 	if db := a.detailBrowser; db != nil {
 		db.grid.ResetParentClickPair()
-		if p := db.objectPane; p != nil && p.child != nil {
+		if p := db.objectPane; p != nil {
 			p.child.grid.ResetParentClickPair()
 		}
 	}
@@ -223,6 +229,11 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		a.gestureOwner.Release()
 	}
 	freshPress := a.buttonPress.Fresh(ev)
+	// New input abandons Move to Schema's pending list; the rest of the press
+	// that asked for it does not.
+	if !a.schemaMoveRun.Idle() && (freshPress || ev.Buttons()&^tcell.Button1 != tcell.ButtonNone) {
+		a.schemaMoveRun.Abandon()
+	}
 	// Another button, or a fresh press off Details' grid (or with a popup
 	// over it), breaks a /.. double-click in two.
 	if db := a.detailBrowser; db != nil {
@@ -237,7 +248,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			}
 		}
 		reset(db)
-		if p := db.objectPane; p != nil && p.child != nil {
+		if p := db.objectPane; p != nil {
 			reset(p.child)
 		}
 	}
@@ -261,6 +272,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	// they see as a fresh press, so a resend could activate a button on a dialog a
 	// menu action just opened. Releases still pass so latches reset.
 	if a.gestureOverlay.Drop(ev, freshPress, a.overlaySnapshot) {
+		a.drag.Cancel()
 		return
 	}
 
@@ -352,15 +364,19 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		if a.panels.Focused() {
 			a.focusExplorer()
 		}
+		// Read before the press acts: collapsing a node can scroll another row
+		// under the pointer.
+		var pressed *explorerNode
+		if freshPress {
+			pressed = a.explorer.NodeAt(mx, my)
+		}
 		a.explorer.HandleMouse(ev)
 		// Armed from what the press hit (NodeAt), only on a fresh press. Selected()
 		// may be a node never touched (a press on the scrollbar, border or blank
 		// space leaves the selection), and arming from it drags the wrong object
 		// and kills the scrollbar drag.
-		if freshPress {
-			if n := a.explorer.NodeAt(mx, my); n != nil && isDraggableNode(n.data.Type) {
-				a.drag.Arm(n, mx, my)
-			}
+		if pressed != nil && !pressed.Retired() && isDraggableNode(pressed.data.Type) {
+			a.drag.Arm(pressed, mx, my)
 		}
 		return
 	}
@@ -401,6 +417,7 @@ const (
 // So the top overlay gets the release first, then every latch owner regardless.
 // Off-bounds, each only resets.
 func (a *App) routeRelease(ev *tcell.EventMouse) {
+	allowDrop := a.overlaySnapshot() == (overlayStack{})
 	// Every open dialog gets the release, bottom to top, not only the front one
 	// (dialogs.Stack.HandleMouse): a dialog that opened a nested one from a button
 	// press never saw its release while the child was up.
@@ -416,9 +433,9 @@ func (a *App) routeRelease(ev *tcell.EventMouse) {
 	a.modals.HandleMouse(modalEv)
 
 	// Complete a pending Object Explorer drop only if the drag started (moved
-	// past the threshold) and nothing modal opened mid-drag. Release disarms it
+	// past the threshold) and no dialog, menu or popup is open. Release disarms it
 	// either way; armed, it swallows all later mouse events.
-	if n, started := a.drag.Release(); started && a.modals.Top() == nil {
+	if n, started := a.drag.Release(); started && allowDrop {
 		mx, my := ev.Position()
 		a.dropExplorerNode(n, mx, my)
 	}
@@ -431,16 +448,27 @@ func (a *App) routeRelease(ev *tcell.EventMouse) {
 	if a.modals.Top() != nil || a.contextMenu.OverlayActive() {
 		base = core.ReleaseNowhere(ev)
 	}
-	a.menuBar.HandleMouse(base)
+	// An open main menu or panel popup is an overlay too: only it sees the
+	// position, and the closed menu bar's headers stay unlit under a popup
+	// (gossms e1059aa, e6c9e0c).
+	menuOpen, popupOpen := a.menuBar.OverlayActive(), a.panels.OverlayActive()
+	menuEv, panelEv := base, base
+	if popupOpen && !menuOpen {
+		menuEv = core.ReleaseNowhere(base)
+	}
+	// Panels never laid out (a start below the minimum size) take no
+	// position.
+	if menuOpen || a.panels.Bounds().W <= 0 {
+		panelEv = core.ReleaseNowhere(base)
+	}
+	if menuOpen || popupOpen {
+		base = core.ReleaseNowhere(base)
+	}
+	a.menuBar.HandleMouse(menuEv)
 	a.toolbar.HandleMouse(base)
 	a.explorerSplit.HandleMouse(base)
 	a.explorer.HandleMouse(base)
-	// Panels never laid out (a start below the minimum size) take no
-	// position.
-	if a.panels.Bounds().W <= 0 {
-		base = core.ReleaseNowhere(base)
-	}
-	a.panels.HandleMouse(base)
+	a.panels.HandleMouse(panelEv)
 }
 
 // routeGesture delivers a held-Button1 event to the arming region. ownerMenuRow
@@ -476,7 +504,7 @@ func (a *App) overlaySnapshot() overlayStack {
 	return overlayStack{
 		dialog:      a.modals.Top(),
 		contextMenu: a.contextMenu.OverlayActive(),
-		menuBar:     a.menuBar.OverlayActive(),
+		menuBar:     a.menuBar != nil && a.menuBar.OverlayActive(),
 		panels:      a.panels.OverlayActive(),
 	}
 }

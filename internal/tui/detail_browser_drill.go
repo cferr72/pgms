@@ -25,6 +25,44 @@ type drillHint struct {
 	// next, when set, takes the child found in place of selecting it: an
 	// embedded grid's drill, which first finds its folder (drillIntoRow).
 	next func(*explorerNode)
+	// source is the pane the drill came from, sourceRow and sourceRevision
+	// its cursor and rows then, and panelsFocused where the keys went: a drill
+	// that lands after any of them changed was superseded (landDrill).
+	source         *DetailBrowser
+	sourceRow      int
+	sourceRevision uint64
+	panelsFocused  bool
+}
+
+// detailParent is the tree node above the one Details shows, nil at a
+// server root, for a node the tree no longer holds, or off a live
+// connection.
+func (a *App) detailParent(db *DetailBrowser) *explorerNode {
+	node := db.currentNode
+	if node == nil || node.Parent == nil || !a.treeNodeLive(node) || !a.treeNodeLive(node.Parent) {
+		return nil
+	}
+	return node.Parent
+}
+
+// treeNodeLive reports whether n is still the tree's node, not a retired
+// copy or a pane's own folder node, and its connection is open.
+func (a *App) treeNodeLive(n *explorerNode) bool {
+	if n == nil || n.Retired() {
+		return false
+	}
+	current, ok := a.explorer.tree.ByID(n.ID())
+	return ok && current == n && isConnected(resolveConn(n))
+}
+
+// enterDetailRow is drillIntoRow for a key or a double-click: only while the
+// node the pane shows (an embedded folder's object) is the tree's own.
+func (a *App) enterDetailRow(db *DetailBrowser, row int) bool {
+	target := db.currentNode
+	if target != nil && db.embedded {
+		target = target.Parent
+	}
+	return a.treeNodeLive(target) && a.drillIntoRow(db, row)
 }
 
 // drillIntoRow navigates the tree into the child Details row row stands for,
@@ -34,6 +72,13 @@ func (a *App) drillIntoRow(db *DetailBrowser, row int) bool {
 	if match == nil {
 		return false
 	}
+	// Wherever the drill waits, it waits for this pane's row.
+	sourced := func() {
+		if h := a.explorer.drill; h != nil {
+			h.source, h.sourceRow, h.sourceRevision = db, db.grid.SelectedRow(), db.rowRevision
+		}
+	}
+	defer sourced()
 	if !db.embedded {
 		a.explorer.DrillInto(db.currentNode, match)
 		return true
@@ -42,17 +87,16 @@ func (a *App) drillIntoRow(db *DetailBrowser, row int) bool {
 	// drill finds the tree's folder under the live object, then the child
 	// in it (gossms 7a4eea0).
 	folder := db.currentNode
-	owner := folder.Parent
-	if owner == nil || owner.Retired() {
-		return false
-	}
-	if live, ok := a.explorer.tree.ByID(owner.ID()); !ok || live != owner {
+	if !a.treeNodeLive(folder.Parent) {
 		return false
 	}
 	key := folder.data.key()
-	a.explorer.drillInto(owner,
+	a.explorer.drillInto(folder.Parent,
 		func(n *explorerNode) bool { return n.data.key() == key },
-		func(real *explorerNode) { a.explorer.DrillInto(real, match) })
+		func(real *explorerNode) {
+			a.explorer.DrillInto(real, match)
+			sourced()
+		})
 	return true
 }
 
@@ -88,8 +132,9 @@ func (db *DetailBrowser) drillMatch(row int) func(*explorerNode) bool {
 		key = new(obj.key())
 	}
 	return func(c *explorerNode) bool {
-		if key != nil && c.data.key() == *key {
-			return true
+		// A named object is its key alone: another's label may read the same.
+		if key != nil {
+			return c.data.key() == *key && (key.Name != "" || c.label == label)
 		}
 		return c.label == label
 	}
@@ -98,8 +143,9 @@ func (db *DetailBrowser) drillMatch(row int) func(*explorerNode) bool {
 // DrillInto selects the child of parent that match picks, expanding parent
 // (and the schema group holding the child) on the way. When parent's children
 // aren't loaded it starts the load and selects the child once it lands
-// (SetChildren); a selection the user makes meanwhile cancels that. No child
-// matching leaves the selection on parent.
+// (SetChildren); a selection the user makes meanwhile, or collapsing parent
+// or a node above it, cancels that. No child matching leaves the selection on
+// parent.
 func (oe *ObjectExplorer) DrillInto(parent *explorerNode, match func(*explorerNode) bool) {
 	oe.drillInto(parent, match, nil)
 }
@@ -108,11 +154,17 @@ func (oe *ObjectExplorer) DrillInto(parent *explorerNode, match func(*explorerNo
 // place of selecting it.
 func (oe *ObjectExplorer) drillInto(parent *explorerNode, match func(*explorerNode) bool, next func(*explorerNode)) {
 	oe.drill = nil
+	if parent.detailsStale {
+		// The pane lists what the tree has not read yet.
+		parent.detailsStale = false
+		parent.load.Abandon()
+		oe.tree.Reload(parent)
+	}
 	if parent.Loaded {
 		oe.selectDrillChild(parent, match, next)
 		return
 	}
-	oe.drill = &drillHint{parent: parent, match: match, next: next}
+	oe.drill = &drillHint{parent: parent, match: match, next: next, panelsFocused: oe.app.panels.Focused()}
 	if !parent.Expanded {
 		oe.tree.Expand(parent)
 	}
@@ -120,13 +172,24 @@ func (oe *ObjectExplorer) drillInto(parent *explorerNode, match func(*explorerNo
 	// finishes the drill when it lands.
 }
 
-// landDrill finishes a pending DrillInto once n's children are in the tree.
+// landDrill finishes a pending DrillInto once n's children are in the tree,
+// unless the user moved on meanwhile: the focus went to the other half (gossms
+// 5b38094), a dialog, menu or popup opened (7fa6e0a), or the row it came from
+// is no longer the pane's cursor over the same rows (cc9674c). The children
+// stay loaded.
 func (oe *ObjectExplorer) landDrill(n *explorerNode) {
 	h := oe.drill
 	if h == nil || h.parent != n {
 		return
 	}
 	oe.drill = nil
+	oe.app.modals.Sync()
+	if oe.app.panels.Focused() != h.panelsFocused || oe.app.overlaySnapshot() != (overlayStack{}) {
+		return
+	}
+	if h.source != nil && (h.source.grid.SelectedRow() != h.sourceRow || h.source.rowRevision != h.sourceRevision) {
+		return
+	}
 	oe.selectDrillChild(n, h.match, h.next)
 }
 

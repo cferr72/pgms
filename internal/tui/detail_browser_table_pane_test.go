@@ -97,21 +97,33 @@ func assertDrawsInside(t *testing.T, db *DetailBrowser) {
 
 func paneKey(k tcell.Key) *tcell.EventKey { return tcell.NewEventKey(k, "", tcell.ModNone) }
 
-// A table's Details is the composite: its folders in a narrow selector
-// beside its metrics, the first folder listed by the embedded grid below,
-// a folder selected in the selector listed there, F5 keeping the folder
-// selected, Tab cycling the selector and the grid and leaving the last for
-// Object Explorer, and leaving the table dropping it all.
+// ctrlKey is k with Ctrl.
+func ctrlKey(k tcell.Key) *tcell.EventKey { return tcell.NewEventKey(k, "", tcell.ModCtrl) }
+
+// selectFolderTab switches p to folder tab i and waits for its listing.
+func selectFolderTab(t *testing.T, a *App, p *objectDetailPane, i int) {
+	t.Helper()
+	p.tabs.SetActiveIndex(i)
+	drainUntil(t, a, func() bool {
+		return p.child.currentNode != nil && p.child.currentNode.data.key() == p.tabFolders[i].key() && p.child.run.Idle()
+	}, "folder "+p.tabs.Labels[i])
+}
+
+// A table's Details is the composite: its metrics as a form above a tab per
+// folder, the first folder listed by the embedded grid, Ctrl+PgDn listing
+// the next from any part, F5 keeping the folder selected, Tab going from the
+// metrics to the grid and out to Object Explorer, and leaving the table
+// dropping it all (gossms 8953d7e).
 func TestTableDetailsComposite(t *testing.T) {
 	f := compositeFake(t)
 	a, db, node := showComposite(t, f, nodeData{Type: NodeTable, Schema: "app", Name: "orders"})
 	p := db.objectPane
-	if p == nil || p.child == nil || p.definition != nil {
+	if p == nil || p.tabs == nil || p.definition != nil {
 		t.Fatalf("pane %+v: want a table composite", p)
 	}
 	want := []string{"Columns", "Constraints", "Indexes", "Triggers", "Policies", "Rules", "Statistics"}
-	if got := column(db, "Name"); !slices.Equal(got, want) {
-		t.Errorf("selector %q, want %q", got, want)
+	if got := p.tabs.Labels; !slices.Equal(got, want) {
+		t.Errorf("tabs %q, want %q", got, want)
 	}
 	if c := p.child.currentNode; c.data.Type != NodeColumns || c.Parent != node || c.data.Name != "orders" {
 		t.Errorf("child shows %+v, want the table's Columns", c.data)
@@ -126,17 +138,19 @@ func TestTableDetailsComposite(t *testing.T) {
 		}
 	}
 
-	if r := db.grid.Bounds(); r.W != objectSelectorWidth || r.Y != 1 || p.propsRect.X != r.X+r.W+1 {
-		t.Errorf("selector %v, summary %v: want a %d-wide selector, the summary beside it", r, p.propsRect, objectSelectorWidth)
+	if g, s := db.grid.Bounds(), p.summary.Bounds(); g.H != 0 || s != p.propsRect || s.Y != 1 || s.W != 100 {
+		t.Errorf("own grid %v, summary %v: want no grid and a full-width summary under the title", g, s)
 	}
-	if c := p.child.frame.Bounds(); c.Y <= db.grid.Bounds().Bottom() || c.Bottom() > db.frame.Bounds().Bottom() {
-		t.Errorf("child %v not below the selector in %v", c, db.frame.Bounds())
+	if strip, c := p.tabs.Rects().Tabs, p.child.Bounds(); strip.H != 1 || strip.Y <= p.propsRect.Bottom() || c.Y < strip.Bottom() || c.Bottom() > 30 {
+		t.Errorf("summary %v, strip %v, child %v: want them one under the other", p.propsRect, strip, c)
 	}
 	assertDrawsInside(t, db)
 
 	db.SetActive(true)
 	for range 3 {
-		db.HandleKey(paneKey(tcell.KeyDown))
+		if !db.HandleKey(ctrlKey(tcell.KeyPgDn)) {
+			t.Fatal("Ctrl+PgDn was not the folder tabs'")
+		}
 	}
 	drainUntil(t, a, func() bool {
 		c := p.child.currentNode
@@ -149,26 +163,28 @@ func TestTableDetailsComposite(t *testing.T) {
 
 	db.HandleKey(paneKey(tcell.KeyF5))
 	waitComposite(t, a, db)
-	if db.objectPane != p || p.child.currentNode != triggers || db.grid.SelectedRow() != 3 {
-		t.Errorf("F5 moved the composite: pane kept %v, folder %v, row %d", db.objectPane == p, p.child.currentNode.label, db.grid.SelectedRow())
+	if db.objectPane != p || p.child.currentNode != triggers || p.tabs.ActiveIndex() != 3 {
+		t.Errorf("F5 moved the composite: pane kept %v, folder %v, row %d", db.objectPane == p, p.child.currentNode.label, p.tabs.ActiveIndex())
 	}
 
-	if !db.HandleKey(paneKey(tcell.KeyTab)) || p.focused != objectChild || !p.child.active || db.grid.Focused() {
-		t.Error("Tab from the selector did not focus the child grid alone")
-	}
-	if db.HandleKey(paneKey(tcell.KeyTab)) || p.focused != objectSelector {
-		t.Error("Tab from the last part kept the focus in the panel")
-	}
-	if db.HandleKey(paneKey(tcell.KeyBacktab)) || p.focused != objectChild {
-		t.Error("Shift+Tab from the first part kept the focus in the panel")
-	}
+	focused := func() objectDetailZone { return p.focusGroup.Selected() }
 	db.FocusEntry(false)
-	if p.focused != objectSelector {
-		t.Error("Tab entry did not land on the selector")
+	if focused() != objectSummary || !p.summary.Focused() || p.child.active {
+		t.Error("Tab entry did not land on the metrics alone")
 	}
 	db.FocusEntry(true)
-	if p.focused != objectChild {
-		t.Error("Shift+Tab entry did not land on the child grid")
+	if focused() != objectChild || !p.child.active || p.summary.Focused() || db.grid.Focused() {
+		t.Error("Shift+Tab entry did not land on the folder grid alone")
+	}
+	if db.HandleKey(paneKey(tcell.KeyTab)) {
+		t.Error("Tab from the last part kept the focus in the panel")
+	}
+	db.FocusEntry(true)
+	if !db.HandleKey(paneKey(tcell.KeyBacktab)) || focused() != objectSummary {
+		t.Error("Shift+Tab from the folder grid did not reach the metrics")
+	}
+	if db.HandleKey(paneKey(tcell.KeyBacktab)) {
+		t.Error("Shift+Tab from the first part kept the focus in the panel")
 	}
 
 	db.ShowNodeDetails(a, nil)
@@ -177,10 +193,10 @@ func TestTableDetailsComposite(t *testing.T) {
 	}
 }
 
-// A view's composite has its definition beside the selector, read as
+// A view's composite has its definition above the folder tabs, read as
 // pgmo scripts it; the definition takes the clipboard while focused, keeps
-// its selection across an unchanged Refresh, and Tab runs selector,
-// definition, child.
+// its selection across an unchanged Refresh, and Tab runs definition, folder
+// grid.
 func TestViewDetailsComposite(t *testing.T) {
 	f := pgmotest.New(t)
 	d := f.Database("appdb")
@@ -188,11 +204,11 @@ func TestViewDetailsComposite(t *testing.T) {
 	d.On("FROM pg_catalog.pg_attribute a", rowsOf(nil))
 	a, db, _ := showComposite(t, f, nodeData{Type: NodeView, Schema: "app", Name: "v"})
 	p := db.objectPane
-	if p == nil || p.child == nil || p.definition == nil {
+	if p == nil || p.tabs == nil || p.definition == nil {
 		t.Fatalf("pane %+v: want a view composite", p)
 	}
-	if got := column(db, "Name"); !slices.Equal(got, []string{"Columns", "Triggers", "Rules"}) {
-		t.Errorf("selector %q", got)
+	if got := p.tabs.Labels; !slices.Equal(got, []string{"Columns", "Triggers", "Rules"}) {
+		t.Errorf("tabs %q", got)
 	}
 	drainUntil(t, a, func() bool { return p.definitionSource != "" }, "the definition")
 	const want = "CREATE VIEW app.v AS\nSELECT 1 AS one;"
@@ -205,12 +221,13 @@ func TestViewDetailsComposite(t *testing.T) {
 	assertDrawsInside(t, db)
 
 	db.SetActive(true)
+	db.FocusEntry(true)
 	if db.FocusedClipboardTarget() == core.ClipboardTarget(p.definition) {
 		t.Error("the unfocused definition took the clipboard")
 	}
-	db.HandleKey(paneKey(tcell.KeyTab))
-	if p.focused != objectDefinition || !p.definition.Focused() || db.FocusedClipboardTarget() != core.ClipboardTarget(p.definition) {
-		t.Error("Tab from the selector did not give the definition the focus and the clipboard")
+	db.HandleKey(paneKey(tcell.KeyBacktab))
+	if p.focusGroup.Selected() != objectDefinition || !p.definition.Focused() || db.FocusedClipboardTarget() != core.ClipboardTarget(p.definition) {
+		t.Error("Shift+Tab from the folder grid did not give the definition the focus and the clipboard")
 	}
 	p.definition.SelectAll()
 	db.HandleKey(paneKey(tcell.KeyF5))
@@ -219,12 +236,11 @@ func TestViewDetailsComposite(t *testing.T) {
 	if p.definition.SelectedText() != want {
 		t.Error("an unchanged Refresh dropped the definition's selection")
 	}
-	db.HandleKey(paneKey(tcell.KeyTab))
-	if p.focused != objectChild {
-		t.Error("Tab from the definition did not reach the child grid")
+	if !db.HandleKey(paneKey(tcell.KeyTab)) || p.focusGroup.Selected() != objectChild {
+		t.Error("Tab from the definition did not reach the folder grid")
 	}
-	if db.HandleKey(paneKey(tcell.KeyTab)) || p.focused != objectSelector {
-		t.Error("Tab from the child grid kept the focus in the panel")
+	if db.HandleKey(paneKey(tcell.KeyTab)) {
+		t.Error("Tab from the folder grid kept the focus in the panel")
 	}
 }
 
@@ -316,7 +332,7 @@ func TestCompositeBatchesInvalidations(t *testing.T) {
 	}
 }
 
-// A failed folder read shows its error in the selector and the summary and
+// A failed folder read shows its error in the summary and
 // empties the child; a node of the same connection disconnected says so.
 func TestCompositeShowsItsFailure(t *testing.T) {
 	f := pgmotest.New(t)
@@ -362,10 +378,7 @@ func TestEmbeddedDrillFindsTheTreeFolder(t *testing.T) {
 	waitComposite(t, a, db)
 	p := db.objectPane
 	db.SetActive(true)
-	for range 3 {
-		db.HandleKey(paneKey(tcell.KeyDown))
-	}
-	drainUntil(t, a, func() bool { return p.child.currentNode.data.Type == NodeTriggers && p.child.run.Idle() }, "Triggers")
+	selectFolderTab(t, a, p, 3)
 	if p.child.currentNode == triggers {
 		t.Fatal("the composite listed the tree's own folder node")
 	}
@@ -379,7 +392,7 @@ func TestEmbeddedDrillFindsTheTreeFolder(t *testing.T) {
 		_, known := sc.CachedDatabasePrivileges("appdb")
 		// The drill's selection reloads the Details pane; no read may be in
 		// flight when the fake closes.
-		return known && db.run.Idle() && (db.objectPane == nil || db.objectPane.child == nil || db.objectPane.child.run.Idle())
+		return known && db.run.Idle() && (db.objectPane == nil || db.objectPane.child.run.Idle())
 	}, "the database privilege probe and the Details reload")
 }
 
@@ -412,28 +425,29 @@ func TestDetailsGridShowingNoRowRefusesKeys(t *testing.T) {
 	}
 }
 
-// The composite's folder selector, shrunk until it shows no row, refuses
-// the arrow that would show another folder unseen; grown back, it acts.
-func TestCompositeSelectorShowingNoRowRefusesKeys(t *testing.T) {
+// A composite too short for the tab strip does not switch folders unseen;
+// grown back, it does.
+func TestCompositeHiddenTabsRefuseKeys(t *testing.T) {
 	f := compositeFake(t)
 	a, db, _ := showComposite(t, f, nodeData{Type: NodeTable, Schema: "app", Name: "orders"})
 	p := db.objectPane
-	p.setFocus(objectSelector)
-	for h := 30; h > 1 && db.grid.Bounds().H > 3; h-- {
-		db.SetBounds(0, 0, 100, h)
+	db.SetActive(true)
+	db.SetBounds(0, 0, 100, 7) // the title row, then a body of 6
+	if p.tabs.Rects().Tabs.H != 0 {
+		t.Fatalf("fixture still shows the strip: %+v", p.tabs.Rects())
 	}
-	if db.grid.Bounds().H > 3 {
-		t.Fatalf("the selector never shrank below a data row: %v", db.grid.Bounds())
-	}
-	if db.HandleKey(paneKey(tcell.KeyDown)) || p.child.currentNode.data.Type != NodeColumns {
-		t.Fatalf("a selector showing no row moved to %v", p.child.currentNode.data.Type)
+	for _, zone := range []objectDetailZone{objectSummary, objectChild} {
+		p.focusGroup.Select(zone)
+		if db.HandleKey(ctrlKey(tcell.KeyPgDn)); p.child.currentNode.data.Type != NodeColumns {
+			t.Fatalf("hidden tabs moved to %v from zone %v", p.child.currentNode.data.Type, zone)
+		}
 	}
 	db.SetBounds(0, 0, 100, 30)
-	if !db.HandleKey(paneKey(tcell.KeyDown)) {
-		t.Fatal("a visible selector refused Down")
+	if !db.HandleKey(ctrlKey(tcell.KeyPgDn)) {
+		t.Fatal("visible tabs refused Ctrl+PgDn")
 	}
 	waitComposite(t, a, db)
 	if p.child.currentNode.data.Type != NodeConstraints {
-		t.Errorf("Down showed %v, want Constraints", p.child.currentNode.data.Type)
+		t.Errorf("Ctrl+PgDn showed %v, want Constraints", p.child.currentNode.data.Type)
 	}
 }

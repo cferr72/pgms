@@ -200,11 +200,11 @@ func TestActivityMonitorScrollingReportsWhatItDid(t *testing.T) {
 	if !amKey(am, tcell.KeyRight) {
 		t.Error("scrolling right inside a canvas wider than the viewport did nothing")
 	}
-	x := am.vp[amTabHistory].X
+	x := am.canvases[amTabHistory].Viewport().X
 	if !amKey(am, tcell.KeyEnd) {
 		t.Error("End didn't move the viewport to the bottom")
 	}
-	if vp := am.vp[amTabHistory]; vp.X != x || vp.Y != am.viewport().MaxY() {
+	if vp := am.canvases[amTabHistory].Viewport(); vp.X != x || vp.Y != am.viewport().MaxY() {
 		t.Errorf("End went to %d,%d, want the bottom row with the column kept (%d,%d)",
 			vp.X, vp.Y, x, am.viewport().MaxY())
 	}
@@ -219,17 +219,17 @@ func TestActivityMonitorScrollingReportsWhatItDid(t *testing.T) {
 func TestActivityMonitorScrollIsPerTab(t *testing.T) {
 	am := newTestActivityMonitor(100, 30)
 	amKey(am, tcell.KeyPgDn)
-	historyY := am.vp[amTabHistory].Y
+	historyY := am.canvases[amTabHistory].Viewport().Y
 	if historyY == 0 {
 		t.Fatal("PgDn on the History tab didn't scroll")
 	}
 
 	am.setTab(amTabSample)
-	if am.vp[amTabSample].Y != 0 {
+	if am.canvases[amTabSample].Viewport().Y != 0 {
 		t.Error("switching tabs carried the History scroll position over")
 	}
 	am.setTab(amTabHistory)
-	if am.vp[amTabHistory].Y != historyY {
+	if am.canvases[amTabHistory].Viewport().Y != historyY {
 		t.Error("returning to History lost its scroll position")
 	}
 }
@@ -351,9 +351,9 @@ func TestActivityMonitorChartClickPinsATooltip(t *testing.T) {
 	amWithSamples(am, 30)
 	amRender(am, 150, 40) // the hit map comes from a draw
 
-	hit := am.hits[0]
-	x := am.viewRect.X + hit.Plot.Right() - 1 - am.vp[am.tab].X
-	y := am.viewRect.Y + hit.Plot.Y - am.vp[am.tab].Y
+	hit := am.canvas().PlotHits()[0]
+	x := am.viewport().View.X + hit.Plot.Right() - 1 - am.canvases[am.tab].Viewport().X
+	y := am.viewport().View.Y + hit.Plot.Y - am.canvases[am.tab].Viewport().Y
 	if !amClick(am, x, y) {
 		t.Fatal("a click on the plot area wasn't claimed")
 	}
@@ -382,8 +382,8 @@ func TestActivityMonitorScrollDismissesTheTooltip(t *testing.T) {
 	amWithSamples(am, 30)
 	amRender(am, 150, 40)
 
-	hit := am.hits[0]
-	amClick(am, am.viewRect.X+hit.Plot.Right()-1-am.vp[am.tab].X, am.viewRect.Y+hit.Plot.Y)
+	hit := am.canvas().PlotHits()[0]
+	amClick(am, am.viewport().View.X+hit.Plot.Right()-1-am.canvases[am.tab].Viewport().X, am.viewport().View.Y+hit.Plot.Y)
 	if am.tooltip == nil {
 		t.Fatal("no tooltip to test with")
 	}
@@ -402,9 +402,9 @@ func TestActivityMonitorTooltipTracksItsSampleAcrossASample(t *testing.T) {
 	amWithSamples(am, 30)
 	amRender(am, 150, 40)
 
-	hit := am.hits[0]
-	x := am.viewRect.X + hit.Plot.Right() - 1 - am.vp[am.tab].X
-	amClick(am, x, am.viewRect.Y+hit.Plot.Y)
+	hit := am.canvas().PlotHits()[0]
+	x := am.viewport().View.X + hit.Plot.Right() - 1 - am.canvases[am.tab].Viewport().X
+	amClick(am, x, am.viewport().View.Y+hit.Plot.Y)
 	if am.tooltip == nil {
 		t.Fatal("no tooltip to test with")
 	}
@@ -430,7 +430,7 @@ func TestActivityMonitorSampleClickPinsNothing(t *testing.T) {
 	amWithSamples(am, 3)
 	am.setTab(amTabSample)
 	amRender(am, 150, 40)
-	amClick(am, am.viewRect.X+10, am.viewRect.Y+5)
+	amClick(am, am.viewport().View.X+10, am.viewport().View.Y+5)
 	if am.tooltip != nil {
 		t.Error("a click on the Sample tab pinned a tooltip")
 	}

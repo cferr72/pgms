@@ -10,6 +10,7 @@ import (
 	"github.com/radix29/pgms/internal/dump"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/dialogs"
+	"github.com/radix29/tuikit/propsheet"
 	"github.com/radix29/tuikit/widgets"
 )
 
@@ -24,8 +25,11 @@ import (
 // not exist), or with --create the archive's own, created as dumped; there
 // is no recovery state, file relocation or point in time — pg_restore's
 // clean, single-transaction, jobs, owner and privilege choices instead.
+//
+// The form is a propsheet.FormDialog's (gossms daa66e5); the inspect and
+// progress views replace it in place.
 type RestoreDialog struct {
-	dialogs.ModalDialog
+	*propsheet.FormDialog
 	app *App
 	sc  *db.ServerConn
 
@@ -43,18 +47,8 @@ type RestoreDialog struct {
 	cbNoOwner  *widgets.CheckBox
 	cbNoPriv   *widgets.CheckBox
 
-	// ring is the form's focus ring over focusable and restoreFormButtons;
-	// the inspect and progress views drive btnFocus instead.
-	ring      dialogs.FieldRing
-	focusable []focusable
-	btnFocus  int
-
 	status    string
 	statusErr bool
-
-	// fileLabelY, serverRowY and lastRowY are rows layoutForm computes for
-	// Draw: lastRowY is the form's last, above which the status cannot grow.
-	fileLabelY, serverRowY, lastRowY int
 
 	// lastAutoTarget is the target name the dialog filled in itself (the
 	// database it opened on, then an analyzed archive's), so it replaces only
@@ -103,29 +97,59 @@ const (
 
 // The dialog's geometry: 24 rows fit an 80×24 terminal, as Backup's.
 const (
-	restoreDialogW = 76
-	restoreDialogH = 24
-	restoreLabelW  = 18 // "Target database: " and a space
+	restoreDialogW    = 76
+	restoreDialogH    = 24
+	restoreStatusRows = 5
 )
 
-// The button rows. Enter from a field presses Analyze, as in gossms.
-var (
-	restoreFormButtons    = []string{"Analyze", "Validate", "Start Restore", "Cancel"}
-	restoreInspectButtons = []string{"Restore", "Back"}
-)
+// restoreCancelLabel is the progress view's button that stops the restore.
+const restoreCancelLabel = "Cancel Restore"
 
 // NewRestoreDialog creates the dialog; its widgets are built per show.
 func NewRestoreDialog(app *App) *RestoreDialog {
 	d := &RestoreDialog{app: app, findPgRestore: findPgRestore, listArchive: listArchive,
 		runRestore: runRestore, createDatabase: createRestoreDatabase}
-	d.InitModal("Restore Database", restoreDialogW, restoreDialogH)
-	d.ring = dialogs.FieldRing{
-		Fields:  func() []focusable { return d.focusable },
-		Buttons: func() []string { return restoreFormButtons },
-		Press:   func(btn int) { d.btnFocus = btn; d.doFormButton() },
-		Dismiss: d.Hide,
-	}
+	d.FormDialog = propsheet.NewFormDialog("Restore Database", restoreDialogW, restoreDialogH, propsheet.NewForm(), nil)
+	d.FooterRows = restoreStatusRows
+	d.OnCancel = d.Hide
+	d.setMode(restoreModeForm)
 	return d
+}
+
+// setMode switches the view and its buttons. Leaving the form retires its
+// held press and blurs it; coming back gives the focus to where it was, the
+// field or the button row. Enter from a field presses Analyze, as in gossms;
+// Escape in the inspect view goes back to the form.
+func (d *RestoreDialog) setMode(mode int) {
+	d.mode = mode
+	if mode != restoreModeForm {
+		d.CancelMouseDrag()
+		d.Form.Focus(false)
+	}
+	var group *widgets.ButtonGroup
+	switch mode {
+	case restoreModeProgress:
+		group = progressButtonGroup(d.task, restoreCancelLabel, d.Hide)
+	case restoreModeInspect:
+		group = widgets.NewButtonGroup([]widgets.ButtonAction{
+			{ID: "restore", Label: "Restore", Run: d.startRestore},
+			{ID: "back", Label: "Back", Run: d.backToForm},
+		})
+		group.SetOptions(dialogs.ModalButtonOptions("restore", d.backToForm, nil))
+	default:
+		group = widgets.NewButtonGroup([]widgets.ButtonAction{
+			{ID: "analyze", Label: "Analyze", Run: d.analyze},
+			{ID: "validate", Label: "Validate", Run: d.validate},
+			{ID: "restore", Label: "Start Restore", Run: d.startRestore},
+			{ID: "cancel", Label: "Cancel", Run: d.Hide},
+		})
+		group.SetOptions(dialogs.ModalButtonOptions("analyze", d.Hide, d.FocusForm))
+	}
+	d.SetButtonGroup(group)
+	if mode == restoreModeForm {
+		group.Focus(d.ButtonsFocused())
+		d.Form.Focus(!d.ButtonsFocused())
+	}
 }
 
 // showRestoreDialog opens Restore Database on sc, its target dbName ("" from
@@ -146,8 +170,7 @@ func (a *App) showRestoreDialog(sc *db.ServerConn, dbName string) {
 // The pg_restore client arrives asynchronously.
 func (d *RestoreDialog) show(sc *db.ServerConn, dbName string) {
 	d.sc = sc
-	d.mode = restoreModeForm
-	d.btnFocus = 0
+	d.setMode(restoreModeForm)
 	d.task, d.taskResult = nil, nil
 	d.pgRestore, d.toolErr = nil, nil
 	d.archive = nil
@@ -156,8 +179,8 @@ func (d *RestoreDialog) show(sc *db.ServerConn, dbName string) {
 
 	d.btnBrowse = widgets.NewButton("Browse", d.browseFile)
 	d.btnHistory = widgets.NewButton("History", d.pickFromHistory)
-	d.fFile = widgets.NewInputField("", restoreDialogW-2-2-2-1-d.btnBrowse.Width()-1-d.btnHistory.Width(), false)
-	d.fTarget = widgets.NewInputField(restoreLabel("Target database:"), 40, false)
+	d.fFile = widgets.NewInputField("", restoreDialogW, false)
+	d.fTarget = widgets.NewInputField(backupLabel("Target database:"), 40, false)
 	d.cbCreate = widgets.NewCheckBox("Create the database as dumped (--create)")
 	d.cbClean = widgets.NewCheckBox("Drop objects before recreating them (--clean)")
 	d.cbIfExists = widgets.NewCheckBox("Only those that exist (--if-exists)")
@@ -167,31 +190,41 @@ func (d *RestoreDialog) show(sc *db.ServerConn, dbName string) {
 	d.fJobs.SetValue("1")
 	d.cbNoOwner = widgets.NewCheckBox("Skip ownership: objects owned by you (--no-owner)")
 	d.cbNoPriv = widgets.NewCheckBox("Skip privileges (--no-privileges)")
-	d.focusable = []focusable{
-		d.fFile, d.btnBrowse, d.btnHistory, d.fTarget, d.cbCreate, d.cbClean, d.cbIfExists, d.cbSingleTx, d.fJobs,
-		d.cbNoOwner, d.cbNoPriv,
-	}
 	d.lastAutoTarget, d.savedTarget = dbName, ""
 	d.fTarget.SetValue(dbName)
 	d.applyRules()
 	d.setStatusMsg("Looking for pg_restore...", false)
 
-	d.ring.Reset()
-	d.ModalDialog.Show()
-	d.layoutForm()
+	d.setFormRows()
+	d.FormDialog.Show()
 	d.loadClient()
 }
 
-// restoreLabel pads a control label to the shared label column.
-func restoreLabel(s string) string {
-	return s + strings.Repeat(" ", max(restoreLabelW-core.DisplayWidth(s), 0))
+func (d *RestoreDialog) setFormRows() {
+	d.Form.SetRows(
+		serverRow(d.sc),
+		propsheet.Note(""),
+		propsheet.Note("Backup file or folder (on this machine):"),
+		pathRow(d.fFile, d.btnBrowse, d.btnHistory),
+		propsheet.Note(""),
+		propsheet.NewFieldRow(d.fTarget),
+		propsheet.Note(""),
+		propsheet.NewFieldRow(d.cbCreate),
+		propsheet.NewFieldRow(d.cbClean),
+		// Indented under --clean, which it qualifies.
+		propsheet.Columns(propsheet.FormColumn{Width: 3},
+			propsheet.FormColumn{MinWidth: d.cbIfExists.Width(), Rows: fieldRows(d.cbIfExists)}),
+		besideRow(d.cbSingleTx, 3, d.fJobs),
+		propsheet.NewFieldRow(d.cbNoOwner),
+		propsheet.NewFieldRow(d.cbNoPriv),
+	)
 }
 
 // Hide closes the dialog and abandons its loads. A running restore is a
 // Task, not a load, and carries on.
 func (d *RestoreDialog) Hide() {
 	d.abandonLoads()
-	d.ModalDialog.Hide()
+	d.FormDialog.Hide()
 }
 
 func (d *RestoreDialog) abandonLoads() {
@@ -362,7 +395,7 @@ func (d *RestoreDialog) FocusClipboardTargetAt(x, y int) bool {
 	if d.mode != restoreModeForm {
 		return false
 	}
-	return d.ring.FocusClipboardTargetAt(x, y)
+	return d.FormDialog.FocusClipboardTargetAt(x, y)
 }
 
 // FocusedClipboardTarget implements core.ClipboardHost: the focused text
@@ -371,5 +404,5 @@ func (d *RestoreDialog) FocusedClipboardTarget() core.ClipboardTarget {
 	if d.mode != restoreModeForm {
 		return nil
 	}
-	return d.ring.FocusedClipboardTarget()
+	return d.FormDialog.FocusedClipboardTarget()
 }

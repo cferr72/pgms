@@ -10,13 +10,15 @@ import (
 	dbconn "github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/tui/dashboard"
 	"github.com/radix29/tuikit/controls"
+	"github.com/radix29/tuikit/propsheet"
 	"github.com/radix29/tuikit/theme"
 )
 
 // detail_browser_principal.go is the tabbed Details of a principal — in
 // PostgreSQL a role, login or group (gossms's detail_browser_principal.go,
 // e87fac0, on tuikit's GridTabs, f2b60ef): one read-only grid per page
-// under a tab bar, the panel's title and refresh button its header. Each
+// under a tab bar (General, a record, is a Form: gossms 2f6a416), the
+// panel's title and refresh button its header. Each
 // page loads when first shown, caches under its own hidden folder node
 // (NodeRoleMembers…) and keeps its sort; the pages' content is
 // detail_browser_roles.go's.
@@ -50,11 +52,14 @@ func principalDetailConfigFor(typ NodeType) (principalDetailConfig, bool) {
 	return principalDetailConfig{}, false
 }
 
-// summaryRetryable reports an error that says nothing lasting about the
-// page (a timeout, a cancel, a transient failure, anywhere in a joined or
-// wrapped chain), whose result must therefore not be cached.
-func summaryRetryable(err error) bool {
-	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || pgmo.IsRetryable(err)
+// summaryRetryable reports whether any of errs says nothing lasting about
+// what was read (a timeout, a cancel, a transient failure), whose result must
+// therefore not be cached. Reads whose failures are shown one by one are
+// passed one by one: pgmo.IsRetryable judges a joined error by its first.
+func summaryRetryable(errs ...error) bool {
+	return slices.ContainsFunc(errs, func(err error) bool {
+		return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || pgmo.IsRetryable(err)
+	})
 }
 
 // fetchPrincipalDetail runs load under the Details fetch timeout, marking
@@ -77,10 +82,6 @@ type principalDetailPane struct {
 	pages    []*principalDetailPage
 	cache    map[*explorerNode]*detailResult
 	attached func() bool
-
-	// retired is set when node left the tree (DetailBrowser.Forget): no page
-	// loads for it any more.
-	retired bool
 }
 
 // principalDetailPage is one page's binding: the folder node its rows are
@@ -90,6 +91,11 @@ type principalDetailPage struct {
 	run         detailRuns
 	ready       bool
 	detached    bool
+
+	// form is General's, whose record is a read-only form rather than a
+	// grid; note is its first row, the page's status. nil on a grid page.
+	form *propsheet.Form
+	note *propsheet.NoteRow
 }
 
 func newPrincipalDetailPane(app *App, node *explorerNode, config principalDetailConfig, folders map[nodeKey]*explorerNode,
@@ -97,8 +103,7 @@ func newPrincipalDetailPane(app *App, node *explorerNode, config principalDetail
 	p := &principalDetailPane{app: app, node: node, load: config.load, cache: cache}
 	pages := make([]controls.GridTab, 0, len(config.tabs))
 	for index, typ := range config.types {
-		// General is the role's own node, so its cache entry and sort are
-		// the ones the plain view had; every other page has its folder.
+		// General is the role's own node; every other page has its folder.
 		folder := node
 		if index > 0 {
 			data := node.data
@@ -109,13 +114,23 @@ func newPrincipalDetailPane(app *App, node *explorerNode, config principalDetail
 				folders[data.key()] = folder
 			}
 		}
-		p.pages = append(p.pages, &principalDetailPage{
+		page := &principalDetailPage{
 			currentNode: folder, run: detailRuns{pending: make(map[*explorerNode]int)},
-		})
-		pages = append(pages, controls.GridTab{
+		}
+		tab := controls.GridTab{
 			Label: config.tabs[index], Text: config.info(node, index),
 			Sort: sorts[sortKeyOf(folder)],
-		})
+		}
+		if index == 0 {
+			page.note = propsheet.DynamicNote("")
+			page.form = propsheet.NewForm(page.note)
+			page.form.SetAutoLabelWidth(true)
+			page.form.SetReadOnly(true)
+			page.form.SetFrameRight(true)
+			tab.Content = page.form
+		}
+		p.pages = append(p.pages, page)
+		pages = append(pages, tab)
 	}
 	p.group = controls.NewGridTabs(pages, controls.GridTabsOptions{
 		Header:    &controls.HeaderBar{Title: true, ActionLabel: refreshButtonLabel},
@@ -134,7 +149,7 @@ func (p *principalDetailPane) activate(index int) {
 	for i, page := range p.pages {
 		if i != index && !page.run.Idle() {
 			page.run.supersede()
-			p.group.Grid(i).SetStatus("Unavailable - load cancelled")
+			p.setPageStatus(i, "Unavailable - load cancelled")
 		}
 	}
 	page := p.pages[index]
@@ -146,14 +161,18 @@ func (p *principalDetailPane) activate(index int) {
 		return
 	}
 	sc := resolveConn(p.node)
-	if p.retired || !isConnected(sc) {
+	if p.node.Retired() || p.node.Parent != nil && p.node.Parent.Retired() || !isConnected(sc) {
+		if page.form != nil {
+			p.setPageStatus(index, "Not connected")
+			return
+		}
 		p.group.Grid(index).SetView(controls.GridData{
 			Columns: propertyValueColumns, Rows: controls.SliceRowSource{{"Status", "Not connected"}},
 			FillLastColumn: true,
 		})
 		return
 	}
-	p.group.Grid(index).SetStatus("Loading...")
+	p.setPageStatus(index, "Loading...")
 	ctx, seq := page.run.begin(sc.Server.Context(), page.currentNode)
 	snap := page.currentNode.snapshot()
 	p.app.safegoRepair("loading role details", func() {
@@ -185,6 +204,10 @@ func (p *principalDetailPane) install(index int, result *detailResult) {
 	page := p.pages[index]
 	p.loadedAt = result.stamp()
 	page.ready = !result.uncacheable && !summaryRetryable(result.err)
+	if page.form != nil {
+		p.installForm(index, result)
+		return
+	}
 	if result.err != nil {
 		p.group.Grid(index).SetError(displayError(result.err))
 		return
@@ -198,6 +221,37 @@ func (p *principalDetailPane) install(index int, result *detailResult) {
 	if !page.ready {
 		p.group.Grid(index).SetStatus("Unavailable - partial results; revisit to retry")
 	}
+}
+
+// installForm shows result, a Property/Value record, on a form page: its
+// status in the note, then a row per property.
+func (p *principalDetailPane) installForm(index int, result *detailResult) {
+	page := p.pages[index]
+	p.group.CancelPageInput(index)
+	rows := []propsheet.Row{page.note}
+	switch {
+	case result.err != nil:
+		page.note.SetText(displayError(result.err).Error())
+	case !page.ready:
+		page.note.SetText("Unavailable - partial results; revisit to retry")
+	default:
+		page.note.SetText("")
+	}
+	if result.err == nil {
+		for _, row := range result.rows {
+			rows = append(rows, propsheet.Static(row[0], row[1]))
+		}
+	}
+	page.form.SetRows(rows...)
+}
+
+// setPageStatus shows status on page index over what it already shows.
+func (p *principalDetailPane) setPageStatus(index int, status string) {
+	if page := p.pages[index]; page.form != nil {
+		page.note.SetText(status)
+		return
+	}
+	p.group.Grid(index).SetStatus(status)
 }
 
 // invalidate retires every affected generation before any active reload:
@@ -214,6 +268,9 @@ func (p *principalDetailPane) invalidate(match func(*explorerNode) bool) bool {
 		page.ready = false
 		delete(p.cache, page.currentNode)
 		p.group.InvalidatePage(index, "Stale - refresh required")
+		if page.form != nil {
+			p.setPageStatus(index, "Stale - refresh required")
+		}
 	}
 	return changed
 }
@@ -257,7 +314,7 @@ func (db *DetailBrowser) preparePrincipalPane(app *App, node *explorerNode) bool
 		folders = make(map[nodeKey]*explorerNode)
 		db.embeddedFolders[node] = folders
 	}
-	p := newPrincipalDetailPane(app, node, config, folders, db.cache, db.sorts)
+	p := newPrincipalDetailPane(app, node, config, folders, db.childCache, db.sorts)
 	p.attached = func() bool { return db.principalPane == p && db.currentNode == node && !app.wake.Closed() }
 	db.principalPane = p
 	return true

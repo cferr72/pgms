@@ -23,7 +23,7 @@ import (
 // DataGrid.SelectedRows, never a rectangle: Ctrl+click builds a selection no
 // rectangle describes.
 func (db *DetailBrowser) selectedRowObjects() []nodeData {
-	if len(db.rowObjs) == 0 || db.rowObjsNode != db.currentNode {
+	if db.objectPane != nil || len(db.rowObjs) == 0 || db.rowObjsNode != db.currentNode {
 		return nil
 	}
 	rows := db.grid.SelectedRows()
@@ -45,13 +45,10 @@ func (db *DetailBrowser) selectedRowObjects() []nodeData {
 // rebuilt each time the menu opens so it describes the selection in force.
 func (a *App) detailMenuItems(db *DetailBrowser) []controls.MenuItem {
 	objs := db.selectedRowObjects()
-	if len(objs) == 0 || db.currentNode == nil {
+	if len(objs) == 0 || !db.sourceLive() {
 		return nil
 	}
 	sc := resolveConn(db.currentNode)
-	if sc == nil {
-		return nil
-	}
 	// Every selected object has to be deletable, not just the first: a batch
 	// that dropped what it could and skipped the rest would be a partial
 	// delete nobody asked for.
@@ -76,17 +73,53 @@ func (a *App) detailMenuItems(db *DetailBrowser) []controls.MenuItem {
 	}
 	// The folder, not the rows: the objects are gone, and it is the folder's
 	// listing that has to be read again. A schema group's is its folder's.
-	node := db.currentNode
+	shown, revision := db.currentNode, db.rowRevision
+	valid := func() bool {
+		return db.currentNode == shown && db.rowRevision == revision && db.sourceLive()
+	}
+	node := shown
 	if node.data.Type == NodeSchemaGroup && node.Parent != nil {
 		node = node.Parent
 	}
 	item := controls.MenuItem{
 		Label: deleteItemLabel(objs),
 		Action: func() {
-			a.confirmDeleteObjects(sc, objs, func() { a.explorer.ReloadFolders(sc, sameFolderAs(node)) })
+			a.confirmDeleteObjectsWhen(sc, objs, func() { a.reloadDetailSource(sc, node) }, valid)
 		},
 	}
 	return []controls.MenuItem{gateDeleteSelection(item, sc, objs)}
+}
+
+// sourceLive reports whether the node on screen and every one above it are
+// still the tree's, and its connection open: rows are acted on only then.
+func (db *DetailBrowser) sourceLive() bool {
+	if db.currentNode == nil {
+		return false
+	}
+	for n := db.currentNode; n != nil; n = n.Parent {
+		if n.Retired() {
+			return false
+		}
+	}
+	return isConnected(resolveConn(db.currentNode))
+}
+
+// reloadDetailSource reads folder again after a write to its objects: the
+// tree's, and with it the pane (ReloadFolders). A folder of an object view
+// the pane has left meanwhile, and the tree never loaded, is matched by
+// nothing on screen: its object's cached summary goes too.
+func (a *App) reloadDetailSource(sc *dbconn.ServerConn, folder *explorerNode) {
+	a.explorer.ReloadFolders(sc, sameFolderAs(folder))
+	if owner := folder.Parent; owner != nil && objectDetailEnabled(owner.data.Type) && a.detailBrowser.currentNode != owner {
+		a.detailBrowser.InvalidateWhere(a, sameDetailNode(owner))
+	}
+}
+
+// sameDetailNode matches the nodes standing for what node does: the same
+// connection and key.
+func sameDetailNode(node *explorerNode) func(*explorerNode) bool {
+	sc, key := resolveConn(node), node.data.key()
+	return func(n *explorerNode) bool { return resolveConn(n) == sc && n.data.key() == key }
 }
 
 // deleteItemLabel names what the item deletes: the plain verb for one object,

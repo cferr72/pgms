@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgmo/pgmotest"
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
@@ -123,27 +124,28 @@ func TestBackupFormRules(t *testing.T) {
 	if d.fDest.Value() != base+".dump" || d.fJobs.Enabled() || !d.ddCompress.Enabled() {
 		t.Fatalf("defaults: dest %q, jobs %v, compression %v", d.fDest.Value(), d.fJobs.Enabled(), d.ddCompress.Enabled())
 	}
-	set := func(dd interface{ SetSelected(int) }, i int) { dd.SetSelected(i); d.syncForm() }
+	format := func(f dump.Format) { d.formatChoice.Select(f); d.syncForm() }
+	compress := func(c string) { d.compressChoice.Select(c); d.syncForm() }
 
-	set(d.ddFormat, int(dump.FormatDirectory))
+	format(dump.FormatDirectory)
 	if d.fDest.Value() != base || !d.fJobs.Enabled() {
 		t.Errorf("directory: dest %q, jobs %v", d.fDest.Value(), d.fJobs.Enabled())
 	}
-	set(d.ddCompress, 2) // gzip
-	set(d.ddFormat, int(dump.FormatTar))
-	if d.fDest.Value() != base+".tar" || d.fJobs.Enabled() || d.ddCompress.Enabled() || d.ddCompress.Selected() != 0 {
-		t.Errorf("tar: dest %q, jobs %v, compression %v/%d", d.fDest.Value(), d.fJobs.Enabled(),
-			d.ddCompress.Enabled(), d.ddCompress.Selected())
+	compress(dump.CompressGzip)
+	format(dump.FormatTar)
+	if d.fDest.Value() != base+".tar" || d.fJobs.Enabled() || d.ddCompress.Enabled() || d.compression() != dump.CompressDefault {
+		t.Errorf("tar: dest %q, jobs %v, compression %v/%q", d.fDest.Value(), d.fJobs.Enabled(),
+			d.ddCompress.Enabled(), d.compression())
 	}
-	set(d.ddFormat, int(dump.FormatPlain))
-	set(d.ddCompress, 4) // zstd
+	format(dump.FormatPlain)
+	compress(dump.CompressZstd)
 	if d.fDest.Value() != base+".sql.zst" {
 		t.Errorf("plain zstd: dest %q", d.fDest.Value())
 	}
 
 	// A destination the user typed survives a change of format.
 	d.fDest.SetValue("/elsewhere/mine.sql")
-	set(d.ddFormat, int(dump.FormatCustom))
+	format(dump.FormatCustom)
 	if d.fDest.Value() != "/elsewhere/mine.sql" {
 		t.Errorf("typed destination replaced: %q", d.fDest.Value())
 	}
@@ -166,7 +168,7 @@ func TestBackupValidateShowsTheCommand(t *testing.T) {
 		t.Errorf("Validate showed the password or ran: %q", d.status)
 	}
 
-	d.ddFormat.SetSelected(int(dump.FormatDirectory))
+	d.formatChoice.Select(dump.FormatDirectory)
 	d.syncForm()
 	d.fJobs.SetValue("0")
 	d.validate()
@@ -180,10 +182,10 @@ func TestBackupValidateShowsTheCommand(t *testing.T) {
 // warnings when it finishes; Close then hides the dialog.
 func TestBackupStartRunsATask(t *testing.T) {
 	a, d, runs := backupFixture(t, nil)
-	d.ddFormat.SetSelected(int(dump.FormatDirectory))
+	d.formatChoice.Select(dump.FormatDirectory)
 	d.syncForm()
 	d.fJobs.SetValue("4")
-	d.ddContents.SetSelected(int(dump.ContentsSchema))
+	d.contentsChoice.Select(dump.ContentsSchema)
 	d.fExTables.SetValue("*.log_*, audit.big")
 	d.startBackup()
 	if d.mode != backupModeProgress || d.task == nil {
@@ -213,10 +215,10 @@ func TestBackupStartRunsATask(t *testing.T) {
 	if isErr || msg != "Backup completed successfully: 2.0 KB written. 1 warning(s): circular foreign keys" {
 		t.Errorf("done message %q", msg)
 	}
-	if got := d.progressButtons(); !slices.Equal(got, []string{"Close"}) {
+	d.HandleKey(key(tcell.KeyEnter))
+	if got := d.ButtonGroup().Labels(); !slices.Equal(got, []string{"Close"}) {
 		t.Errorf("buttons %v", got)
 	}
-	d.doProgressButton()
 	if d.Visible() {
 		t.Error("Close left the dialog open")
 	}
@@ -246,11 +248,11 @@ func TestBackupFailureAndCancel(t *testing.T) {
 	}
 	d.startBackup()
 	<-started
-	if got := d.progressButtons(); !slices.Equal(got, []string{"Hide", "Cancel Backup"}) {
+	if got := d.ButtonGroup().Labels(); !slices.Equal(got, []string{"Hide", "Cancel Backup"}) {
 		t.Errorf("buttons %v", got)
 	}
-	d.btnFocus = 1
-	d.doProgressButton()
+	d.HandleKey(key(tcell.KeyRight))
+	d.HandleKey(key(tcell.KeyEnter))
 	drainUntil(t, a, func() bool { return d.task.Done }, "the cancelled backup")
 	if !d.task.Cancelled {
 		t.Error("not cancelled")
@@ -291,7 +293,7 @@ func TestBackupDestinationChecks(t *testing.T) {
 	full := filepath.Join(d.lastDir, "full")
 	os.Mkdir(full, 0o700)
 	os.WriteFile(filepath.Join(full, "toc.dat"), nil, 0o600)
-	d.ddFormat.SetSelected(int(dump.FormatDirectory))
+	d.formatChoice.Select(dump.FormatDirectory)
 	d.syncForm()
 	d.fDest.SetValue(full)
 	d.startBackup()
@@ -301,7 +303,7 @@ func TestBackupDestinationChecks(t *testing.T) {
 
 	file := filepath.Join(d.lastDir, "old.dump")
 	os.WriteFile(file, []byte("old"), 0o600)
-	d.ddFormat.SetSelected(int(dump.FormatCustom))
+	d.formatChoice.Select(dump.FormatCustom)
 	d.syncForm()
 	d.fDest.SetValue(file)
 	d.startBackup()

@@ -24,12 +24,20 @@ var (
 func TestTabFromExplorerEntersPanelByDirection(t *testing.T) {
 	tab := tcell.NewEventKey(tcell.KeyTab, "", tcell.ModNone)
 	backtab := tcell.NewEventKey(tcell.KeyBacktab, "", tcell.ModNone)
-	for _, kind := range []string{"compare", "top-queries", "replication"} {
+	for _, kind := range []string{"details", "compare", "top-queries", "replication"} {
 		t.Run(kind, func(t *testing.T) {
 			var a *App
 			var first, last func() bool
 			var stops int
 			switch kind {
+			case "details":
+				var db *DetailBrowser
+				a, db, _ = showComposite(t, compositeFake(t), nodeData{Type: NodeTable, Schema: "app", Name: "orders"})
+				a.panels.AddPanel(db)
+				p := db.objectPane
+				first = func() bool { return p.focusGroup.Selected() == objectSummary }
+				last = func() bool { return p.focusGroup.Selected() == objectChild }
+				stops = 2
 			case "compare":
 				a = newTestApp()
 				plan := mustParsePlan(t, comparePlanJSON("orders_date", 10, 1))

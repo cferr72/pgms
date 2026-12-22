@@ -212,8 +212,7 @@ func TestRestoreTargetName(t *testing.T) {
 func TestRestoreAnalyze(t *testing.T) {
 	fx := newRestoreFixture(t, pgmo.PostgreSQL18, "")
 	d := fx.d
-	d.btnFocus = 0
-	d.doFormButton()
+	d.HandleKey(key(tcell.KeyEnter)) // Enter from a field presses Analyze
 	drainUntil(t, fx.a, func() bool { return d.mode == restoreModeInspect }, "the archive's listing")
 	if d.fTarget.Value() != "app" || d.archive == nil || len(d.archive.Kinds()) != 3 {
 		t.Errorf("target %q, archive %+v", d.fTarget.Value(), d.archive)
@@ -337,7 +336,7 @@ func TestRestoreStartIntoAnExistingDatabase(t *testing.T) {
 	if isErr || msg != "Restore completed successfully. 1 warning(s): a warning" {
 		t.Errorf("done message %q", msg)
 	}
-	d.doProgressButton()
+	d.HandleKey(key(tcell.KeyEnter))
 	if d.Visible() {
 		t.Error("Close left the dialog open")
 	}
@@ -405,10 +404,9 @@ func TestRestoreCreateAndRefusals(t *testing.T) {
 	fx = newRestoreFixture(t, pgmo.PostgreSQL18, "app")
 	d, a = fx.d, fx.a
 	d.archive = &dump.Archive{Path: fx.archive}
-	d.mode = restoreModeInspect
-	d.cbCreate.SetChecked(true) // "app" exists, and no --clean
-	d.btnFocus = 0
-	d.doInspectButton()
+	d.setMode(restoreModeInspect)
+	d.cbCreate.SetChecked(true)      // "app" exists, and no --clean
+	d.HandleKey(key(tcell.KeyEnter)) // Restore
 	drainUntil(t, a, func() bool { return d.statusErr }, "the refusal")
 	if d.mode != restoreModeForm || !strings.Contains(d.status, "already exists") || len(fx.runs) != 0 {
 		t.Errorf("mode %d, status %q", d.mode, d.status)
@@ -453,11 +451,11 @@ func TestRestoreFailureAndCancel(t *testing.T) {
 	d.startRestore()
 	drainUntil(t, a, func() bool { return d.task != nil }, "the restore's start")
 	<-started
-	if got := d.progressButtons(); !slices.Equal(got, []string{"Hide", "Cancel Restore"}) {
+	if got := d.ButtonGroup().Labels(); !slices.Equal(got, []string{"Hide", "Cancel Restore"}) {
 		t.Errorf("buttons %v", got)
 	}
-	d.btnFocus = 1
-	d.doProgressButton()
+	d.HandleKey(key(tcell.KeyRight))
+	d.HandleKey(key(tcell.KeyEnter))
 	drainUntil(t, a, func() bool { return d.task.Done }, "the cancelled restore")
 	if !d.task.Cancelled {
 		t.Error("not cancelled")

@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/radix29/pgmo"
-	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/propsheet"
 )
@@ -219,77 +218,47 @@ func buildPrivilegesForm(roles []*pgmo.Role, catalog []pgmo.Privilege, grants []
 		edits[g.Name] = privEditsFor(g.Name, catalog, grants)
 	}
 
-	granteeView := propsheet.NewFilterIndex(func(g privGrantee, term string) bool {
-		return core.MatchesAny(term, g.label(), g.Kind)
-	})
-	granteeView.SetItems(grantees)
-	granteeRowsFor := func() [][]string {
-		return granteeView.Rows(func(g privGrantee) []string {
-			return []string{g.label(), g.Kind, privSummary(edits[g.Name])}
-		})
-	}
-	granteeGrid := controls.NewDataGrid()
-	granteeGrid.SetData(privGranteeColumns, granteeRowsFor())
-
-	privGrid := controls.NewDataGrid()
-	privGrid.SetCellCursor(true)
-	privRowsFor := func(sel []*privEdit) [][]string {
-		rows := make([][]string, len(sel))
-		for i, e := range sel {
-			rows[i] = []string{string(e.privilege), e.current.String(), e.grantors}
-		}
-		return rows
-	}
-
-	section := propsheet.Section("Privileges")
-	selected := -1
-	// selectedEdits is the slice the bottom grid shows, held directly rather than
-	// re-derived from an index into granteeView: a filter change rebuilds the view
-	// underneath it.
-	var selectedEdits []*privEdit
-	clearSelection := func() {
-		selected = -1
-		selectedEdits = nil
-		resetGrid(privGrid, privStateColumns, nil, 0)
-		section.SetTitle("Privileges")
-	}
-	loadGrantee := func(row int) {
-		g, ok := granteeView.At(row)
-		if !ok {
-			clearSelection()
-			return
-		}
-		if row == selected {
-			return
-		}
-		selected = row
-		selectedEdits = edits[g.Name]
-		resetGrid(privGrid, privStateColumns, privRowsFor(selectedEdits), 0)
-		section.SetTitle("Privileges of " + g.label())
-	}
-	granteeGrid.OnSelectRow = loadGrantee
-	loadGrantee(0)
-
-	propsheet.BindCellToggle(privGrid, privStateColumns, 1, func() int { return len(selectedEdits) },
-		func(row int) {
-			selectedEdits[row].current = selectedEdits[row].current.next()
-			// The grantee's summary follows the edit.
-			redrawGrid(granteeGrid, privGranteeColumns, granteeRowsFor())
+	// The catalog is a handful of privileges, so its grid's filter box is not
+	// put on the page.
+	privileges := propsheet.NewFilterGrid(propsheet.FilterGridSpec[*privEdit]{
+		Headers: privStateColumns, Height: privCatalogHeight,
+		Match: func(*privEdit, string) bool { return true },
+		Cells: func(e *privEdit) []string {
+			return []string{string(e.privilege), e.current.String(), e.grantors}
 		},
-		func() [][]string { return privRowsFor(selectedEdits) })
-
-	filterRow := granteeView.FilterRow("Filter grantees", 28, func() {
-		redrawGrid(granteeGrid, privGranteeColumns, granteeRowsFor())
-		// The row that was selected is probably not at the same index (or present
-		// at all) in the new list: re-select from the top rather than leave the
-		// bottom grid describing a grantee no longer under the cursor.
-		selected = -1
-		granteeGrid.SetSelectedRow(0)
-		loadGrantee(0)
 	})
+	section := propsheet.Section("Privileges")
+	granteeList := propsheet.NewFilterGrid(propsheet.FilterGridSpec[privGrantee]{
+		Headers: privGranteeColumns, Height: privGranteesHeight,
+		FilterLabel: "Filter grantees", FilterWidth: 28,
+		Match: func(g privGrantee, term string) bool { return core.MatchesAny(term, g.label(), g.Kind) },
+		Cells: func(g privGrantee) []string {
+			return []string{g.label(), g.Kind, privSummary(edits[g.Name])}
+		},
+		Show: func(g privGrantee, present bool) {
+			// A filter matching nobody clears the privileges: a cell cycled there
+			// would edit a grantee the page no longer lists.
+			if !present {
+				privileges.SetItems(nil)
+				section.SetTitle("Privileges")
+				return
+			}
+			// SetItems puts the cursor on the first cell; its column is kept, so
+			// State stays under it from one grantee to the next.
+			_, col := privileges.Grid.SelectedCell()
+			privileges.SetItems(edits[g.Name])
+			privileges.Grid.SetSelectedCell(0, col)
+			section.SetTitle("Privileges of " + g.label())
+		},
+	})
+	privileges.BindCellToggle(1, func(e *privEdit) {
+		e.current = e.current.next()
+		// The grantee's summary follows the edit.
+		granteeList.Refresh()
+	})
+	granteeList.SetItems(grantees)
 
-	granteesRow := propsheet.NewGridRow(granteeGrid, privGranteesHeight)
-	privsRow := propsheet.NewGridRow(privGrid, privCatalogHeight)
+	privsRow := privileges.Row
 	privsRow.DirtyFn = func() bool {
 		for _, es := range edits {
 			for _, e := range es {
@@ -306,14 +275,14 @@ func buildPrivilegesForm(roles []*pgmo.Role, catalog []pgmo.Privilege, grants []
 				e.current = e.orig
 			}
 		}
-		redrawGrid(granteeGrid, privGranteeColumns, granteeRowsFor())
-		redrawGrid(privGrid, privStateColumns, privRowsFor(selectedEdits))
+		granteeList.Refresh()
+		privileges.Refresh()
 	}
 
 	rows := []propsheet.Row{
 		propsheet.Section("Grantees"),
-		filterRow,
-		granteesRow,
+		granteeList.Filter,
+		granteeList.Row,
 		section,
 		privsRow,
 		propsheet.Note(privCycleNote + " Tab moves between the grantee list and its privileges; * in Privileges marks the grant option."),

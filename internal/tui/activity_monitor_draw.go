@@ -7,7 +7,6 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/tui/dashboard"
 	"github.com/radix29/tuikit/controls"
-	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/theme"
 	"github.com/radix29/tuikit/widgets"
 )
@@ -21,6 +20,12 @@ func (am *ActivityMonitor) Draw(s tcell.Screen) {
 // DrawContent is Draw without the overlays (layout.LayeredPanel): the
 // group's header, strip, tool row and the showing page.
 func (am *ActivityMonitor) DrawContent(s tcell.Screen) {
+	if am.tab.canvasTab() {
+		// Before the group lays the row out: the refreshed cells have no rect.
+		if err := am.rateChoice.RefreshInline(); err != nil {
+			am.app.setStatus(err.Error())
+		}
+	}
 	am.tabBar().DrawContent(s)
 }
 
@@ -46,7 +51,7 @@ func (am *ActivityMonitor) tabBar() *controls.TabGroup {
 			if pt := am.procTabFor(tab); pt != nil {
 				content = pt
 			} else {
-				content = &amCanvasPage{am: am, tab: tab}
+				content = am.canvasFor(tab)
 			}
 			pages[i] = controls.TabPage{Label: amTabLabels[tab], Content: content}
 		}
@@ -88,53 +93,4 @@ func (am *ActivityMonitor) tabBar() *controls.TabGroup {
 	// Tab cycles whole pages; there is no separate strip focus stop.
 	b.FocusContent(true)
 	return b
-}
-
-// dashboardCanvas returns the active tab's canvas, re-rendering only when an
-// input changed. Draw runs on every event and a full render (twelve charts on
-// 150x61) costs milliseconds.
-//
-// Everything the render reads must be in the key, or the panel shows a stale
-// dashboard.
-func (am *ActivityMonitor) dashboardCanvas(cw, ch int) *core.Buffer {
-	key := amCanvasKey{
-		tab:      am.tab,
-		w:        cw,
-		h:        ch,
-		gen:      am.viewGen,
-		header:   am.header(),
-		interval: am.feed().rate(),
-		palette:  *theme.Active(),
-	}
-	if am.canvas != nil && am.canvasKey == key {
-		return am.canvas
-	}
-
-	c := core.NewBuffer(cw, ch)
-	// The panel ground first: the renders leave column gutters and the corner
-	// under each Y axis unpainted, and Blit copies those cells as they are. Left
-	// colourless they showed the screen's default ground (a strip of a different
-	// shade), and DimArea skips them, so they stayed bright behind a dialog.
-	c.Fill(' ', theme.StylePanel())
-	// The identity row lives above the tabs (drawPanelTitle), so the
-	// renderers' own header row is placed just above the canvas; Sample's
-	// is two rows.
-	r := c.Rect()
-	r.Y--
-	r.H++
-	switch am.tab {
-	case amTabSample:
-		r.Y--
-		r.H++
-		v := am.sample
-		v.Header = key.header
-		am.hits = dashboard.DrawSample(c, r, v)
-	default:
-		v := am.history
-		v.Header = key.header
-		v.Interval = key.interval
-		am.hits = dashboard.DrawHistory(c, r, v)
-	}
-	am.canvas, am.canvasKey = c, key
-	return c
 }

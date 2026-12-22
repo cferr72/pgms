@@ -408,13 +408,16 @@ func (d *ReplicationDashboard) FocusedClipboardTarget() core.ClipboardTarget {
 // -- drill-down ----------------------------------------------------------------
 
 // drill is Enter: from a sender or a subscription to its slot, from a slot
-// to the sender (its active PID) using it. False when the focused row has
-// nothing to go to, so the grid gets the key; a target that is not listed
+// to the sender (its active PID) using it. False when the panel is too short
+// to show the focused row (gossms 8a9690e) or the row has nothing to go to, so the grid gets the key; a target that is not listed
 // says why on the status bar.
 func (d *ReplicationDashboard) drill() bool {
-	sec := d.sections[d.focus]
-	row := sec.grid.SelectedRow()
-	if row < 0 || !d.snap.ok() {
+	g := d.grid()
+	if g == nil || !d.snap.ok() {
+		return false
+	}
+	row := g.SelectedRow()
+	if row < 0 {
 		return false
 	}
 	switch d.focus {

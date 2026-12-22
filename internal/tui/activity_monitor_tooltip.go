@@ -10,25 +10,25 @@ import (
 
 // The pinned readout's life (what it is pinned to, how it follows its sample,
 // when it closes) is tuikit's charts.Pin. This file supplies what a bucket's
-// time means; the pan-drops-pin rule is panned's.
+// time means; canvasFor binds it to the canvas, pan-drops-pin included.
 
 // pinTooltip pins the readout for a click at (mx, my), or nil if it missed a
 // plot area or hit a column without a sample. Only History's charts report
 // hits: every Sample bar carries its value.
 func (am *ActivityMonitor) pinTooltip(mx, my int) *charts.Pin {
-	return charts.PinAt(am.hits, am.viewport(), mx, my, am.bucketTime)
+	return charts.PinAt(am.canvas().PlotHits(), am.viewport(), mx, my, am.bucketTime)
 }
 
 // refreshTooltip re-resolves the pin from its sample so the box tracks its
 // column as new samples push it left.
 //
-// Must run after the canvas render (which rebuilds am.hits) and before
-// drawTooltip, as drawDashboard does; earlier would use last frame's geometry.
+// ChartCanvas's Readout callback runs this after replacing its hits and before
+// drawTooltip; earlier would use last frame's geometry.
 //
 // The pin drops when its chart is gone, its sample is pruned, or it has aged
 // past the plot's left edge.
 func (am *ActivityMonitor) refreshTooltip() {
-	if am.tooltip != nil && !am.tooltip.Refresh(am.hits, am.viewport(), am.bucketIndex, am.bucketTime) {
+	if am.tooltip != nil && !am.tooltip.Refresh(am.canvas().PlotHits(), am.viewport(), am.bucketIndex, am.bucketTime) {
 		am.tooltip = nil
 	}
 }

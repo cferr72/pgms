@@ -323,40 +323,40 @@ func goPageActionOnce(app *App, what string, inFlight *bool, sessionCtx context.
 func (d *PropDialog) asyncStatusButton(label string, statusRow *propsheet.StaticRow, busyText string,
 	fn func(ctx context.Context, report func(string)) (string, error), afterWrite ...func()) *widgets.Button {
 	var inFlight bool
-	return widgets.NewButton(label, func() {
-		if inFlight {
-			return // statusRow already reads busyText, so this isn't a silent no-op.
-		}
-		statusRow.SetValue(busyText)
-		sessionCtx := d.ctx
-		report := func(text string) {
-			d.app.postAndWake(func() {
-				if inFlight && d.ctx == sessionCtx {
-					statusRow.SetValue(text)
+	var action *propsheet.StatusAction
+	action = propsheet.NewStatusAction(propsheet.StatusActionSpec{
+		Label: label, Status: statusRow, BusyText: busyText,
+		Busy:        func() bool { return inFlight },
+		FormatError: func(err error) string { return "Error: " + displayError(err).Error() },
+		Run: func() bool {
+			sessionCtx := d.ctx
+			report := func(text string) {
+				d.app.postAndWake(func() {
+					if inFlight && d.ctx == sessionCtx {
+						action.Complete(text, nil)
+					}
+				})
+			}
+			var result string
+			var mayHaveWritten bool
+			goPageActionOnce(d.app, "a properties page action", &inFlight, sessionCtx, func() context.Context { return d.ctx }, func(ctx context.Context) error {
+				r, err := fn(ctx, report)
+				result = r
+				mayHaveWritten = !pgmo.Scripting(ctx) && (err == nil || ctx.Err() != nil)
+				return err
+			}, func(err error) {
+				action.Complete(result, err)
+			}, func() {
+				if mayHaveWritten {
+					for _, done := range afterWrite {
+						done()
+					}
 				}
 			})
-		}
-		var result string
-		var mayHaveWritten bool
-		goPageActionOnce(d.app, "a properties page action", &inFlight, sessionCtx, func() context.Context { return d.ctx }, func(ctx context.Context) error {
-			r, err := fn(ctx, report)
-			result = r
-			mayHaveWritten = !pgmo.Scripting(ctx) && (err == nil || ctx.Err() != nil)
-			return err
-		}, func(err error) {
-			if err != nil {
-				statusRow.SetValue("Error: " + displayError(err).Error())
-				return
-			}
-			statusRow.SetValue(result)
-		}, func() {
-			if mayHaveWritten {
-				for _, done := range afterWrite {
-					done()
-				}
-			}
-		})
+			return inFlight
+		},
 	})
+	return action.Button
 }
 
 // onConfirmDiscard prompts before Refresh discards a dirty page's edits, via the

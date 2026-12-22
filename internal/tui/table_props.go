@@ -283,14 +283,7 @@ func relationColumnsForm(cols []*pgmo.Column, table bool) *propsheet.Form {
 		}
 	}
 	block := propsheet.NewStaticBlock(rows...)
-	propsheet.BindGridDetail(grid, headers, func() [][]string { return data }, func() {}, func() {
-		i := grid.SelectedRow()
-		if i < 0 || i >= len(cols) {
-			block.Set()
-			return
-		}
-		block.Set(values(cols[i])...)
-	})
+	block.BindGrid(grid, func(row int) []string { return values(cols[row]) })
 
 	formRows := []propsheet.Row{
 		propsheet.Section("Columns"),
@@ -378,21 +371,16 @@ func constraintsForm(cons []*pgmo.Constraint) *propsheet.Form {
 		propsheet.Static("Comment", ""),
 	}
 	block := propsheet.NewStaticBlock(rows...)
-	propsheet.BindGridDetail(grid, headers, func() [][]string { return data }, func() {}, func() {
-		i := grid.SelectedRow()
-		if i < 0 || i >= len(cons) {
-			block.Set()
-			return
-		}
-		c := cons[i]
+	block.BindGrid(grid, func(row int) []string {
+		c := cons[row]
 		cols := make([]string, len(c.Columns))
 		for j, n := range c.Columns {
 			cols[j] = pgsql.QuoteIdent(n)
 		}
-		block.Set(c.Name, c.Kind.String(), c.Definition, orDash(strings.Join(cols, ", ")), orDash(c.Index),
+		return []string{c.Name, c.Kind.String(), c.Definition, orDash(strings.Join(cols, ", ")), orDash(c.Index),
 			constraintReferencesText(c), foreignKeyActionsText(c), boolStr(c.Deferrable), boolStr(c.InitiallyDeferred),
 			boolStr(c.Validated), boolStr(c.Enforced), inheritedText(c.IsLocal, c.InheritCount), boolStr(c.NoInherit),
-			orDash(c.Comment))
+			orDash(c.Comment)}
 	})
 	formRows := []propsheet.Row{
 		propsheet.Section("Constraints"),

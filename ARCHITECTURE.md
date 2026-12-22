@@ -154,19 +154,19 @@ pgms/
 │       ├── sqledit/         # what makes a tuikit editor a PostgreSQL editor: highlighter, line states, Ctrl+Enter statement, indent, word rules
 │       ├── sqlparse/        # completion scope: tokens, cursor context, the query tree (CTEs, derived tables, aliases, set operations, DML targets), clause state, the incremental statement-span cache
 │       ├── planview/        # EXPLAIN viewer control: a native TabGroup of Plan, Tree, JSON, Text and Summary pages; Plan/Tree share one operator child (operator_page.go) with Node Properties; toolbar commands (commands.go)
-│       ├── dashboard/       # Activity Monitor dashboard layouts over a plain view model
+│       ├── dashboard/       # Activity Monitor dashboards as containers.ChartSections over a plain view model
 │       ├── gate/            # may this connection be offered this action? privileges and role attributes; fails open
 │       │
 │       ├── activity_monitor.go # Activity Monitor panel (Tools menu, toolbar 📈, a server's context menu, footer Monitor): tabs, the one collector feed (rate, Pause, Retry), its own RoleActivityMonitor connection, layout; showActivityMonitorFor
-│       ├── activity_monitor_canvas.go # amCanvasPage: History or Sample as a page of the panel's TabGroup — the canvas blitted through its viewport, scrollbars, scrolling keys and wheel, pinning a chart column
-│       ├── activity_monitor_draw.go # its one TabGroup (tabBar: pages, header with the [⟳] button, tool row, collector text) and the dashboard canvas (cached by amCanvasKey)
+│       ├── activity_monitor_canvas.go # the History and Sample pages: a charts.ChartCanvas per tab (canvasFor) bound to its size, amCanvasKey, renderer, scrolling and the pinned chart column
+│       ├── activity_monitor_draw.go # its one TabGroup (tabBar: pages, header with the [⟳] button, tool row, collector text)
 │       ├── activity_monitor_history.go # the store → dashboard.HistoryView: series per panel, KPIs, chart and wait colours
 │       ├── activity_monitor_input.go # its keys (the group's Tab and page keys, then P, R, +/-, I/S/W/A) and mouse (all through the group)
 │       ├── activity_monitor_locks.go # pg_locks and pg_stat_progress_* reads → the Locks and Progress grids' rows, each joined to its process; relations of other databases named (relNames)
 │       ├── activity_monitor_processes.go # a pg_stat_activity read → the Processes and Blocking grids' rows (procRows): NULLs, ages on the server's clock, the blocking tree drawn
 │       ├── activity_monitor_proctab.go # the Processes, Blocking, Locks and Progress tabs (amProcTab, gossms's Sessions/Block): read on show and R, Idle/System, Waiting Only and Auto Refresh switches, clipped values previewed on hover (Processes: the query), Cancel Query / Terminate Session gated on gate.SignalRights; each a TabGroup page (focus, clipboard, overlays)
 │       ├── activity_monitor_sample.go # the newest sample → dashboard.SampleView: bars, top wait events, busiest databases
-│       ├── activity_monitor_toolbar.go # its rate/Pause/Retry row (a process tab's switches), placed by the group with the title's Refresh; the first-load spinner, header()
+│       ├── activity_monitor_toolbar.go # its rate (a ChoiceSelector)/Pause/Retry row (a process tab's switches), placed by the group with the title's Refresh; the first-load spinner, header()
 │       ├── activity_monitor_waits.go # the grid tabs' wait hints: a heavyweight-lock wait per event (lockWaits), any other by the server's description (pg_wait_events, read once per server, 17+) and its type (waitTypes); the blockers with their state (hintGridRows, a CellTooltipSource: the wait_event of Processes, Blocking and Progress, an awaited lock's locktype on Locks)
 │       ├── activity_monitor_tooltip.go # a History chart's pinned readout (charts.Pin): bucket times, follow, drop
 │       ├── app.go           # root App: NewApp, Run (tuikit loop.EventLoop via eventLoop), buildUI, layoutAll, draw, wake queue (postAndWake, drainPending), quit, setStatus/logStatus
@@ -179,12 +179,12 @@ pgms/
 │       ├── app_panel_close.go # closing a panel (Disposable, memory reclaim), Ctrl+W and requestQuit with their open-transaction and unsaved-text prompts
 │       ├── app_query_actions.go # query panels from the App: New Query, connectForQueryPanel/dialQueryPanel (own RoleQuery connection + session), File > Save/Save As (writeQueryFile, the file's own encoding and line ends), the Query menu, toolbar buttons, confirmOpenTransaction
 │       ├── app_saves.go     # config.json saves off the UI goroutine (saveConfig, one job at a time) and FlushSaves after the loop
-│       ├── backup_common.go # what the Backup and Restore dialogs share: status wrapping, the progress view's wording, the throttle on a client tool's progress lines, recording a backup that succeeded in the local history and the folder a generated destination goes in
+│       ├── backup_common.go # what the Backup, Restore and Globals dialogs share: form rows (server, path and buttons, two fields on a line), the wrapped status line, the progress view's wording, the throttle on a client tool's progress lines, recording a backup that succeeded in the local history and the folder a generated destination goes in
 │       ├── backup_history_dialog.go # Backup History (P13.6): the backups pgMS ran, from the local history — a database's View Backup History (Restore... opens Restore Database on one) and the Restore dialog's History (every cluster's archives; Restore... fills the form)
 │       ├── backup_dialog.go # Back Up Database... (a database, the Databases folder): gossms's form over the local pg_dump — database, format, jobs, contents, compression, destination, schema/table patterns; the client found async
 │       ├── backup_dialog_actions.go # the Backup dialog's Browse, Validate (the pg_dump command line), Start (destination check, overwrite prompt) and the run as a Background Task
-│       ├── backup_dialog_draw.go # the Backup dialog's form layout, status line and progress view
-│       ├── backup_dialog_input.go # the Backup dialog's keys and mouse: the form's focus ring, the progress view's buttons
+│       ├── backup_dialog_draw.go # the Backup dialog's form with its status line, and progress view
+│       ├── backup_dialog_input.go # the Backup dialog's keys and mouse: the form's (FormDialog), the progress view's buttons
 │       ├── cell_value.go    # Show Value by column type OID: json/jsonb pretty-printed and xml in a highlighted value panel, a bytea picture in a PicturePanel, text sniffed by shape; setLanguage (format.Language → highlighter)
 │       ├── clipboard.go     # Copy/Cut/Paste/Select All over the active target (dialog field or panel host), the text-field right-click menu
 │       ├── completion_candidates.go # IntelliSense's popup rows: relations, schemas, routines, types, columns, references (pgsql.QuoteIdent on every insert), nameMatch, sortItems, softenExactMatches
@@ -204,21 +204,21 @@ pgms/
 │       ├── detail_browser_backfill.go # its slow columns: detailFill (Databases' per-row Size, Tables' one TableSizes read), runFill, backfillRows over fanOut
 │       ├── detail_browser_charts.go # the chart strip under a database's record: SPACE BY KIND and ROWS bars, the pinned readout, the grid/strip split
 │       ├── detail_browser_cron.go # Details of pg_cron (P14.5): the pg_cron folder's record (the scheduler's settings, the role's rights), a job's row and record, Job History's runs
-│       ├── detail_browser_drill.go # its double-click: a row standing for a child selects it in the tree (DrillInto, waiting for the folder's load), childFolderRows
+│       ├── detail_browser_drill.go # its double-click: a row standing for a child selects it in the tree (DrillInto, waiting for the folder's load; landDrill drops one the user moved on from), Up's detailParent, childFolderRows
 │       ├── detail_browser_group_schema.go # its Group by Schema views: a grouped folder's schemas counted, a group's objects narrowed from its folder's
 │       ├── detail_browser_loaders.go # what it reads: fetchNodeDetails — the server's record, a folder's list and an object's record from the tree's own loaders re-run (an object's narrowed by its name, detailListing)
 │       ├── detail_browser_module_definition.go # what the object view reads: a function's, procedure's, trigger's or event trigger's CREATE statement, an unreadable one's reason as SQL comments
-│       ├── detail_browser_object_pane.go # its object view: objectDetailConfig per node type — a read-only SQL editor over the whole body in place of the grid, or a composite (a table's, view's, materialized view's): the grid as a folder selector beside the metrics or definition, over an embedded browser listing the selected folder (keys, Tab cycle, mouse, clipboard, unchanged-refresh state)
+│       ├── detail_browser_object_pane.go # its object view: objectDetailConfig per node type — a read-only SQL editor over the whole body in place of the grid, or a composite (a table's, view's, materialized view's): the metrics (a propsheet Form) or definition over a TabGroup with a tab per folder and one embedded browser listing the selected one (FocusGroup, splitter preference, mouse, clipboard, unchanged-refresh state)
 │       ├── detail_browser_ops.go # its write path: the grid menu's Delete over the selected rows (selectedRowObjects, one confirmation for a batch, a solo type withheld with a note, gated per row)
-│       ├── detail_browser_principal.go # a role's tabbed Details (gossms e87fac0, tuikit GridTabs): principalDetailPane — one read-only grid per page under the panel's header bar, each page loaded when first shown, cached under a hidden folder node (embeddedFolders), its sort kept
+│       ├── detail_browser_principal.go # a role's tabbed Details (gossms e87fac0, tuikit GridTabs): principalDetailPane — General a read-only Form, one read-only grid per other page under the panel's header bar, each page loaded when first shown, cached under a hidden folder node (embeddedFolders), its sort kept
 │       ├── detail_browser_roles.go # a role's pages: General, Members, Member of (Server.RoleByName), Privileges (Server/Database.RolePrivileges: every grant to or by it, and the policies naming it) and Ownership (Server/Database.Dependents), across every database the role appears in
 │       ├── detail_browser_replication.go # Details of the replication family (P14.3): a replication slot's, publication's and subscription's row and record
 │       ├── detail_browser_rows.go # what it shows of each object: nodeDetail (a folder-list row, extra record rows) built by the tree loaders from their listing, detailColumns per folder
 │       ├── detail_browser_runs.go # its fetch lifecycle: detailRuns (latest-only, pending per node), fetch dispatch, panicRepair, the cache write, a filled view's stages (postPartial, cacheOnly)
 │       ├── detail_browser_sort.go # its rows in the grid's native view (DataGrid.SetView: header/menu sort, RowKey across a Refresh), the per-node order and rowObject mapping
-│       ├── detail_browser_table_summary.go # what the composite Table Details shows beside its folders: owner, column count, partitioning, estimated live and dead rows, sizes, last vacuum and analyze
+│       ├── detail_browser_table_summary.go # what the composite Table Details shows above its folders: owner, column count, partitioning, estimated live and dead rows, sizes, last vacuum and analyze
 │       ├── detail_browser_view_summary.go # what the composite View Details shows above its folders: a view's or materialized view's CREATE statement alone (pgmo ScriptViewDefinition)
-│       ├── dialog_common.go # what the hand-rolled (FieldRing) dialogs share: the focusable alias
+│       ├── dialog_common.go # what dialogs share: the focusable alias, a progress view's Hide/Cancel/Close buttons
 │       ├── dialog_stack.go  # Dialog: alias of tuikit's dialogs.Dialog, the shape App.modals holds
 │       ├── emergency_save.go # unsaved query text to config.RecoveredDir on a UI-goroutine panic (EmergencySave) or SIGHUP/SIGTERM (SaveOnSignal)
 │       ├── explorer_drag.go # the node drag toward a query editor: isDraggableNode, explorerDragText (D14 quoting, schema objects qualified), dropExplorerNode (inserts at the drop point in the query editor), the ghost
@@ -306,8 +306,8 @@ pgms/
 │       ├── replication_props.go # read-only Publication Properties (General, Tables, Filter Rows, Published Tables) and Subscription Properties (General, Tables with sync state), W11
 │       ├── restore_dialog.go # Restore Database... (a database, the Databases folder): gossms's dialog over the local pg_restore — archive file, target database, --create/--clean/--if-exists, single transaction, jobs, no-owner/no-privileges; the client found async, the rules that grey what pg_restore refuses
 │       ├── restore_dialog_actions.go # the Restore dialog's Browse (a folder's toc.dat), History (the local backup history), Validate (the pg_restore command line), Analyze (pg_restore --list), Start (planRestore: the archive and the server's databases checked, an existing target typed-confirmed, a missing one created) and the run as a Background Task with a percentage over the archive's entries
-│       ├── restore_dialog_draw.go # the Restore dialog's form layout, status line, Backup Information view (header, entries by kind) and progress view
-│       ├── restore_dialog_input.go # the Restore dialog's keys and mouse: the form's focus ring, the other views' buttons
+│       ├── restore_dialog_draw.go # the Restore dialog's form with its status line, Backup Information view (header, entries by kind) and progress view
+│       ├── restore_dialog_input.go # the Restore dialog's keys and mouse: the form's (FormDialog), the other views' buttons
 │       ├── role_membership.go # Role Properties' Member Of and Members pages: a toggle grid of Granted/Admin (+ Inherit/Set on 16+) per other role, one GRANT or REVOKE per change
 │       ├── role_props.go    # Role Properties: General (attributes, connection limit, password and its expiry), the membership pages, Parameters, Comment
 │       ├── routine_props.go # Function and Procedure Properties: General (owner; a procedure's SECURITY DEFINER), a function's Options (ALTER FUNCTION's attributes), Parameters (SET clauses), Definition (read-only), Privileges (EXECUTE), Comment; the overload found by argument types (routineKey)

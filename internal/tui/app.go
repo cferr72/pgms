@@ -54,6 +54,11 @@ type App struct {
 	// dropped on release (handleMouse, routeRelease, dropExplorerNode).
 	drag core.Drag[*explorerNode]
 
+	// schemaMoveRun owns Move to Schema's schema list, from its read through
+	// the confirmation: any new input abandons it, so the list never opens over
+	// what the user went on to do (gossms 688a309, e1059aa).
+	schemaMoveRun latest
+
 	// buttonPress tracks whether Button1 is held, wherever the gesture
 	// started. The per-widget latches only catch a resend staying inside one
 	// widget; this lets handleMouse tell a drag that started elsewhere and

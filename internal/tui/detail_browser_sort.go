@@ -38,21 +38,18 @@ type detailRows struct {
 // ones; everything else starts at the top. Index alone is not enough: the
 // reload may add or drop rows above it, or reorder a sorted view.
 func (db *DetailBrowser) showRows(cols []string, rows [][]string, objs []nodeData) {
-	// A composite's selector shows its folder once every row is in, not
-	// for each cursor move installing them makes.
-	db.settingRows = true
-	defer func() {
-		db.settingRows = false
-		if db.objectPane != nil {
-			db.objectPane.selectFolder()
-		}
-	}()
 	if db.reload == nil || db.reload != db.currentNode {
 		db.grid.SetData(nil, nil)
 	}
 	db.reload = nil
 	db.base = detailRows{cols: cols, rows: rows, objs: objs}
 	db.setRowObjects(rows, objs)
+	if p := db.objectPane; p != nil && p.tabs != nil {
+		// A composite's rows are its folder tabs, not the grid's.
+		p.setFolderTabs()
+		p.selectFolder()
+		return
+	}
 	pv := isPropertyValueColumns(cols)
 	db.grid.SetView(controls.GridData{
 		Columns:  cols,
@@ -137,6 +134,7 @@ func detailRowIDOf(rows [][]string, objs []nodeData, i int) detailRowID {
 // clearRows forgets the list view on screen, for every path that replaces it
 // with something no header click may reorder (an error, the loading state).
 func (db *DetailBrowser) clearRows() {
+	db.dismissRowMenu()
 	db.base = detailRows{}
 }
 
@@ -154,4 +152,19 @@ func sortKeyOf(n *explorerNode) nodeSortKey {
 		return nodeSortKey{}
 	}
 	return nodeSortKey{conn: resolveConn(n), node: n.data.key()}
+}
+
+// dismissRowMenu runs before the grid's rows are replaced or reordered
+// (DataGrid.OnSourceChanging): it dates what was taken from them
+// (rowRevision), gives up a press still held on one, and closes the grid's
+// menu or viewer, whose items name the old rows (gossms 8a3071a).
+func (db *DetailBrowser) dismissRowMenu() {
+	db.rowRevision++
+	if _, held := db.dragZone.Owner(); held {
+		db.discardMouseGesture = true
+	}
+	if db.grid.OverlayActive() {
+		db.grid.DismissOverlay()
+		db.grid.ResetParentClickPair()
+	}
 }

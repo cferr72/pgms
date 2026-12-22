@@ -2,106 +2,72 @@ package tui
 
 import (
 	"github.com/gdamore/tcell/v3"
+	"github.com/radix29/pgms/internal/tui/dashboard"
+	"github.com/radix29/tuikit/charts"
 	"github.com/radix29/tuikit/core"
-	"github.com/radix29/tuikit/theme"
 )
 
-// amCanvasPage is a dashboard tab (History, Sample) as a page of the
-// panel's TabGroup (gossms's activity_monitor_canvas.go at e87fac0): the
-// group owns page selection, geometry, focus and input routing; the page
-// owns its viewport, the canvas blit and the pinned tooltip.
-type amCanvasPage struct {
-	am    *ActivityMonitor
-	tab   amTab
-	rect  core.Rect
-	press core.PressLatch
-}
+// A dashboard tab (History, Sample) is a charts.ChartCanvas hosted directly as
+// a page of the panel's TabGroup (gossms ae1060d; its amCanvasPage wrapper is
+// there for Fabric's controls row). The canvas owns the render cache, plot
+// hits, viewport, scrollbars, keys, wheel and drag; this file supplies its
+// size, inputs, renderer and what a click and a pan mean.
 
-// Bounds implements controls.TabContent.
-func (p *amCanvasPage) Bounds() core.Rect { return p.rect }
+// The rows of a renderer's own header, which the panel does not show: the
+// identity row lives above the tabs, so that header lands above the canvas.
+const (
+	historyHeaderCut = 1
+	sampleHeaderCut  = 2
+)
 
-// SetBounds places the page; the showing one also sets the panel's content
-// and viewport rects, which the canvas size and the tooltip read.
-func (p *amCanvasPage) SetBounds(x, y, w, h int) {
-	p.rect = core.Rect{X: x, Y: y, W: w, H: h}
-	if p.tab == p.am.tab {
-		p.am.contentRect = p.rect
-		// Scrollbars are always present: bars appearing on overflow change
-		// the viewport, which changes overflow, oscillating at certain sizes.
-		p.am.viewRect = core.Rect{X: x, Y: y, W: max(w-1, 0), H: max(h-1, 0)}
-	}
-}
+// canvas is the active tab's chart canvas.
+func (am *ActivityMonitor) canvas() *charts.ChartCanvas[amCanvasKey] { return am.canvasFor(am.tab) }
 
-// Draw blits the visible window of the dashboard's fixed-size off-screen
-// canvas, then the scrollbars and the pinned tooltip. Panel proportions
-// never depend on the viewport.
-func (p *amCanvasPage) Draw(s tcell.Screen) {
-	am := p.am
-	core.FillRect(s, p.rect, ' ', theme.StylePanel())
-	if am.viewRect.W <= 0 || am.viewRect.H <= 0 {
-		return
+// canvasFor is tab's chart canvas, bound on first use.
+func (am *ActivityMonitor) canvasFor(tab amTab) *charts.ChartCanvas[amCanvasKey] {
+	c := &am.canvases[tab]
+	if c.Size != nil {
+		return c
 	}
-	cw, ch := am.canvasSize()
-	c := am.dashboardCanvas(cw, ch)
-	// Clamped here too: a resize can shrink the canvas under an older scroll
-	// offset.
-	vp := am.viewport()
-	am.panned(vp.Clamp())
-	c.Blit(s, core.Rect{X: vp.X, Y: vp.Y, W: am.viewRect.W, H: am.viewRect.H}, am.viewRect)
-	pal := theme.Active()
-	track := tcell.StyleDefault.Background(pal.GridHeader).Foreground(pal.Border)
-	vp.DrawScrollbars(s, track, theme.StyleScrollThumb())
-	// Last, so the tooltip sits on top. Re-resolved against the freshly
-	// rebuilt hit map, moving it onto its sample's current column.
-	am.refreshTooltip()
-	am.drawTooltip(s, c)
-}
-
-// HandleKey scrolls the canvas: arrows, PgUp/PgDn, Home and End (column
-// kept). A scroll key at its boundary returns false, so the keyboard can
-// always leave.
-func (p *amCanvasPage) HandleKey(ev *tcell.EventKey) bool {
-	_, moved := p.am.viewport().ScrollKey(ev, hScrollStep)
-	return p.am.panned(moved)
-}
-
-// HandleMouse scrolls by wheel and scrollbar drag, and pins (or dismisses)
-// the tooltip on a click in the plot.
-func (p *amCanvasPage) HandleMouse(ev *tcell.EventMouse) bool {
-	am := p.am
-	if p.press.Release(ev) {
-		am.vp[p.tab].Release()
-		return false
+	c.Size = func(view core.Rect) (int, int) { return am.canvasSizeFor(tab, view) }
+	c.RenderKey = func() amCanvasKey {
+		return amCanvasKey{tab: tab, gen: am.viewGen, header: am.header(), interval: am.feed().rate()}
 	}
-	vp := am.viewport()
-	mx, my := ev.Position()
-	if _, _, wheel := core.WheelDelta(ev, hScrollStep, 1); wheel {
-		if p.press.Held() || !am.viewRect.Contains(mx, my) {
-			return false
-		}
-		_, moved := vp.Wheel(ev, hScrollStep, 1)
-		return am.panned(moved)
-	}
-	fresh := p.press.Fresh(ev)
-	x, y := vp.X, vp.Y
-	// core.Viewport's latch keeps control once the pointer leaves the bar;
-	// any event the bars took is theirs, moved or not.
-	if vp.HandleScrollbars(ev, fresh) {
-		am.panned(vp.X != x || vp.Y != y)
-		return true
-	}
-	if !fresh {
-		return false
-	}
-	if am.viewRect.Contains(mx, my) {
-		// A showing tooltip is dismissed by the next click, which does
-		// nothing else, so one click never closes one box and opens another.
+	c.DrawChart = am.drawDashboard
+	c.ScrollStep = hScrollStep
+	vp := c.Viewport()
+	vp.FrameRight, vp.FrameBottom = true, true
+	// A pinned readout would cover what the user scrolled to.
+	c.OnPan = func() { am.tooltip = nil }
+	// A showing tooltip is dismissed by the next click, which does nothing
+	// else, so one click never closes one box and opens another.
+	c.OnClick = func(x, y int) {
 		if am.tooltip != nil {
 			am.tooltip = nil
 		} else {
-			am.tooltip = am.pinTooltip(mx, my)
+			am.tooltip = am.pinTooltip(x, y)
 		}
-		return true
 	}
-	return false
+	c.Readout = func(s tcell.Screen, b *core.Buffer, _ bool) {
+		am.refreshTooltip()
+		am.drawTooltip(s, b)
+	}
+	return c
+}
+
+// drawDashboard renders key's dashboard into r. Everything it reads must be in
+// amCanvasKey (the views are, through gen), or the panel shows a stale one.
+func (am *ActivityMonitor) drawDashboard(s tcell.Screen, r core.Rect, key amCanvasKey) []charts.PlotHit {
+	if key.tab == amTabSample {
+		r.Y -= sampleHeaderCut
+		r.H += sampleHeaderCut
+		v := am.sample
+		v.Header = key.header
+		return dashboard.DrawSample(s, r, v)
+	}
+	r.Y -= historyHeaderCut
+	r.H += historyHeaderCut
+	v := am.history
+	v.Header, v.Interval = key.header, key.interval
+	return dashboard.DrawHistory(s, r, v)
 }

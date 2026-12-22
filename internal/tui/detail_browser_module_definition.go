@@ -20,15 +20,15 @@ import (
 // pgmo's EventTrigger.Definition for an event trigger, which PostgreSQL has
 // no function for — or, when it cannot be read, why, as SQL comment lines.
 // Called from a background goroutine: node is a snapshot.
-func moduleDefinitionText(ctx context.Context, sc *dbconn.ServerConn, node *explorerNode) string {
+func moduleDefinitionText(ctx context.Context, sc *dbconn.ServerConn, node *explorerNode) (string, error) {
 	body, err := readModuleDefinition(ctx, sc, node.data)
 	if err != nil {
-		return definitionErrorText(err)
+		return definitionErrorText(err), err
 	}
 	if body = strings.TrimRight(body, " \t\r\n"); strings.TrimSpace(body) == "" {
-		return "-- Definition unavailable."
+		return "-- Definition unavailable.", nil
 	}
-	return body
+	return body, nil
 }
 
 // readModuleDefinition reads d's definition through its database's pool. A

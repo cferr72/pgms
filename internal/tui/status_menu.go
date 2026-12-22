@@ -239,21 +239,11 @@ func (a *App) statusActions() []statusAction {
 	} else if _, showingDetails := a.panels.ActivePanel().(*DetailBrowser); !showingDetails {
 		n := a.explorer.Selected()
 		details := statusCommand("details", "ObjectExplorerDetails", a.showObjectExplorerDetails,
-			func() bool { return a.statusNodeLive(n) })
+			func() bool { return a.treeNodeLive(n) })
 		actions = append(actions, details.abbreviated("OEDetails", "Details", "Dtls"))
 	}
 	actions = append(actions, statusCommand("quit", "Quit", func() { a.requestQuit() }, nil))
 	return append([]statusAction{statusCommand("help", "Help", func() { a.helpDialog().Show() }, nil)}, actions...)
-}
-
-// statusNodeLive reports whether n is still the tree's node, not a retired
-// copy, and its connection is open.
-func (a *App) statusNodeLive(n *explorerNode) bool {
-	if n == nil || n.Retired() {
-		return false
-	}
-	current, ok := a.explorer.tree.ByID(n.ID())
-	return ok && current == n && isConnected(resolveConn(n))
 }
 
 // statusProperties is n's Properties, the context menu's item, when n has a
@@ -285,7 +275,7 @@ func (a *App) statusDisconnect(sc *db.ServerConn) statusAction {
 // whatever is selected; Properties, which only some nodes have, follows.
 func (a *App) explorerStatusActions() []statusAction {
 	n := a.explorer.Selected()
-	live := func() bool { return a.statusNodeLive(n) }
+	live := func() bool { return a.treeNodeLive(n) }
 	actions := []statusAction{
 		a.statusConnect(),
 		statusCommand("new", "NewQuery", a.newQueryPanel, nil).abbreviated("New"),
@@ -309,11 +299,11 @@ func (a *App) explorerStatusActions() []statusAction {
 // the row's object or, with no row, of the node shown.
 func (a *App) detailsStatusActions(d *DetailBrowser) []statusAction {
 	n := d.currentNode
-	live := func() bool { return a.statusNodeLive(n) }
+	live := func() bool { return a.treeNodeLive(n) }
 	actions := []statusAction{
 		statusCommand("enter", "Enter", func() {
 			if source, row := statusDetailsSource(d); source != nil {
-				a.drillIntoRow(source, row)
+				a.enterDetailRow(source, row)
 			}
 		}, func() bool {
 			source, row := statusDetailsSource(d)
@@ -341,32 +331,13 @@ func (a *App) detailsStatusActions(d *DetailBrowser) []statusAction {
 	return actions
 }
 
-// detailParent is the tree node above the one Details shows, nil at a
-// server root, for a node the tree no longer holds, or off a live
-// connection.
-func (a *App) detailParent(d *DetailBrowser) *explorerNode {
-	node := d.currentNode
-	if node == nil || node.Retired() || node.Parent == nil || node.Parent.Retired() ||
-		!isConnected(resolveConn(node)) {
-		return nil
-	}
-	if current, ok := a.explorer.tree.ByID(node.ID()); !ok || current != node {
-		return nil
-	}
-	parent, ok := a.explorer.tree.ByID(node.Parent.ID())
-	if !ok || parent != node.Parent {
-		return nil
-	}
-	return parent
-}
-
 // statusDetailsSource is the grid Details' keys go to and its selected row:
-// the composite's child grid while it has the focus, -1 for the row while the
-// definition or the selector has it (neither names a row's object).
+// the composite's folder grid while it has the focus, -1 for the row while the
+// definition or the summary has it (neither names a row's object).
 func statusDetailsSource(d *DetailBrowser) (*DetailBrowser, int) {
 	source := d
 	p := d.objectPane
-	if p != nil && p.child != nil && p.focused == objectChild {
+	if p != nil && p.tabs != nil && p.focusGroup.Selected() == objectChild {
 		source = p.child
 	}
 	row, _ := source.grid.SelectedCell()

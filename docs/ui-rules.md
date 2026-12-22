@@ -65,6 +65,33 @@ Added as code lands. Expected first entries:
   refusal. A new flat dialog starts from `FormDialog`, not
   `dialogs.FieldRing`. Tests: `profile_dialog_test.go`,
   `filter_dialog_test.go`, `options_dialog_test.go`.
+- **Back Up, Restore and Back Up Globals are `propsheet.FormDialog`s whose
+  other views replace the form in place** (gossms `daa66e5`, `ff03fe5`).
+  Rows come from `backup_common.go` (`serverRow`, `pathRow`, `besideRow`,
+  `fieldRows`); the status is drawn by `drawFormStatus` in the `FooterRows`
+  reserved for it. The form's rows and `FooterRows` fill an 80×24 terminal
+  exactly: a new row must take one from the status or a blank. Choices are
+  `BindDropDown` values: read `format()`/`contents()`, never a row index.
+  Leaving the form goes through `CancelMouseDrag`, `Form.Focus(false)` and a
+  new `ButtonGroup` (Restore's `setMode`), and a release still reaches
+  `FormDialog.HandleMouse`, so the press that started the run cannot press a
+  button of the next view. A progress view calls `syncProgressButtons`
+  before each draw, key and mouse event: Cancel is gone once the task is
+  done. Tests: `backup_forms_test.go`, `dialog_common_test.go`.
+- **Properties selection, filtering and action feedback are tuikit's**
+  (gossms `e1cd025`, `8ed17f1`). A selected-record readout is
+  `StaticBlock.BindGrid`; a filtered list is a `FilterGrid` over pointers or
+  comparable values, never a `FilterIndex` with its own selected index. Its
+  `Show` with `present` false must clear what depends on the selection: an
+  edit left there would land on an item the page no longer lists. `Refresh`
+  redraws cells only, so a `RevertFn` whose editors sit outside the grid also
+  shows the selected item again (Server Settings). Restore a saved filter with
+  `Filter.Edit` before `SetItems`: `SetValue` fills the box without narrowing
+  the list. An immediate page button is `PropDialog.asyncStatusButton`
+  (`StatusAction` text over the `GoOnce` latch); invalidation after a write
+  comes before the showing guard, so closing the dialog cannot hide the write.
+  Tests: `prop_selection_test.go`, `prop_dialog_action_test.go`,
+  `prop_dialog_discard_test.go`.
 - **Connect hosts its pages as Forms but keeps its own mouse router** (gossms
   `e83a909`): History, the pages and Custom Properties are not one Form.
   Authentication, SSL Mode, Service and Allowed Operations are
@@ -86,10 +113,7 @@ Added as code lands. Expected first entries:
   flush against the frame calls `SetFrameEdges` for each side touching it
   and `SetFrameBottom` when a frame or splitter line is the next row down
   (not over the Details chart strip, which opens with a text bar); an
-  editor there calls `Editor.SetFrameEdges` the same way. The Details
-  selector treats the object pane's │ divider as its right frame and drops
-  its trailing bar; the divider draws ┤ where the selector's header line
-  meets it. A new panel grid, editor or viewport does the same. Property
+  editor there calls `Editor.SetFrameEdges` the same way. A new panel grid, editor or viewport does the same. Property
   sheets need nothing: tuikit's `PropertySheet` frames its forms. Test:
   `TestWorkspaceFrameTracksLayoutAndFocus`.
   Query results and Details read the palette's `ShowGridLeadingSeparator`/
@@ -108,6 +132,34 @@ Added as code lands. Expected first entries:
   `SetTitleRow`. Do not hand-roll the title with `DrawTitleBar`, a `rect`
   field and `y+1`/`h-1` in `SetBounds`. A sectional report puts its title
   row in its `ReportRegions` tree instead. Tests: `panel_frame_test.go`.
+- **A composite Details pane is tuikit's Form, TabGroup and FocusGroup**
+  (gossms `e486ee4`, `8953d7e`, `092b3de`). The object's folders are tabs
+  over one embedded `DetailBrowser` (`SharedContent`); the owner's rows are
+  the tabs, its own grid has no bounds. Change folder with
+  `tabs.SetActiveIndex`, focus with `focusGroup.Select`, and re-run
+  `layout` after a splitter move: `clampSplit` keeps what the user chose
+  apart from what the height allows. Folder listings cache in the owner's
+  `childCache` under `embeddedFolders`, so they outlive the pane: every
+  path that drops an object's entry drops its folders' (`Invalidate`,
+  `Forget`, `PurgeConn`). A role's General page is a Form too: use
+  `setPageStatus`, as `group.Grid(0)` is nil. Tests:
+  `detail_browser_table_pane_test.go`, `detail_browser_roles_test.go`.
+- **What waits on the server must check it is still wanted when it lands**
+  (gossms `688a309`, `5b38094`, `7fa6e0a`, `cc9674c`, `8a3071a`). A pending
+  Details drill is dropped on a focus change, an opened overlay, a moved
+  cursor, replaced rows (`rowRevision`) or a collapse above it; Move to
+  Schema's list (`schemaMoveRun`) on any new key, press or selection; a row
+  Delete once its rows changed (`confirmDeleteObjectsWhen`); a filter on a
+  retired folder is refused. Tests: `detail_browser_lifecycle_test.go`,
+  `explorer_ownership_test.go`.
+- **A Details result cut short is shown, never cached** (gossms `c59fbb7`,
+  `b3b4501`): a loader that turns a failed read into N/A sets `uncacheable`
+  through `summaryRetryable`, passing each error by itself. A lasting
+  refusal is the answer and is cached.
+- **A node press is read before the tree acts on it** (gossms `e1059aa`):
+  collapsing can scroll another row under the pointer, and the drag must
+  arm what was pressed. A key, or any overlay, ends a drag; a release under an
+  open menu or popup reaches the layers below as `core.ReleaseNowhere`.
 - **Tree style is projected, never stored** (gossms `30e0c2b`, `9c4c5a4`).
   `ObjectExplorer.row` adds the lines style's `/ ` root and `/Folder`
   decorations and drops icons per icon style; `explorerNode.label` stays
@@ -130,7 +182,12 @@ Added as code lands. Expected first entries:
   `TestPanelPopupOwnsKeysAboveExplorerFocus`.
 - **Activity Monitor hosts its tabs as pages of one `TabGroup`** (gossms
   `e87fac0`, `tabBar`): the process tabs are their own `amProcTab` pages,
-  the dashboards `amCanvasPage`s owning their viewport and pinned tooltip.
+  the dashboards `charts.ChartCanvas`es (`canvasFor`, gossms `ae1060d`)
+  owning render cache, plot hits, viewport, scrollbars and canvas input; the
+  panel supplies size, `amCanvasKey`, renderer and the pin. Everything a
+  render reads is in that key. The rate cells are a `ChoiceSelector` (gossms
+  `20534d0`): refreshed before the row is laid out in `DrawContent`, retired
+  on leaving the tab or panel, never by a draw.
   The group owns page geometry, focus, overlays, the tool row, the header's
   [⟳] and gesture cancellation (on a tab switch, a resize, a grid's new
   rows: `OnSourceChanging` → `CancelPageInput`). Tab cycles whole pages
@@ -140,6 +197,15 @@ Added as code lands. Expected first entries:
   (`SetCellTooltips` on every grid tab, gated per column by
   `CanShowCellTooltip` on Processes: its query alone) need no clearing on a tab switch: hiding a page re-bounds and
   unfocuses its grid, which drops its preview.
+- **History and Sample are native chart compositions** (gossms `7a06dca`,
+  `d969391`): their groups are declared through `containers.ChartSections`.
+  Metric order, scales and sample times live in `internal/tui/dashboard`;
+  never compute section offsets, panel rects or plot hits there.
+- **A panel routing its own mouse keeps a gesture where it began** (gossms
+  `91a6135`, `3ae4024`): one `core.Gesture` owner, chrome included, every
+  child sent the release, and an asynchronous reading held until the gesture
+  and any grid popup end (`ReplicationDashboard.apply`,
+  `TopologyDashboard.receive`). Tests: `topology_input_test.go`.
 - **Grids sort natively** (tuikit `SetView`/`SetSortedView`, gossms
   `e87fac0`, `538d479`). The grid owns the header toggle, the cell menu's
   Sort items (before the host's `OnMenuItems`) and the permutation; the
@@ -152,8 +218,8 @@ Added as code lands. Expected first entries:
   order cached per result (`SetSortedView`, `ApplySort`, `SetPendingSort`).
 - **A grid showing no data row claims no key** (gossms `f47631a`). Its
   selected row is hidden; Enter, an arrow or Ctrl+Space would act on what
-  the user cannot see (Details: `refusesHiddenRowKey`, the plain grid and a
-  composite's selector). When its `/..` row still shows, that row takes the
+  the user cannot see (Details: `refusesHiddenRowKey`; a composite's folder
+  tabs do not page while their strip is hidden). When its `/..` row still shows, that row takes the
   focus (`focusParentKeepingCursor`) and Enter there opens the parent. An
   open popup still takes its keys.
 - **A context menu opened from the keyboard starts on its first item**;

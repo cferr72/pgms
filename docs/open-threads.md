@@ -302,14 +302,25 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **The object view's definition does not wrap** until P9's Edit > Word
   Wrap (gossms's `toggleWordWrap` sets it on the editor too); it is
   highlighted since P9.2, as are the Properties Definition pages and the
-  New View/Routine query editors. Its mouse routing
-  (refresh button, click and right-click in the editor) is unit-tested
-  only: tmux sends no mouse events.
+  New View/Routine query editors.
 - **A dollar-quoted body is coloured as one string** (P9.2,
   `docs/decisions.md` § Highlighting): a function's code in the object
   view and Definition pages reads in the string colour. Colouring an
   `sql`/`plpgsql` body as code needs the lexer to lex inside the quote
   with a nested state the line cache carries; not attempted.
+- **No "Used by"** (gossms `a2567d8`, `97294eb`: a folder under each table,
+  view, function and procedure listing its dependents, each with its
+  definition). pgmo has the read (`Database.Dependents`), but it takes an OID
+  the tree's nodes do not carry and answers type and identity, not a node to
+  open: it needs its own node types, icons, loader and drill target. A
+  function's and procedure's Details therefore stay the definition alone.
+- **The tree and Details each read a listing** (gossms `db1ee42` shares one
+  Tables read between them, about 800 lines of leases). Not ported:
+  `decisions.md` § Object Explorer Details re-runs the tree's loaders has the
+  pane as fresh as its own fetch. The cost is a second Tables query when a
+  folder is expanded and selected.
+- **No composite Schema Details** (gossms `e486ee4`, `8953d7e` have one): a
+  schema is a leaf here and keeps its record.
 - **A relation's part folders re-read the whole part list** for a record
   (pgmo's part reads take no `ObjectFilter`, § P8.4 folder filter): one
   table's columns, cheap, but not narrowed.
