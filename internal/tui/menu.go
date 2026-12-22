@@ -187,10 +187,10 @@ func (a *App) showAbout() {
 		{Key: "Commit", Value: version.Commit},
 		{Key: "Built", Value: version.Date},
 		{Key: "Author", Value: "Radu Colceriu"},
+		{Key: "Co-Author", Value: "Jovan Popovic"},
 		{Key: "Repository", Value: "github.com/radix29/pgms"},
 
 		dialogs.PropertySection("Contributors"),
-		{Key: "Jovan Popovic", Value: "https://github.com/jovanpop-msft"},
 		{Key: "Claudio Ferrari", Value: "https://github.com/cferr72"},
 
 		dialogs.PropertySection("License"),

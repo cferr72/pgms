@@ -155,6 +155,11 @@ PostgreSQL's rules:
 ## Query execution
 
 - One dedicated connection per query tab; the session persists between runs.
+- **What is opened from a connection stays on its server.** With several hosts
+  (`host=a,b`) a second dial may reach another one: open a connection from a
+  `ServerConn` with `db.ConnectChild`, and take a client tool's options from
+  `ServerConn.Options`, never `ToOptions(sc.Opts, …)`. Only a new Connect, or
+  a query tab's Reconnect, resolves the hosts again.
 - A statement's notices arrive in order with its results: the tab's session
   comes from pgmo's `Server.OpenSession(ctx, database, onNotice)`, never
   from a pool (a pool's connections cannot route notices to one tab).

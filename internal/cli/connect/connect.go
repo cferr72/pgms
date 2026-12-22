@@ -299,10 +299,8 @@ func Address(c config.Connection) string {
 		return "service " + c.Service
 	case c.Host == "":
 		return ""
-	case c.Port != 0 && c.Port != config.DefaultPort:
-		return fmt.Sprintf("%s:%d", c.Host, c.Port)
 	}
-	return c.Host
+	return config.HostPort(c.Host, c.Port)
 }
 
 func usage(msg, hint string) *output.Error {

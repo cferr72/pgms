@@ -146,18 +146,18 @@ func newTopologyCollector(app *App) *topology.Collector {
 	return topology.NewCollector(topology.Config{OnPanic: app.reportPanic})
 }
 
+// topologyRoute is the "host:port" sc resolved to, the port always there:
+// topology matches it against the endpoint a standby reports. A connection
+// with no known host has its Address, which matches nothing.
 func topologyRoute(sc *db.ServerConn) string {
 	if sc == nil {
 		return ""
 	}
-	host := strings.TrimSpace(sc.Opts.Host)
-	if host == "" {
-		host = strings.TrimSpace(sc.Opts.Service)
+	host, port := sc.Endpoint()
+	if host = strings.TrimSpace(host); host == "" {
+		return sc.Address()
 	}
-	if host == "" || sc.Opts.Port <= 0 {
-		return host
-	}
-	return net.JoinHostPort(host, strconv.Itoa(sc.Opts.Port))
+	return net.JoinHostPort(host, strconv.Itoa(port))
 }
 
 func topologyRegistrationLabel(sc *db.ServerConn, registeredName string) string {

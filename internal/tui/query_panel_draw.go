@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/gdamore/tcell/v3"
@@ -88,7 +89,11 @@ func (p *QueryPanel) connInfoText() string {
 	if p.pid != 0 {
 		user += fmt.Sprintf(" (%d)", p.pid)
 	}
-	text := fmt.Sprintf("%s | %s | %s", cmp.Or(p.profile, connectTarget(p.conn.Opts)), user, p.database)
+	target := connectTarget(p.conn.Opts)
+	if strings.Contains(p.conn.Opts.Host, ",") {
+		target = p.conn.Address() // of several hosts, the one it is on
+	}
+	text := fmt.Sprintf("%s | %s | %s", cmp.Or(p.profile, target), user, p.database)
 	if !p.connected() {
 		return text + " (disconnected)"
 	}

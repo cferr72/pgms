@@ -364,7 +364,7 @@ func runRestore(ctx context.Context, c *dump.Client, sc *db.ServerConn, dbName s
 	if sc.IsEntra() {
 		return nil, errors.New(entraUnsupportedMessage)
 	}
-	co, err := db.ToOptions(sc.Opts, db.RoleExplorer)
+	co, err := sc.Options(db.RoleExplorer)
 	if err != nil {
 		return nil, err
 	}

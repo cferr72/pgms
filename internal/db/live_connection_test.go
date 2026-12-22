@@ -5,6 +5,8 @@ package db
 import (
 	"context"
 	"flag"
+	"net"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -101,5 +103,92 @@ func TestLiveCapabilityProbe(t *testing.T) {
 	defer qc.Close()
 	if qc.Capabilities() != nil {
 		t.Error("a query connection probed the cluster-scope capabilities")
+	}
+}
+
+// TestLiveEndpoint: a connection saved with only a service name resolves to
+// the host and port the service names, before and after Close.
+func TestLiveEndpoint(t *testing.T) {
+	c := liveConnection(t)
+	if c.Service == "" {
+		t.Skip("-livedb names no service")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	sc, err := Connect(ctx, config.Connection{Service: c.Service}, RoleExplorer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sc.Close()
+	var want int
+	if err := sc.Server.Pool().QueryRow(ctx, "SELECT pg_catalog.current_setting('port')::int").Scan(&want); err != nil {
+		t.Fatal(err)
+	}
+	host, port := sc.Endpoint()
+	if host == "" || host == c.Service || port != want {
+		t.Errorf("Endpoint() = %q, %d; want the service's host, %d", host, port, want)
+	}
+	sc.Close()
+	if h, p := sc.Endpoint(); h != host || p != port {
+		t.Errorf("after Close: %q, %d; want %q, %d", h, p, host, port)
+	}
+}
+
+// TestLiveMultiHostPinned: with nothing on the first host, the connection
+// names the second; what is opened from it stays there, and Reconnect (a
+// closed parent) resolves the hosts again.
+func TestLiveMultiHostPinned(t *testing.T) {
+	c := liveConnection(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	one, err := Connect(ctx, c, RoleExplorer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, port := one.Endpoint()
+	cc := one.Server.Pool().Config().ConnConfig
+	c.User, c.Database, c.Password = cc.User, cc.Database, cc.Password
+	one.Close()
+
+	// The password file has no entry for 127.0.0.1, so it is given here.
+	c.Service, c.Host, c.Port = "", "127.0.0.1,"+host, port
+	if nc, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second); err == nil {
+		nc.Close()
+		t.Skipf("something listens on 127.0.0.1:%d", port)
+	}
+	sc, err := Connect(ctx, c, RoleExplorer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sc.Close()
+	want := config.HostPort(host, port)
+	if got := sc.Address(); got != want {
+		t.Errorf("Address() = %q, want %q", got, want)
+	}
+	if got, want := sc.ClusterKey(), config.InstanceKey(host, port); got != want {
+		t.Errorf("ClusterKey() = %q, want %q", got, want)
+	}
+	co, err := sc.Options(RoleExplorer)
+	if err != nil || co.Host != host || co.Port != port {
+		t.Errorf("Options() reach %s:%d, %v; want %s", co.Host, co.Port, err, want)
+	}
+
+	opts := sc.Opts
+	opts.Database = "postgres"
+	child, err := ConnectChild(ctx, sc, opts, RoleQuery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer child.Close()
+	if got := child.Address(); got != want || child.Opts != opts {
+		t.Errorf("child on %q, want %q; its fields kept: %v", got, want, child.Opts == opts)
+	}
+	if err := child.Server.Pool().QueryRow(ctx, "SELECT 1").Scan(new(int)); err != nil {
+		t.Error(err)
+	}
+
+	sc.Close()
+	if co, err := sc.Options(RoleQuery); err != nil || co.Host != c.Host {
+		t.Errorf("after Close, Options() reach %q, %v; want the whole list", co.Host, err)
 	}
 }

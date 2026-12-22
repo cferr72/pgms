@@ -216,6 +216,46 @@ func TestTopologyRegistrationsKeepSameHostDifferentPortsDistinct(t *testing.T) {
 	}
 }
 
+// A registration's route is the endpoint a standby reports for it, whatever
+// the saved fields leave blank.
+func TestTopologyRouteMatchesReportedUpstream(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		c          config.Connection
+		route      string
+		senderHost string
+		senderPort int
+		match      bool
+	}{
+		{"blank port", config.Connection{Host: "db1"}, "db1:5432", "db1", 5432, true},
+		{"explicit port", config.Connection{Host: "db1", Port: 5433}, "db1:5433", "db1", 5433, true},
+		{"other port", config.Connection{Host: "db1"}, "db1:5432", "db1", 5433, false},
+		{"IPv6", config.Connection{Host: "::1", Port: 5433}, "[::1]:5433", "::1", 5433, true},
+		{"IPv6, blank port", config.Connection{Host: "::1"}, "[::1]:5432", "::1", 5432, true},
+		{"socket directory", config.Connection{Host: "/var/run/postgresql"}, "/var/run/postgresql:5432", "/var/run/postgresql", 5432, true},
+		{"unresolved service", config.Connection{Service: "db1"}, "service db1", "db1", 5432, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			route := topologyRoute(&db.ServerConn{Opts: tc.c})
+			if route != tc.route {
+				t.Errorf("route %q, want %q", route, tc.route)
+			}
+			s := topology.Snapshot{
+				Nodes: []topology.Node{{ID: "primary", Route: route}, {ID: "standby", Route: "db2:5432"}},
+				Receivers: []topology.ReceiverObservation{{ObserverID: "standby", PID: 1, Status: "streaming",
+					SenderHost: tc.senderHost, SenderPort: tc.senderPort}},
+			}
+			s.DeriveRelationships()
+			if len(s.Relationships) != 1 {
+				t.Fatalf("%d relationships, want 1", len(s.Relationships))
+			}
+			if got := s.Relationships[0].FromID == "primary"; got != tc.match {
+				t.Errorf("upstream %q; matched %v, want %v", s.Relationships[0].FromID, got, tc.match)
+			}
+		})
+	}
+}
+
 func TestTopologyDiagnosticsReportDuplicateEndpointAndUnresolvedCoverage(t *testing.T) {
 	snapshot := topology.Snapshot{
 		Nodes: []topology.Node{

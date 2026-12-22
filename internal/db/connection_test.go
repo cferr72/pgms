@@ -225,6 +225,9 @@ func TestAddress(t *testing.T) {
 	}{
 		{config.Connection{Host: "db1", User: "alice"}, "db1"},
 		{config.Connection{Host: "db1", Port: 5433, User: "alice"}, "db1:5433"},
+		{config.Connection{Host: "::1", Port: 5433}, "[::1]:5433"},
+		{config.Connection{Host: "::1"}, "::1"},
+		{config.Connection{Host: "/var/run/postgresql", Port: 5433}, "/var/run/postgresql:5433"},
 		{config.Connection{Service: "pg18"}, "service pg18"},
 	} {
 		if got := (&ServerConn{Opts: tc.c}).Address(); got != tc.want {
@@ -245,6 +248,7 @@ func TestShortAddress(t *testing.T) {
 		{config.Connection{Host: "abc-123.eastus.horizondb.fabric.microsoft.com"}, "abc-123"},
 		{config.Connection{Host: "db1.example.com"}, "db1.example.com"},
 		{config.Connection{Host: "192.168.1.10", Port: 5433}, "192.168.1.10:5433"},
+		{config.Connection{Host: "fe80::1", Port: 5433}, "[fe80::1]:5433"},
 		{config.Connection{Service: "pg18"}, "service pg18"},
 	} {
 		if got := (&ServerConn{Opts: tc.c}).ShortAddress(); got != tc.want {
