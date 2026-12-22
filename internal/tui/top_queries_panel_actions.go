@@ -38,7 +38,7 @@ func (p *TopQueriesPanel) planRefusal(st *pgmo.StatementStats) string {
 	case st.Database == "":
 		return "The statement's database no longer exists"
 	case !query.Explainable(st.Query):
-		return fmt.Sprintf("EXPLAIN takes SELECT, INSERT, UPDATE, DELETE, MERGE, VALUES, EXECUTE, DECLARE and CREATE TABLE … AS; this is %s",
+		return fmt.Sprintf("EXPLAIN takes SELECT, INSERT, UPDATE, DELETE, MERGE, VALUES, EXECUTE, DECLARE and CREATE TABLE or MATERIALIZED VIEW … AS; this is %s",
 			strings.TrimSpace(kw+" …"))
 	case tqHasParams(st.Query) && p.conn != nil && p.conn.Server != nil && p.conn.Server.Version() < pgmo.PostgreSQL16:
 		return fmt.Sprintf("Planning a statement with parameters ($1 …) needs EXPLAIN (GENERIC_PLAN), PostgreSQL 16 or later; the server is %s",

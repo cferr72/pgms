@@ -1152,13 +1152,15 @@ PostgreSQL's plans are `EXPLAIN`'s: the query editor's Estimated Execution
 Plan and Include Actual Execution Plan (`docs/decisions.md` § Query window
 plans), on the command's own session. Each statement `EXPLAIN` takes —
 `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `VALUES`, `WITH`, `TABLE`,
-`EXECUTE`, `DECLARE`, `CREATE TABLE … AS` — is explained in a transaction
+`EXECUTE`, `DECLARE`, `CREATE TABLE` or `MATERIALIZED VIEW … AS` — is
+explained in a transaction
 that is then rolled back: a block of its own, or a savepoint (`pgms_explain`)
 inside `--transaction`'s. A message names each plan (`Plan 1: SELECT planned,
 not executed.`).
 
 `plan estimated` sends each such statement under `EXPLAIN` and runs
-nothing; every other statement (`CREATE TABLE`, `SET`, `PREPARE`) is
+nothing; every other statement (`CREATE TABLE`, `CREATE VIEW`, `SET`,
+`PREPARE`, and `REFRESH MATERIALIZED VIEW`, which has no plan) is
 skipped, with a message. So it needs no `--allow` and the profile's ceiling
 does not apply, whatever the script does; `detectedClass` says what running
 it would need.

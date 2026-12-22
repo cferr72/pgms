@@ -170,7 +170,7 @@ func skipNote(n int, text string) string {
 		kw = "it"
 	}
 	return fmt.Sprintf("Statement %d (%s) was not planned: EXPLAIN takes SELECT, INSERT, UPDATE, DELETE, MERGE, VALUES, "+
-		"EXECUTE, DECLARE and CREATE TABLE … AS. It did not run.", n, kw)
+		"EXECUTE, DECLARE and CREATE TABLE or MATERIALIZED VIEW … AS. It did not run.", n, kw)
 }
 
 // mergePlans joins the run's EXPLAIN documents into one, each entry led by
@@ -220,20 +220,21 @@ func jsonString(s string) []byte {
 }
 
 // explainable are the first keywords of the statements EXPLAIN takes; WITH
-// and TABLE start a SELECT, and CREATE is only CREATE TABLE … AS or CREATE
-// MATERIALIZED VIEW … AS: a CREATE with no AS is not, and the rest
-// (CREATE FUNCTION … AS) the server tells apart.
+// and TABLE start a SELECT. CREATE is Explainable's own to tell. REFRESH
+// MATERIALIZED VIEW is left out though the grammar takes it: EXPLAIN answers
+// "Utility Statement", no plan.
 var explainable = map[string]bool{
 	"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true, "MERGE": true, "VALUES": true,
-	"WITH": true, "TABLE": true, "EXECUTE": true, "DECLARE": true, "CREATE": true,
+	"WITH": true, "TABLE": true, "EXECUTE": true, "DECLARE": true,
 }
 
 // Explainable reports whether EXPLAIN takes text, a statement: by its first
-// keyword, as the server's grammar tells them apart.
+// keyword, as the server's grammar tells them apart, a CREATE by being
+// CREATE TABLE … AS or CREATE MATERIALIZED VIEW … AS.
 func Explainable(text string) bool {
 	kw := sqltext.FirstKeyword(text)
 	if kw == "CREATE" {
-		return sqltext.HasWord(text, "AS")
+		return sqltext.IsCreateTableAs(text)
 	}
 	return kw == "(" || explainable[kw]
 }

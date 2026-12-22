@@ -1,6 +1,9 @@
 package sqltext
 
-import "iter"
+import (
+	"iter"
+	"slices"
+)
 
 // head.go tells what statement a text is, from Next's tokens: its first
 // keyword, whether it holds one, and what a CREATE, ALTER or DROP acts on.
@@ -97,4 +100,40 @@ func ObjectType(word func(i int) string) (verb, typ string, next int) {
 		i++
 	}
 	return verb, typ, i
+}
+
+// IsCreateTableAs reports whether text is a CREATE TABLE … AS or CREATE
+// MATERIALIZED VIEW … AS, the CREATEs that run a query: the type's own words,
+// then an AS outside parentheses, where a column's GENERATED … AS stands
+// inside them. An AS after a dot is a name (s.as).
+func IsCreateTableAs(text string) bool {
+	buf := []rune(text)
+	toks := slices.Collect(codeTokens(buf))
+	word := func(i int) string {
+		if i < len(toks) && toks[i].Kind == KindWord {
+			return UpperASCII(string(buf[toks[i].Start:toks[i].End]))
+		}
+		return ""
+	}
+	verb, typ, next := ObjectType(word)
+	if verb != "CREATE" || typ != "TABLE" && typ != "MATERIALIZED VIEW" {
+		return false
+	}
+	depth, dot := 0, false
+	for i := next; i < len(toks); i++ {
+		c := rune(0)
+		if toks[i].Kind == KindPunct {
+			c = buf[toks[i].Start]
+		}
+		switch {
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		case depth == 0 && !dot && word(i) == "AS":
+			return true
+		}
+		dot = c == '.'
+	}
+	return false
 }

@@ -88,3 +88,68 @@ func TestLiveActualPlan(t *testing.T) {
 	}
 	s.Execute(ctx, "ROLLBACK")
 }
+
+// The CREATEs EXPLAIN refuses, and REFRESH, for which it has no plan, are
+// skipped by an estimated plan and run and kept by an actual one, among
+// statements that are planned.
+func TestLivePlanCreates(t *testing.T) {
+	s := liveSession(t)
+	ctx := context.Background()
+	// Everything kept lands in the session's temporary schema; the
+	// materialized view is planned, so rolled back.
+	setup := "CREATE TEMP TABLE t (a int); INSERT INTO t VALUES (1), (2)"
+	if res := s.Execute(ctx, setup); res.HasErrors() {
+		t.Fatal(texts(res))
+	}
+	kept := []string{
+		"CREATE TEMP VIEW v AS SELECT a FROM t",
+		"CREATE FUNCTION pg_temp.f() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+		"CREATE TYPE pg_temp.ty AS (a int)",
+		"CREATE TYPE pg_temp.en AS ENUM ('a')",
+		"CREATE DOMAIN pg_temp.d AS int",
+		"CREATE TEMP SEQUENCE sq AS bigint",
+		"CREATE TEMP TABLE g (a int, b int GENERATED ALWAYS AS (a + 1) STORED)",
+		"CREATE TEMP TABLE pg_temp.as (a int GENERATED ALWAYS AS IDENTITY)",
+	}
+	planned := []string{
+		"SELECT * FROM t",
+		"CREATE TEMP TABLE c1 AS SELECT * FROM t",
+		"CREATE TEMP TABLE IF NOT EXISTS c2 (x) ON COMMIT DROP AS (SELECT a FROM t) WITH NO DATA",
+		"CREATE MATERIALIZED VIEW pgms_test_w60_mv AS SELECT 1 AS a",
+	}
+	script := strings.Join(append(append([]string{}, kept...), planned...), ";\n") + ";\n"
+	check := func(mode string, res *Result, skipped int) {
+		t.Helper()
+		if res.HasErrors() || res.Tx != TxIdle {
+			t.Fatalf("%s: %q, tx %v", mode, texts(res), res.Tx)
+		}
+		plans, err := pgmo.ParseExplainJSON(res.PlanJSON)
+		if err != nil || len(plans) != len(planned) {
+			t.Fatalf("%s: %d plans, want %d: %v", mode, len(plans), len(planned), err)
+		}
+		if got := strings.Count(strings.Join(texts(res), "|"), "was not planned"); got != skipped {
+			t.Errorf("%s: %d skipped, want %d: %q", mode, got, skipped, texts(res))
+		}
+	}
+	count := "SELECT count(*) FROM pg_catalog.pg_class WHERE relnamespace = pg_catalog.pg_my_temp_schema() " +
+		"AND relname IN ('v', 'sq', 'g', 'as', 'c1', 'c2')"
+
+	check("estimated", s.ExplainEstimated(ctx, script), len(kept))
+	if n := s.Execute(ctx, count); n.HasErrors() || n.Sets[0].Rows[0][0] != "0" {
+		t.Fatalf("an estimated plan ran something: %q %v", texts(n), n.Sets)
+	}
+	check("actual", s.Execute(ctx, script, WithActualPlan()), 0)
+	if n := s.Execute(ctx, count+"; SELECT pg_temp.f(), 1::pg_temp.d, (SELECT count(*) FROM v)"); n.HasErrors() ||
+		n.Sets[0].Rows[0][0] != "4" || strings.Join(n.Sets[1].Rows[0], ",") != "1,1,2" {
+		t.Fatalf("after the actual plan: %q %v", texts(n), n.Sets)
+	}
+
+	// REFRESH: no plan estimated, run under an actual one.
+	refresh := "REFRESH MATERIALIZED VIEW pgms_test_w60_absent"
+	if res := s.ExplainEstimated(ctx, refresh); res.HasErrors() || res.PlanJSON != nil {
+		t.Errorf("estimated REFRESH: %q", texts(res))
+	}
+	if res := s.Execute(ctx, refresh, WithActualPlan()); !res.HasErrors() || !strings.Contains(texts(res)[0], "does not exist") {
+		t.Errorf("actual REFRESH: %q", texts(res))
+	}
+}

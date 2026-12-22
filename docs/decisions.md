@@ -1334,9 +1334,11 @@ is PostgreSQL's:
   and the timings would be of a warm second run. So with the toggle on,
   Execute sends each statement EXPLAIN takes (`query.Explainable`: SELECT,
   INSERT, UPDATE, DELETE, MERGE, VALUES, WITH, TABLE, EXECUTE, DECLARE,
-  CREATE … AS) under `EXPLAIN (ANALYZE, BUFFERS, TIMING, SUMMARY)` and
-  rolls it back; every other statement (CREATE TABLE, SET, DO) runs as
-  Execute runs it and is kept. Results To File ignores the toggle, as
+  CREATE TABLE or MATERIALIZED VIEW … AS) under `EXPLAIN (ANALYZE, BUFFERS,
+  TIMING, SUMMARY)` and rolls it back; every other statement (CREATE TABLE,
+  CREATE VIEW, SET, DO) runs as Execute runs it and is kept. REFRESH
+  MATERIALIZED VIEW is one of those: EXPLAIN takes it but has no plan for it
+  ("Utility Statement", W60). Results To File ignores the toggle, as
   gossms's does.
 - **A script that writes asks first** (`query.Writes`: INSERT, UPDATE,
   DELETE, MERGE, a WITH holding one, CREATE … AS, SELECT … INTO, EXECUTE),
