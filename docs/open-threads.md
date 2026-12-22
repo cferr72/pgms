@@ -71,10 +71,6 @@ delete an item here when done. Order is a suggestion.
   `db log-usage` (no per-database files or log), `monitor querystore` (no
   Query Store), `monitor deadlocks` (only in the server log) and `security
   logins list/users list` (one kind of principal: `security roles list`).
-- **W16 tuikit changes (announce first, note impact on gossms, record in
-  `PLAN.md` § tuikit changes)**: `TypedConfirmDialog` option for DROP DATABASE
-  WITH (FORCE) (§ P8.7a); per-row lock in `ToggleGridRow` (§ P8.6, P8.7b); RadioBox
-  ↑/↓ stepping (§ P8.7c).
 - **W17 Smaller known gaps**: Windows-safe Validate command line quoting
   (§ P13.4); Backup/Restore extra switches (§ P13.3/P13.4); Max fetch rows inside a
   transaction (§ P9.5); user type names in `ColumnTypes` (§ P9.5); a psql meta-command
@@ -439,10 +435,8 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 - **Menus**: Rename / Move to Schema / Delete are gated since P8.7a
   (`gatedObjectItem`), New since P8.7b (`newObjectEntries`).
-- **Member Of is gated as a page**: offered while the role may grant any
-  other role (ADMIN OPTION on one, or CREATEROLE before 16); a row for a
-  group it may not grant stays editable and the server refuses it. tuikit's
-  `ToggleGridRow` has no per-row lock.
+- **Member Of locks a row whose role the connected role may not grant**
+  (`lockUngrantable`; the page is read-only when it may grant none).
 - **A role created since the probe is unknown, so offered**, as is an object
   it owns; a server-node Refresh re-probes. Grants made since likewise reach
   the gate only after a Refresh.
@@ -462,11 +456,10 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P8.7a Delete, Rename, Move to Schema: what they leave out
 
-- **No DROP DATABASE … WITH (FORCE)**: pgMS closes its own idle pool on the
-  database (pgmo), and the server refuses while any other session is
-  connected (55006). The typed confirmation says so. pgmo has `Force`; a
-  checkbox beside the typed name needs tuikit's `TypedConfirmDialog` to take
-  an option.
+- **Force on Delete Database** (WITH (FORCE), never ticked when it opens)
+  signals the other sessions; it does not get past a prepared transaction, an
+  active logical slot or a subscription in the database, and a role that may
+  not signal them is refused by the server.
 - **What is withheld whatever the role holds** (`objectWithheld`): system
   objects and predefined roles, an extension's members (even their rename,
   which the server allows: the extension's scripts would name what is gone),
@@ -504,8 +497,8 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   refuses one the connected role is not a member of (16: with SET); the
   picker does not narrow to those.
 - **Member Of offers every role but `pg_database_owner`**; a row the role
-  may not grant is refused at OK (`RoleGrantor`), not locked in the grid
-  (tuikit's `ToggleGridRow` has no per-row lock, § P8.6). New Role's
+  may not grant is locked, and refused at OK (`RoleGrantor`) if the facts
+  were probed again since. New Role's
   memberships take the server's default options (16: INHERIT from the new
   role's Inherit, SET true); Role Properties' Member Of sets them per grant.
 - **The selection does not follow the created object** to its new node; the
@@ -523,10 +516,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P8.7c New dialogs on schemas and relations: what they leave out
 
-- **↑/↓ through a radio group changes its choice** (tuikit's `RadioBox`,
-  as goSSMS): stepping from New Policy's Name down to Roles passes Type
-  and leaves it Restrictive. Seen driving it; a tuikit change (announce
-  first) or a Select there would end it.
 - **An item list's grid row shows the detail rows' edits only once another
   row is selected**; OK and Script read the edited values (the form's
   commit), so only the grid lags.

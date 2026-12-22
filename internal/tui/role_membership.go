@@ -197,6 +197,23 @@ func followMembershipToggles(t *propsheet.ToggleGridRow, rows []*membershipRow, 
 	}
 }
 
+// lockUngrantable locks the rows of a Member Of grid whose role the connected
+// role may not grant, the server refusing a grant or a revoke of it; roles are
+// the grid's rows in order. It returns the note saying so, nil with none locked.
+func lockUngrantable(grid *propsheet.ToggleGridRow, f gate.Facts, roles []*pgmo.Role) propsheet.Row {
+	locked := false
+	for i, r := range roles {
+		if r != nil && !gate.RightsAllow(f, gate.RoleTarget(r), gate.RoleGrantRights()...) {
+			grid.SetRowReadOnly(i, true)
+			locked = true
+		}
+	}
+	if !locked {
+		return nil
+	}
+	return propsheet.Note("A row with ✓ or ✗ in place of a checkbox is a role you may not grant.")
+}
+
 // membershipWrite is one row's change as pgmo calls: granted is the role
 // granted, member its member.
 type membershipWrite struct {
@@ -327,17 +344,31 @@ func pageRoleMembership(sc *db.ServerConn, name string, memberOf bool) propPage 
 				}
 				return nil
 			}
-			// Members grants this role; Member Of, each row's role.
+			// Members grants this role; Member Of, each row's role: a page with none
+			// to grant is read-only, else only the rows that are not.
 			if !memberOf {
 				return gated(sc, f, apply, gate.RoleTarget(role), gate.RoleGrantRights()...)
 			}
+			byName := make(map[string]*pgmo.Role, len(roles))
 			var targets []gate.Target
 			for _, r := range roles {
+				byName[r.Name] = r
 				if r.Name != name {
 					targets = append(targets, gate.RoleTarget(r))
 				}
 			}
-			return gatedBy(f, apply, gate.ReadOnlyReasonAny(gate.FactsOf(sc), targets, gate.RoleGrantRights()...))
+			facts := gate.FactsOf(sc)
+			reason := gate.ReadOnlyReasonAny(facts, targets, gate.RoleGrantRights()...)
+			if reason == "" {
+				rowRoles := make([]*pgmo.Role, len(rows))
+				for i, r := range rows {
+					rowRoles[i] = byName[r.other]
+				}
+				if note := lockUngrantable(grid, facts, rowRoles); note != nil {
+					f.Add(note)
+				}
+			}
+			return gatedBy(f, apply, reason)
 		},
 	}
 }

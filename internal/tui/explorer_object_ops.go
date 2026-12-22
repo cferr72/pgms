@@ -29,9 +29,9 @@ type objectOp struct {
 	// it is ticked.
 	drop func(ctx context.Context, sc *db.ServerConn, n nodeData, cascade bool) error
 	// cascadeLabel, when set, is the confirmation's CASCADE checkbox — never
-	// ticked when it opens (DropOptions.Cascade is never a default). Empty
-	// for a DROP with no CASCADE (a role, a tablespace, a database, a
-	// policy).
+	// ticked when it opens (DropOptions.Cascade is never a default). A
+	// database's, which has no CASCADE, is WITH (FORCE). Empty for a DROP with
+	// neither (a role, a tablespace, a policy).
 	cascadeLabel string
 	rename       func(ctx context.Context, sc *db.ServerConn, n nodeData, newName string) error
 	// move is ALTER … SET SCHEMA.
@@ -155,11 +155,12 @@ func aggregateOf(ctx context.Context, sc *db.ServerConn, n nodeData) (*pgmo.Aggr
 // Rename or SetSchema; pgmo writes the statement.
 var objectOps = map[NodeType]objectOp{
 	NodeDatabase: {
-		noun:    "Database",
-		warning: "pgMS closes its own sessions to it first; the server refuses while any other session is connected.",
-		typed:   true,
-		drop: func(ctx context.Context, sc *db.ServerConn, n nodeData, _ bool) error {
-			return sc.Server.DatabaseRef(n.Name).Drop(ctx, pgmo.DropDatabaseOptions{})
+		noun:         "Database",
+		warning:      "pgMS closes its own sessions to it first; the server refuses while any other session is connected, unless they are closed too.",
+		typed:        true,
+		cascadeLabel: "Close other sessions connected to it (FORCE)",
+		drop: func(ctx context.Context, sc *db.ServerConn, n nodeData, force bool) error {
+			return sc.Server.DatabaseRef(n.Name).Drop(ctx, pgmo.DropDatabaseOptions{Force: force})
 		},
 		// ALTER DATABASE … RENAME TO needs no session in the database; pgmo
 		// closes pgMS's own idle pool on it first.

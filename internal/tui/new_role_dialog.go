@@ -146,6 +146,7 @@ func (d *NewRoleDialog) build(pf *nrolePrefetch) {
 		}
 	}
 	memberOfGrid := nroleGrid([]string{"Role", "Member"}, memberOf)
+	lockNote := lockUngrantable(memberOfGrid, gate.FactsOf(sc), memberOf)
 	membersGrid := nroleGrid([]string{"Member", "Granted", "Admin"}, members)
 	// Admin is a grant WITH ADMIN OPTION: ticking it grants, and revoking takes
 	// the option with it.
@@ -170,6 +171,9 @@ func (d *NewRoleDialog) build(pf *nrolePrefetch) {
 		propsheet.Note("Member marks the roles the new role joins (IN ROLE): it holds their privileges. "+
 			nroleGrantNote(v)),
 	)
+	if lockNote != nil {
+		d.forms[1].Add(lockNote)
+	}
 	d.forms[2] = propsheet.NewForm(
 		propsheet.Section("Members"),
 		membersGrid,
@@ -191,6 +195,7 @@ func (d *NewRoleDialog) build(pf *nrolePrefetch) {
 			return err
 		}
 		req = pgmo.CreateRoleRequest{Name: n, RoleAttributes: r.attributes(), Password: r.password.Value()}
+		// The rows not grantable are locked; this is for facts probed since.
 		f := gate.FactsOf(sc)
 		var refused []string
 		for i, vals := range memberOfGrid.Values() {

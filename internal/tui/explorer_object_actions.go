@@ -92,9 +92,7 @@ func (a *App) confirmDeleteObjectsWhen(sc *db.ServerConn, objs []nodeData, after
 		}
 		title := "Delete " + op.noun
 		if op.typed {
-			a.confirmTypedDialog().ShowTypedConfirmScript(title, msg, n.Name, func(ans dialogs.ConfirmAnswer) {
-				answered(ans, false)
-			})
+			a.confirmTypedDialog().ShowTypedConfirmScriptOption(title, msg, n.Name, op.cascadeLabel, false, answered)
 			return
 		}
 		a.confirmDialog().ShowConfirmScript(title, msg, op.cascadeLabel, false, answered)
