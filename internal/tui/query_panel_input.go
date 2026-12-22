@@ -17,9 +17,14 @@ func (p *QueryPanel) HandleKey(ev *tcell.EventKey) bool {
 	if p.resultsShown && p.tabs.OverlayActive() {
 		return p.tabs.HandleKey(ev)
 	}
-	// So does the editor's completion popup.
+	// So does the editor's completion popup, but for F5, Ctrl+Enter and Ctrl+R:
+	// left to the editor, F5 and Ctrl+R did nothing while suggestions showed,
+	// and Ctrl+Enter typed a line break (gossms 6fefba3).
 	if p.editor.OverlayActive() {
-		return p.editor.HandleKey(ev)
+		if ev.Key() != tcell.KeyF5 && ev.Key() != tcell.KeyCtrlR && !core.IsCtrlEnter(ev) {
+			return p.editor.HandleKey(ev)
+		}
+		p.editor.CloseCompletion()
 	}
 	if ev.Key() == tcell.KeyF5 {
 		p.Execute()
@@ -102,7 +107,13 @@ func (p *QueryPanel) HandleMouse(ev *tcell.EventMouse) bool {
 		return p.tabs.HandleMouseWithFresh(ev, !held)
 	}
 	if p.editor.OverlayActive() {
-		return p.editor.HandleMouse(ev)
+		handled := p.editor.HandleMouse(ev)
+		if handled && !held {
+			// The press may have closed the popup: the rest of it is still the
+			// editor's.
+			p.dragZone.Arm(ev, qZoneEditor)
+		}
+		return handled
 	}
 	mx, my := ev.Position()
 	// From the arming press to its release, events belong to the sub-region

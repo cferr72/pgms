@@ -87,16 +87,17 @@ func checkNextBounds(t *testing.T, buf []rune, from, limit int, st State) State 
 	}
 }
 
-// checkStatementAt fails when StatementAt's span is not an ordered pair of
-// positions inside lines.
+// checkStatementAt fails when StatementAt's or ClickedStatementAt's span is not
+// an ordered pair of positions inside lines.
 func checkStatementAt(t *testing.T, text string, lines [][]rune, row, col int) {
 	t.Helper()
-	sr, sc, er, ec, ok := StatementAt(lines, row, col)
-	if !ok {
-		return
-	}
 	in := func(r, c int) bool { return r >= 0 && r < len(lines) && c >= 0 && c <= len(lines[r]) }
-	if !in(sr, sc) || !in(er, ec) || sr > er || (sr == er && sc > ec) {
-		t.Fatalf("StatementAt(%q, %d, %d) = %d,%d-%d,%d: out of bounds or reversed", text, row, col, sr, sc, er, ec)
+	for name, at := range map[string]func([][]rune, int, int) (int, int, int, int, bool){
+		"StatementAt": StatementAt, "ClickedStatementAt": ClickedStatementAt,
+	} {
+		sr, sc, er, ec, ok := at(lines, row, col)
+		if ok && (!in(sr, sc) || !in(er, ec) || sr > er || (sr == er && sc > ec)) {
+			t.Fatalf("%s(%q, %d, %d) = %d,%d-%d,%d: out of bounds or reversed", name, text, row, col, sr, sc, er, ec)
+		}
 	}
 }

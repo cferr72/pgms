@@ -1,2 +1,4 @@
 
 - cleanup and compact the plan especially what is already done and not need it anymore
+
+- analyze tuikit, gosmo and gossms and check what changes are relevant from pgms/pgmo project (catchup). check for bug fixes, refactoring, functionality, architecture. create a catchup plan.

@@ -16,5 +16,6 @@
 //     identifiers, $n parameters, words, numbers
 //   - split.go     — SplitStatements, the executor's script → statement
 //     splitter, and the psql ';' rule it shares with StatementAt
-//   - statement.go — StatementAt, the editor's Ctrl+Enter statement bounds
+//   - statement.go — StatementAt, the editor's Ctrl+Enter statement bounds,
+//     and ClickedStatementAt, a mouse pick's
 package sqltext

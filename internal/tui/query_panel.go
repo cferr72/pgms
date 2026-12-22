@@ -257,6 +257,10 @@ func NewQueryPanel(app *App, title string) *QueryPanel {
 	results.OnMenuItems = p.gridExportMenuItems
 	results.OnGridMenuItems = p.gridExportMenuItems
 	p.editor.OnRightClick = func(x, y int) { app.showClipboardMenu(p.editor, x, y) }
+	// A triple-click, or a double-click on a line number, selects the statement
+	// there, as Ctrl+Enter does at the cursor. A single click on a line number
+	// selects the line (the editor's own); one on the text only places the cursor.
+	p.editor.OnBlockClick = func(row, col int) bool { return sqledit.SelectStatementAt(p.editor, row, col) }
 	p.tabs = controls.NewTabGroupWithPages([]controls.TabPage{{HideFooter: true}}, func(int) {
 		p.renderActiveTab()
 	})

@@ -7,7 +7,10 @@ import (
 
 // statementAt is StatementAt over text split at '\n', with the cursor at the
 // '|' in it, returning the selected text ("" for none).
-func statementAt(text string) string {
+func statementAt(text string) string { return spanAt(StatementAt, text) }
+
+// spanAt is statementAt for either finder.
+func spanAt(at func([][]rune, int, int) (int, int, int, int, bool), text string) string {
 	i := strings.IndexByte(text, '|')
 	text = text[:i] + text[i+1:]
 	before := strings.Split(text[:i], "\n")
@@ -16,7 +19,7 @@ func statementAt(text string) string {
 	for l := range strings.SplitSeq(text, "\n") {
 		lines = append(lines, []rune(l))
 	}
-	sr, sc, er, ec, ok := StatementAt(lines, row, col)
+	sr, sc, er, ec, ok := at(lines, row, col)
 	if !ok {
 		return ""
 	}
@@ -40,8 +43,17 @@ func TestStatementAt(t *testing.T) {
 		{"select 1|;\nselect 2;", "select 1;"},
 		// Right after the ';' is still the statement it ends.
 		{"select 1;|\nselect 2;", "select 1;"},
-		// White space between two statements belongs to the next.
-		{"select 1; |\nselect 2;", "select 2;"},
+		// So is the rest of its row, if that holds no code.
+		{"select 1; |\nselect 2;", "select 1;"},
+		{"select 1;  | ", "select 1;"},
+		{"select 1; -- o|ne", "select 1;"},
+		{"select 1; -- one|\ndelete from t;", "select 1;"},
+		{"select 1; /* a */ -- b|\nselect 2;", "select 1;"},
+		{"select 1; /* a|\n b */ select 2;", "select 1;"},
+		{"select 1; /* a\n b| */ select 2;", "/* a\n b */ select 2;"},
+		{"select 1; /* a| */ select 2;", "/* a */ select 2;"},
+		{"select 1; | select 2;", "select 2;"},
+		// White space on later rows belongs to the next statement.
 		{"select 1;\n|\nselect 2;", "select 2;"},
 		{"select 1;\nselect| 2;", "select 2;"},
 		// A shared point picks the statement beginning there.
@@ -66,6 +78,28 @@ func TestStatementAt(t *testing.T) {
 	for _, tt := range tests {
 		if got := statementAt(tt.text); got != tt.want {
 			t.Errorf("StatementAt(%q) = %q, want %q", tt.text, got, tt.want)
+		}
+	}
+}
+
+func TestClickedStatementAt(t *testing.T) {
+	for _, tt := range []struct{ text, want string }{
+		{"sel|ect 1;\nselect 2;", "select 1;"},
+		{"select 1;\n|\nselect 2;", ""},
+		{"select 1;\n \t| \nselect 2;", ""},
+		{"select 1;\n|    select 2;", "select 2;"},
+		// Its indentation is the row's first word, not a gap before the ';'.
+		{"select 1\n|  ; select 2;", "select 1\n  ;"},
+		{"select 1; -- o|ne\nselect 2;", "select 1;"},
+		{"select\n|  a\nfrom t;", "select\n  a\nfrom t;"},
+	} {
+		if got := spanAt(ClickedStatementAt, tt.text); got != tt.want {
+			t.Errorf("ClickedStatementAt(%q) = %q, want %q", tt.text, got, tt.want)
+		}
+	}
+	for _, row := range []int{-1, 1} {
+		if _, _, _, _, ok := ClickedStatementAt([][]rune{[]rune("select 1")}, row, 0); ok {
+			t.Errorf("row %d, outside the text, picked a statement", row)
 		}
 	}
 }

@@ -1,12 +1,16 @@
 package tui
 
 import (
+	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/explain"
+	"github.com/radix29/tuikit/controls"
+	"github.com/radix29/tuikit/core"
 )
 
 // compareStatementJSON is one EXPLAIN (FORMAT JSON) entry: a Nested Loop over
@@ -397,5 +401,96 @@ func TestComparePanelKeepsBothPickersOnANarrowRow(t *testing.T) {
 				t.Errorf("width %d: picker %s runs to column %d", w, name, r.Right())
 			}
 		}
+	}
+}
+
+// countingComparePanel counts the mouse events App routes to the panel.
+type countingComparePanel struct {
+	*PlanComparePanel
+	mouse int
+}
+
+func (p *countingComparePanel) HandleMouse(ev *tcell.EventMouse) bool {
+	p.mouse++
+	return p.PlanComparePanel.HandleMouse(ev)
+}
+
+// A right-click outside one grid's menu closes it and opens the other grid's
+// in the same App event, and a resend of that press over the first grid never
+// reaches the panel (gossms 24b9517).
+func TestPlanCompareAppRouteRightClickFallThroughAndResendGate(t *testing.T) {
+	a, screen := newStatusTestApp(t, 150, 60)
+	plan := mustParsePlan(t, comparePlanJSON("orders_date", 10, 1))
+	p := &countingComparePanel{PlanComparePanel: NewPlanComparePanel(a, "Compare", plan, plan)}
+	a.panels.SetActiveIndex(a.panels.AddPanel(p))
+	a.focusPanels()
+	a.layoutAll()
+	first, second := p.props, p.ops
+	builds := map[*controls.DataGrid]int{}
+	for i, grid := range []*controls.DataGrid{first, second} {
+		grid.OnSelectRow, grid.OnShowValue = nil, nil
+		grid.SetMaxCellWidth(40)
+		rows := make([][]string, 100)
+		for r := range rows {
+			rows[r] = []string{fmt.Sprintf("grid%d-%03d", i, r)}
+		}
+		grid.SetData([]string{"Value"}, rows)
+		grid.OnMenuItems = func() []controls.MenuItem {
+			builds[grid]++
+			return []controls.MenuItem{{Label: fmt.Sprintf("Grid %d Action", i), Action: func() {}}}
+		}
+	}
+	// painted returns a fully painted data cell of grid that no open menu
+	// covers.
+	painted := func(grid *controls.DataGrid, prefix string) (int, int) {
+		t.Helper()
+		a.draw()
+		b := grid.Bounds()
+		for y := b.Y + 2; y < b.Bottom(); y++ {
+			row := screen.Row(y)
+			if loc := regexp.MustCompile(prefix + `\d{3}`).FindStringIndex(row); loc != nil && !strings.Contains(row, " Action") {
+				if x := core.DisplayWidth(row[:loc[0]]); b.Contains(x, y) {
+					return x + 1, y
+				}
+			}
+		}
+		t.Fatalf("no painted %s cell outside the open menu", prefix)
+		return -1, -1
+	}
+	mouse := func(x, y int, button tcell.ButtonMask) {
+		a.handleEvent(tcell.NewEventMouse(x, y, button, 0))
+	}
+	x, y := painted(first, "grid0-")
+	mouse(x, y, tcell.Button2)
+	mouse(x, y, tcell.ButtonNone)
+	if !first.OverlayActive() || builds[first] != 1 {
+		t.Fatal("setup: the right-click did not open the first grid's menu")
+	}
+	x, y = painted(second, "grid1-")
+	mouse(x, y, tcell.Button2)
+	if first.OverlayActive() || !second.OverlayActive() || builds[first] != 1 || builds[second] != 1 {
+		t.Fatalf("the right-click did not move the menu: first open=%t second open=%t builds=%v",
+			first.OverlayActive(), second.OverlayActive(), builds)
+	}
+	x, y = painted(first, "grid0-")
+	calls := p.mouse
+	mouse(x, y, tcell.Button2)
+	if p.mouse != calls {
+		t.Fatal("the held right-click resend reached the panel")
+	}
+	if first.OverlayActive() || !second.OverlayActive() || builds[first] != 1 || builds[second] != 1 {
+		t.Fatalf("the resend changed menu ownership: first open=%t second open=%t builds=%v",
+			first.OverlayActive(), second.OverlayActive(), builds)
+	}
+	mouse(x, y, tcell.ButtonNone)
+	a.handleEvent(tcell.NewEventKey(tcell.KeyEscape, "", 0))
+	if second.OverlayActive() {
+		t.Fatal("Escape did not dismiss the second grid's menu")
+	}
+	x, y = painted(second, "grid1-")
+	mouse(x, y, tcell.Button2)
+	mouse(x, y, tcell.ButtonNone)
+	if !second.OverlayActive() || builds[second] != 2 {
+		t.Fatal("a fresh right-click did not reopen the second grid's menu")
 	}
 }

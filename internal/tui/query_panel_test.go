@@ -11,6 +11,8 @@ import (
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/query"
+	"github.com/radix29/tuikit/controls/editor"
+	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/theme"
 )
 
@@ -362,5 +364,109 @@ func TestQueryCancelWording(t *testing.T) {
 	qp.CancelExecution()
 	if !strings.Contains(a.statusText, "cannot be stopped") {
 		t.Errorf("%q", a.statusText)
+	}
+}
+
+// TestQueryPanelBlockClickSelectsStatement: a gutter double-click or a
+// triple-click in the query editor selects the statement there, as Ctrl+Enter
+// does; a single gutter click selects the line, and single and double clicks on
+// the text keep caret and word (gossms 323c6a6, 93a5403).
+func TestQueryPanelBlockClickSelectsStatement(t *testing.T) {
+	qp := NewQueryPanel(newTestApp(), "Query 1")
+	qp.SetBounds(0, 0, 80, 24)
+	qp.editor.SetText("SELECT 1;\nSELECT name\nFROM app.objects;")
+	r := qp.editor.Bounds()
+	click := func(x, y int) {
+		qp.HandleMouse(tcell.NewEventMouse(x, y, tcell.Button1, tcell.ModNone))
+		qp.HandleMouse(tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone))
+	}
+	const want = "SELECT name\nFROM app.objects;"
+
+	click(r.X, r.Y+1) // gutter
+	if got := qp.editor.SelectedText(); got != "SELECT name\n" {
+		t.Fatalf("gutter click selected %q, want the line", got)
+	}
+	click(r.X, r.Y+1)
+	if got := qp.editor.SelectedText(); got != want {
+		t.Fatalf("gutter double-click selected %q, want %q", got, want)
+	}
+	x := r.X + 10 // inside "app" on row 2
+	click(x, r.Y+2)
+	if qp.editor.HasSelection() {
+		t.Fatalf("single click selected %q", qp.editor.SelectedText())
+	}
+	click(x, r.Y+2)
+	if got := qp.editor.SelectedText(); got != "app" {
+		t.Fatalf("double-click selected %q, want the word", got)
+	}
+	click(x, r.Y+2)
+	if got := qp.editor.SelectedText(); got != want {
+		t.Fatalf("triple-click selected %q, want %q", got, want)
+	}
+
+	// No statement on the row: the triple-click stays a plain press, whose drag
+	// selects as usual.
+	qp.editor.SetText("SELECT 1;\n\n\n\nSELECT 2")
+	click(x, r.Y+2)
+	click(x, r.Y+2)
+	qp.HandleMouse(tcell.NewEventMouse(x, r.Y+2, tcell.Button1, tcell.ModNone))
+	if qp.editor.HasSelection() {
+		t.Fatalf("a triple-click on a blank row selected %q", qp.editor.SelectedText())
+	}
+	qp.HandleMouse(tcell.NewEventMouse(x, r.Y+4, tcell.Button1, tcell.ModNone))
+	qp.HandleMouse(tcell.NewEventMouse(x, r.Y+4, tcell.ButtonNone, tcell.ModNone))
+	if !qp.editor.HasSelection() {
+		t.Fatal("a triple-click with no statement under it swallowed the press's drag")
+	}
+}
+
+// F5, Ctrl+Enter and Ctrl+R are the panel's even with suggestions showing: the
+// editor has no use for them, and Ctrl+Enter there would type a line break
+// (gossms 6fefba3).
+func TestQueryPanelRunKeysPassTheCompletionPopup(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ev   *tcell.EventKey
+		says bool // the key reports in the status line
+	}{
+		"F5":               {tcell.NewEventKey(tcell.KeyF5, "", tcell.ModNone), true},
+		"Ctrl+R":           {tcell.NewEventKey(tcell.KeyCtrlR, "", tcell.ModCtrl), true},
+		"Ctrl+Enter":       {tcell.NewEventKey(tcell.KeyEnter, "", tcell.ModCtrl), false},
+		"Ctrl+Enter (VTE)": {tcell.NewEventKey(tcell.KeyCtrlJ, "", tcell.ModCtrl), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// What the key says with no popup, so the popup is seen to change
+			// nothing but itself.
+			status := func(popup bool) string {
+				a, qp := newQueryApp(t)
+				qp.editor.SetCompletionProvider(func(editor.CompletionRequest) ([]editor.CompletionItem, int) {
+					return []editor.CompletionItem{{Text: "select", Label: "select"}}, 0
+				})
+				qp.HandleKey(tcell.NewEventKey(tcell.KeyRune, "s", tcell.ModNone))
+				if !qp.editor.OverlayActive() {
+					t.Fatal("completion popup did not open")
+				}
+				if !popup {
+					qp.editor.CloseCompletion()
+				}
+				a.statusText = ""
+				if !qp.HandleKey(tc.ev) {
+					t.Error("not handled")
+				}
+				if qp.editor.OverlayActive() {
+					t.Error("the popup is still open")
+				}
+				if got := qp.editor.Text(); got != "s" {
+					t.Errorf("the text changed to %q", got)
+				}
+				if core.IsCtrlEnter(tc.ev) && qp.editor.SelectedText() != "s" {
+					t.Errorf("selected %q, want the statement", qp.editor.SelectedText())
+				}
+				return a.statusText
+			}
+			with, without := status(true), status(false)
+			if with != without || (tc.says && with == "") {
+				t.Errorf("status %q with the popup, %q without: the key did not act", with, without)
+			}
+		})
 	}
 }

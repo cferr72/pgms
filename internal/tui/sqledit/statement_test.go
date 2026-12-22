@@ -59,3 +59,15 @@ func TestSelectStatementAtCursorNoOpAfterTheLastStatement(t *testing.T) {
 		t.Fatalf("selection = %q after the no-op, want it untouched (%q)", got, want)
 	}
 }
+
+// SelectStatementAt picks by ClickedStatementAt's rules: the row's statement
+// from its indentation, and nothing on a blank row, the selection kept.
+func TestSelectStatementAt(t *testing.T) {
+	e := newTestEditor("SELECT 1;\n\n  SELECT 2;")
+	if !SelectStatementAt(e, 2, 0) || e.SelectedText() != "SELECT 2;" {
+		t.Fatalf("selected %q, want the indented statement", e.SelectedText())
+	}
+	if SelectStatementAt(e, 1, 0) || e.SelectedText() != "SELECT 2;" {
+		t.Fatalf("a blank row picked %q", e.SelectedText())
+	}
+}
