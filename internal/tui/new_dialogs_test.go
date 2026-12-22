@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgmotest"
 	dbconn "github.com/radix29/pgms/internal/db"
@@ -554,6 +555,40 @@ func TestNewExtension(t *testing.T) {
 	buildNew(&d.newObjectDialog, unprobed(t), &nextPrefetch{})
 	if _, err := scriptNew(t, &d.newObjectDialog); errString(err) != "there is no extension left to install" {
 		t.Errorf("none left: %v", err)
+	}
+}
+
+// Browsing the open Extension list past other extensions and back keeps the
+// version and schema chosen, as unsaved edits: each arrow key is a pick, and
+// each used to reset them.
+func TestNewExtensionBrowsingKeepsTheChoices(t *testing.T) {
+	d := nextDialog(t, probedConn(t, 160000))
+	page := d.forms[0]
+	ext := formRow[*propsheet.SelectRow](t, page, "Extension")
+	version := formRow[*propsheet.SelectRow](t, page, "Version")
+	schema := formRow[*propsheet.SelectRow](t, page, "Schema")
+	version.Edit(1)
+	schema.Edit(1)
+	ext.Focus(true)
+	press := func(keys ...tcell.Key) {
+		t.Helper()
+		for _, k := range keys {
+			ext.HandleKey(tcell.NewEventKey(k, "", 0))
+		}
+	}
+	press(tcell.KeyEnter, tcell.KeyDown, tcell.KeyDown)
+	if !ext.OverlayActive() || ext.Value() != "fixed_ext" || schema.Enabled() || schema.Value() != extensionDefaultItem {
+		t.Fatalf("on %q (open %v): schema %q, enabled %v", ext.Value(), ext.OverlayActive(), schema.Value(), schema.Enabled())
+	}
+	press(tcell.KeyUp, tcell.KeyUp, tcell.KeyEnter)
+	if ext.OverlayActive() || ext.Value() != "trusted_ext" || version.Value() != "1.0" || schema.Value() != "app" {
+		t.Errorf("back on %q: version %q, schema %q; want 1.0 and app", ext.Value(), version.Value(), schema.Value())
+	}
+	if !version.Dirty() || !schema.Dirty() {
+		t.Errorf("restored choices not dirty: version %v, schema %v", version.Dirty(), schema.Dirty())
+	}
+	if got := mustScript(t, &d.newObjectDialog); !strings.HasPrefix(got, "CREATE EXTENSION trusted_ext SCHEMA app VERSION '1.0';") {
+		t.Errorf("script %q", got)
 	}
 }
 

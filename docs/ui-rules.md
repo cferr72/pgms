@@ -115,6 +115,13 @@ Added as code lands.
   `propsheet.BindGridMove` (gossms `46da152`; `newItemList`), which also
   redraws a typed edit when there is nowhere to move. Static rows that follow
   a pick are one `StaticBlock`, so none keeps describing the last pick.
+- **A dropdown row's `OnChange` never gives that same row its items again,
+  and keeps what it discards elsewhere** (gossms). It fires on every arrow key
+  while the list is open, and `SetItems` closes the list. Browsing past an item
+  is not choosing it: New Extension keeps each extension's version, and the
+  schema while a control file fixes it, and puts them back with `Edit`
+  (`SetSelected` would clear the dirty state). Test:
+  `TestNewExtensionBrowsingKeepsTheChoices`.
 - **A dialog showing one thing to copy is a copy-only clipboard host**
   (gossms `59d311f`, `DeviceCodeDialog`): Ctrl+C and a right-click's Copy take
   it wherever the focus is; `Cut` returns "" and no message repeats the code.
