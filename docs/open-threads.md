@@ -842,6 +842,9 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   `--clean`, `--create`, `--exclude-table-data`, `--section`): the plan
   named the ones here; the restore side (P13.4) carries owner and
   privilege choices.
+- **An exclude pattern that matches nothing is not reported**: pg_dump's
+  `--strict-names` covers the included ones only, so a mistyped exclusion
+  leaves the table in the backup.
 - **The last folder is the session's, then the history's** (P13.6): a
   backup that failed is not recorded, so only a success carries its folder
   to the next session.

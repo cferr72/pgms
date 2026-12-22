@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -94,7 +95,11 @@ type DumpOptions struct {
 	// Schemas and Tables limit the dump to what they match; ExcludeSchemas
 	// and ExcludeTables leave out what they match. Each is a pg_dump
 	// pattern (psql's: * and ? wildcards, an unquoted name folded to lower
-	// case), passed as one argument each: SplitPatterns reads a list.
+	// case), passed as one argument each: SplitPatterns reads a list. Every
+	// one of Schemas and Tables must match something (--strict-names), and
+	// Tables goes with neither Schemas nor ExcludeSchemas, which pg_dump
+	// ignores beside --table: a dump lacking what was asked for is an error,
+	// not a success.
 	Schemas, ExcludeSchemas []string
 	Tables, ExcludeTables   []string
 	// Compression is one of the Compress constants.
@@ -170,6 +175,13 @@ func (c *Client) dumpArgs(o DumpOptions, path string) ([]string, error) {
 	if comp != "" {
 		args = append(args, comp)
 	}
+	if hasPattern(o.Tables) && (hasPattern(o.Schemas) || hasPattern(o.ExcludeSchemas)) {
+		return nil, errors.New("pg_dump ignores the schema patterns when tables are included: " +
+			"write a schema's tables as \"schema.*\" among them")
+	}
+	if hasPattern(o.Schemas) || hasPattern(o.Tables) {
+		args = append(args, "--strict-names")
+	}
 	for _, l := range []struct {
 		flag     string
 		patterns []string
@@ -184,6 +196,11 @@ func (c *Client) dumpArgs(o DumpOptions, path string) ([]string, error) {
 		}
 	}
 	return append(args, "--verbose"), nil
+}
+
+// hasPattern reports whether patterns has one that is not blank.
+func hasPattern(patterns []string) bool {
+	return slices.ContainsFunc(patterns, func(p string) bool { return strings.TrimSpace(p) != "" })
 }
 
 // compressArg is o's --compress argument, "" for pg_dump's default. From
