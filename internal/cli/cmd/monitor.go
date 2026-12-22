@@ -252,7 +252,9 @@ func monitorBlockingCommand(d Deps) *spec.Command {
 			"depth first, by pid at each level; chains by head pid. head is the chain's head blocker — a " +
 			"process that blocks and is not itself blocked — and depth its distance from it (0 the head). " +
 			"Blocking is a heavyweight lock wait (pg_blocking_pids); an I/O, latch or client wait is not. A " +
-			"process waiting on several others (the lock's holders and the waiters queued ahead of it) is listed once, under the first of them the walk reaches, blocked_by naming them all. A head the read does not show — pid 0, " +
+			"process waiting on several others (the lock's holders and the waiters queued ahead of it) is " +
+			"listed once, under the one nearest a head (the lowest pid of several), blocked_by naming them " +
+			"all. A head the read does not show — pid 0, " +
 			"a prepared transaction (pg_prepared_xacts), or one that ended between — has NULL details. A " +
 			"cycle — a deadlock in the moment before deadlock_timeout lets the server break it, no head " +
 			"anywhere — is reported once, headed by its lowest pid, cycle true on the processes in the loop. " +
@@ -306,22 +308,13 @@ type chainRow struct {
 }
 
 // blockingRows is pgmo's BlockingTree as rows in tree order, the processes
-// on a wait cycle marked. PostgreSQL's waits are a graph, not a tree — a
-// process waits on every holder of the lock and every waiter queued ahead
-// of it — and BlockingTree repeats a process under each blocker, its
-// waiters with it (7 processes made 18 rows on 18). Here each is listed
-// once, under the first blocker the walk reaches it from; blocked_by names
-// them all.
+// on a wait cycle marked. The tree lists each process once; blocked_by names
+// all its blockers.
 func blockingRows(sessions []*pgmo.Session) []chainRow {
 	onCycle := cyclePIDs(sessions)
-	listed := map[int]bool{}
 	var rows []chainRow
 	var walk func(n *pgmo.BlockingNode, head, depth int)
 	walk = func(n *pgmo.BlockingNode, head, depth int) {
-		if listed[n.PID] {
-			return
-		}
-		listed[n.PID] = true
 		rows = append(rows, chainRow{node: n, head: head, depth: depth, cycle: onCycle[n.PID]})
 		for _, c := range n.Blocked {
 			walk(c, head, depth+1)
@@ -334,12 +327,35 @@ func blockingRows(sessions []*pgmo.Session) []chainRow {
 }
 
 // cyclePIDs is the processes that, following BlockedBy, come back to
-// themselves: the members of a wait cycle.
+// themselves: the members of a wait cycle. The processes a head blocker alone
+// accounts for are taken out first: following every path of a long queue on
+// one lock, which has no cycle, took seconds at a thousand waiters.
 func cyclePIDs(sessions []*pgmo.Session) map[int]bool {
 	blockedBy := map[int][]int{}
 	for _, s := range sessions {
 		if s != nil && len(s.BlockedBy) > 0 {
 			blockedBy[s.PID] = s.BlockedBy
+		}
+	}
+	waiters, pending := map[int][]int{}, map[int]int{}
+	var free []int // processes waiting on nothing left in blockedBy
+	for pid, by := range blockedBy {
+		pending[pid] = len(by)
+		for _, b := range by {
+			if blockedBy[b] == nil && waiters[b] == nil {
+				free = append(free, b)
+			}
+			waiters[b] = append(waiters[b], pid)
+		}
+	}
+	for len(free) > 0 {
+		p := free[len(free)-1]
+		free = free[:len(free)-1]
+		delete(blockedBy, p)
+		for _, w := range waiters[p] {
+			if pending[w]--; pending[w] == 0 {
+				free = append(free, w)
+			}
 		}
 	}
 	on := map[int]bool{}

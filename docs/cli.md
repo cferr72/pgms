@@ -1398,10 +1398,10 @@ and Top Queries' reads. Every `monitor` command is `read` but `kill`, `admin`.
 - **`blocking`.** pgmo's `BlockingTree` over every process, as rows: each
   chain's head, then the processes waiting on it, depth first, by pid;
   chains by head pid. PostgreSQL's waits form a graph — a process waits on
-  every holder and every waiter queued ahead — and the tree repeats a
-  process under each blocker; here each is listed once, under the first
-  blocker the walk reaches, `blocked_by` naming them all (on pg18, three
-  sessions queued on a lock made 18 rows before, 7 after). A cycle — a
+  every holder and every waiter queued ahead — but each is listed once,
+  under the blocker nearest a head (the lowest pid of several),
+  `blocked_by` naming them all: a queue on one lock is its holder at depth
+  0 and every waiter at depth 1. A cycle — a
   deadlock before `deadlock_timeout` breaks it — is headed by its lowest
   pid, `cycle` true on its members only. A head not read (pid 0, a
   prepared transaction; or ended between) has NULL details.

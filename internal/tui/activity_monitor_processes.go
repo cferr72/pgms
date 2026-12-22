@@ -81,7 +81,8 @@ func processRows(sessions []*pgmo.Session, idle bool, now time.Time) procRows {
 
 // blockingRows is the Blocking tab: pgmo.BlockingTree drawn as an indented
 // tree in its first column, head blockers at the left, each waiter under
-// what it waits on. Empty when nothing blocks.
+// what it waits on, once: blocked_by has its other blockers. Empty when
+// nothing blocks.
 func blockingRows(sessions []*pgmo.Session, now time.Time) procRows {
 	at := readTime(sessions, now)
 	r := newProcRows(colBlockTree)

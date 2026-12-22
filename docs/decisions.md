@@ -1028,8 +1028,8 @@ P11.3.
 - **Two tabs, as gossms's two**: Processes (gossms's Sessions,
   sp_WhoIsActive) is `pg_stat_activity` as a grid; Blocking (Block,
   sp_block) is pgmo's `BlockingTree` drawn in its first column, head
-  blockers at the left and each waiter under what it waits on — a process
-  waiting on two others shows under each. gossms's `amProcTab` is ported
+  blockers at the left and each waiter under what it waits on, each
+  process once (§ Command line: monitor sessions, …). gossms's `amProcTab` is ported
   with its procedures replaced by `Server.Sessions`: read when first shown,
   on R and on each switch; no timer.
 - **The panel's own connection**, not one per tab: gossms gave each
@@ -1965,12 +1965,13 @@ W15, gossms's `monitor` group but `kill` (`docs/cli.md` § Monitoring).
 - **Ages against the server's clock.** pgmo's `Session` gained `SampledAt`
   (`statement_timestamp()`, pgmo's API change, swept on 15 and 18) so
   `xact_ms`/`query_ms` never mix the client's clock with the server's.
-- **Blocking lists each process once.** pgmo's `BlockingTree` repeats a
-  waiter under each blocker — PostgreSQL's waits are a graph (holders and
-  the queue ahead) — which on pg18 made 18 rows of 7 processes; the CLI
-  keeps the first placement, as gossms's visited set did, and
-  `blocked_by` lists every blocker. pgmo's tree is unchanged (the TUI's
-  Blocking view wants it).
+- **Blocking lists each process once.** PostgreSQL's waits are a graph
+  (the holders and the queue ahead), and pgmo's `BlockingTree` repeated a
+  waiter under each blocker until 2026-12-22 (W56): 2^(n-1) nodes for n
+  sessions queued on one lock, enough at about 30 to exhaust memory. It now
+  places each process once, under the blocker nearest a head, the lowest
+  PID of several, for the CLI and the TUI's Blocking tab alike;
+  `blocked_by` lists every blocker.
 - **Waits are sampled.** No cumulative wait counter exists, so `--interval`
   means "sample once a second for n seconds", not gossms's "difference two
   reads"; the count is `internal/activity`'s (`CountWaits`, exported for
