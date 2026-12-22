@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v3"
+	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/tuikit/controls"
+	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/theme"
 	"github.com/radix29/tuikit/tuikittest"
 )
@@ -272,5 +274,76 @@ func TestCompositeSummaryUsesTheItemColour(t *testing.T) {
 	r := p.propsRect
 	if _, style, _ := s.Get(r.X, r.Y); style.GetForeground() != theme.StyleGridItem().GetForeground() {
 		t.Errorf("summary label foreground %v, want the item colour %v", style.GetForeground(), theme.StyleGridItem().GetForeground())
+	}
+}
+
+// SSMS 2012's Details list draws each object's Object Explorer icon before
+// its name: wherever the palette sets ShowGridItemIcons (Classic), in the
+// Object Explorer icon style, and never in the cell data (gossms's
+// TestDetailsItemIconsFollowShowGridItemIcons). A palette switch reaches rows
+// on screen.
+func TestDetailsItemIconsFollowShowGridItemIcons(t *testing.T) {
+	usePalette(t, theme.MCRetro) // its "/" folder prefix gives way to the folder icon
+	a := newTestApp()
+	pane := a.newDetailBrowser()
+	pane.SetBounds(0, 0, 100, 20)
+	pane.currentNode = &explorerNode{data: nodeData{Type: NodeDatabase}}
+	rows := [][]string{{"Views"}, {"v1"}, {"t1"}}
+	objs := []nodeData{{Type: NodeViews}, {Type: NodeView, Name: "v1"}, {Type: NodeTable, Name: "t1"}}
+	pane.showRows([]string{"Name"}, rows, objs)
+	s := tuikittest.NewScreen(100, 20)
+	// drawn reports whether some grid line starts with want: MC Retro's /..
+	// row may sit above the data.
+	drawn := func(want string) bool {
+		b := pane.grid.Bounds()
+		for y := b.Y; y < b.Y+b.H; y++ {
+			if strings.HasPrefix(strings.TrimLeft(s.Row(y)[b.X:], " │"), want) {
+				return true
+			}
+		}
+		return false
+	}
+	sym := func(d nodeData) string { return string(nodeIcon(d, config.IconStyleSymbols, false)) + " " }
+	retroIcons := theme.MCRetro
+	retroIcons.ShowGridItemIcons = true
+	for _, c := range []struct {
+		name  string
+		setup func()
+		want  []string
+	}{
+		{"Classic", func() { theme.SetPalette(theme.Classic); a.cfg.IconStyle = config.IconStyleSymbols },
+			[]string{sym(objs[0]) + "Views", sym(objs[1]) + "v1", sym(objs[2]) + "t1"}},
+		{"MCRetro", func() { theme.SetPalette(theme.MCRetro) }, []string{"/Views", "v1", "t1"}},
+		{"palette with item icons", func() { theme.SetPalette(retroIcons) },
+			[]string{sym(objs[0]) + "Views", sym(objs[1]) + "v1", sym(objs[2]) + "t1"}},
+		{"icon style None", func() { a.cfg.IconStyle = config.IconStyleNone }, []string{"/Views", "v1", "t1"}},
+	} {
+		c.setup()
+		pane.Draw(s)
+		for _, want := range c.want {
+			if !drawn(want) {
+				t.Errorf("%s: no row starts %q\n%s", c.name, want, s.Snapshot())
+			}
+		}
+		if pane.grid.Row(1)[0] != "v1" {
+			t.Errorf("%s: the icon leaked into the raw row", c.name)
+		}
+	}
+
+	// Emoji icons are two cells wide: the Name column grows to fit them.
+	theme.SetPalette(theme.Classic)
+	a.cfg.IconStyle = config.IconStyleEmoji
+	pane.Draw(s)
+	prefix := string(nodeIcon(objs[1], config.IconStyleEmoji, false)) + " "
+	if w := pane.grid.ColumnWidth(0); w < core.DisplayWidth(prefix+"Views") {
+		t.Errorf("Name column %d wide, narrower than an emoji-prefixed name", w)
+	}
+
+	// Rows standing for no object (a Property/Value record) get no icon.
+	a.cfg.IconStyle = config.IconStyleSymbols
+	pane.showRows(propertyValueColumns, [][]string{{"Name", "demo"}, {"Owner", "alice"}}, nil)
+	pane.Draw(s)
+	if !drawn("Name") {
+		t.Errorf("property row drawn with an icon\n%s", s.Snapshot())
 	}
 }

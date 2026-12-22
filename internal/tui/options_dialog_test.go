@@ -41,12 +41,13 @@ func TestOptionsApplySwitchesColorTheme(t *testing.T) {
 		t.Fatalf("Show() selected theme %d, want 1 (Light)", got)
 	}
 	for i, tc := range []struct {
-		theme config.ColorTheme
-		bg    theme.Palette
-	}{{config.ThemeDark, theme.Default}, {config.ThemeLight, theme.Light}, {config.ThemeMC, theme.MC}, {config.ThemeMCRetro, theme.MCRetro}} {
+		theme   config.ColorTheme
+		palette theme.Palette
+	}{{config.ThemeDark, theme.Default}, {config.ThemeLight, theme.Light}, {config.ThemeClassic, theme.Classic},
+		{config.ThemeMC, theme.MC}, {config.ThemeMCRetro, theme.MCRetro}, {config.ThemeNorton, theme.Norton}} {
 		d.ddTheme.SetSelected(i)
 		d.apply()
-		if a.cfg.Theme != tc.theme || theme.Active().Background != tc.bg.Background {
+		if a.cfg.Theme != tc.theme || *theme.Active() != tc.palette {
 			t.Errorf("apply(%d): Theme = %v, Background = %v", i, a.cfg.Theme, theme.Active().Background)
 		}
 	}
