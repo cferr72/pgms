@@ -339,3 +339,62 @@ func TestRefreshingAnUnshownRoleDropsItsPages(t *testing.T) {
 		t.Error("the role's Refresh left a page cached")
 	}
 }
+
+// A Refresh keeps the cursor on its row on the pages whose first cell repeats
+// (a role's many objects of one database, a member granted by two roles):
+// with a row added above it and its changeable columns changed. The row was
+// known by its first cell, so the cursor went to the first of them.
+func TestRoleDetailsRefreshKeepsTheCursorOnItsRow(t *testing.T) {
+	_, browser, _, _ := newRoleDetailsBrowser(t)
+	p := browser.principalPane
+	members := roleMembershipColumns("Member")
+	for _, tc := range []struct {
+		page          int
+		cols          []string
+		before, after [][]string
+	}{
+		{1, members,
+			[][]string{{"alice", "postgres", "No", "Yes", "Yes"}, {"alice", "radu", "No", "Yes", "Yes"}},
+			[][]string{{"aaron", "postgres", "No", "Yes", "Yes"}, {"alice", "postgres", "No", "Yes", "Yes"}, {"alice", "radu", "Yes", "No", "No"}}},
+		{3, rolePrivilegeColumns,
+			[][]string{
+				{"appdb", "table", "public.u", "", "SELECT", "app", "radu", "Yes"},
+				{"appdb", "table", "public.u", "", "SELECT", "app", "bob", "No"}},
+			[][]string{
+				{"appdb", "table", "public.a", "", "SELECT", "app", "bob", "No"},
+				{"appdb", "table", "public.u", "", "SELECT", "app", "radu", "Yes"},
+				{"appdb", "table", "public.u", "", "SELECT", "app", "bob", "Yes"}}},
+		{4, []string{"Database", "Type", "Object"},
+			[][]string{{"appdb", "table", "public.t"}, {"appdb", "table", "public.u"}},
+			[][]string{{"appdb", "table", "public.a"}, {"appdb", "table", "public.t"}, {"appdb", "table", "public.u"}}},
+	} {
+		p.install(tc.page, &detailResult{cols: tc.cols, rows: tc.before})
+		grid := p.group.Grid(tc.page)
+		grid.SetSelectedCell(1, 1)
+		p.install(tc.page, &detailResult{cols: tc.cols, rows: tc.after})
+		if row, col := grid.SelectedCell(); row != 2 || col != 1 {
+			t.Errorf("%s: cursor = (%d,%d), want (2,1)", roleDetailTabs[tc.page], row, col)
+		}
+	}
+}
+
+// Job History's rows are runs, many of one job: a Refresh keeps the cursor on
+// the run, with newer ones above it and its own status moved on.
+func TestJobHistoryRefreshKeepsTheCursorOnItsRun(t *testing.T) {
+	a := newTestApp()
+	node, _ := newConnectedNode("Job History")
+	node.data.Type = NodeCronJobHistory
+	run := func(id, status string) []string {
+		return []string{"nightly", id, status, "", "", "app", "radu", "SELECT 1", ""}
+	}
+	db := NewDetailBrowser()
+	db.SetBounds(0, 0, 100, 30)
+	db.cache[node] = &detailResult{cols: cronRunColumns, rows: [][]string{run("3", "running"), run("2", "running"), run("1", "failed")}}
+	db.ShowNodeDetails(a, node)
+	db.grid.SetSelectedCell(1, 2)
+	db.RefreshCurrent(a)
+	db.applyResult(&detailResult{cols: cronRunColumns, rows: [][]string{run("4", "running"), run("3", "running"), run("2", "succeeded"), run("1", "failed")}})
+	if row, col := db.grid.SelectedCell(); row != 2 || col != 2 {
+		t.Errorf("cursor = (%d,%d), want (2,2)", row, col)
+	}
+}

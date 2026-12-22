@@ -23,6 +23,22 @@ func TestEveryNodeTypeHasAKind(t *testing.T) {
 	}
 }
 
+// Two object types sharing a noun read as one type in the Details pane's Type
+// row (gossms's TestEveryNodeTypeIsWired). Folders may share a label.
+func TestObjectTypesHaveNounsOfTheirOwn(t *testing.T) {
+	seen := map[string]NodeType{}
+	for nt := range nodeTypeCount {
+		k := kindOf(nt)
+		if k.class == kindFolder {
+			continue
+		}
+		if prev, dup := seen[k.name]; dup {
+			t.Errorf("node types %d and %d are both named %q", prev, nt, k.name)
+		}
+		seen[k.name] = nt
+	}
+}
+
 // An expandable type with no loader shows "Loading..." and then nothing,
 // forever; a loader on a leaf is never called. Both directions are checked so
 // a new folder and its loader land together.

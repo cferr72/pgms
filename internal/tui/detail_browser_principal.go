@@ -216,7 +216,7 @@ func (p *principalDetailPane) install(index int, result *detailResult) {
 	rows := result.rows
 	p.group.Grid(index).SetView(controls.GridData{
 		Columns: result.cols, Rows: controls.SliceRowSource(rows),
-		RowKey:   func(row int) any { return detailRowIDOf(rows, nil, row) },
+		RowKey:   func(row int) any { return detailRowIDOf(page.currentNode, rows, nil, row) },
 		Sortable: !isPropertyValueColumns(result.cols), FillLastColumn: isPropertyValueColumns(result.cols),
 	})
 	if !page.ready {

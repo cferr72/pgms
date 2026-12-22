@@ -157,6 +157,12 @@ func (d *NewExtensionDialog) build(pf *nextPrefetch) {
 
 	picked := func() *pgmo.AvailableExtension { return pf.available[ext.Selected()] }
 	var versionOf func(string) string
+	// Browsing the open lists fires every item's change, so what a pick
+	// replaces is kept: each extension's version, and the schema while a
+	// control file fixes it. Both come back through Edit, which leaves the
+	// row dirty for the discard prompt.
+	keptVersion := make(map[*pgmo.AvailableExtension]int)
+	keptSchema := 0
 	// sync follows the picked extension and version: the versions offered,
 	// and what the control file says of the one to be installed.
 	syncVersion := func() {
@@ -164,10 +170,15 @@ func (d *NewExtensionDialog) build(pf *nextPrefetch) {
 		v := extensionVersionOf(e, versionOf(version.Value()))
 		// A control file fixing the schema refuses any other.
 		fixed := v != nil && v.Schema != ""
-		if fixed {
+		switch {
+		case fixed && schema.Enabled():
+			keptSchema = schema.Selected()
 			schema.SetSelected(0)
+			schema.SetEnabled(false)
+		case !fixed && !schema.Enabled():
+			schema.SetEnabled(true)
+			schema.Edit(keptSchema)
 		}
-		schema.SetEnabled(!fixed)
 		if v == nil {
 			control.Set(e.Comment, extensionTrust(v))
 			return
@@ -180,10 +191,14 @@ func (d *NewExtensionDialog) build(pf *nextPrefetch) {
 		items, versionOf = extensionVersionChoice(picked())
 		version.SetItems(items)
 		version.SetSelected(0)
+		version.Edit(keptVersion[picked()])
 		syncVersion()
 	}
 	ext.SetOnChange(func(string) { syncExtension() })
-	version.SetOnChange(func(string) { syncVersion() })
+	version.SetOnChange(func(string) {
+		keptVersion[picked()] = version.Selected()
+		syncVersion()
+	})
 	syncExtension()
 
 	d.forms[0] = propsheet.NewForm(

@@ -115,6 +115,19 @@ Added as code lands.
   `propsheet.BindGridMove` (gossms `46da152`; `newItemList`), which also
   redraws a typed edit when there is nowhere to move. Static rows that follow
   a pick are one `StaticBlock`, so none keeps describing the last pick.
+- **A Properties dialog that can change how the tree lists an object opens
+  with `showReloading`**: Extension Properties' SET SCHEMA renames every
+  member's node, and its menus went on acting on the old name.
+  `TestPropertiesApplyReloadsTheFolderListingTheObject` has a row per dialog:
+  the folders it reloads, or why none. A page's load returns its apply through
+  `gated` or one of its kin (`TestEveryWritablePropPageIsGated`).
+- **A dropdown row's `OnChange` never gives that same row its items again,
+  and keeps what it discards elsewhere** (gossms). It fires on every arrow key
+  while the list is open, and `SetItems` closes the list. Browsing past an item
+  is not choosing it: New Extension keeps each extension's version, and the
+  schema while a control file fixes it, and puts them back with `Edit`
+  (`SetSelected` would clear the dirty state). Test:
+  `TestNewExtensionBrowsingKeepsTheChoices`.
 - **A dialog showing one thing to copy is a copy-only clipboard host**
   (gossms `59d311f`, `DeviceCodeDialog`): Ctrl+C and a right-click's Copy take
   it wherever the focus is; `Cut` returns "" and no message repeats the code.
@@ -273,7 +286,9 @@ Added as code lands.
   into `sorts`), the rows' objects in the loader's order, read through
   `rowObject` (`SourceRow`) — never index `rowObjs` by grid row — and
   `CanSort` withholding the sort while a Refresh's old rows wait; a Refresh
-  keeps the cursor on its row by `RowKey`. Results: typed comparison through
+  keeps the cursor on its row by `RowKey`: a list without row objects needs
+  its identifying columns named in `detailRowIDOf`, unless the first cell is
+  unique, and never a column a reload may change. Results: typed comparison through
   `OnSortRequest` (`setResultSort`), large sets off the UI goroutine, a tab's
   order cached per result (`SetSortedView`, `ApplySort`, `SetPendingSort`).
 - **A grid showing no data row claims no key** (gossms `f47631a`). Its

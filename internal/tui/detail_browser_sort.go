@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"fmt"
+
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/config"
 	dbconn "github.com/radix29/pgms/internal/db"
@@ -52,10 +54,11 @@ func (db *DetailBrowser) showRows(cols []string, rows [][]string, objs []nodeDat
 		return
 	}
 	pv := isPropertyValueColumns(cols)
+	node := db.currentNode
 	db.grid.SetView(controls.GridData{
 		Columns:  cols,
 		Rows:     detailRowSource{SliceRowSource: rows, cols: cols, objs: objs, icons: &db.icons},
-		RowKey:   func(row int) any { return detailRowIDOf(rows, objs, row) },
+		RowKey:   func(row int) any { return detailRowIDOf(node, rows, objs, row) },
 		Sortable: !pv, FillLastColumn: pv,
 	})
 }
@@ -148,8 +151,8 @@ var (
 )
 
 // detailRowID is what a list-view row stands for across a reload: its object,
-// for a view whose rows are objects, otherwise its first cell (a name, or a
-// Property/Value view's property).
+// for a view whose rows are objects, a read-only list's composite key, or its
+// first cell (a name, or a Property/Value view's property).
 type detailRowID struct {
 	obj    nodeKey
 	hasObj bool
@@ -157,14 +160,35 @@ type detailRowID struct {
 }
 
 // detailRowIDOf is row i's detailRowID, objs being parallel to rows or nil.
-func detailRowIDOf(rows [][]string, objs []nodeData, i int) detailRowID {
+// node is the one the rows are of: its type says which columns identify a row
+// of a list without objects, never one a reload may change.
+func detailRowIDOf(node *explorerNode, rows [][]string, objs []nodeData, i int) detailRowID {
 	if len(objs) == len(rows) {
 		return detailRowID{obj: objs[i].key(), hasObj: true}
 	}
-	if len(rows[i]) == 0 {
+	row := rows[i]
+	if node != nil {
+		fields := 0
+		switch node.data.Type {
+		case NodeRolePrivileges:
+			fields = 7 // Database to grantor; Grantable may change.
+		case NodeRoleOwnership:
+			fields = 3 // Database, type and object.
+		case NodeRoleMembers, NodeRoleMemberOf:
+			fields = 2 // Role and grantor; the options may change.
+		case NodeCronJobHistory:
+			if len(row) >= 2 {
+				return detailRowID{text: row[1]} // The run ID; a job has many runs.
+			}
+		}
+		if fields > 0 && len(row) >= fields {
+			return detailRowID{text: fmt.Sprintf("%q", row[:fields])}
+		}
+	}
+	if len(row) == 0 {
 		return detailRowID{}
 	}
-	return detailRowID{text: rows[i][0]}
+	return detailRowID{text: row[0]}
 }
 
 // clearRows forgets the list view on screen, for every path that replaces it

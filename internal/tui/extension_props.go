@@ -198,8 +198,19 @@ func pageExtensionComment(sc *db.ServerConn, dbName, name string) propPage {
 	}
 }
 
-// showExtensionPropertiesFor opens Extension Properties.
+// extensionFolders are the database folders an extension or a member of one
+// is listed in.
+var extensionFolders = []NodeType{
+	NodeExtensions, NodeSchemas, NodeTables, NodeViews, NodeMaterializedViews, NodeForeignTables,
+	NodeFunctions, NodeProcedures, NodeAggregates, NodeSequences, NodeDataTypes, NodeDomains,
+	NodeEventTriggers, NodeForeignDataWrappers,
+}
+
+// showExtensionPropertiesFor opens Extension Properties. The folders its
+// members are listed in reload after a write: SET SCHEMA moves every member,
+// whose node is named with its schema, and an update adds and drops some.
 func (a *App) showExtensionPropertiesFor(sc *db.ServerConn, dbName, name string) {
-	a.propDialog().show(sc, dbName, "Extension Properties", "Extension: "+name, "Database: "+dbName,
-		func() []propPage { return extensionPropPages(sc, dbName, name) })
+	a.propDialog().showReloading(sc, dbName, "Extension Properties", "Extension: "+name, "Database: "+dbName,
+		func() []propPage { return extensionPropPages(sc, dbName, name) },
+		folderOf(dbName, extensionFolders...))
 }

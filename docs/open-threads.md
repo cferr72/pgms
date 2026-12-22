@@ -115,17 +115,13 @@ As of 2026-12-22 the baselines are gossms `19cf0d0`, gosmo `e8305ff`, tuikit
 `f900877` and gotuipic `f552036`. What was left unported from the reviewed
 ranges is under its feature's section below (§ P8.4c).
 
-## Shared with gossms (checked 2026-12-22)
+## A changed owner or grant is not in the tree until a Refresh
 
-From gossms's own open threads; both are tuikit's, so a fix is announced
-first and reaches gossms too:
-
-- **F1 help ignores Home and End**: `dialogs.TextDialog.HandleKey` takes only
-  the arrows and Page Up/Down.
-- **A grid keeps its horizontal scroll once every column fits**, hiding the
-  leading ones (a Details grid scrolled right, then widened): `DataGrid`
-  bounds `scrollCol` by the column count, not by what fits. Read in the
-  source, not driven.
+An object's node keeps the owner and grants its listing read
+(`nodeData.Owner`, `Grants`), which the menus are gated on. Properties
+writes both without reloading the folder, so a menu item may be offered or
+withheld by the old ones; the server still decides. Read in the source
+(W52), not driven.
 
 ## P7.2.4 leftovers: what the copied code waits for
 
