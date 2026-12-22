@@ -1173,13 +1173,14 @@ func TestEndSaveOfAFailedJobKeepsTheChangesPending(t *testing.T) {
 	}
 }
 
-// Each theme has its own tree style: the mc themes default to lines, the rest
-// to [+]; a default is stored as no entry, and a saved one survives JSON.
+// Each theme has its own tree style: the mc themes and Norton default to
+// lines, the rest to [+]; a default is stored as no entry, and a saved one
+// survives JSON.
 func TestTreeStylePerTheme(t *testing.T) {
 	c := new(Config)
 	for _, th := range AllColorThemes() {
 		want := TreeStylePlus
-		if th == ThemeMC || th == ThemeMCRetro {
+		if th == ThemeMC || th == ThemeMCRetro || th == ThemeNorton {
 			want = TreeStyleLines
 		}
 		if got := c.TreeStyleFor(th); got != want {

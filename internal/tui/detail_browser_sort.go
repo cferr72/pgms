@@ -2,6 +2,7 @@ package tui
 
 import (
 	"github.com/gdamore/tcell/v3"
+	"github.com/radix29/pgms/internal/config"
 	dbconn "github.com/radix29/pgms/internal/db"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/theme"
@@ -56,7 +57,7 @@ func (db *DetailBrowser) showRows(cols []string, rows [][]string, objs []nodeDat
 	pv := isPropertyValueColumns(cols)
 	db.grid.SetView(controls.GridData{
 		Columns:  cols,
-		Rows:     detailRowSource{SliceRowSource: rows, cols: cols, objs: objs},
+		Rows:     detailRowSource{SliceRowSource: rows, cols: cols, objs: objs, icons: &db.icons},
 		RowKey:   func(row int) any { return detailRowIDOf(rows, objs, row) },
 		Sortable: !pv, FillLastColumn: pv,
 	})
@@ -66,20 +67,55 @@ func (db *DetailBrowser) showRows(cols []string, rows [][]string, objs []nodeDat
 // loader's rows, decorated without being changed (gossms 8032d32). A fixed
 // folder's name takes the palette's GridFolderPrefix (MC Retro's "/") and
 // the grid's own text colour, every other row the item colour, as
-// Midnight Commander tells directories from files. Sorting, copying,
-// Show Value and the rows' objects read the undecorated cells.
+// Midnight Commander tells directories from files. Where the palette shows
+// item icons (Classic, as SSMS 2012's list), a row's name takes its Object
+// Explorer glyph instead. Sorting, copying, Show Value and the rows' objects
+// read the undecorated cells.
 type detailRowSource struct {
 	controls.SliceRowSource
 	cols []string
 	objs []nodeData
+	// icons points at the owning browser's DetailBrowser.icons, read at draw
+	// time so an Options change reaches rows already on screen; nil is none.
+	icons *config.IconStyle
 }
 
-// CellPrefix implements controls.CellPrefixSource.
+// CellPrefix implements controls.CellPrefixSource: an object row takes its
+// Object Explorer glyph and a fixed folder the folder glyph when the icon
+// style is on; otherwise a fixed folder takes the palette's folder prefix.
+// Rows standing for no object (a Property/Value record) get no icon.
 func (s detailRowSource) CellPrefix(row, col int) string {
-	if col == 0 && s.isFixedFolder(row) {
+	if col != 0 {
+		return ""
+	}
+	folder := s.isFixedFolder(row)
+	if style := s.iconStyle(); style != config.IconStyleNone {
+		var icon rune
+		switch {
+		case len(s.objs) == s.Len():
+			icon = nodeIcon(s.objs[row], style, false)
+		case folder:
+			icon = folderIcon(style, false)
+		}
+		if icon != 0 {
+			text := nodeIconText(icon, style)
+			if text == "" {
+				text = string(icon)
+			}
+			return text + " "
+		}
+	}
+	if folder {
 		return theme.Active().GridFolderPrefix
 	}
 	return ""
+}
+
+func (s detailRowSource) iconStyle() config.IconStyle {
+	if s.icons == nil {
+		return config.IconStyleNone
+	}
+	return *s.icons
 }
 
 // CellForeground implements controls.CellForegroundSource.

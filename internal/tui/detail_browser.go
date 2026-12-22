@@ -8,6 +8,7 @@ import (
 
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgmo"
+	"github.com/radix29/pgms/internal/config"
 	dbconn "github.com/radix29/pgms/internal/db"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
@@ -144,9 +145,13 @@ type DetailBrowser struct {
 	// object view came or went: the part that took it is gone.
 	discardMouseGesture bool
 
-	// folderPrefix is the palette's GridFolderPrefix the columns were last
-	// measured with (refreshFolderPrefix).
+	// folderPrefix and icons are the palette's GridFolderPrefix and the
+	// Details icon style the columns were last measured with
+	// (refreshDecoration); detailIcons, when set, recomputes the icon style
+	// at each draw.
 	folderPrefix string
+	icons        config.IconStyle
+	detailIcons  func() config.IconStyle
 }
 
 // detailResult is a cached or in-flight-result payload for one node.
@@ -767,11 +772,11 @@ func (db *DetailBrowser) DrawContent(s tcell.Screen) {
 // drawBody draws the grid and the chart strip, or the object view in their
 // place, clipped to the frame's body.
 func (db *DetailBrowser) drawBody(s tcell.Screen) {
+	db.refreshDecoration()
 	if db.objectPane != nil {
 		db.objectPane.draw(s)
 		return
 	}
-	db.refreshFolderPrefix()
 	db.grid.SetLeadingSeparator(theme.Active().ShowGridLeadingSeparator)
 	db.grid.SetTrailingSeparator(theme.Active().ShowGridTrailingSeparator)
 	db.grid.Draw(s)
@@ -859,11 +864,16 @@ func (db *DetailBrowser) refusesHiddenRowKey() bool {
 	return !db.grid.ParentRowAt(r.X, r.Y+1)
 }
 
-// refreshFolderPrefix re-measures the columns when the palette's folder
-// prefix changed (an Options theme switch): a prefixed name is wider.
-func (db *DetailBrowser) refreshFolderPrefix() {
-	if prefix := theme.Active().GridFolderPrefix; prefix != db.folderPrefix {
-		db.folderPrefix = prefix
+// refreshDecoration re-measures the columns when the palette's folder prefix
+// or the Details icon style changed (an Options theme or icon switch): a
+// decorated name is wider.
+func (db *DetailBrowser) refreshDecoration() {
+	prefix, icons := theme.Active().GridFolderPrefix, config.IconStyleNone
+	if db.detailIcons != nil {
+		icons = db.detailIcons()
+	}
+	if prefix != db.folderPrefix || icons != db.icons {
+		db.folderPrefix, db.icons = prefix, icons
 		db.grid.RefreshColumnWidths()
 	}
 }
@@ -1011,7 +1021,19 @@ func (a *App) newDetailBrowser() *DetailBrowser {
 	db.OnRowEnter = func(row int) bool { return a.drillIntoRow(db, row) }
 	// The grid puts its own Sort items first.
 	db.grid.OnMenuItems = func() []controls.MenuItem { return a.detailMenuItems(db) }
+	db.detailIcons = a.detailIconStyle
 	return db
+}
+
+// detailIconStyle is the glyph set Object Explorer Details draws before
+// object names: the Object Explorer icon style when the active palette asks
+// for item icons in catalog grids (ShowGridItemIcons, Classic's SSMS 2012
+// look), IconStyleNone otherwise (gossms's).
+func (a *App) detailIconStyle() config.IconStyle {
+	if !theme.Active().ShowGridItemIcons {
+		return config.IconStyleNone
+	}
+	return a.cfg.IconStyle
 }
 
 // showObjectExplorerDetails is View > Object Explorer Details: the panel
