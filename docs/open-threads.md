@@ -187,8 +187,6 @@ P9's results and editor as in gossms.
   `connect_timeout` or a different port per host: `config.Connection` has none,
   so a connection string naming one is refused on the Connection String tab
   rather than dropped. A service entry may still set them; pgx applies them.
-- `pgms profile test <name>` (the Profile dialog's purpose) is P16's command
-  line; until then a profile name only labels the History row.
 - Object Explorer roots have no children until P8's tree; File > Disconnect
   acts on the selected root.
 - The Delete confirmation and History labels name a connection by

@@ -51,6 +51,29 @@ Added as code lands. Expected first entries:
   routed or drawn on the finalized screen. The previous mouse mask is
   `a.events.LastButtons()`; tests dispatch through `App.handleEvent`.
 
+### Dialogs
+
+- **Options, Connection Profile and Filter Settings are
+  `propsheet.FormDialog`s** (gossms `73bde4f`, `3fc45ef`): the dialog owns
+  layout, focus ring, buttons, mouse capture and clipboard routing; fields,
+  validation and saving stay here. Options opens on OK (`InitialButton`).
+  Profile is two `FieldRow`s with a `Hint` row for a refusal, cleared by the
+  name field's `OnChange` so typing, Cut and Paste agree. Filter rebuilds one
+  `FieldsRow` per property with `Form.SetRows` on every showing;
+  `DefaultButton` is OK, and a refused value takes the focus back through
+  `FormDialog.FocusRow`. Its status line holds `filterHint` when there is no
+  refusal. A new flat dialog starts from `FormDialog`, not
+  `dialogs.FieldRing`. Tests: `profile_dialog_test.go`,
+  `filter_dialog_test.go`, `options_dialog_test.go`.
+- **Connect hosts its pages as Forms but keeps its own mouse router** (gossms
+  `e83a909`): History, the pages and Custom Properties are not one Form.
+  Authentication, SSL Mode, Service and Allowed Operations are
+  `widgets.BindDropDown` values (`53b8431`): read `Selected()`, never map a
+  row index, and do not set a bound dropdown's items directly.
+- **Naming or deleting a saved connection refreshes what shows its profile**:
+  `ConnectDialog.refreshConnectionTitles` rebuilds Object Explorer's roots and
+  retitles Details without reloading it (gossms `4cbf700`).
+
 ### Panels
 
 - **One line between frames, never two or three** (gossms `dbcbd7c`,

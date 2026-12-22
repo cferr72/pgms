@@ -500,6 +500,15 @@ func isPropertyValueColumns(cols []string) bool {
 	return len(cols) == 2 && cols[0] == "Property" && cols[1] == "Value"
 }
 
+// Retitle re-reads the title when node is the one shown: its connection's
+// profile was renamed or removed. Nil-safe like Invalidate.
+func (db *DetailBrowser) Retitle(app *App, node *explorerNode) {
+	if db == nil || node == nil || db.currentNode != node {
+		return
+	}
+	db.title = detailTitle(app, node)
+}
+
 // detailTitle names node after the shared connection caption (profile or
 // address, with the release); a server root is the caption alone, as its
 // identity is not repeated.

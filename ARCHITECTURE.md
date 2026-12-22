@@ -236,7 +236,7 @@ pgms/
 │       ├── explorer_cron.go # pg_cron in Object Explorer (P14.5, gossms's Agent node): the server's pg_cron folder where installed, its Jobs and Job History, the jobs' menus (Enable/Disable, View History, Delete Job..., New Job...)
 │       ├── explorer_server.go # cluster-scope loaders: server folders, Databases (Template Databases first), Roles (Login/Group/System), Tablespaces, Settings
 │       ├── format_document.go # Edit > Format Document (Alt+Shift+F): the selection's lines or the whole text through internal/format, a selection guarded in the whole document, large texts off the UI goroutine (formatRun, abandonStaleFormat)
-│       ├── filter_dialog.go # Filter Settings: a Name (and Schema) row per filterable property, operator dropdown and value field, a value refused when it folds to no name
+│       ├── filter_dialog.go # Filter Settings (a propsheet.FormDialog): one propsheet.FieldsRow per filterable property, a Name (and Schema): operator dropdown and value field, a value refused when it folds to no name
 │       ├── index_props.go   # Index Properties (a table's or materialized view's index): General (method, key, uniqueness, predicate, its CREATE INDEX read-only), Storage (tablespace, ALTER INDEX … SET (…)), Fragmentation (pgstatindex, recommendation, Reindex/Analyze actions via internal/maintenance), Comment; definitionRow
 │       ├── globals_dialog.go # Back Up Globals... (a server, P13.5): pg_dumpall's roles and tablespaces to an SQL script on this machine — contents, without role passwords (forced for a role known not to be a superuser), without privileges; Validate, the run as a Background Task in an in-place progress view
 │       ├── help_dialog.go   # F1 help: the keyboard and mouse reference (helpLines) in a tuikit TextDialog
@@ -280,7 +280,7 @@ pgms/
 │       ├── picture_panel.go # PicturePanel: a bytea cell's picture (\x… hex) decoded off the UI goroutine and rendered by gotuipic, zoom, tone, sextant/ASCII, sniffPictureHex
 │       ├── picture_panel_draw.go # the picture panel's toolbar facts and the art, centred or scrolled
 │       ├── picture_panel_input.go # the picture panel's toolbar, keys, mouse and Save As (the original bytes)
-│       ├── profile_dialog.go # names a saved connection for the command line and sets its operation ceiling (Connect's Profile...)
+│       ├── profile_dialog.go # Connection Profile (a propsheet.FormDialog): names a saved connection for the command line and sets its operation ceiling (Connect's Profile...)
 │       ├── plan_compare_open.go # Compare Showplan... (against a .json plan) and Compare with ▸ (another open plan): the Query menu's and a plan's right-click menu
 │       ├── plan_compare_panel.go # PlanComparePanel: two plans' statement properties and paired nodes (explain.CompareStatements), per-side statement pickers, Enter opens a side's plan at the node
 │       ├── plan_panel.go    # PlanPanel: a top-level window over one planview.PlanView (Top Queries' Show Plan, the Execution Plan tab's Open Source Plan in New Panel, File > Open of a .json plan), openPlanPanel; Save writes its .json
@@ -322,6 +322,7 @@ pgms/
 │       ├── text_encoding.go # decodeTextFile/encodeTextFile: a query file's bytes ↔ editor text by its BOM and line ends (gokit textenc)
 │       ├── tablespace_props.go # Tablespace Properties: General (owner, location, size), Options (the four planner/I/O parameters), Privileges, Comment
 │       ├── status_history_dialog.go # every status message this session, newest first (click the status line)
+│       ├── styled_lines_row.go # styledLinesRow: an unfocusable propsheet.Row of fixed styled text lines, Filter Settings' header
 │       ├── status_menu.go   # the footer's ten numbered buttons (Midnight Commander's function-key bar): the focused pane's actions, Alt+1..9/Alt+0, More
 │       ├── top_queries_panel.go # Top Queries (P11.5, gossms's Query Store panel): pg_stat_statements through one database — the orders, state, layout, the chart
 │       ├── top_queries_panel_actions.go # its Show Plan (EXPLAIN of the normalised text, generic on 16+, as JSON), Open in Query Window, Reset Statement/All

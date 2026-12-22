@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/gdamore/tcell/v3"
+	"github.com/radix29/tuikit/propsheet"
 	"github.com/radix29/tuikit/tuikittest"
 )
 
@@ -18,8 +20,32 @@ func showTestFilterDialog(t *testing.T, w, h int) (*App, *FilterDialog, *explore
 	node := &explorerNode{label: "Tables", data: nodeData{Type: NodeTables, DBName: "app", conn: sc}}
 	d := a.filterDialog()
 	d.show(node, filterProps(node.data.Type), "server-one")
-	d.layout() // Draw's job; the test isn't drawing
+	d.Draw(a.screen) // lays the rows out
 	return a, d, node
+}
+
+// filterFocusStop is the flat Tab stop holding focus: row i's operator is 2i,
+// its value 2i+1, the button row 2*len(rows); -1 for none.
+func filterFocusStop(d *FilterDialog) int {
+	if d.FocusedButton() >= 0 {
+		return 2 * len(d.rows)
+	}
+	for i, r := range d.rows {
+		switch {
+		case r.op.Focused():
+			return 2 * i
+		case r.value.Focused():
+			return 2*i + 1
+		}
+	}
+	return -1
+}
+
+// focusFilterStop focuses flat stop i of a row (filterFocusStop's numbering).
+func focusFilterStop(d *FilterDialog, i int) {
+	r := d.rows[i/2].row
+	r.FocusField(i % 2)
+	d.FocusRow(slices.Index(d.Form.Rows(), propsheet.Row(r)))
 }
 
 // Every row's widgets stay inside the dialog's borders at any terminal
@@ -96,8 +122,18 @@ func TestFilterDialogRejectsAnEmptyQuotedName(t *testing.T) {
 	if !d.Visible() || node.data.Filter != nil {
 		t.Error("OK with a refused value closed the dialog or installed a filter")
 	}
-	if d.ring.FocusIdx != 3 || !strings.HasPrefix(d.message, "Schema:") {
-		t.Errorf("focus %d message %q, want the Schema value field and its message", d.ring.FocusIdx, d.message)
+	if filterFocusStop(d) != 3 || !strings.HasPrefix(d.Status, "Schema:") || !d.StatusError {
+		t.Errorf("focus stop %d status %q, want the Schema value field and its message", filterFocusStop(d), d.Status)
+	}
+	// From the button row too, where a click on OK leaves the focus.
+	d.HandleKey(key(tcell.KeyTab))
+	d.HandleKey(key(tcell.KeyEnter))
+	if filterFocusStop(d) != 3 || d.FocusedButton() >= 0 {
+		t.Errorf("OK from the button row: focus stop %d, want the Schema value field", filterFocusStop(d))
+	}
+	d.clearRows()
+	if d.StatusError || d.Status != filterHint(NodeTables) {
+		t.Errorf("status after Clear Filter = %q, want the hint back", d.Status)
 	}
 }
 
@@ -140,24 +176,33 @@ func TestFilterDialogSeedsFromExistingFilter(t *testing.T) {
 	}
 }
 
-// Tab reaches every widget and the button row and comes back round.
+// Tab must reach every widget and the button row and come back round — a
+// dialog whose cycle strands focus can only be escaped with the mouse. The
+// row is one stop: Right walks it, and leaving it resets OK as the default.
 func TestFilterDialogTabCyclesEveryStop(t *testing.T) {
 	_, d, _ := showTestFilterDialog(t, 120, 30)
 	want := len(d.rows)*2 + 1
 	key := func(k tcell.Key) { d.HandleKey(tcell.NewEventKey(k, "", tcell.ModNone)) }
 	seen := make(map[int]bool)
 	for range want {
-		seen[d.ring.FocusIdx] = true
-		if d.ring.OnButtons() {
-			key(tcell.KeyRight)
+		seen[filterFocusStop(d)] = true
+		if d.FocusedButton() >= 0 {
+			if d.FocusedButton() != filterButtonsOK {
+				t.Errorf("the button row was entered on %d, want OK", d.FocusedButton())
+			}
+			key(tcell.KeyRight) // onto Cancel; Tab off must reset it
 		}
 		key(tcell.KeyTab)
 	}
-	if len(seen) != want {
-		t.Errorf("Tab visited %d of %d stops", len(seen), want)
+	if len(seen) != want || seen[-1] {
+		t.Errorf("Tab visited %d of %d stops: %v", len(seen), want, seen)
 	}
-	if d.ring.FocusIdx != 0 || d.ring.BtnFocus != filterButtonsOK {
-		t.Errorf("after a full cycle focusIdx=%d btnFocus=%d, want 0 and OK", d.ring.FocusIdx, d.ring.BtnFocus)
+	if filterFocusStop(d) != 0 {
+		t.Errorf("after a full cycle stop=%d, want 0", filterFocusStop(d))
+	}
+	key(tcell.KeyBacktab)
+	if d.FocusedButton() != filterButtonsOK {
+		t.Errorf("Backtab from the first stop = %d, want the button row on OK", filterFocusStop(d))
 	}
 }
 
@@ -188,5 +233,43 @@ func TestFilterDialogDrawsTheHint(t *testing.T) {
 	d.Draw(a.screen)
 	if _, _, ok := a.screen.(*tuikittest.Screen).Find("datestyle finds DateStyle"); !ok {
 		t.Error("Settings' hint does not say its names match in any case")
+	}
+}
+
+// FilterDialog's hit test (propsheet.FieldsRow.FocusClipboardTargetAt) skips
+// a disabled value field.
+func TestFilterDialogRightClickSkipsADisabledValueField(t *testing.T) {
+	_, d, _ := showTestFilterDialog(t, 120, 30)
+	v := d.rows[1].value
+	v.SetEnabled(false)
+	before := filterFocusStop(d)
+	r := v.Bounds()
+	if d.FocusClipboardTargetAt(v.InputX()+1, r.Y) {
+		t.Error("a right-click on a disabled value field was taken for the clipboard")
+	}
+	if filterFocusStop(d) != before {
+		t.Errorf("focus stop = %d, want %d unchanged", filterFocusStop(d), before)
+	}
+	v.SetEnabled(true)
+	if !d.FocusClipboardTargetAt(v.InputX()+1, r.Y) || filterFocusStop(d) != 3 {
+		t.Errorf("an enabled value field: focus stop = %d, want 3", filterFocusStop(d))
+	}
+}
+
+// FilterDialog's hit test (propsheet.Form.FocusCopyableAt) refuses too while
+// an operator list is open over the value fields of the rows below.
+func TestFilterDialogRightClickIgnoredWhileAnOperatorListIsOpen(t *testing.T) {
+	_, d, _ := showTestFilterDialog(t, 120, 30)
+	focusFilterStop(d, 0)
+	d.rows[0].op.HandleKey(tcell.NewEventKey(tcell.KeyF4, "", tcell.ModNone))
+	if !d.rows[0].op.OverlayActive() {
+		t.Fatal("setup: F4 did not open the operator list")
+	}
+	v := d.rows[1].value
+	if d.FocusClipboardTargetAt(v.InputX()+1, v.Bounds().Y) {
+		t.Error("a right-click through the open operator list focused a value field")
+	}
+	if filterFocusStop(d) != 0 {
+		t.Errorf("focus stop = %d, want 0 unchanged", filterFocusStop(d))
 	}
 }

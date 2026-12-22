@@ -217,3 +217,24 @@ func TestConnectDialogShowClearsTheFieldLatchTooNotJustTheGesture(t *testing.T) 
 			"was accepted as a continued drag")
 	}
 }
+
+func TestFilterDialogDragOutOfAValueFieldKeepsExtending(t *testing.T) {
+	_, d, _ := showTestFilterDialog(t, 100, 40)
+	f := d.rows[0].value
+	f.SetValue("abcdefgh")
+
+	// Two rows down, over another row's operator dropdown — a widget that
+	// answers a press and would swallow the motion.
+	ix, y := f.InputX(), f.Bounds().Y
+	if got := dragOutOf(t, d, f, ix+6, y+2); got != "abcde" {
+		t.Errorf("SelectedText() = %q, want %q — the drag stopped at the box edge", got, "abcde")
+	}
+	if filterFocusStop(d) != 1 {
+		t.Errorf("focus stop = %d, want 1 (row 0's value field) — a widget below stole the gesture", filterFocusStop(d))
+	}
+
+	d.HandleMouse(tcell.NewEventMouse(0, 0, tcell.ButtonNone, tcell.ModNone))
+	if f.HandleMouse(tcell.NewEventMouse(ix+6, y+2, tcell.Button1, tcell.ModNone)) {
+		t.Error("the field is still latched — its next off-rect press was accepted")
+	}
+}
