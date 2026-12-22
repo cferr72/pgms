@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -93,6 +94,7 @@ type TopologyDashboard struct {
 	ctx              context.Context
 	cancel           context.CancelFunc
 	cancelPass       context.CancelFunc
+	passID           uint64 // the newest pass; an older one's outcome is dropped
 	collecting       bool
 	snapshot         topology.Snapshot
 	hasSnapshot      bool
@@ -103,7 +105,7 @@ type TopologyDashboard struct {
 
 func NewTopologyDashboard(app *App) *TopologyDashboard {
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &TopologyDashboard{app: app, collector: topology.NewCollector(topology.Config{}), ctx: ctx, cancel: cancel, modeSelect: true, knownLabels: make(map[string]string), selectedKeys: make(map[string]bool), treeExpanded: make(map[string]bool)}
+	d := &TopologyDashboard{app: app, collector: newTopologyCollector(app), ctx: ctx, cancel: cancel, modeSelect: true, knownLabels: make(map[string]string), selectedKeys: make(map[string]bool), treeExpanded: make(map[string]bool)}
 	d.grid = controls.NewDataGrid()
 	d.grid.SetFrameEdges(true, true)
 	d.grid.SetAutoAlign(listAutoAlign)
@@ -138,6 +140,10 @@ func NewTopologyDashboard(app *App) *TopologyDashboard {
 	d.newRegistrations = 0
 	d.showSelectionRows()
 	return d
+}
+
+func newTopologyCollector(app *App) *topology.Collector {
+	return topology.NewCollector(topology.Config{OnPanic: app.reportPanic})
 }
 
 func topologyRoute(sc *db.ServerConn) string {
@@ -356,8 +362,11 @@ func (d *TopologyDashboard) selectedConnections() []topology.Connection {
 	return connections
 }
 
+// beginCollection starts a pass over the selected registrations. While one is
+// running, only a new choice of servers starts over: that pass is cancelled
+// and its outcome dropped.
 func (d *TopologyDashboard) beginCollection() {
-	if d.closed.Load() || d.collecting {
+	if d.closed.Load() || d.collecting && !d.modeSelect {
 		return
 	}
 	if !d.modeSelect {
@@ -374,20 +383,37 @@ func (d *TopologyDashboard) beginCollection() {
 		d.grid.SetStatus(d.err.Error())
 		return
 	}
+	if d.collecting {
+		d.cancelPass()
+		d.deferred = nil
+		// The cancelled pass holds its collector until its readers return.
+		d.collector = newTopologyCollector(d.app)
+	}
+	chosen := d.modeSelect
 	d.modeSelect = false
 	d.SetBounds(d.bounds.X, d.bounds.Y, d.bounds.W, d.bounds.H)
 	d.collecting = true
 	d.err = nil
+	if chosen {
+		d.refreshTopologyRows() // the grid still lists the servers to choose
+	}
 	d.grid.SetStatus(fmt.Sprintf("Collecting from %d selected registrations…", len(connections)))
 	ctx, cancel := context.WithCancel(d.ctx)
 	d.cancelPass = cancel
-	go func() {
-		snapshot, err := d.collector.Refresh(ctx, connections)
-		cancel()
-		d.app.postAndWake(func() {
-			d.receive(topologyReading{snapshot, err})
-		})
-	}()
+	d.passID++
+	pass, collector := d.passID, d.collector
+	finish := func(r topologyReading) {
+		if pass == d.passID {
+			d.receive(r)
+		}
+	}
+	d.app.safegoRepair("collecting the replication topology", func() {
+		finish(topologyReading{err: errors.New("the collection stopped on an internal error")})
+	}, func() {
+		defer cancel()
+		snapshot, err := collector.Refresh(ctx, connections)
+		d.app.postAndWake(func() { finish(topologyReading{snapshot, err}) })
+	})
 }
 
 // receive installs a finished pass, or holds it while a mouse gesture or an
@@ -410,10 +436,13 @@ func (d *TopologyDashboard) receive(r topologyReading) {
 		if d.hasSnapshot {
 			d.snapshot = markTopologySnapshotStale(d.snapshot, err)
 			d.stale = true
-			d.refreshTopologyRows()
+		}
+		d.refreshTopologyRows()
+		switch {
+		case d.modeSelect: // the status line is the choice's
+		case d.hasSnapshot:
 			d.grid.SetStatus("Refresh failed; last sample is stale: " + firstErrorLine(err.Error()))
-		} else {
-			d.refreshTopologyRows()
+		default:
 			d.grid.SetStatus("Collection failed: " + firstErrorLine(err.Error()))
 		}
 		return
@@ -453,7 +482,12 @@ func (d *TopologyDashboard) pruneTopologyLabels() {
 	d.knownLabels = labels
 }
 
+// refreshTopologyRows shows the snapshot. While servers are being chosen the
+// grid lists those, and beginCollection refreshes on leaving.
 func (d *TopologyDashboard) refreshTopologyRows() {
+	if d.modeSelect {
+		return
+	}
 	selectedKey := ""
 	selected := d.grid.SelectedRow()
 	if selected >= 0 && selected < len(d.rows) {
@@ -1099,8 +1133,10 @@ func (d *TopologyDashboard) DrawContent(s tcell.Screen) {
 	default:
 		d.drawTopologyGraph(s)
 	}
-	core.DrawBox(s, d.graphDetail, theme.StylePanel())
-	d.drawTopologyDetails(s, d.graphDetail)
+	if d.graphDetail.H > 0 {
+		core.DrawBox(s, d.graphDetail, theme.StylePanel())
+		d.drawTopologyDetails(s, d.graphDetail)
+	}
 	core.DrawTextClipped(s, d.bounds.X+1, d.bounds.Bottom()-1, max(0, d.bounds.W-2), theme.StyleStatusBar(), help)
 }
 

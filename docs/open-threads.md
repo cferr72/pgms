@@ -719,8 +719,8 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## Found in W33 (2026-12-22)
 
-- **Topology with its details collapsed still draws their empty box**, over
-  the row above the help line (`DrawBox` on a zero-height `graphDetail`).
+- **S in Topology keeps the graph's bounds for the list of servers** until the
+  next resize: two blank rows above it, and fewer rows than fit (seen in W62).
 
 ## P11.5 Top Queries: what it leaves out
 

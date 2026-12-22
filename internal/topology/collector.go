@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -38,6 +39,9 @@ type Config struct {
 	MaxConcurrent                  int
 	ConnectionTimeout, PassTimeout time.Duration
 	Now                            func() time.Time
+	// OnPanic is told of a panic recovered while reading one connection, on
+	// the goroutine that panicked. The connection counts as failed either way.
+	OnPanic func(what string, r any, stack []byte)
 }
 type Collector struct {
 	cfg     Config
@@ -86,7 +90,7 @@ func (c *Collector) Refresh(ctx context.Context, connections []Connection) (Snap
 		go func() {
 			defer wg.Done()
 			for index := range jobs {
-				results <- c.collectOne(index, passCtx, connections[index])
+				results <- c.collectRecovered(index, passCtx, connections[index])
 			}
 		}()
 	}
@@ -139,11 +143,19 @@ type connectionResult struct {
 	errors        []ConnectionError
 }
 
-func failedNode(conn Connection, err error, at time.Time) Node {
-	state := ResultCanceled
-	if errors.Is(err, context.DeadlineExceeded) {
-		state = ResultTimedOut
+// failureState is the state of a read that ended with err.
+func failureState(err error) ResultState {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return ResultCanceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return ResultTimedOut
 	}
+	return ResultFailed
+}
+
+func failedNode(conn Connection, err error, at time.Time) Node {
+	state := failureState(err)
 	n := Node{ID: conn.ID, Label: conn.Label, Route: conn.Route, Open: conn.Open, Role: RoleUnknown, Results: map[Family]FamilyResult{}}
 	for _, f := range []Family{FamilyInfo, FamilyRole, FamilySenders, FamilySlots, FamilyReceiver, FamilySubscriptions, FamilyWorkers} {
 		n.Results[f] = FamilyResult{State: state, Err: errorString(err), CollectedAt: at}
@@ -156,6 +168,26 @@ func errorString(err error) string {
 	}
 	return err.Error()
 }
+
+// collectRecovered is collectOne with a panic (a driver's, on a value newer
+// than it knows) turned into that connection's failure: the caller cannot
+// recover it from the worker, and the other connections are still wanted.
+func (c *Collector) collectRecovered(index int, passCtx context.Context, conn Connection) (r connectionResult) {
+	defer func() {
+		v := recover()
+		if v == nil {
+			return
+		}
+		err := fmt.Errorf("internal error: %v", v)
+		r = connectionResult{index: index, node: failedNode(conn, err, c.cfg.Now()),
+			errors: []ConnectionError{{conn.ID, ResultFailed, err.Error()}}}
+		if c.cfg.OnPanic != nil {
+			c.cfg.OnPanic("reading the replication topology", v, debug.Stack())
+		}
+	}()
+	return c.collectOne(index, passCtx, conn)
+}
+
 func (c *Collector) collectOne(index int, passCtx context.Context, conn Connection) connectionResult {
 	at := c.cfg.Now()
 	r := connectionResult{index: index, node: Node{ID: conn.ID, Label: conn.Label, Route: conn.Route, Open: conn.Open, Role: RoleUnknown, Results: map[Family]FamilyResult{}}}
@@ -169,13 +201,7 @@ func (c *Collector) collectOne(index int, passCtx context.Context, conn Connecti
 	ctx, cancel := context.WithTimeout(passCtx, c.cfg.ConnectionTimeout)
 	defer cancel()
 	familyError := func(f Family, err error) {
-		state := ResultFailed
-		if errors.Is(err, context.DeadlineExceeded) {
-			state = ResultTimedOut
-		}
-		if errors.Is(err, context.Canceled) {
-			state = ResultCanceled
-		}
+		state := failureState(err)
 		r.node.Results[f] = FamilyResult{State: state, Err: err.Error(), CollectedAt: c.cfg.Now()}
 		r.errors = append(r.errors, ConnectionError{conn.ID, state, fmt.Sprintf("%s: %v", f, err)})
 	}

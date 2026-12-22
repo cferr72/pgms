@@ -272,7 +272,9 @@ Added as code lands.
   (gossms `91a6135`, `3ae4024`): `ReplicationDashboard.apply` asks
   `regions.InteractionBusy()`, `TopologyDashboard.receive` `panes.Held()` and
   `OverlayActive()`, `LogViewer.receiveFollow` its `held` flag and
-  `OverlayActive()`; the event that ends them installs it. A grid's new rows
+  `OverlayActive()`; the event that ends them installs it. A reading landing
+  while Topology's grid lists the servers to choose is stored, not shown
+  (`refreshTopologyRows`, `topology_collection_test.go`). A grid's new rows
   end a splitter drag and close its cell menu and Show Value.
 - **A toolbar selector is a `containers.ChoiceSelector`** (gossms
   `20534d0`; `top_queries_panel_choices.go`, Activity Monitor's rates): bound
