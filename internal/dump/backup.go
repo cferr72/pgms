@@ -257,6 +257,9 @@ func CheckDestination(o DumpOptions) (exists bool, err error) {
 	if path == "" {
 		return false, errors.New("a destination is required")
 	}
+	if o.Format == FormatDirectory {
+		path = filepath.Clean(path) // "dir/" is dir, its parent not itself
+	}
 	parent := filepath.Dir(path)
 	if st, err := os.Stat(parent); err != nil || !st.IsDir() {
 		return false, fmt.Errorf("the folder %s does not exist", parent)
@@ -308,7 +311,7 @@ func (c *Client) Dump(ctx context.Context, co pgmo.ConnectionOptions, server pgm
 		return nil, err
 	}
 	co.Database = dbName
-	return c.runStaged(ctx, co, o.Path, o.Format == FormatDirectory, exists, o.Progress,
+	return c.runStaged(ctx, co, strings.TrimSpace(o.Path), o.Format == FormatDirectory, exists, o.Progress,
 		func(stage string) ([]string, error) { return c.dumpArgs(o, stage) })
 }
 
@@ -319,6 +322,10 @@ func (c *Client) Dump(ctx context.Context, co pgmo.ConnectionOptions, server pgm
 // replaces). The tool's --verbose lines go to progress.
 func (c *Client) runStaged(ctx context.Context, co pgmo.ConnectionOptions, path string, dir, exists bool,
 	progress func(string), args func(stage string) ([]string, error)) (*DumpResult, error) {
+	path, err := destPath(path, exists)
+	if err != nil {
+		return nil, err
+	}
 	stage, err := stagePath(path, dir)
 	if err != nil {
 		return nil, err
@@ -369,6 +376,18 @@ func (c *Client) runStaged(ctx context.Context, co pgmo.ConnectionOptions, path 
 	committed = true
 	res.Bytes = treeSize(path)
 	return res, nil
+}
+
+// destPath is the path the staging one is made beside and renamed over:
+// without a trailing separator, which would put the staging directory inside
+// the destination, and, for one that exists, past any symbolic link, which
+// the rename would replace instead of what it points to.
+func destPath(path string, exists bool) (string, error) {
+	path = filepath.Clean(path)
+	if !exists {
+		return path, nil
+	}
+	return filepath.EvalSymlinks(path)
 }
 
 // stagePath creates the empty file, or directory (isDir), a tool writes
