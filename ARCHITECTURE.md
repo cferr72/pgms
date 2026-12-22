@@ -325,7 +325,7 @@ pgms/
 │       ├── status_history_dialog.go # every status message this session, newest first (click the status line)
 │       ├── styled_lines_row.go # styledLinesRow: an unfocusable propsheet.Row of fixed styled text lines, Filter Settings' header
 │       ├── status_menu.go   # the footer's ten numbered buttons (Midnight Commander's function-key bar): the focused pane's actions, Alt+1..9/Alt+0, More
-│       ├── top_queries_panel.go # Top Queries (P11.5, gossms's Query Store panel): pg_stat_statements through one database — the orders, state, regions (containers.ReportRegions), the chart
+│       ├── top_queries_panel.go # Top Queries (P11.5, gossms's Query Store panel): pg_stat_statements through one database — the orders, state, regions (containers.ReportRegions: header naming the ranking, tool rows, chart, grids), the chart
 │       ├── top_queries_panel_actions.go # its Show Plan (EXPLAIN of the normalised text, generic on 16+, as JSON), Open in Query Window, Reset Statement/All
 │       ├── top_queries_history.go # its interval view: the readings kept while open, windows as differences of two, the per-statement history series (W13)
 │       ├── top_queries_panel_choices.go # its Order, Window, Database, Top and Statements selectors as containers.ChoiceSelectors (gossms query_store_panel_choices.go)

@@ -114,9 +114,9 @@ Code copied from gossms (`PLAN.md` P7.2.4) drifts from its source. The
 upstream check (`CLAUDE.md` § Upstream baseline) is how it is caught.
 
 As of 2026-12-22 the baselines are gossms `df12c03` and tuikit `986533e`;
-later commits of both (gossms `b411c64` among them) are not reviewed. What was
-left unported from the reviewed range is under its feature's section below
-(§ P8.4c, § Found in W33).
+later commits of both are taken step by step (`docs/catchup-2026-12-22.md`).
+What was left unported from the reviewed range is under its feature's section
+below (§ P8.4c, § Found in W33).
 
 ## P7.2.4 leftovers: what the copied code waits for
 

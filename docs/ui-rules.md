@@ -150,7 +150,8 @@ Added as code lands.
   that sometimes has no title row (an embedded Details browser) calls
   `SetTitleRow`. Do not hand-roll the title with `DrawTitleBar`, a `rect`
   field and `y+1`/`h-1` in `SetBounds`. A sectional report puts its title
-  row in its `ReportRegions` tree instead. Tests: `panel_frame_test.go`.
+  row in its `ReportRegions` tree instead: Top Queries' `HeaderBar` names the
+  ranking above its two tool rows, lit as its tab is (gossms `b411c64`). Tests: `panel_frame_test.go`.
 - **A composite Details pane is tuikit's Form, TabGroup and FocusGroup**
   (gossms `e486ee4`, `8953d7e`, `092b3de`). The object's folders are tabs
   over one embedded `DetailBrowser` (`SharedContent`); the owner's rows are
