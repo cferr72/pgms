@@ -349,11 +349,10 @@ refused before anything is sent. Every ungated option is sent explicitly
 true or false, so release defaults (18's `BUFFERS` under `ANALYZE`) never
 change a plan's shape (P6.5).
 
-## gokit: pgms only for now, app-neutral (2026-12-02)
+## gokit: app-neutral (2026-12-02)
 
-pgms uses gokit (D11); gossms keeps its own `fileutil`, `textenc`, `textutil`,
-`export` and JSON/XML `format` and switches later, in its own change (the
-P7.2.3 proposal, `PLAN.md` § gossms switch to gokit, is deferred). gokit
+pgms uses gokit (D11), and since 2026-12-08 gossms does too (`PLAN.md`
+§ gossms switch to gokit). gokit
 refers to neither pgms nor pgmo: it is a generic stdlib library, its README
 names no consuming app, and pgms-specific mapping (PostgreSQL types to
 `export.Kind`, the SQL formatter) stays in pgms.
@@ -2043,3 +2042,12 @@ W15, gossms's `security grant/deny/revoke` (`docs/cli.md` § Security).
   EXECUTE), from the whole table, or from another grantor.
 - **No `missing_permissions` row**: the need is ownership of, or a grant
   option on, the one object named.
+
+## Component adoption: what stays in the host (2026-12-22)
+
+gossms's settled calls, taken over with the 2026-12-20 catch-up:
+
+- **Connect, Back Up and Restore keep their own mouse handling** where the
+  dialog is more than one `Form`.
+- **Expanding or collapsing a group row stays the host's rebuild.**
+- **No App-level `layout.Shell` router.**

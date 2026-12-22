@@ -24,8 +24,9 @@ new** (the author, 2026-12-10).
 - `go.mod`'s `replace … => ../pgmo`, `../tuikit` and `../gokit` are
   deliberately **active** during development; commented out only to tag a
   release against pushed tags of all three (the `dev-with-local-pgmo` skill).
-- **Status: planning.** No Go code exists yet. `docs/PLAN.md` is the plan for
-  both pgmo and pgms; work follows its phase IDs (`P9.4`).
+- **Status: P0–P15 done; P16 open.** `docs/PLAN.md` is the plan for both pgmo
+  and pgms (§ Phase status has what remains); work follows its phase IDs
+  (`P9.4`).
 
 ## Upstream baseline
 
@@ -34,17 +35,17 @@ is the authority and has the full table):
 
 | Repo | Commit | Date |
 |---|---|---|
-| gossms | `1613e24866d77ea1f5eb13f20a355417f29fad70` | 2026-12-08 |
+| gossms | `df12c034b7fee238675add0aa745d780dfb1d7fb` | 2026-12-20 |
 | gosmo | `23435669672e118c75f485d207077fa87e1337c0` | 2026-11-19 |
-| tuikit | `54225788557f4bb439c0f8a5e72f4888e605d0f7` | 2026-11-20 |
+| tuikit | `986533eb6649ff70f73e5a7f8d4532439e73e3db` | 2026-12-20 |
 | gotuipic | `3408a60c547d48cf439943f4b78b048d2830ffe2` | 2026-11-10 |
 
 To find upstream fixes or features worth porting:
 
 ```bash
-git -C ~/go/gossms log --oneline --no-merges 1613e24866d7..origin/main
+git -C ~/go/gossms log --oneline --no-merges df12c034b7fe..origin/main
 git -C ~/go/gosmo  log --oneline --no-merges 23435669672e..origin/main
-git -C ~/go/tuikit log --oneline --no-merges 54225788557f..origin/main
+git -C ~/go/tuikit log --oneline --no-merges 986533eb6649..origin/main
 ```
 
 Triage each commit as port / n/a / already, port with the upstream sha in the
@@ -60,7 +61,7 @@ Read the named document only when the task touches it.
 |---|---|
 | What to build next, scope, phase order | `docs/PLAN.md` |
 | User-facing behaviour or features | `README.md` |
-| Key bindings | the F1 help (`internal/tui/help_dialog.go` once it exists); until then goSSMS's `internal/tui/help_dialog.go` |
+| Key bindings | the F1 help (`internal/tui/help_dialog.go`) |
 | Anything spanning packages | `ARCHITECTURE.md` § Package map, § Which document owns what |
 | Widgets, grids, dialogs, menus, clipboard, mouse, async UI | `docs/ui-rules.md`, then goSSMS's `docs/ui-rules.md` |
 | Permission gating, emitted SQL, OE filters, query execution | `docs/db-rules.md` |

@@ -110,32 +110,13 @@ TLSv1.3. Left for the author to update (that file is preserved as is).
 
 ## Upstream drift
 
-Code copied from gossms (`PLAN.md` P7.2.4) and the gokit extraction (D11) drift from their source. The
+Code copied from gossms (`PLAN.md` P7.2.4) drifts from its source. The
 upstream check (`CLAUDE.md` § Upstream baseline) is how it is caught.
 
-**tuikit/gokit features reviewed 2026-12-10 and not yet adopted**: none
-left — the footer's Tab entry and too-small gating (gossms `a048389`) were
-ported 2026-12-15.
-
-**tuikit/gokit features reviewed 2026-12-15 and not yet adopted**
-(`PLAN.md` § Upstream sync log): none left — the wait hints, the tabbed
-role Details, hidden-row activation and the MC themes in Details were
-ported the same day.
-
-**For later phases** — built from the new baseline, so these come with the
-gossms code they read; listed so none is missed:
-
-- P9 (the executor's `4aae454`, `4326e0e`, `1ca0b10`, reviewed with P9.4,
-  are n/a: the session is pgmo's own connection, never a pool checkout,
-  and PostgreSQL has no `GO n`; the rest of P9's list, work list W6, was
-  closed 2026-12-16, `PLAN.md` § Upstream sync log): result-grid edges
-  (`bab00df`).
-- P15: Microsoft Store packaging (`a71a4d2`, `50d9512`, `cdf8461`,
-  `f8a1bd3`, `44b1146`, `00ba8e0`) only through P15.2.5. (`wintest.sh` env,
-  `36c62ca`, ported at P15.1.6.)
-- P16: every `internal/cli` commit (safety classification, parameters,
-  output escaping, response-file encodings), `56a219c`'s `readSQL` half
-  included (a script sent as read, its line endings unfolded).
+As of 2026-12-22 the baselines are gossms `df12c03` and tuikit `986533e`;
+later commits of both (gossms `b411c64` among them) are not reviewed. What was
+left unported from the reviewed range is under its feature's section below
+(§ P8.4c, § Found in W33).
 
 ## P7.2.4 leftovers: what the copied code waits for
 
@@ -931,14 +912,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   Monitor does: seven short reads per tick, every 10 s by default.
 - **No history**: each reading replaces the last; lag over time would be
   an Activity Monitor–style collector.
-
-## gokit: two copies until gossms switches
-
-gokit (D11) was extracted from gossms `765e0891e2a3`; gossms still has its own
-`fileutil`, `textenc`, `textutil`, `export` and JSON/XML `format`. The author
-deferred gossms's switch (2026-12-02; `PLAN.md` § gossms switch to gokit,
-G1–G5). Until it happens, a fix in any of them has to land in both places.
-gokit also has no commits or tags yet, which the switch needs first.
 
 ## Packaging: .sql file association
 

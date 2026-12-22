@@ -14,7 +14,10 @@ dialog or panel exists — its sections *Editor, widgets and grids*, *Dialogs
 and the clipboard*, *Panels, toolbars and grid hosts* and *Mouse, overlays,
 and async UI*. Read the relevant section there before writing the
 corresponding pgMS code. When a rule is ported with its code, restate it here
-in pgMS's terms and add a pointer to its test.
+in pgMS's terms and add a pointer to its test. Where a rule below says
+otherwise, or a feature is listed as unported in `open-threads.md` (§ P8.4c:
+the composite Schema and "Used by" Details), the pgMS text wins: a gossms rule
+about them describes what to port, not what is here.
 
 Rules that name a SQL Server feature (Agent, Always On, Query Store, Live
 Query Statistics, Extended Events) apply to the pgMS feature that replaces it
@@ -22,7 +25,7 @@ Query Statistics, Extended Events) apply to the pgMS feature that replaces it
 
 ## pgMS-specific
 
-Added as code lands. Expected first entries:
+Added as code lands.
 
 - **Dollar-quoted bodies are one token** to the highlighter, the
   Ctrl+Enter statement finder and the completion scanner alike — all three go
@@ -263,9 +266,8 @@ Added as code lands. Expected first entries:
 - **A grid showing no data row claims no key** (gossms `f47631a`). Its
   selected row is hidden; Enter, an arrow or Ctrl+Space would act on what
   the user cannot see (Details: `refusesHiddenRowKey`; a composite's folder
-  tabs do not page while their strip is hidden). When its `/..` row still shows, that row takes the
-  focus (`focusParentKeepingCursor`) and Enter there opens the parent. An
-  open popup still takes its keys.
+  tabs do not page while their strip is hidden). A grid still showing its `/..` row
+  is the next rule's case. An open popup still takes its keys.
 - **A context menu opened from the keyboard starts on its first item**;
   one opened by a right-click starts on nothing, the pointer choosing. A
   grid's cell menu (Ctrl+Space, Shift+F10, the Menu key) does it in tuikit

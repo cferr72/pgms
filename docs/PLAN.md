@@ -27,7 +27,7 @@ commits and `docs/open-threads.md` can cite them (`P4.3`).
 2. [Upstream baseline](#upstream-baseline)
 3. [Phase status](#phase-status)
 4. [tuikit changes](#tuikit-changes)
-5. [gossms switch to gokit (deferred)](#gossms-switch-to-gokit-deferred)
+5. [gossms switch to gokit (done)](#gossms-switch-to-gokit-done)
 6. [Lab gaps](#lab-gaps)
 7. [Upstream sync log](#upstream-sync-log)
 
@@ -71,8 +71,8 @@ anywhere under `~/go`. **"gotuikit" is `github.com/radix29/tuikit` at
 | Repo | Module | Path | Baseline commit | Commit date | Nearest tag |
 |---|---|---|---|---|---|
 | gosmo | `github.com/radix29/gosmo` | `~/go/gosmo` | `23435669672e118c75f485d207077fa87e1337c0` | 2026-11-19 10:21:58 +01:00 | `v0.3.0-10-g2343566` (v0.4.0 unreleased) |
-| gossms | `github.com/radix29/gossms` | `~/go/gossms` | `1613e24866d77ea1f5eb13f20a355417f29fad70` | 2026-12-08 19:15:46 +01:00 | `v1.0.1-13-g1613e24` |
-| tuikit | `github.com/radix29/tuikit` | `~/go/tuikit` | `54225788557f4bb439c0f8a5e72f4888e605d0f7` | 2026-11-20 21:59:37 +01:00 | `v0.0.3-35-g5422578` |
+| gossms | `github.com/radix29/gossms` | `~/go/gossms` | `df12c034b7fee238675add0aa745d780dfb1d7fb` | 2026-12-20 21:00:14 +01:00 | `v1.0.2-180-gdf12c03` |
+| tuikit | `github.com/radix29/tuikit` | `~/go/tuikit` | `986533eb6649ff70f73e5a7f8d4532439e73e3db` | 2026-12-20 21:10:58 +01:00 | `v0.2.2-131-g986533e` |
 | gotuipic | `github.com/radix29/gotuipic` | `~/go/gotuipic` | `3408a60c547d48cf439943f4b78b048d2830ffe2` | 2026-11-10 20:32:04 +01:00 | (gossms requires v0.0.2) |
 
 Toolchain at baseline: Go 1.27 (siblings' `go` directive 1.27.4; local
@@ -85,8 +85,8 @@ Run periodically, and before each pgmo/pgms release:
 ```bash
 cd ~/go
 git -C gosmo  fetch -q && git -C gosmo  log --oneline --no-merges 23435669672e..origin/main
-git -C gossms fetch -q && git -C gossms log --oneline --no-merges 1613e24866d7..origin/main
-git -C tuikit fetch -q && git -C tuikit log --oneline --no-merges 54225788557f..origin/main
+git -C gossms fetch -q && git -C gossms log --oneline --no-merges df12c034b7fe..origin/main
+git -C tuikit fetch -q && git -C tuikit log --oneline --no-merges 986533eb6649..origin/main
 git -C gotuipic fetch -q && git -C gotuipic log --oneline --no-merges 3408a60c547d..origin/main
 # detail for one commit, excluding tests and SQL Server-only files:
 git -C gosmo show --stat <sha>
@@ -157,48 +157,12 @@ Not tuikit: stdlib-only helpers (`fileutil`, `textenc`, `textutil`, `export`, JS
 
 ---
 
-## gossms switch to gokit (deferred)
+## gossms switch to gokit (done)
 
-P7.2.3. A proposal for a **gossms** change: nothing here is applied from pgms
-(gossms is read-only to pgms sessions), and nothing was changed in gossms. It
-is done in a gossms session, with the author's approval.
-
-**Starting point.** gokit was extracted from gossms `765e0891e2a3`, which is
-still gossms `HEAD` (2026-12-02): no commit since touches the five packages,
-so gossms's copies and gokit differ only by the changes in gokit
-`README.md` § Origin. gokit has no commits or tags yet; both go `1.27.4`.
-
-**What gossms changes.** Five packages, ~8.4k lines with tests, 42 importing
-files. gossms adds `require github.com/radix29/gokit` (a tag, or an active
-`replace => ../gokit` while developing, as it does for gosmo/tuikit).
-
-| ID | gossms package | Change | Call sites to adapt |
-|---|---|---|---|
-| G1 | `internal/fileutil` | Delete; import `gokit/fileutil` | 16 files, import path only. Lock-contention error text changes from "locked by another gossms instance" to "another process" (user-visible, wording only); `lock_test.go`'s assertion moves with the package |
-| G2 | `internal/textenc` | Delete; import `gokit/textenc` | 8 files, import path only |
-| G3 | `internal/textutil` | Delete; import `gokit/textutil` | 12 files, import path only |
-| G4 | `internal/export` | Delete; import `gokit/export`. gossms keeps its SQL Server type mapping as a local `kindOf(type) export.Kind` (`int`/`bigint`/`smallint`/`tinyint`/`real`/`float` → `KindNumber`, `decimal`/`numeric`/`money`/`smallmoney` → `KindDecimal`, `bit` → `KindBool`, `json` → `KindJSON`, else `KindString`) and passes `[]Kind` | `query_panel_export.go` (`SetColumnTypes` → `SetColumnKinds`, `WriteTable` takes kinds), `cli/output/records.go`, `cli/output/cells.go` (`export.KindOf` → the local mapping), `cli/output/jsonl.go`, `cli/cmd/data_import_file.go` |
-| G5 | `internal/format` | Keep the package for the SQL formatter (`sql*.go`) and the `Language`/`Style` registry, `LanguageForExt`, `Format`/`Verify`; delete `json.go`, `xml.go` and their verify half; the registry's JSON/XML entries call `gokit/format.JSON`/`XML`/`VerifyJSON`/`VerifyXML`. `Options`, `SyntaxError`, `ErrGuard`, `Position`, `IndentLines` become aliases of (or uses of) gokit's | `internal/tui/format_document.go:271`: gokit's `SyntaxError.Lang` is a display string, so `se.Lang == format.LangSQL` becomes a string compare (or gossms wraps the error in its own type). Otherwise none outside `internal/format` if `Options`/`SyntaxError` are re-exported as aliases; the other importing `internal/tui` files keep `format.LangSQL`/`Styles`/`StyleByID` |
-
-**Behaviour.** None intended. `KindBool` additionally accepting
-`true`/`false`/`t`/`f` cannot fire for SQL Server `bit` (always `1`/`0`).
-`KindDecimal` reproduces the old decimal/money special case exactly (numeric
-in CSV/TSV, string in JSON). The only visible difference is G1's lock
-message.
-
-**Breaking?** For gossms's users, no (G1's wording aside). For gokit, none:
-gossms uses gokit as is. **Impact on gosmo**: none (gosmo imports none of the
-five). **Impact on tuikit**: none.
-
-**Order.** gokit's first commit and a tag (`v0.1.0`) come first; then one
-gossms commit per row (G1–G3 are mechanical, G4–G5 need the adaptation and
-gossms's own test suite plus a tmux check of export and Format Document).
-Until gossms switches, a fix to any of these packages must be made in both
-places: gokit is the authority for pgms, gossms's copy for gossms.
-
-**Status:** proposed 2026-12-02; **deferred** by the author the same day. gossms
-keeps its own copies for now and switches later, in a gossms session; this
-section is the plan for then. pgms uses gokit meanwhile.
+P7.2.3, proposed and deferred 2026-12-02; gossms switched on 2026-12-08
+(`4ad973b`, `ff930a5`, `18d7272`), so gokit is now the one copy of
+`fileutil`, `textenc`, `textutil`, `export` and the JSON/XML formatters. The
+G1–G5 proposal is in this file's git history.
 
 ---
 
@@ -256,3 +220,4 @@ One row per review of the sibling repos (procedure:
 | 2026-12-22 | gossms | W36 of `docs/catchup-2026-12-20.md`: `46da152`'s `BindGridMove`, `59d311f`'s device-code half | The ordered New lists' Move Up/Down on `propsheet.BindGridMove`; the Device Code dialog a copy-only clipboard host (its `Cut` returns "", per tuikit's contract, where gossms's returns the code). pgms-only: New Extension's control file rows a `StaticBlock`, cleared for an unlisted version | `FieldsRow`/`Columns`/`ButtonGroup` in these dialogs (sheets need dirty tracking; the rest already are tuikit's own dialogs, as in gossms); `46da152`/`f36ff6e`/`8ed17f1` in New Login, Statistics (no twin) | **Already:** `8a3071a`'s cancelled-prompt check. Tests mutation-checked. New Table (moved order created) and New Extension driven on pg18; the Device Code dialog tested offline only. No tuikit change |
 | 2026-12-22 | gossms | W37 of `docs/catchup-2026-12-20.md`: `362b839`, `8a3071a`'s config, executor and connection halves, `01e859e`, `3dbb39e`, `31516bc`, `16f8cec` | `362b839`: `decodeConfig` keeps what decoded past a wrongly typed value (pgms-only: a wrongly typed `max_allow` is `read`, not the absent one's `admin`). `8a3071a`: settings maps merge per entry; `noteCut` with a failing sink; `connectRun` (`latest`) over the query window's dial; a closed connection is not dialled from. `3dbb39e`, `31516bc` as upstream. `01e859e` as its PostgreSQL counterpart: `Result.Tx` read after the settings read, which can fail the transaction, and Messages say so. `16f8cec` as its counterpart: routines ranked as routines when no parentheses are inserted | `tranUnknown`/`recheckTransactions` (every ReadyForQuery carries the state; a session without one is lost); `8a3071a`'s XML formatter; `362b839`'s tracked queries; `5a61ac5`, Fabric, AG, XEvent, Query Store data, `56b41e3` | **Already:** `readBackupHistoryFile`'s type-error half; a failing sink always stopped the script. Tests from gossms's `config_test.go`, `multi_instance_test.go`, `maxrows_test.go`, `app_panel_actions_test.go`; pgms's own over an in-memory backend (`session_fake_test.go`); mutation-checked. Driven against the previous build on pg18 and pg15: the config, a transaction failed by the settings read, `min` before `(`; the queued-connection and file-prompt cases by test only. No tuikit or pgmo change. gossms baseline not moved |
 | 2026-12-22 | gosmo | W38 of `docs/catchup-2026-12-20.md`: `a95f5e3` only (partial; baseline not moved) | Late cancellation, as its pgx counterpart: pgmo's `cancelHandler` waits a cancel request out before the session is used again, where pgx's handler dropped it once the statement ended | `loginConnector`: pgx applies `connect_timeout` through the connect context and clears the socket's deadline after login | Timeouts pinned in pgmo's `connect_timeout_test.go` (silent server: `Connect` under three sslmodes, `DatabaseQuerier`, `OpenSession`; a statement outlasting the timeout). Late cancel reproduced on the fake server before the fix; live on pg15–pg18 |
+| 2026-12-22 | gossms, tuikit | W39–W40 of `docs/catchup-2026-12-20.md`, closing the 2026-12-20 review: baselines moved to gossms `df12c03` and tuikit `986533e` | Nothing further; `b4ab2d1` and `8ed39d2`, named by no W step, checked: already | — | Commits of `1613e24..df12c03` named by no step or row (docs, merges, fork syncs among them) were not logged one by one. Not reviewed, for the next check: gossms after `df12c03`, tuikit after `986533e` (its editor commits are in the build through `replace`; T14–T17 are pgms's own). gosmo and gotuipic not moved |
