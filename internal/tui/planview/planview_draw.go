@@ -34,16 +34,20 @@ func (v *PlanView) Draw(s tcell.Screen) {
 		v.drawStatementMetrics(s, st)
 	}
 	if v.findRect.H > 0 {
-		core.FillRect(s, v.findRect, ' ', theme.StyleMenuBar())
+		// The Find row hangs off the selected Find Nodes cell: one ground,
+		// read at draw time so a theme switch repaints it.
+		ground := theme.StyleToolCellSelected()
+		core.FillRect(s, v.findRect, ' ', ground)
 		if v.findRect.W >= 10 {
+			v.find.SetToolbarGround(ground)
 			v.find.Draw(s)
 			x := v.find.Bounds().Right() + 1
 			if v.findToolsRect.W > 0 {
 				findTools := v.findTools()
-				findTools.Draw(s, v.findToolsRect, nil, false)
+				findTools.DrawOnGround(s, v.findToolsRect, ground, nil, false)
 				x = v.findToolsRect.Right() + 1
 			}
-			core.DrawTextClipped(s, x, v.findRect.Y, max(0, v.findRect.Right()-x), theme.StyleMenuDim(), v.searchIndicatorText())
+			core.DrawTextClipped(s, x, v.findRect.Y, max(0, v.findRect.Right()-x), ground.Bold(false), v.searchIndicatorText())
 		}
 	}
 	if v.summaryHeaderRect.H > 0 {
@@ -82,24 +86,20 @@ func (v *PlanView) OverlayActive() bool {
 
 // drawMessage fills the content area with one line of placeholder or error text.
 func (v *PlanView) drawMessage(s tcell.Screen, msg string) {
-	st := theme.StylePanel()
-	core.FillRect(s, v.tabs.Rects().Content, ' ', st)
-	if v.tabs.Rects().Content.H > 0 && v.tabs.Rects().Content.W > 2 {
-		core.DrawTextClipped(s, v.tabs.Rects().Content.X+1, v.tabs.Rects().Content.Y, v.tabs.Rects().Content.W-2, st, msg)
-	}
+	var pane core.LinePane
+	pane.Draw(s, v.tabs.Rects().Content, theme.StylePanel(), []string{msg}, nil)
 }
 
 // drawWrappedMessage is drawMessage for a message longer than a line (a parse
 // error), wrapped to the content width.
 func (v *PlanView) drawWrappedMessage(s tcell.Screen, msg string) {
-	st := theme.StylePanel()
-	core.FillRect(s, v.tabs.Rects().Content, ' ', st)
-	if v.tabs.Rects().Content.W <= 2 {
-		return
+	r := v.tabs.Rects().Content
+	var lines []string
+	if r.W > 2 {
+		lines = core.WrapTextLimit(msg, r.W-2, r.H)
 	}
-	for i, line := range core.WrapTextLimit(msg, v.tabs.Rects().Content.W-2, v.tabs.Rects().Content.H) {
-		core.DrawTextClipped(s, v.tabs.Rects().Content.X+1, v.tabs.Rects().Content.Y+i, v.tabs.Rects().Content.W-2, st, line)
-	}
+	var pane core.LinePane
+	pane.Draw(s, r, theme.StylePanel(), lines, nil)
 }
 
 // arrowRects returns the ◀ and ▶ hit-test rectangles for the statement

@@ -776,6 +776,11 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   not make one.
 - **The statement bar's text** is auto_explain's Query Text; EXPLAIN's own
   plan of several statements (a rule's rewrite) shows none.
+- **A rule that adds a NOTIFY loses the whole plan** (found in W42): EXPLAIN
+  (FORMAT JSON) writes a utility statement as a bare string (`"Notify"`,
+  pg15 and pg18), which pgmo's `ParseExplainJSON` refuses ("entry 1 is not
+  an object"). It should become a statement without a plan tree, which
+  planview already shows; `explain.newStatement` needs a nil-`Plan` guard.
 
 ## P12.3 Query window plans: what they leave out
 

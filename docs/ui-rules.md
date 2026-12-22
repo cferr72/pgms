@@ -380,8 +380,11 @@ Added as code lands.
   vertical Splitter + Node Properties `propsheet.Form`, Enter in, Escape
   out, `[x]` hides it); JSON and Text are the actual read-only editors;
   Summary is the actual DataGrid, sorted by its header. No letter or digit
-  keys: the toolbar (Properties, Find Nodes [+], Next Warning, Open Source
-  Plan in New Panel) and the strip are the commands. Node Properties lists
+  keys: the toolbar (Properties [+], Find Nodes [+], Next Warning, Open
+  Source Plan in New Panel) and the strip are the commands. Properties and
+  Find are disabled without a plan tree; the open Find row takes its selected
+  tool's ground at draw time (gossms `57507db`). The Tree reveals nothing
+  while its pane has zero height, or it reopens scrolled (`08ffb2e`). Node Properties lists
   explain's derived figures, then every key EXPLAIN reported under one
   "EXPLAIN properties" section — gossms's Additional XML attributes,
   without an alias merge (the raw keys are what psql shows). Summary's

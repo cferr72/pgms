@@ -372,7 +372,7 @@ var helpLines = []string{
 	"  Enter       Plan/Tree: show and focus the right Node Properties",
 	"              Summary: show the selected node in Plan",
 	"  Escape      From Node Properties: return to the node",
-	"  [x]         Node Properties header: hide it (Properties reopens)",
+	"  [x]         Node Properties header: hide it (Properties [+] reopens)",
 	"  Left/Bksp   Node tree: collapse; if already collapsed, go to parent",
 	"  Shift+Left/Right  Node tree: scroll horizontally",
 	"  Shift+wheel / horizontal scrollbar  Scroll the node tree sideways",

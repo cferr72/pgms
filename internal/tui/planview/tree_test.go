@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"github.com/gdamore/tcell/v3"
+	"github.com/radix29/pgmo"
+	"github.com/radix29/pgms/internal/explain"
+	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/theme"
 	"github.com/radix29/tuikit/tuikittest"
@@ -398,12 +401,95 @@ func TestTreePropertiesCommandTogglesOnlyProperties(t *testing.T) {
 	for _, shown := range []bool{false, true, false} {
 		tools := v.commandTools()
 		for i, item := range tools.Cells {
-			if item.Label == propertiesCommand {
+			if item.Label == propertiesCommand || item.Label == propertiesOpenCommand {
 				tools.RunCell(i)
 			}
 		}
 		if v.propertiesShown != shown || v.activeTab() != TabTree {
 			t.Fatalf("Properties command: shown=%v tab=%v, want shown=%v Tree", v.propertiesShown, v.activeTab(), shown)
+		}
+	}
+}
+
+// A statement without a plan tree, and a view without a plan, have nothing
+// for Properties or Find to show: both tools are disabled there, not toggles
+// that only change their own color.
+func TestNoTreeStatementDisablesPropertiesAndFind(t *testing.T) {
+	plan := loadTestPlan(t)
+	plan.Statements = append([]*explain.Statement{{QueryPlan: &pgmo.QueryPlan{}}}, plan.Statements...)
+	v := New()
+	v.SetBounds(0, 0, 100, 24)
+	tools := func() map[string]controls.ToolCell {
+		cells := map[string]controls.ToolCell{}
+		for _, c := range v.commandTools().Cells {
+			cells[c.Label] = c
+		}
+		return cells
+	}
+	disabled := func(what string) {
+		t.Helper()
+		cells := tools()
+		if p, ok := cells[propertiesCommand]; !ok || !p.Disabled || p.Selected {
+			t.Errorf("%s: Properties %+v, want disabled and unselected", what, p)
+		}
+		if f, ok := cells[findCommand]; !ok || !f.Disabled {
+			t.Errorf("%s: Find is enabled", what)
+		}
+	}
+	disabled("no plan")
+	v.SetPlan(plan)
+	if st := v.currentStatement(); st == nil || st.Root != nil {
+		t.Fatalf("first statement must have no plan tree: %+v", st)
+	}
+	disabled("no tree")
+	v.stepStatement(1)
+	cells := tools()
+	p, ok := cells[propertiesOpenCommand]
+	f, found := cells[findCommand]
+	if !ok || p.Disabled || !p.Selected || !found || f.Disabled {
+		t.Errorf("plan statement: Properties %+v Find %+v", p, f)
+	}
+}
+
+// The open Find row hangs off its selected tool: one ground from edge to
+// edge, following a theme switch; Open Source Plan sits at the right edge.
+func TestFindRowSharesItsToolsGround(t *testing.T) {
+	saved := *theme.Active()
+	defer theme.SetPalette(saved)
+	v := newTreeTabView(t)
+	v.OnExpand = func() {}
+	v.openFind()
+	s := tuikittest.NewScreen(120, 40)
+	for name, p := range map[string]theme.Palette{"Default": theme.Default, "Light": theme.Light, "MC": theme.MC} {
+		theme.SetPalette(p)
+		v.Draw(s)
+		want := theme.StyleToolCellSelected().GetBackground()
+		field := v.find.Bounds()
+		for x := v.findRect.X; x < v.findRect.Right(); x++ {
+			if x >= field.X+len("Find: ") && x < field.Right() {
+				continue // the input box has its own ground
+			}
+			if got := s.StyleAt(x, v.findRect.Y).GetBackground(); got != want {
+				t.Fatalf("%s: Find row column %d is on %v, want %v", name, x, got, want)
+			}
+		}
+		var find, source controls.ToolCell
+		for _, c := range v.commandTools().Cells {
+			switch c.Label {
+			case findOpenCommand:
+				find = c
+			case openSourceCommand:
+				source = c
+			}
+		}
+		if !find.Selected || find.Rect.W == 0 {
+			t.Fatalf("%s: open Find's tool is not drawn selected: %+v", name, find)
+		}
+		if got := s.StyleAt(find.Rect.X, find.Rect.Y).GetBackground(); got != want {
+			t.Fatalf("%s: Find's tool is on %v, its row on %v", name, got, want)
+		}
+		if !source.Link || source.Rect.W == 0 || source.Rect.Right() < v.tabs.Rects().Tools.Right()-1 {
+			t.Fatalf("%s: Open Source Plan is not a link at the right edge: %+v", name, source)
 		}
 	}
 }
