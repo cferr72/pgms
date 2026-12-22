@@ -90,7 +90,9 @@ in the connection's database (exit 11, naming what is missing); a top
 statement's `query` goes to `plan estimated` with its `$n` given as
 `--param`. In `monitor blocking` the head (depth 0) is the cause, often a
 session idle in transaction: its `xact_ms` says for how long, its `query`
-the statement it ran last. Without pg_read_all_stats other roles' sessions
+the statement it ran last. Ending it (`monitor kill`, `--allow admin`,
+`--confirm` the pid; `--cancel` for its statement only) is the user's
+decision: ask first. Without pg_read_all_stats other roles' sessions
 show no state, wait or query (warned).
 
 ### Export a large result
@@ -138,4 +140,10 @@ database (`-d`; `--scope server` for databases, tablespaces and
 parameters, `--scope all` for every database naming it); what it holds
 through a role is not among them — `memberOf` names its roles, ask about
 each. `--effective` asks the server what it may do on the database and its
-schemas, memberships and ownership resolved. Names match exactly.
+schemas, memberships and ownership resolved. Names match exactly. To change
+them, with the user's approval, `--allow admin` and `--dry-run` first:
+`security role add-member` and `remove-member` for a membership, `security
+grant SELECT --on sales.orders --to report_reader` and `revoke` for a
+privilege — a table also needs USAGE on its schema (`--on SCHEMA::sales`).
+Read the warnings: a REVOKE succeeds even when PUBLIC or another grantor's
+grant leaves the role its privilege.

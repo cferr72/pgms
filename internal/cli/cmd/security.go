@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,14 +25,13 @@ import (
 // and roles list are one roles list (--type login is the logins), and
 // --scope says where a privilege is read rather than what a principal is.
 // --effective asks the server's has_*_privilege functions, which take any
-// role: nothing is impersonated, so no role is refused it. grant, revoke
-// and the membership changes are the writing groups' later work
-// (docs/open-threads.md W15).
+// role: nothing is impersonated, so no role is refused it. The changes
+// are security_grant.go and security_role_members.go.
 func SecurityCommands(d Deps) []*spec.Command {
-	return []*spec.Command{
+	return slices.Concat([]*spec.Command{
 		{
 			Path:    []string{"security"},
-			Summary: "List the roles and a role's members, and show what a role is granted or may effectively do",
+			Summary: "List the roles and a role's members, change the members, show what a role is granted or may effectively do, and grant or revoke it",
 			Class:   spec.ClassRead,
 		},
 		{
@@ -42,7 +42,7 @@ func SecurityCommands(d Deps) []*spec.Command {
 		securityRolesListCommand(d),
 		securityRoleMembersCommand(d),
 		securityPermissionsCommand(d),
-	}
+	}, grantCommands(d), roleMemberCommands(d))
 }
 
 // The security commands' options. --type is object list's; --scope, not

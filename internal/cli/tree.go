@@ -123,7 +123,7 @@ func newCommandTree(d cmd.Deps) *spec.Tree {
 		},
 	}
 	tree.Commands = append(tree.Commands, cmd.AgentContextCommand(d))
-	// pgms's other groups (security, job, maint) are pgms's later work
+	// gossms's other groups (job, maint) are pgms's later work
 	// (docs/open-threads.md).
 	tree.Commands = append(tree.Commands, cmd.ProfileCommands(d)...)
 	tree.Commands = append(tree.Commands, cmd.ServerCommands(d)...)

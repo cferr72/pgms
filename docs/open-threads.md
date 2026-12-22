@@ -47,16 +47,20 @@ delete an item here when done. Order is a suggestion.
   list/info/space/table-sizes` and (2026-12-17) the `object` and `script`
   groups whole, `data top/sample/profile/count/export`, `monitor
   sessions/blocking/waits/top-queries` and `security roles
-  list/role-members/permissions`.
+  list/role-members/permissions`; (2026-12-22) the write gate
+  (`internal/cli/cmd/write.go`), `monitor kill`, `security role
+  add-member/remove-member` and `security grant/revoke`.
   Still to port
   from gossms's `internal/cli`: `agent context`'s `--target-database`, with
   the first command that needs a privilege in a database it names; `query
   run`'s `--max-rows-affected` (needs the writes' targets checked for
   triggers and cascading foreign keys, as gossms's `checkWriteTargets`);
-  the writing groups (`monitor kill`, `data import`, `db set`, `db
+  the writing groups (`data import`, `db set`, `db
   create/drop`, `server
-  config set/reset` over ALTER SYSTEM and a reload, `maint`, `security
-  grant/revoke`, `security role add-member/remove-member`, cron jobs) with gossms's `write.go` gate and `--confirm`.
+  config set/reset` over ALTER SYSTEM and a reload, `maint`, cron jobs)
+  over that gate; `security grant/revoke` on parameters (pgmo reads no
+  parameter's ACL by name), large objects and `ALL … IN SCHEMA`, and default
+  privileges.
   Each command that needs a privilege beyond CONNECT adds its row to
   `permissionNeeds` (`internal/cli/cmd/agent.go`). gossms's
   `--continue-on-error` and `--statistics` are dropped (pgms stops at the

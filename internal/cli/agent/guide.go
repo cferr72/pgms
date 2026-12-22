@@ -211,7 +211,10 @@ func groupBody(tree *spec.Tree, group *spec.Command, brief bool) string {
 		if hasOption(c, "profile") || hasOption(c, "server") {
 			b.WriteString(" · connects")
 		}
-		if hasOption(c, "allow") {
+		switch {
+		case c.Class != spec.ClassRead:
+			fmt.Fprintf(&b, " · needs `--allow %s`", c.Class)
+		case hasOption(c, "allow"):
 			b.WriteString(" · the script is checked against `--allow`")
 		}
 		b.WriteString("\n\n```text\n" + usageLine(c) + "\n```")

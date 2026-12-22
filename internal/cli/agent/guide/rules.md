@@ -7,7 +7,8 @@
    explicit approval of that change.
 3. Before a change: `--dry-run` (classify only), then `--transaction
    rollback` (run and undo — PostgreSQL rolls back DDL too), then the real
-   run.
+   run. A command that is itself a change (`monitor kill`, `security role
+   add-member`) has `--dry-run` too: it prints the SQL and sends nothing.
 4. Send SQL through stdin (`--file -`) or `--sql-base64`, not `--sql`: no
    shell quoting can damage them.
 5. Output is capped: 200 rows per set, 256 characters per cell. Check

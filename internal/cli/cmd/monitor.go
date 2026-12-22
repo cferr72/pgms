@@ -20,13 +20,14 @@ func MonitorCommands(d Deps) []*spec.Command {
 	return []*spec.Command{
 		{
 			Path:    []string{"monitor"},
-			Summary: "Show the server's sessions, its blocking chains, what its sessions wait on and its costliest statements",
+			Summary: "Show the server's sessions, its blocking chains, what its sessions wait on and its costliest statements; end a session",
 			Class:   spec.ClassRead,
 		},
 		monitorSessionsCommand(d),
 		monitorBlockingCommand(d),
 		monitorWaitsCommand(d),
 		monitorTopQueriesCommand(d),
+		monitorKillCommand(d),
 	}
 }
 
