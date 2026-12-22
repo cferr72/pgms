@@ -49,10 +49,15 @@ func newStatement(qp *pgmo.QueryPlan) *Statement {
 			inputs = max(int(math.Round(float64(firstInput(pn).ActualLoops)/float64(pn.ActualLoops))), 1)
 		}
 		for _, c := range pn.Plans {
-			if c.ParentRelationship == "InitPlan" {
+			switch c.ParentRelationship {
+			case "InitPlan":
 				// An InitPlan runs once, in the leader, even below a Gather.
 				n.Children = append(n.Children, build(c, n, 1))
-			} else {
+			case "SubPlan":
+				// The node's own expressions run it, in the processes the
+				// node runs in: a Gather's in the leader alone.
+				n.Children = append(n.Children, build(c, n, procs))
+			default:
 				n.Children = append(n.Children, build(c, n, inputs))
 			}
 		}
