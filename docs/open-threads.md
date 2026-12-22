@@ -111,10 +111,21 @@ TLSv1.3. Left for the author to update (that file is preserved as is).
 Code copied from gossms (`PLAN.md` P7.2.4) drifts from its source. The
 upstream check (`CLAUDE.md` § Upstream baseline) is how it is caught.
 
-As of 2026-12-22 the baselines are gossms `df12c03` and tuikit `986533e`;
-later commits of both are taken step by step (`docs/catchup-2026-12-22.md`).
-What was left unported from the reviewed range is under its feature's section
-below (§ P8.4c, § Found in W33).
+As of 2026-12-22 the baselines are gossms `ca4a721`, gosmo `e8305ff`, tuikit
+`fc69f5c` and gotuipic `f552036`. What was left unported from the reviewed
+ranges is under its feature's section below (§ P8.4c).
+
+## Shared with gossms (checked 2026-12-22)
+
+From gossms's own open threads; both are tuikit's, so a fix is announced
+first and reaches gossms too:
+
+- **F1 help ignores Home and End**: `dialogs.TextDialog.HandleKey` takes only
+  the arrows and Page Up/Down.
+- **A grid keeps its horizontal scroll once every column fits**, hiding the
+  leading ones (a Details grid scrolled right, then widened): `DataGrid`
+  bounds `scrollCol` by the column count, not by what fits. Read in the
+  source, not driven.
 
 ## P7.2.4 leftovers: what the copied code waits for
 
@@ -294,7 +305,8 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   open: it needs its own node types, icons, loader and drill target. A
   function's and procedure's Details therefore stay the definition alone.
 - **The tree and Details each read a listing** (gossms `db1ee42` shares one
-  Tables read between them, about 800 lines of leases). Not ported:
+  Tables read between them, about 800 lines of leases; `cacbb1b`, `8665e13`
+  the Databases listing). Not ported:
   `decisions.md` § Object Explorer Details re-runs the tree's loaders has the
   pane as fresh as its own fetch. The cost is a second Tables query when a
   folder is expanded and selected.
