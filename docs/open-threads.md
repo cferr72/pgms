@@ -52,9 +52,7 @@ delete an item here when done. Order is a suggestion.
   add-member/remove-member` and `security grant/revoke`.
   Still to port
   from gossms's `internal/cli`: `agent context`'s `--target-database`, with
-  the first command that needs a privilege in a database it names; `query
-  run`'s `--max-rows-affected` (needs the writes' targets checked for
-  triggers and cascading foreign keys, as gossms's `checkWriteTargets`);
+  the first command that needs a privilege in a database it names;
   the writing groups (`data import`, `db set`, `db
   create/drop`, `server
   config set/reset` over ALTER SYSTEM and a reload, `maint`, cron jobs)

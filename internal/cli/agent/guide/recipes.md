@@ -36,7 +36,7 @@ see which, and ask before raising `--allow`.
 pgms query classify --file fix.sql
 pgms query run -p dev --file fix.sql --allow write --dry-run
 pgms query run -p dev --file fix.sql --allow write --transaction rollback -o json
-pgms query run -p dev --file fix.sql --allow write --transaction commit
+pgms query run -p dev --file fix.sql --allow write --max-rows-affected 10
 ```
 
 `--transaction rollback` runs the whole script in one transaction block and
@@ -46,6 +46,12 @@ migration without keeping it. A script with its own `BEGIN`/`COMMIT`, or a
 statement PostgreSQL refuses in a transaction block (`VACUUM`,
 `CREATE INDEX CONCURRENTLY`, `CREATE DATABASE`), is refused under
 `--transaction` (exit 7). `nextval` is not undone by a rollback.
+
+`--max-rows-affected 10` commits only when at most 10 rows changed, else rolls
+back (exit 7). It refuses a script whose changes the server's counts do not
+all show: a `DO` or `CALL`, a write in a `WITH`, a table with a trigger, a
+rule or a cascading foreign key. `--transaction commit` has no such limit:
+check the tables under `--transaction rollback` first.
 
 ### Pass values as parameters
 

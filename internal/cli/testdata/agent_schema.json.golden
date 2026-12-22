@@ -2933,7 +2933,7 @@
     {
       "path": "object indexes",
       "summary": "List a table's or materialized view's indexes with their columns, size and usage",
-      "description": "One row per index, by name: access method, uniqueness, the constraint it backs, key and INCLUDE columns, a partial index's predicate, valid (false: a failed CREATE INDEX CONCURRENTLY, unusable), size, and the scans the server has counted since its statistics were last reset (pg_stat_all_indexes, any role may read them) — last_scan from PostgreSQL 16, NULL before. tuples_read are the index entries the scans returned, tuples_fetched the table rows a plain index scan fetched through them. A partitioned table's own indexes have no storage and no scans: their partitions' indexes do. --fragmentation adds each B-tree's pgstatindex: leaf density, leaf fragmentation, leaf and deleted pages — it reads every page, so it is off by default; it needs the pgstattuple extension in the database and a superuser or pg_stat_scan_tables. Other access methods have those columns NULL.",
+      "description": "One row per index, by name: access method, uniqueness, the constraint it backs, key and INCLUDE columns, a partial index's predicate, valid (false: a failed CREATE INDEX CONCURRENTLY, unusable), size, and the scans the server has counted since its statistics were last reset (pg_stat_all_indexes, any role may read them) — last_scan from PostgreSQL 16, NULL before. tuples_read are the index entries the scans returned, tuples_fetched the table rows a plain index scan fetched through them. With the track_counts setting off nothing is counted, so a zero is no evidence an index is unused; the answer warns of it. A partitioned table's own indexes have no storage and no scans: their partitions' indexes do. --fragmentation adds each B-tree's pgstatindex: leaf density, leaf fragmentation, leaf and deleted pages — it reads every page, so it is off by default; it needs the pgstattuple extension in the database and a superuser or pg_stat_scan_tables. Other access methods have those columns NULL.",
       "operationClass": "read",
       "arguments": [
         {
@@ -3292,7 +3292,7 @@
     {
       "path": "query run",
       "summary": "Run SQL and return its result sets, messages and rows affected",
-      "description": "Runs the script on one session, as a query window does: temporary tables and SET carry across its statements, and nothing carries across calls. The script is classified first and refused (BLOCKED, exit 7, before connecting) when it is above --allow (default read) or the profile's ceiling. The run stops at the first statement that fails. --transaction rollback runs the whole script in one transaction block and rolls it back, to measure rowsAffected without keeping the change (DDL included: PostgreSQL's is transactional); commit commits it only when every statement succeeded. --dry-run classifies and checks without connecting. --param n=value:type binds $n of a one-statement script as a parameter of that type, so a value is never pasted into the SQL; the script is classified as written.",
+      "description": "Runs the script on one session, as a query window does: temporary tables and SET carry across its statements, and nothing carries across calls. The script is classified first and refused (BLOCKED, exit 7, before connecting) when it is above --allow (default read) or the profile's ceiling. The run stops at the first statement that fails. --transaction rollback runs the whole script in one transaction block and rolls it back, to measure rowsAffected without keeping the change (DDL included: PostgreSQL's is transactional); commit commits it only when every statement succeeded; --max-rows-affected n commits only when at most n rows changed too, else rolls back (BLOCKED, exit 7), and refuses a script whose changes the server's row counts do not all show: code the classifier cannot see, TRUNCATE, or a written table with a trigger, a rule or a cascading foreign key. --dry-run classifies and checks without connecting. --param n=value:type binds $n of a one-statement script as a parameter of that type, so a value is never pasted into the SQL; the script is classified as written.",
       "operationClass": "read",
       "arguments": [],
       "options": [
@@ -3483,6 +3483,16 @@
           "help": "auto: each statement commits itself; rollback: run in one transaction block and roll it back; commit: commit it only if every statement succeeded"
         },
         {
+          "name": "--max-rows-affected",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Run in one transaction block and commit only if at most this many rows changed; over it, roll back and answer BLOCKED"
+        },
+        {
           "name": "--timeout",
           "short": null,
           "type": "int",
@@ -3508,6 +3518,7 @@
         "pgms query run -p dev --file - -o json",
         "pgms query run -p dev --file fix.sql --allow write --transaction rollback",
         "pgms query run -p dev --file migrate.sql --allow ddl --transaction commit",
+        "pgms query run -p dev --file fix.sql --allow write --max-rows-affected 10",
         "pgms query run -p dev --file fix.sql --allow write --dry-run",
         "pgms query run -p dev --file big.sql --out-file rows.csv",
         "pgms query run -p dev --file by-id.sql --param 1=42:int4 --param 2=2026-01-01:date"

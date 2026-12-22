@@ -58,9 +58,13 @@ const (
 	// FlagSequence: nextval or setval, which advance a sequence outside any
 	// transaction — a rollback does not undo it (docs/cli.md § Transactions).
 	FlagSequence
-	// FlagUncounted: TRUNCATE or DROP TABLE, whose removed rows no command
-	// tag counts.
+	// FlagUncounted: rows changed that no command tag counts — TRUNCATE, DROP
+	// TABLE and the other DDL that removes or rewrites rows (uncountedDDL), a
+	// write in a WITH or under EXPLAIN ANALYZE, a large-object write.
 	FlagUncounted
+	// FlagRewires: DDL that may change what a write to a table does beyond its
+	// own rows, or which table a name is (rewires).
+	FlagRewires
 )
 
 var flagNames = []struct {
@@ -73,6 +77,7 @@ var flagNames = []struct {
 	{FlagExec, "exec"},
 	{FlagSequence, "sequence-advance"},
 	{FlagUncounted, "uncounted"},
+	{FlagRewires, "rewires-writes"},
 }
 
 // Has reports whether every flag in g is set in f.
@@ -108,6 +113,10 @@ type Statement struct {
 	Reason string
 
 	Flags Flag
+
+	// Writes is the table writes whose rows the statement's command tag
+	// counts, for --max-rows-affected (writes.go).
+	Writes []Write
 }
 
 // Script is a classified script.
@@ -163,12 +172,17 @@ func (t token) isName() bool { return t.kind == sqltext.KindWord || t.kind == sq
 func Classify(script string) *Script {
 	sc := &Script{Class: spec.ClassRead}
 	prepared := map[string]Statement{} // PREPARE name → its statement, for EXECUTE
+	created := map[string]bool{}       // the tables created so far, by last name part
 	for _, s := range sqltext.SplitStatements(script) {
 		toks := lex(s)
 		if len(toks) == 0 {
 			continue
 		}
 		st := classifyStatement(toks, prepared)
+		st.markCreated(created)
+		if name := createdTable(toks); len(name) > 0 {
+			created[name[len(name)-1]] = true
+		}
 		sc.Statements = append(sc.Statements, st)
 		sc.Class = maxClass(sc.Class, st.Class)
 		sc.Flags |= st.Flags
@@ -257,6 +271,7 @@ func classifyStatement(toks []token, prepared map[string]Statement) Statement {
 	if from >= 0 {
 		floor(&st, toks[from:])
 		calls(&st, toks[from:])
+		readWrites(&st, toks[from:])
 	}
 	return st
 }
@@ -386,6 +401,10 @@ func leaderRule(st *Statement, toks []token, prepared map[string]Statement) int 
 		st.Object = next(1).raw
 		if p, ok := prepared[asciiUpper(st.Object)]; ok {
 			st.Class, st.Flags, st.Reason = p.Class, p.Flags, p.Reason
+			for _, w := range p.Writes {
+				w.Line = st.Line
+				st.Writes = append(st.Writes, w)
+			}
 			if p.Reason == "" && p.Class != spec.ClassRead {
 				st.Reason = "runs " + p.Leader + at(p.Line)
 			}
@@ -437,6 +456,14 @@ func leaderRule(st *Statement, toks []token, prepared map[string]Statement) int 
 // selectInto makes a SELECT with an INTO at its own level ddl: it creates
 // the table. INSERT INTO and MERGE INTO are not it.
 func selectInto(st *Statement, toks []token) {
+	if i := selectIntoAt(toks); i >= 0 {
+		st.Class, st.Leader, st.Object = spec.ClassDDL, "SELECT INTO", objectName(toks, intoTarget(toks, i+1))
+		st.Reason = "SELECT … INTO creates a table"
+	}
+}
+
+// selectIntoAt is the index of a SELECT's own INTO, -1 for none.
+func selectIntoAt(toks []token) int {
 	for i, tk := range toks {
 		if !tk.is("INTO") {
 			continue
@@ -447,15 +474,14 @@ func selectInto(st *Statement, toks []token) {
 				continue
 			}
 			if p.is("SELECT") {
-				st.Class, st.Leader, st.Object = spec.ClassDDL, "SELECT INTO", objectName(toks, intoTarget(toks, i+1))
-				st.Reason = "SELECT … INTO creates a table"
-				return
+				return i
 			}
 			if p.is("INSERT") || p.is("MERGE") {
 				break
 			}
 		}
 	}
+	return -1
 }
 
 // intoTarget skips SELECT INTO's TEMP, TEMPORARY, UNLOGGED and TABLE.
@@ -647,6 +673,11 @@ func copyStatement(st *Statement, toks []token) int {
 	if st.Object == "(query)" {
 		return 1
 	}
+	if dir == "FROM" {
+		w := Write{Verb: "COPY FROM", Events: []string{"INSERT"}, Line: st.Line}
+		w.setTarget(toks, 1)
+		st.Writes = []Write{w}
+	}
 	return -1
 }
 
@@ -680,6 +711,9 @@ func explain(st *Statement, toks []token, prepared map[string]Statement) int {
 	inner := classifyStatement(toks[i:], prepared)
 	st.Leader = "EXPLAIN ANALYZE " + inner.Leader
 	st.Class, st.Object, st.Flags, st.Reason = inner.Class, inner.Object, inner.Flags, inner.Reason
+	if len(inner.Writes) > 0 {
+		st.Flags |= FlagUncounted // the tag is EXPLAIN's
+	}
 	if inner.Class != spec.ClassRead && inner.Reason == "" {
 		st.Reason = "EXPLAIN ANALYZE runs the statement"
 	}
@@ -695,6 +729,7 @@ func explain(st *Statement, toks []token, prepared map[string]Statement) int {
 // scan, -1 otherwise.
 func createAlterDrop(st *Statement, toks []token) int {
 	verb, typ, i := objectType(toks)
+	after := i
 	st.Class, st.Leader = spec.ClassDDL, verb
 	if typ == "" {
 		return -1
@@ -720,8 +755,11 @@ named:
 	if notInTransaction(verb, typ, toks, concurrently) {
 		st.Flags |= FlagNotInTransaction
 	}
-	if verb == "DROP" && typ == "TABLE" {
+	if uncountedDDL(verb, typ, toks, after) {
 		st.Flags |= FlagUncounted
+	}
+	if rewires(verb, typ, toks, after) {
+		st.Flags |= FlagRewires
 	}
 	if verb == "CREATE" && (typ == "TABLE" || typ == "MATERIALIZED VIEW") {
 		for j := i; j < len(toks); j++ {

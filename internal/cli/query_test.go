@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -429,6 +430,62 @@ func TestQueryRunParams(t *testing.T) {
 			}
 			if b, _ := os.ReadFile(h.audit); strings.Contains(string(b), "42:int4") {
 				t.Errorf("audit holds a parameter value: %s", b)
+			}
+		})
+	}
+}
+
+// --max-rows-affected: what the counts cannot show is refused before
+// connecting, or on the server before the script is sent; within the limit
+// the wrapping transaction commits, over it it rolls back.
+func TestQueryRunMaxRowsAffected(t *testing.T) {
+	const created = "CREATE TEMP TABLE w (a int); INSERT INTO w SELECT 1"
+	tag := func(tags ...string) query.Result {
+		r := query.Result{Tx: query.TxActive}
+		for _, s := range tags {
+			r.Messages = append(r.Messages, query.Message{Text: s, Tag: s})
+		}
+		return r
+	}
+	for _, tc := range []struct {
+		name, sql, limit string
+		extra            []string
+		result           query.Result
+		exit             int
+		want             string
+		sent             bool
+		ended            []bool
+	}{
+		{"within", created, "3", nil, tag("INSERT 0 1", "UPDATE 2"), 0, "MAX_ROWS_AFFECTED: 3\nTRANSACTION: committed", true, []bool{true}},
+		{"over", created, "2", nil, tag("INSERT 0 1", "UPDATE 2"), 7, "3 rows affected, over --max-rows-affected 2", true, []bool{false}},
+		{"zero", "SELECT 1", "0", nil, tag("SELECT 1"), 0, "TRANSACTION: committed", true, []bool{true}},
+		{"rollback asked", created, "3", []string{"--transaction", "rollback"}, tag("INSERT 0 1"), 0, "TRANSACTION: rolled-back", true, []bool{false}},
+		{"negative", created, "-1", nil, query.Result{}, 2, "-1 is negative", false, nil},
+		{"uncounted", "TRUNCATE t", "9", nil, query.Result{}, 7, "cannot count every row", false, nil},
+		{"dry run", "DO 'x'", "9", []string{"--dry-run"}, query.Result{}, 7, "cannot count every row", false, nil},
+		{"view", "DELETE FROM v", "9", nil, query.Result{}, 7, "DELETE v (line 1): app.v is a view", false, nil},
+		{"unknown", "DELETE FROM nope", "9", nil, query.Result{}, 7, "no table by that name in database", false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newContextFake()
+			c.extra = func(f *pgmotest.Fake) {
+				f.Database(pgmotest.DefaultDatabase).On(") AS o(cls, catalog, oid, type, schema, name, tbl, member)", func(q pgmotest.Query) pgmotest.Result {
+					r := pgmotest.Result{Types: searchRowTypes}
+					if q.Arg(0) == "v" {
+						r.Rows = [][]any{searchRow(10, "view", "app", "v", "", "app.v")}
+					}
+					return r
+				})
+			}
+			h := newQueryHarness(t)
+			h.sess.result = tc.result
+			argv := append([]string{"query", "run", "--server", "h", "--allow", "ddl", "--sql", tc.sql, "--max-rows-affected=" + tc.limit}, tc.extra...)
+			r := runTree(t, context.Background(), newCommandTree(c.deps(t, h)), argv...)
+			if r.exit != tc.exit || !strings.Contains(r.stdout, tc.want) {
+				t.Fatalf("exit %d, want %d and %q\n%s", r.exit, tc.exit, tc.want, r.stdout)
+			}
+			if (len(h.sess.sent) > 0) != tc.sent || !slices.Equal(h.sess.ended, tc.ended) {
+				t.Errorf("sent %q ended %v; want sent %v, ended %v", h.sess.sent, h.sess.ended, tc.sent, tc.ended)
 			}
 		})
 	}

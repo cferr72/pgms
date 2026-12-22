@@ -148,7 +148,7 @@ pgms/
 │   ├── sqltext/             # the one PostgreSQL lexer: tokens, statement splitter, StatementAt
 │   ├── format/              # Format Document: the PostgreSQL SQL style; JSON and XML come from gokit
 │   ├── version/             # pgms version metadata (ldflags → BuildInfo → "(devel)"; InstallChannel: Store/Homebrew/APT/release)
-│   ├── cli/                 # the command line (P16, docs/cli.md): Main, help, tree.go; spec (the tree as data), args (parser), connect (options → config.Connection, failures → exit codes), output (envelope, renderers, Sink), safety (the PostgreSQL classifier; funcs_gen.go from scripts/gen-safety-funcs.sh), audit (audit.jsonl), agent (guide, schema), cmd (profile, query, plan handlers)
+│   ├── cli/                 # the command line (P16, docs/cli.md): Main, help, tree.go; spec (the tree as data), args (parser), connect (options → config.Connection, failures → exit codes), output (envelope, renderers, Sink), safety (the PostgreSQL classifier; funcs_gen.go from scripts/gen-safety-funcs.sh; writes.go the table writes --max-rows-affected checks, on the server in cmd/query_writes.go), audit (audit.jsonl), agent (guide, schema), cmd (profile, query, plan handlers)
 │   └── tui/                 # the application: app shell, Object Explorer, Details, Properties, query panels, dialogs
 │       ├── generate_scripts_dialog.go # Generate Scripts... on a database: General (engine pgMS or the local pg_dump --schema-only, privileges, query window or file) and Objects (scripting.ObjectGroups ticks); runs as a Background Task
 │       ├── sqledit/         # what makes a tuikit editor a PostgreSQL editor: highlighter, line states, Ctrl+Enter statement, indent, word rules

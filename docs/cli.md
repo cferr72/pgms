@@ -28,7 +28,7 @@ does. gossms's other groups
 (`job`, `maint`), `data import`, the writing
 `db` commands (`db set`, `db create/drop`, scoped
 configurations), `server config set/reset`, `agent context`'s
-`--target-database`, and `query run`'s `--max-rows-affected` are later work
+`--target-database` are later work
 (`docs/open-threads.md`); gossms's `--continue-on-error`, `--statistics`,
 `plan cached`, `server memory`, `server volumes`, `db files`, `db
 log-usage`, `monitor querystore`, `monitor deadlocks` and `security
@@ -955,7 +955,9 @@ of a privilege; a read the server refuses is `PERMISSION_DENIED` (exit
   `pg_stat_all_indexes`' counters since the last reset (any role):
   `scans`, `last_scan` (16 and later; NULL before and for never),
   `tuples_read`, `tuples_fetched`. A partitioned table's own index has no
-  storage and no counter row: size 0, counters NULL. `--fragmentation`
+  storage and no counter row: size 0, counters NULL. With `track_counts`
+  off for the connection nothing is counted, and a warning says so.
+  `--fragmentation`
   adds each B-tree's `pgstatindex` (it reads every page, so it is off by
   default): `avg_leaf_density_pct`, `leaf_fragmentation_pct`,
   `leaf_pages`, `deleted_pages`; NULL for other methods. It needs the
@@ -1044,6 +1046,34 @@ REFRESH`, `ALTER DATABASE … SET TABLESPACE`).
 
 `nextval` and `setval` advance their sequence outside any transaction: a
 rolled-back run that called one warns that the values it took are gone.
+
+`--max-rows-affected <n>` (`query run` only) wraps the script the same way and
+commits only when every statement succeeded and `rowsAffected` is at most `n`;
+over it the transaction is rolled back and the answer is `BLOCKED`, exit 7.
+With `--transaction rollback` it rolls back either way. It trusts the command
+tags' counts, so it refuses (exit 7) a script they do not cover:
+
+- **Before connecting**: `DO`, `CALL`, a function that is not a built-in, an
+  `EXECUTE` of a statement not prepared in the script; anything flagged
+  `uncounted` — a write in a `WITH` or a `COPY (…)`, or under `EXPLAIN
+  ANALYZE`, `TRUNCATE`, `DROP TABLE`, `DROP … CASCADE`, `DROP OWNED`, an
+  extension's DDL, `ALTER TABLE` that drops a column or changes its type or
+  expression, a large-object write; and, beside a write, `rewires-writes` DDL
+  (`CREATE TRIGGER`/`RULE`, enabling or disabling one, adding a foreign key,
+  attaching, inheriting, renaming, `SET SCHEMA`), which the next check would
+  miss.
+- **After connecting, before the script is sent**: each written table with an
+  enabled trigger or rule the write fires, or referenced by a foreign key
+  whose `ON DELETE`/`ON UPDATE` action for it is `CASCADE`, `SET NULL` or `SET
+  DEFAULT`. Without `ONLY`, its partitions' and children's row triggers and
+  referencing keys count too, and an `UPDATE` of a partitioned table counts as
+  an insert and a delete there (a row may move). A view, a foreign table and
+  an unknown name the script does not create first are refused. A name without
+  a schema is looked for in every schema, so a same-named table elsewhere can
+  refuse a write.
+
+Rows a script puts in a table it creates by `CREATE TABLE … AS`, `SELECT INTO`
+or `REFRESH MATERIALIZED VIEW` are not in `rowsAffected`, and are not limited.
 
 ### Parameters
 
@@ -1587,8 +1617,9 @@ its statement too: fail closed.
 
 **Flags** (the `flags` column and field): `transaction-control`,
 `not-in-transaction` (§ Transactions), `dynamic-sql`, `exec`,
-`sequence-advance`, `uncounted` (`TRUNCATE`, `DROP TABLE`: no command tag
-counts their rows).
+`sequence-advance`, `uncounted` (rows changed that no command tag counts)
+and `rewires-writes` (DDL that changes what a write to a table sets off);
+§ Transactions has both.
 
 `query classify` answers one row per statement — `line`, `class`, `leader`,
 `object`, `reason`, `flags` — and the summary record `detectedClass`,
