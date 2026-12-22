@@ -244,3 +244,54 @@ func TestDeepCopySharesNothing(t *testing.T) {
 		t.Error("the copy compares equal to the changed original, so mergeSettings would drop the change")
 	}
 }
+
+// A map setting merges entry by entry: only this process's edits and
+// deletions win over what another instance saved (gossms 8a3071a).
+func TestSettingsMapsMergeOnlyChangedEntries(t *testing.T) {
+	base := &Config{TreeStyles: map[ColorTheme]TreeStyle{
+		ThemeDark: TreeStylePlus, ThemeLight: TreeStylePlus, ThemeMC: TreeStylePlus,
+	}}
+	cur, dst := base.settingsSnapshot(), base.settingsSnapshot()
+	cur.TreeStyles[ThemeDark] = TreeStyleLines // ours: an edit
+	delete(cur.TreeStyles, ThemeLight)         // ours: a deletion
+	delete(dst.TreeStyles, ThemeMC)            // theirs: a deletion
+	dst.TreeStyles[ThemeMCRetro] = TreeStylePlus
+	mergeSettings(cur, base, dst)
+	want := map[ColorTheme]TreeStyle{ThemeDark: TreeStyleLines, ThemeMCRetro: TreeStylePlus}
+	if !reflect.DeepEqual(dst.TreeStyles, want) {
+		t.Errorf("merged = %v, want %v", dst.TreeStyles, want)
+	}
+	dst.TreeStyles[ThemeDark] = TreeStylePlus
+	if cur.TreeStyles[ThemeDark] != TreeStyleLines {
+		t.Error("the merge aliased this process's settings")
+	}
+
+	empty := new(Config)
+	mergeSettings(cur, nil, empty)
+	if empty.TreeStyles[ThemeDark] != TreeStyleLines {
+		t.Error("a first entry was not added to a nil destination")
+	}
+	empty.TreeStyles = nil
+	mergeSettings(new(Config), base, empty)
+	if len(empty.TreeStyles) != 0 {
+		t.Errorf("deleting from a cleared map restored %v", empty.TreeStyles)
+	}
+}
+
+// The same through the file: two instances each setting one theme's tree
+// style keep both.
+func TestTreeStylesOfTwoInstancesBothSurvive(t *testing.T) {
+	scratchConfigDir(t)
+	a, b := Load(), Load()
+	a.SetTreeStyle(ThemeDark, TreeStyleLines)
+	b.SetTreeStyle(ThemeMC, TreeStylePlus)
+	for _, c := range []*Config{a, b} {
+		if err := c.Save(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := Load()
+	if got.TreeStyleFor(ThemeDark) != TreeStyleLines || got.TreeStyleFor(ThemeMC) != TreeStylePlus {
+		t.Errorf("tree styles = %v, want both instances' choices", got.TreeStyles)
+	}
+}

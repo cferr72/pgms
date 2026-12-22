@@ -214,11 +214,18 @@ func (s *Session) execute(ctx context.Context, script string, sink RowSink, opts
 	if pc.IsClosed() {
 		s.lost.Store(true)
 	}
-	res.Tx = TxStatus(pc.TxStatus())
+	ran := TxStatus(pc.TxStatus())
 	// Read back on every run but a failed transaction's: a script's own
 	// SET changes them as the toolbar does.
 	res.Settings, res.SettingsRead = s.readSettings()
 	res.SessionLost = s.lost.Load()
+	// After the read, not before: inside a transaction block a read that
+	// fails (the script's own statement_timeout, a cancel landing late) fails
+	// the block, and closing the window would then offer to commit it.
+	res.Tx = TxStatus(pc.TxStatus())
+	if ran == TxActive && res.Tx == TxFailed && !res.SessionLost {
+		res.addError("Reading the session's settings after the run failed the open transaction: ROLLBACK to continue.")
+	}
 	if r.cutCancelled && res.Tx == TxFailed && ctx.Err() == nil {
 		res.addError("Cancelling the statement at Max fetch rows failed the open transaction: ROLLBACK to continue.")
 	}
@@ -271,6 +278,12 @@ func (s *Session) runStatement(r *run, st sqltext.Statement) stmtOutcome {
 	tag, err := rr.Close()
 	switch {
 	case sinkErr != nil:
+		if cut {
+			// The sink failed closing a set already stopped at the cap (its
+			// last flush): still a cut one (gossms 8a3071a).
+			r.cutCancelled = err != nil
+			r.noteCut()
+		}
 		res.Messages = append(res.Messages, Message{Text: sinkErr.Error(), IsError: true})
 		return stmtFailed
 	case err != nil && cut && r.ctx.Err() == nil && (pgmo.IsQueryCanceled(err) || errors.Is(err, context.Canceled)):
@@ -283,10 +296,15 @@ func (s *Session) runStatement(r *run, st sqltext.Statement) stmtOutcome {
 		res.Messages = append(res.Messages, Message{Text: tag.String(), Tag: tag.String()})
 	}
 	if cut {
-		res.addNote(fmt.Sprintf("Result set %d: only the first %d rows were fetched (Max fetch rows).", r.sets, r.opts.maxRows))
+		r.noteCut()
 		return stmtCut
 	}
 	return stmtDone
+}
+
+// noteCut says in Messages that the set just read stopped at Max fetch rows.
+func (r *run) noteCut() {
+	r.res.addNote(fmt.Sprintf("Result set %d: only the first %d rows were fetched (Max fetch rows).", r.sets, r.opts.maxRows))
 }
 
 // describe is a set's column names, type OIDs and pgx's names for the types.

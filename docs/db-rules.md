@@ -165,6 +165,10 @@ PostgreSQL's rules:
   the 57014 alone. pgmo `ARCHITECTURE.md` § Cancel.
 - After an error inside a transaction the session is in the *failed* state;
   pgMS shows it and does not auto-rollback.
+- pgMS's own reads on a tab's session are statements of the user's
+  transaction: one that fails (the script's `statement_timeout`, a cancel
+  landing late) fails it. Read `TxStatus` after the last of them, never
+  before (`Session.execute`, `endTransaction`).
 - `COPY … FROM STDIN` / `TO STDOUT` in the editor is refused with a message
   before anything is sent (no file mapping: `docs/decisions.md` § Query
   execution); psql meta-commands (`\d`, `\i`) are not SQL and are reported

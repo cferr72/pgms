@@ -61,7 +61,10 @@ func (a *App) openQueryWithTextThen(sc *db.ServerConn, database, text string, on
 	}
 	a.panels.SetActiveIndex(a.panels.AddPanel(qp))
 	a.focusPanels()
-	if sc != nil {
+	// Not a connection closed since the caller took it (a script generated
+	// meanwhile): that would dial a server the user disconnected (gossms
+	// 8a3071a). An Entra one still leaves the panel its marker.
+	if sc != nil && (sc.IsOpen() || sc.IsEntra()) {
 		a.connectForQueryPanel(qp, sc, database, onConnected)
 	}
 	return qp
@@ -118,8 +121,45 @@ func (a *App) connectForQueryPanel(qp *QueryPanel, sc *db.ServerConn, database s
 // (ConnectDialog.ShowForQueryPanel): told the outcome first, it reports
 // whether the attempt is still wanted, and a failure it wants gets an alert
 // as well as the status bar.
+//
+// ctx ending cancels the attempt even once it has succeeded, until its
+// result is delivered here: nothing attaches or runs on a connection whose
+// source was disconnected meanwhile (gossms 3dbb39e).
 func (a *App) dialQueryPanel(ctx context.Context, qp *QueryPanel, opts config.Connection, profile string,
 	source *db.ServerConn, done func(err error) bool, onConnected func()) {
+	a.dialQueryPanelUsing(ctx, qp, opts, profile, source, done, onConnected, openQuerySession)
+}
+
+// openQuerySession dials opts, through source when there is one, and opens
+// the query session on it with pins set: dialQueryPanel's background half.
+func openQuerySession(ctx context.Context, source *db.ServerConn, opts config.Connection, pins []sessionPin) (
+	conn *db.ServerConn, sess *query.Session, state query.SessionState, pinFailures []string, err error) {
+	if source != nil {
+		conn, err = db.ConnectChild(ctx, source, opts, db.RoleQuery)
+	} else {
+		conn, err = db.Connect(ctx, opts, db.RoleQuery)
+	}
+	if err != nil {
+		return nil, nil, query.SessionState{}, nil, err
+	}
+	octx, cancel := context.WithTimeout(ctx, childFetchTimeout)
+	defer cancel()
+	sess, state, err = query.Open(octx, conn.Server, "")
+	if err != nil {
+		conn.Close()
+		return nil, nil, query.SessionState{}, nil, fmt.Errorf("open a session: %w", err)
+	}
+	if len(pins) > 0 {
+		state.Settings, pinFailures = applyPins(octx, sess, pins, state.Settings)
+	}
+	return conn, sess, state, pinFailures, nil
+}
+
+// dialQueryPanelUsing is dialQueryPanel with its background half a
+// parameter, for tests.
+func (a *App) dialQueryPanelUsing(ctx context.Context, qp *QueryPanel, opts config.Connection, profile string,
+	source *db.ServerConn, done func(err error) bool, onConnected func(),
+	open func(context.Context, *db.ServerConn, config.Connection, []sessionPin) (*db.ServerConn, *query.Session, query.SessionState, []string, error)) {
 	if source != nil && source.IsEntra() {
 		if qp.conn == nil {
 			marker := opts
@@ -137,55 +177,51 @@ func (a *App) dialQueryPanel(ctx context.Context, qp *QueryPanel, opts config.Co
 	qp.connectSource = source
 	pins := slices.Clone(qp.pins)
 	a.setStatus(fmt.Sprintf("Connecting to %s...", target))
+	ctx, seq := qp.connectRun.Begin(ctx)
 
 	a.safego("connecting the query panel", func() {
-		var newConn *db.ServerConn
-		var err error
-		if source != nil {
-			newConn, err = db.ConnectChild(ctx, source, opts, db.RoleQuery)
-		} else {
-			newConn, err = db.Connect(ctx, opts, db.RoleQuery)
-		}
-		var sess *query.Session
-		var state query.SessionState
-		var pinFailures []string
-		if err == nil {
-			octx, cancel := context.WithTimeout(newConn.Server.Context(), childFetchTimeout)
-			sess, state, err = query.Open(octx, newConn.Server, "")
-			if err == nil && len(pins) > 0 {
-				state.Settings, pinFailures = applyPins(octx, sess, pins, state.Settings)
-			}
-			cancel()
-			if err != nil {
-				newConn.Close()
-				err = fmt.Errorf("open a session: %w", err)
-			}
-		}
+		newConn, sess, state, pinFailures, err := open(ctx, source, opts, pins)
 		a.postAndWake(func() {
-			if source != nil && source.IsEntra() && !source.EntraActive() {
+			discard := func() {
 				if sess != nil {
 					a.safego("closing an abandoned query session", sess.Close)
 				}
 				if newConn != nil {
 					a.safego("closing an abandoned query connection", newConn.Close)
 				}
+			}
+			// Read first: Done cancels ctx itself.
+			ctxErr := ctx.Err()
+			if !qp.connectRun.Done(seq) {
+				discard() // superseded by a newer dial, or the panel closed
+				return
+			}
+			if source != nil && source.IsEntra() && !source.EntraActive() {
+				discard()
 				return
 			}
 			qp.connectingTo, qp.connectingDB = "", ""
 			qp.connectSource = nil
+			if err == nil && ctxErr != nil {
+				discard()
+				err = ctxErr
+			}
 			wanted := true
 			if done != nil {
 				wanted = done(err)
 			}
-			if err != nil {
+			switch {
+			case err != nil && ctxErr != nil:
+				a.setStatus(fmt.Sprintf("Cancelled connecting to %s", target))
+				return
+			case err != nil:
 				a.reportConnectError(target, err, done != nil && wanted)
 				return
 			}
 			if !wanted || !a.panelHosted(qp) || source != nil && source.IsEntra() && !source.EntraActive() {
 				// Cancelled, or qp closed while connecting; nothing else
 				// references them.
-				a.safego("closing a query session", sess.Close)
-				a.safego("closing an abandoned query connection", newConn.Close)
+				discard()
 				if !wanted {
 					a.setStatus(fmt.Sprintf("Cancelled connecting to %s", target))
 				}

@@ -197,14 +197,14 @@ func (c *sqlCompletion) candidates(pos *completionPosition, inv *completionInven
 	case pos.scope.Clause == sqlparse.ClauseColumn:
 		r := resolver{inv: inv, path: path, ctes: pos.scope.CTEs}
 		refs := r.scopeRefs(pos.scope.Query.FromRefs())
-		var items []editor.CompletionItem
+		var items, routines []editor.CompletionItem
 		items = append(items, c.columnItems(refs, cur.Prefix, len(refs) > 1)...)
 		items = append(items, c.refItems(refs, cur.Prefix)...)
 		if cur.Prefix != "" {
-			items = append(items, c.routineItems(inv, path, "", cur.Prefix, pos.next)...)
+			routines = c.routineItems(inv, path, "", cur.Prefix, pos.next)
 			items = append(items, c.schemaItems(inv, cur.Prefix)...)
 		}
-		items = sortItems(items)
+		items = sortItems(items, routines...)
 		return append(c.keywordItems(expressionKeywords, cur.Prefix, false), items...)
 	default:
 		if cur.Prefix == "" {
@@ -237,14 +237,13 @@ func (c *sqlCompletion) memberItems(pos *completionPosition, inv *completionInve
 		if !inv.schemas[q] {
 			return nil
 		}
-		var items []editor.CompletionItem
-		items = append(items, c.schemaRelationItems(inv, q, prefix)...)
+		var routines []editor.CompletionItem
 		if table {
-			items = append(items, c.sourceRoutineItems(inv, path, q, prefix)...)
+			routines = c.sourceRoutineItems(inv, path, q, prefix)
 		} else if prefix != "" {
-			items = append(items, c.routineItems(inv, path, q, prefix, pos.next)...)
+			routines = c.routineItems(inv, path, q, prefix, pos.next)
 		}
-		return sortItems(items)
+		return sortItems(c.schemaRelationItems(inv, q, prefix), routines...)
 	case 2:
 		if table {
 			return nil

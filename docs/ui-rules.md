@@ -304,6 +304,15 @@ Added as code lands. Expected first entries:
   Rotate) sets a `ToolCell.ID`, so an open More menu acts on the live cell
   and shows its live reason; a key doing a cell's job runs it with `RunID`
   and shares its gate (`p`, `+`/`-`; `toolbar_menus_test.go`).
+- **A query window's connection belongs to its attempt until delivered**
+  (gossms `3dbb39e`, `8a3071a`): `QueryPanel.connectRun` drops a queued
+  result once a newer dial or `Close` superseded it, or its context (the
+  source connection's) ended. Sample `ctx.Err()` before `Done`, which
+  cancels the context itself.
+- **A deferred action opens no prompt over newer UI** (gossms `31516bc`):
+  one that would ask something checks first that its panel is still active
+  and focused with no overlay open (`executeGenerated` under Results To
+  File). A run that asks nothing goes ahead in the background.
 
 ### Menu row and footer
 

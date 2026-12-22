@@ -155,8 +155,7 @@ func readBackupHistoryFile(path string) ([]BackupRecord, error) {
 		if kerr != nil {
 			return nil, fmt.Errorf("%s did not parse (%v) and could not be kept aside: %w", path, err, kerr)
 		}
-		var typeErr *json.UnmarshalTypeError
-		if !errors.As(err, &typeErr) {
+		if !isTypeError(err) {
 			log.Printf("backup history: %s did not parse (%v); kept as %s", path, err, kept)
 			return nil, nil
 		}

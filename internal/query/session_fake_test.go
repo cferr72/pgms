@@ -1,0 +1,196 @@
+package query
+
+import (
+	"context"
+	"errors"
+	"net"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
+	"github.com/jackc/pgx/v5/pgproto3"
+)
+
+// fakeBackend is an in-memory PostgreSQL peer for what a live server cannot
+// be made to do on cue: it answers each statement of the extended protocol
+// with rows one-column rows, or, for the settings read, with settingsErr. It
+// keeps a transaction status the way the server does.
+type fakeBackend struct {
+	rows        int
+	settingsErr *pgproto3.ErrorResponse
+	tx          byte
+}
+
+// noWatch ignores context ends, so a cancelled statement is read to its end.
+type noWatch struct{}
+
+func (noWatch) HandleCancel(context.Context) {}
+func (noWatch) HandleUnwatchAfterCancel()    {}
+
+// fakeSession is a Session on b.
+func fakeSession(t *testing.T, b *fakeBackend) *Session {
+	t.Helper()
+	cfg, err := pgx.ParseConfig("host=fake user=u dbname=d sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, server := net.Pipe()
+	cfg.LookupFunc = func(context.Context, string) ([]string, error) { return []string{"127.0.0.1"}, nil }
+	cfg.DialFunc = func(context.Context, string, string) (net.Conn, error) { return client, nil }
+	cfg.BuildContextWatcherHandler = func(*pgconn.PgConn) ctxwatch.Handler { return noWatch{} }
+	b.tx = 'I'
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		b.serve(server)
+	}()
+	conn, err := pgx.ConnectConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{conn: conn, database: "d"}
+	t.Cleanup(func() {
+		s.Close()
+		_ = server.Close()
+		<-done
+	})
+	return s
+}
+
+func (b *fakeBackend) serve(raw net.Conn) {
+	be := pgproto3.NewBackend(raw, raw)
+	if _, err := be.ReceiveStartupMessage(); err != nil {
+		return
+	}
+	be.Send(&pgproto3.AuthenticationOk{})
+	be.Send(&pgproto3.BackendKeyData{ProcessID: 1, SecretKey: []byte{0, 0, 0, 2}})
+	be.Send(&pgproto3.ReadyForQuery{TxStatus: b.tx})
+	if be.Flush() != nil {
+		return
+	}
+	sql, skip := "", false
+	for {
+		msg, err := be.Receive()
+		if err != nil {
+			return
+		}
+		switch m := msg.(type) {
+		case *pgproto3.Terminate:
+			return
+		case *pgproto3.Sync:
+			skip = false
+			be.Send(&pgproto3.ReadyForQuery{TxStatus: b.tx})
+			if be.Flush() != nil {
+				return
+			}
+			continue
+		case *pgproto3.Parse:
+			sql = m.Query
+			if strings.HasPrefix(sql, "SELECT pg_catalog.current_setting") {
+				be.Send(b.settingsErr)
+				if b.tx == 'T' {
+					b.tx = 'E'
+				}
+				skip = true
+				continue
+			}
+			be.Send(&pgproto3.ParseComplete{})
+		case *pgproto3.Bind:
+			if !skip {
+				be.Send(&pgproto3.BindComplete{})
+			}
+		case *pgproto3.Describe:
+			switch {
+			case skip:
+			case strings.HasPrefix(sql, "SELECT"):
+				be.Send(&pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{{Name: []byte("n"), DataTypeOID: 25}}})
+			default:
+				be.Send(&pgproto3.NoData{})
+			}
+		case *pgproto3.Execute:
+			switch {
+			case skip:
+			case sql == "BEGIN":
+				b.tx = 'T'
+				be.Send(&pgproto3.CommandComplete{CommandTag: []byte("BEGIN")})
+			default:
+				for range b.rows {
+					be.Send(&pgproto3.DataRow{Values: [][]byte{[]byte("x")}})
+				}
+				be.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT")})
+			}
+		}
+	}
+}
+
+// The settings read after a run is a statement of the user's transaction: one
+// that fails (statement_timeout, a cancel landing late) fails the transaction,
+// which the run must report failed, not as it was before the read. Closing
+// the window would otherwise offer to commit what can only be rolled back.
+func TestRunReportsATransactionItsSettingsReadFailed(t *testing.T) {
+	s := fakeSession(t, &fakeBackend{settingsErr: &pgproto3.ErrorResponse{
+		Severity: "ERROR", Code: "57014", Message: "canceling statement due to statement timeout"}})
+	res := s.Execute(t.Context(), "BEGIN")
+	if res.Tx != TxFailed || res.SettingsRead || res.SessionLost {
+		t.Fatalf("tx %v, settings read %v, lost %v; want failed, false, false", res.Tx, res.SettingsRead, res.SessionLost)
+	}
+	last := res.Messages[len(res.Messages)-1]
+	if !last.IsError || !strings.Contains(last.Text, "failed the open transaction") {
+		t.Errorf("messages do not say what failed the transaction: %+v", res.Messages)
+	}
+	// Outside a transaction the same failure costs only the reading.
+	s = fakeSession(t, &fakeBackend{rows: 1, settingsErr: &pgproto3.ErrorResponse{Severity: "ERROR", Code: "57014", Message: "timeout"}})
+	if res := s.Execute(t.Context(), "SELECT 1"); res.Tx != TxIdle || res.HasErrors() {
+		t.Errorf("idle: tx %v, messages %+v", res.Tx, res.Messages)
+	}
+}
+
+// failEndSink fails to close a set, as a file sink's last flush on a full
+// disk does.
+type failEndSink struct{ fail bool }
+
+func (failEndSink) BeginSet([]string, []uint32) error { return nil }
+func (failEndSink) Row([]string, []bool) error        { return nil }
+func (f failEndSink) EndSet(int) error {
+	if f.fail {
+		return errors.New("disk full")
+	}
+	return nil
+}
+
+// A set stopped at Max fetch rows whose sink then fails to close is still
+// reported cut, and the script stops either way (gossms 8a3071a).
+func TestFetchCapSurvivesSinkFinalizerFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		rows            int
+		fail            bool
+		cut, statements int
+	}{
+		{"capped", 3, false, 1, 1},
+		{"capped, close fails", 3, true, 1, 1},
+		{"complete, close fails", 2, true, 0, 1},
+		{"complete", 2, false, 0, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := fakeSession(t, &fakeBackend{rows: tc.rows, settingsErr: &pgproto3.ErrorResponse{Severity: "ERROR", Code: "XX000"}})
+			res := s.ExecuteToSink(t.Context(), "SELECT n; SELECT m", failEndSink{tc.fail}, WithMaxRows(2))
+			noted := strings.Contains(messageText(res), "only the first 2 rows were fetched")
+			if res.SinkSetsTruncated != tc.cut || noted != (tc.cut > 0) || res.HasErrors() != tc.fail || res.Statements != tc.statements {
+				t.Fatalf("cut %d noted %v errors %v statements %d; want %d %v %v %d: %+v", res.SinkSetsTruncated, noted,
+					res.HasErrors(), res.Statements, tc.cut, tc.cut > 0, tc.fail, tc.statements, res.Messages)
+			}
+		})
+	}
+}
+
+// messageText is res's Messages as one text.
+func messageText(res *Result) string {
+	var b strings.Builder
+	for _, m := range res.Messages {
+		b.WriteString(m.Text + "\n")
+	}
+	return b.String()
+}
