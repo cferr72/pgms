@@ -97,6 +97,9 @@ func TestFilterPropsOnlyOnFilteredListings(t *testing.T) {
 		if len(props) == 0 {
 			continue
 		}
+		if !isContainerNode(nt) {
+			t.Errorf("%s offers a filter but is not a folder", nodeTypeName(nt))
+		}
 		if _, ok := childLoaders[nt]; !ok {
 			t.Errorf("%s offers a filter but has no loader", nodeTypeName(nt))
 		}

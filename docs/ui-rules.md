@@ -115,6 +115,12 @@ Added as code lands.
   `propsheet.BindGridMove` (gossms `46da152`; `newItemList`), which also
   redraws a typed edit when there is nowhere to move. Static rows that follow
   a pick are one `StaticBlock`, so none keeps describing the last pick.
+- **A Properties dialog that can change how the tree lists an object opens
+  with `showReloading`**: Extension Properties' SET SCHEMA renames every
+  member's node, and its menus went on acting on the old name.
+  `TestPropertiesApplyReloadsTheFolderListingTheObject` has a row per dialog:
+  the folders it reloads, or why none. A page's load returns its apply through
+  `gated` or one of its kin (`TestEveryWritablePropPageIsGated`).
 - **A dropdown row's `OnChange` never gives that same row its items again,
   and keeps what it discards elsewhere** (gossms). It fires on every arrow key
   while the list is open, and `SetItems` closes the list. Browsing past an item
