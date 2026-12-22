@@ -518,14 +518,11 @@ func readVerbose(r io.Reader, tool Tool, progress func(string), warnings *[]stri
 			inErr = true
 		}
 	}
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64*1024), 1024*1024)
-	for sc.Scan() {
-		raw := sc.Text()
+	eachLine(r, func(raw string) {
 		if tool == PgRestore && benignError(raw) {
 			m.benign++
 			inErr, entry = false, ""
-			continue
+			return
 		}
 		if strings.Contains(raw, "ERROR:  ") {
 			m.serverErrs++
@@ -542,7 +539,7 @@ func readVerbose(r io.Reader, tool Tool, progress func(string), warnings *[]stri
 			default:
 				inErr = false
 			}
-			continue
+			return
 		}
 		m.tail = append(m.tail, line)
 		if len(m.tail) > tailLines {
@@ -582,8 +579,34 @@ func readVerbose(r io.Reader, tool Tool, progress func(string), warnings *[]stri
 		if progress != nil {
 			progress(line)
 		}
-	}
+	})
 	return m
+}
+
+// maxLine is how much of one line eachLine keeps.
+const maxLine = 64 * 1024
+
+// eachLine calls fn with each line of r, without its line end, to r's end.
+// A line longer than maxLine is cut, never a reason to stop: a failed
+// statement pg_restore quotes ("Command was: …") can be megabytes on one
+// line, and a tool whose stderr is no longer read blocks for good.
+func eachLine(r io.Reader, fn func(line string)) {
+	br := bufio.NewReaderSize(r, maxLine)
+	var line []byte
+	for {
+		part, err := br.ReadSlice('\n')
+		line = append(line, part[:min(len(part), maxLine-len(line))]...)
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if len(line) > 0 {
+			fn(strings.TrimSuffix(strings.TrimSuffix(string(line), "\n"), "\r"))
+		}
+		if err != nil {
+			return
+		}
+		line = line[:0]
+	}
 }
 
 // tocEntryLabel is the entry a "from TOC entry 1; 3079 16434 EXTENSION
