@@ -294,16 +294,26 @@ Added as code lands. Expected first entries:
   and shows its live reason; a key doing a cell's job runs it with `RunID`
   and shares its gate (`p`, `+`/`-`; `toolbar_menus_test.go`).
 
-### Footer
+### Menu row and footer
 
+- **The menu row is one native `MenuBar` hosting the `Toolbar`**
+  (`SetToolbar`, gossms `a2a8c80`): it owns their geometry, drawing, F10,
+  hover and input. `App` passes its own press verdict
+  (`HandleMouseWithFresh`; `false` for held input, off the row too), never
+  the plain `HandleMouse`, and the same to the context menu; `DropWithHeld`
+  keeps a held press's wheel ticks from an overlay it opened.
+- **Hover hints are the lowest overlay**: `App.draw` draws the toolbar's and
+  Object Explorer's only while no menu, popup or dialog is open. Tests:
+  `app_menu_row_test.go`.
 - **The footer is ten fixed buttons, Midnight Commander's function-key bar**
   (gossms `a048389`, `ae7c604`, `10f5be3`, `12a99d6`, `b8b09e4`;
   `status_menu.go`). Help is always 1 and Quit always 10; the focused pane's
   actions fill the slots between, the rest blank buttons that do nothing,
   sharing the width equally (`ToolRow.Uniform`). Labels are CamelCase with no
   spaces or dots; each lists shorter forms (`statusAction.abbreviated`), the
-  last at most four columns, and `layoutStatusRow` steps every label down
-  before giving up on the slots. Only then does the row pack, blank slots
+  last at most four columns, passed as the cell's `Shorts`:
+  `ToolRow.LayoutCompact` steps the labels down (gossms `bdcb655`; keep no
+  fitting code here) before giving up on the slots. Only then does the row pack, blank slots
   dropped but numbers kept (a packed row still ends `10Quit`), and only then
   does the remaining suffix go behind More, by full label. Alt+1..9 and Alt+0
   press them; a panel's open menu takes Alt+digit first. Footer buttons are

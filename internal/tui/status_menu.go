@@ -6,7 +6,6 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/tuikit/controls"
-	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/layout"
 )
 
@@ -22,7 +21,8 @@ type statusAction struct {
 	controls.MenuItem
 	key string
 	// shorts are progressively shorter labels, the last at most four
-	// columns, a footer too narrow for Label falls back to before More.
+	// columns, a footer too narrow for Label falls back to before More
+	// (ToolRow.LayoutCompact).
 	shorts []string
 }
 
@@ -95,14 +95,14 @@ func (a *App) drawStatusMenu(s tcell.Screen) {
 			reason = ""
 		}
 		row.Cells = append(row.Cells, controls.ToolCell{
-			Label: action.Label, KeepVisible: key == "help",
+			Label: action.Label, Shorts: action.shorts, KeepVisible: key == "help",
 			Disabled: action.Enabled != nil && !action.Enabled(),
 			Selected: action.Checked != nil && action.Checked(),
 			Reason:   reason,
 			Action:   func() { a.runStatusAction(context, key) },
 		})
 	}
-	layoutStatusRow(row, a.statusMenuRect, actions, slots)
+	row.LayoutCompact(a.statusMenuRect, "")
 	row.DrawStatus(s, a.statusMenuRect, nil)
 	// From here on (a click, Alt+digit, the More menu) the gate is asked
 	// again, against the context in force then.
@@ -155,56 +155,6 @@ func (s statusAction) abbreviated(shorts ...string) statusAction {
 	return s
 }
 
-// labelWithin is the longest of the action's labels at most limit columns
-// wide, else its shortest.
-func (s statusAction) labelWithin(limit int) string {
-	label := s.Label
-	for _, short := range s.shorts {
-		if core.DisplayWidth(label) <= limit {
-			break
-		}
-		label = short
-	}
-	return label
-}
-
-// layoutStatusRow shortens labels before anything goes behind More. The ten
-// uniform slots get every cell's shorter forms, each slot drawing the longest
-// that fits it. Failing the slots, it lowers a column limit through every
-// label width, each cell's Short being its longest label within the limit,
-// and keeps the first limit at which the packed row hides nothing, so its
-// labels shrink together. Label stays the full name throughout, which is
-// what a refusal and More name.
-func layoutStatusRow(row *controls.ToolRow, r core.Rect, actions []statusAction, slots []int) {
-	for i, slot := range slots {
-		if slot >= 0 {
-			row.Cells[i].Shorts = actions[slot].shorts
-		}
-	}
-	if row.Layout(r, ""); row.Uniformed() {
-		return
-	}
-	var limits []int
-	for _, action := range actions {
-		for _, label := range append([]string{action.Label}, action.shorts...) {
-			limits = append(limits, core.DisplayWidth(label))
-		}
-	}
-	slices.Sort(limits)
-	limits = slices.Compact(limits)
-	slices.Reverse(limits)
-	for _, limit := range limits {
-		for i, slot := range slots {
-			if slot >= 0 {
-				row.Cells[i].Shorts = []string{actions[slot].labelWithin(limit)}
-			}
-		}
-		if row.Layout(r, ""); len(row.Hidden) == 0 {
-			return
-		}
-	}
-}
-
 func statusCommand(key, label string, action func(), enabled func() bool) statusAction {
 	return statusAction{
 		key:      key,
@@ -214,7 +164,7 @@ func statusCommand(key, label string, action func(), enabled func() bool) status
 
 // statusActions is the row for the focused pane: Help first, the pane's
 // actions, the navigation tail (ObjectExplorerDetails or ObjectExplorer),
-// Quit last. Labels are CamelCase without spaces (docs/ui-rules.md § Footer).
+// Quit last. Labels are CamelCase without spaces (docs/ui-rules.md § Menu row and footer).
 //
 // The query panel's EstPlan/ActPlan (P12) and Save (P9.7), and the report
 // panels' actions join as those land; until then the numbers after them sit
