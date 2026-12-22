@@ -11,7 +11,7 @@ import (
 )
 
 // detail_browser_table_summary.go is what the composite Table Details shows
-// beside its folders (gossms's detail_browser_table_summary.go at
+// above its folder tabs (gossms's detail_browser_table_summary.go at
 // 1613e24866d7, 7a4eea0): the table's metrics as Property/Value rows. SQL
 // Server's reserved/unused pages and Fabric's health metrics have no
 // PostgreSQL counterpart; a table's are its column count, the statistics

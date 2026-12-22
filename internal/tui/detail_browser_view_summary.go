@@ -9,9 +9,9 @@ import (
 )
 
 // detail_browser_view_summary.go is what the composite View Details shows
-// above its folders (gossms's detail_browser_view_summary.go at
-// 1613e24866d7, 7a4eea0): a view's or materialized view's CREATE statement,
-// in a read-only editor beside the folder selector.
+// above its folder tabs (gossms's detail_browser_view_summary.go at
+// 1613e24866d7, 7a4eea0, 8953d7ef): a view's or materialized view's CREATE
+// statement, in a read-only editor above the folder tabs.
 
 // viewDefinitionText is node's CREATE VIEW or CREATE MATERIALIZED VIEW as
 // pgmo scripts it — the statement alone, schema-qualified, with its options

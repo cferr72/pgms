@@ -261,9 +261,9 @@ func TestDetailsParentOnlyGridTakesEnterToTheParent(t *testing.T) {
 	}
 }
 
-// A composite's summary draws in the item colour, as the grid's ordinary
-// rows do (gossms a894673).
-func TestCompositeSummaryUsesTheItemColour(t *testing.T) {
+// A composite's summary is a panel property sheet (gossms 8953d7ef): its
+// labels draw in the PropertyPaneLabel role, not a dialog's colours.
+func TestCompositeSummaryUsesThePropertyPaneColours(t *testing.T) {
 	usePalette(t, theme.MCRetro)
 	f := compositeFake(t)
 	a, db, _ := showComposite(t, f, nodeData{Type: NodeTable, Schema: "app", Name: "orders"})
@@ -272,8 +272,10 @@ func TestCompositeSummaryUsesTheItemColour(t *testing.T) {
 	s := tuikittest.NewScreen(100, 30)
 	db.Draw(s)
 	r := p.propsRect
-	if _, style, _ := s.Get(r.X, r.Y); style.GetForeground() != theme.StyleGridItem().GetForeground() {
-		t.Errorf("summary label foreground %v, want the item colour %v", style.GetForeground(), theme.StyleGridItem().GetForeground())
+	want := theme.StylePropertyPaneLabel()
+	if _, style, _ := s.Get(r.X+1, r.Y); style.GetForeground() != want.GetForeground() || style.GetBackground() != want.GetBackground() {
+		t.Errorf("summary label style %v/%v, want the property pane label %v/%v",
+			style.GetForeground(), style.GetBackground(), want.GetForeground(), want.GetBackground())
 	}
 }
 

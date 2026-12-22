@@ -63,10 +63,8 @@ Added as code lands. Expected first entries:
   flush against the frame calls `SetFrameEdges` for each side touching it
   and `SetFrameBottom` when a frame or splitter line is the next row down
   (not over the Details chart strip, which opens with a text bar); an
-  editor there calls `Editor.SetFrameEdges` the same way. The Details
-  selector treats the object pane's │ divider as its right frame and drops
-  its trailing bar; the divider draws ┤ where the selector's header line
-  meets it. A new panel grid, editor or viewport does the same. Property
+  editor there calls `Editor.SetFrameEdges` the same way. A new panel grid,
+  editor or viewport does the same. Property
   sheets need nothing: tuikit's `PropertySheet` frames its forms. Test:
   `TestWorkspaceFrameTracksLayoutAndFocus`.
   Query results and Details read the palette's `ShowGridLeadingSeparator`/
@@ -105,6 +103,20 @@ Added as code lands. Expected first entries:
   panel popup takes every key, F5 included, even while Object Explorer keeps
   the focus. Tests: `TestPanelValuePopupComposesAfterWorkspaceFrames`,
   `TestPanelPopupOwnsKeysAboveExplorerFocus`.
+- **Table/View folder tabs host the existing browser** (gossms `8953d7e`).
+  A table's properties (a `propsheet.Form` of `Static` rows,
+  `SetAutoLabelWidth(true)`, `SetPane(true)`, built when the metrics land,
+  never on Draw or resize) or a view's definition span the upper region; an
+  inner stack splitter titled `Properties` divides it from a native
+  `TabGroup` that places, clips, draws and routes the one persistent
+  embedded `DetailBrowser` (`SharedContent`). The loader's folder rows supply
+  the labels and the folders by key (`setFolderTabs`); no hidden selector
+  grid chooses the active page, and a Refresh keeps the tab on its folder.
+  `ContentFocusOnly` keeps the strip out of the focus ring (`core.FocusGroup`:
+  definition or properties, then the list). Ctrl+PgUp/PgDn switches folders
+  without moving focus; a strip click on a table focuses the list. The strip
+  hides on a body under seven rows. Drawing and resizing never load data.
+  Tests: `detail_browser_table_pane_test.go`.
 - **Activity Monitor hosts its tabs as pages of one `TabGroup`** (gossms
   `e87fac0`, `tabBar`): the process tabs are their own `amProcTab` pages,
   the dashboards `amCanvasPage`s owning their viewport and pinned tooltip.
@@ -130,7 +142,7 @@ Added as code lands. Expected first entries:
 - **A grid showing no data row claims no key** (gossms `f47631a`). Its
   selected row is hidden; Enter, an arrow or Ctrl+Space would act on what
   the user cannot see (Details: `refusesHiddenRowKey`, the plain grid and a
-  composite's selector). When its `/..` row still shows, that row takes the
+  composite's folder list). When its `/..` row still shows, that row takes the
   focus (`focusParentKeepingCursor`) and Enter there opens the parent. An
   open popup still takes its keys.
 - **A context menu opened from the keyboard starts on its first item**;
@@ -245,11 +257,12 @@ Added as code lands. Expected first entries:
   Backtab) enter a panel with several stops through `core.FocusEntrant` —
   its first stop or its last — and return to Explorer at the opposite
   boundary: Details (a role's tabs at strip/page; parts the size leaves
-  undrawn are skipped, `objectDetailPane.tabStops`), Plan Compare, Top
-  Queries and Replication. A new multi-stop panel implements `FocusEntry`
-  and joins the assertions in `panel_focus_entry_test.go`. A hidden
-  Explorer stays skipped (the panel's ring wraps), the SQL editor keeps
-  indent/dedent, and an open panel menu takes even Ctrl+Tab.
+  undrawn are skipped, `objectDetailPane.focus`'s `FocusStop.Available`),
+  Plan Compare, Top Queries and Replication. A new multi-stop panel
+  implements `FocusEntry` and joins the assertions in
+  `panel_focus_entry_test.go`. A hidden Explorer stays skipped (the panel's
+  ring wraps), the SQL editor keeps indent/dedent, and an open panel menu
+  takes even Ctrl+Tab.
 - **Below 20x5 the frame is only a resize hint** (`App.screenTooSmall`,
   `undersizeHint`), saying when a dialog is waiting. Keys other than Escape
   and Ctrl+Q do nothing and the clipboard has no target; Escape still

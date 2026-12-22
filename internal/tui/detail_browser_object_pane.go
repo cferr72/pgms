@@ -6,33 +6,38 @@ import (
 	"github.com/gdamore/tcell/v3"
 	dbconn "github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/tui/sqledit"
+	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/controls/editor"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/layout"
+	"github.com/radix29/tuikit/propsheet"
 	"github.com/radix29/tuikit/theme"
 )
 
 // detail_browser_object_pane.go is the Details pane's object view (gossms's
-// detail_browser_object_pane.go at 1613e24866d7): for an object whose type
-// has an objectDetailConfig, the record grid gives way to one of two
-// layouts.
+// detail_browser_object_pane.go, at 1613e24866d7 and as 4c740f39, e87fac0f,
+// 092b3de7 and 8953d7ef reworked it): for an object whose type has an
+// objectDetailConfig, the record grid gives way to one of two layouts.
 //
 //   - Definition only (d049b49): a read-only SQL editor over the whole
 //     panel body holding a function's, procedure's, trigger's or event
 //     trigger's definition (detail_browser_module_definition.go).
-//   - Composite (7a4eea0, with 30c4947 and 15bcb18): a table's, view's or
-//     materialized view's folders in a narrow selector grid — the panel's
-//     own grid — beside its metrics (detail_browser_table_summary.go) or
-//     its definition (detail_browser_view_summary.go), and under a splitter
-//     an embedded DetailBrowser listing the selected folder, as the folder's
-//     own Details would. Tab cycles selector, definition, child grid, then
-//     on to Object Explorer.
+//   - Composite (8953d7ef): over the body's whole width on top, a table's
+//     metrics (detail_browser_table_summary.go) as a read-only property
+//     sheet, or a view's or materialized view's definition
+//     (detail_browser_view_summary.go) in the editor; under the
+//     "─── Properties ───" splitter bar, the node's folders (its tree
+//     loader's children) as tabs sharing one embedded DetailBrowser, which
+//     lists the active tab's folder as the folder's own Details would
+//     (detail_browser_tabs.go). Ctrl+PgUp/PgDn page the tabs from either
+//     part; Tab cycles the top part (a table's property rows one by one)
+//     and the folder list, then on to Object Explorer.
 //
-// gossms hides the selector of a view with only a Columns folder; a pgms
-// view always has three (explorer_relations.go), so there is no such case.
-// The definition's wrap waits for P9's Edit > Word Wrap. A write's
-// completion that both invalidates the node and reloads a folder reads the
-// composite once (DetailBrowser.batchInvalidations).
+// The narrow folder selector the composite had beside the top part (gossms
+// 7a4eea0) is gone, and with it its │ divider. The definition's wrap waits
+// for P9's Edit > Word Wrap. A write's completion that both invalidates the
+// node and reloads a folder reads the composite once
+// (DetailBrowser.batchInvalidations).
 
 // objectDetailConfig is what an object type's Details view reads.
 type objectDetailConfig struct {
@@ -44,9 +49,11 @@ type objectDetailConfig struct {
 	// place of a definition; never fails. Called as definition is.
 	summary func(context.Context, *dbconn.ServerConn, *explorerNode) [][]string
 	// folders makes the view composite: the node's folders (its tree
-	// loader's children) in the selector, the selected one's listing in the
-	// embedded grid.
+	// loader's children) as tabs, the active one's listing below them.
 	folders bool
+	// topRatio is a composite's top part's share of the body; 0 is
+	// objectTopRatio.
+	topRatio float64
 }
 
 // objectDetailConfigs are the node types whose Details is an object view.
@@ -57,22 +64,21 @@ var objectDetailConfigs = map[NodeType]objectDetailConfig{
 	NodeEventTrigger: {definition: moduleDefinitionText},
 
 	NodeTable:            {summary: tableSummaryRows, folders: true},
-	NodeView:             {definition: viewDefinitionText, folders: true},
-	NodeMaterializedView: {definition: viewDefinitionText, folders: true},
+	NodeView:             {definition: viewDefinitionText, folders: true, topRatio: 0.5},
+	NodeMaterializedView: {definition: viewDefinitionText, folders: true, topRatio: 0.5},
 }
+
+// objectTopRatio is a composite's top part's share of the body by default.
+const objectTopRatio = 0.4
 
 // objectDetailConfigFor is typ's config, and whether it has one.
 func objectDetailConfigFor(typ NodeType) (objectDetailConfig, bool) {
 	config, ok := objectDetailConfigs[typ]
+	if config.topRatio <= 0 || config.topRatio >= 1 {
+		config.topRatio = objectTopRatio
+	}
 	return config, ok && (config.definition != nil || config.summary != nil)
 }
-
-// Composite geometry: the selector's width at most (a third of the panel
-// on a narrow one) and the top half's share of the body.
-const (
-	objectSelectorWidth = 14
-	objectTopRatio      = 0.4
-)
 
 // loadObjectDetails reads node's object view in the background: a
 // definition-only view's text as the run's final result; a composite's
@@ -117,9 +123,9 @@ func (db *DetailBrowser) loadObjectDetails(fetchCtx context.Context, app *App, s
 	})
 }
 
-// objectFolderDetails is a composite's selector: node's folders as its tree
-// loader builds them, one Name row each, the rows' objects the folders.
-// Called off the UI goroutine with a snapshot.
+// objectFolderDetails is a composite's folder rows, its tabs: node's folders
+// as its tree loader builds them, one Name row each, the rows' objects the
+// folders. Called off the UI goroutine with a snapshot.
 func objectFolderDetails(l loaderCtx, node *explorerNode) *detailResult {
 	cols := []string{"Name"}
 	load, ok := childLoaders[node.data.Type]
@@ -144,13 +150,13 @@ func objectFolderDetails(l loaderCtx, node *explorerNode) *detailResult {
 // by prepareObjectPane and dropped when the selection leaves the node.
 type objectDetailPane struct {
 	app    *App
-	db     *DetailBrowser
+	owner  *DetailBrowser
 	node   *explorerNode
 	key    nodeKey
 	config objectDetailConfig
 
 	// definition is the SQL editor: the whole body of a definition-only
-	// view, the top right of a view's composite; nil for a table's.
+	// view, the top of a view's composite; nil for a table's.
 	definition *editor.Editor
 	// definitionSource is the text last given to the editor, as read: an
 	// unchanged Refresh compares against it rather than the editor's text,
@@ -159,20 +165,28 @@ type objectDetailPane struct {
 	definitionSource string
 
 	// The composite's parts, unset in a definition-only view. child lists
-	// the selected folder; folders are the folder nodes it was shown,
-	// reused so its cache serves a folder selected again; split divides the
-	// selector and summary from child; properties are a table's metrics,
-	// drawn in propsRect from row propsScroll.
-	child       *DetailBrowser
-	folders     map[nodeKey]*explorerNode
-	split       *layout.Splitter
-	properties  [][]string
-	propsRect   core.Rect
-	propsScroll int
+	// the active tab's folder; tabs are the folders' strip, child their
+	// shared content; tabFolders are the folders the tabs were last built
+	// from, which keep the active one across a Refresh; folders are the
+	// folder nodes child was shown, reused so its cache serves a folder
+	// shown again; split divides the top part from the tabs, at the ratio
+	// preferredRatio and layoutRatio keep across resizes
+	// (layoutDetailTabs); properties are a table's metrics, summary their
+	// sheet in propsRect, the top part.
+	child          *DetailBrowser
+	tabs           *controls.TabGroup
+	tabFolders     []nodeData
+	folders        map[nodeKey]*explorerNode
+	split          *layout.Splitter
+	preferredRatio float64
+	layoutRatio    float64
+	properties     [][]string
+	propsRect      core.Rect
+	summary        *propsheet.Form
 
-	// focused is what holds the panel's keys: the selector, the definition
-	// or the child grid.
-	focused objectDetailZone
+	// focusGroup holds the panel's keys: the definition, the summary or
+	// the folder tabs (focus).
+	focusGroup core.FocusGroup[objectDetailZone]
 
 	// gesture is what claimed the current press: the rest of it goes there
 	// until release, wherever the pointer moves.
@@ -184,8 +198,8 @@ type objectDetailPane struct {
 type objectDetailZone int
 
 const (
-	objectSelector objectDetailZone = iota
-	objectDefinition
+	objectDefinition objectDetailZone = iota
+	objectSummary
 	objectChild
 	objectSplitter
 	objectActed // the pane acted on the press; the rest is swallowed
@@ -199,8 +213,8 @@ var propertiesLoading = [][]string{{"Status", "Loading..."}}
 
 // prepareObjectPane installs the object view node's type calls for, or
 // removes the one on screen when it calls for none. The same node keeps its
-// pane, and with it the editor's selection and scroll and the selected
-// folder, across a Refresh. An embedded browser never has one: it lists
+// pane, and with it the editor's selection and scroll and the active
+// folder tab, across a Refresh. An embedded browser never has one: it lists
 // folders.
 func (db *DetailBrowser) prepareObjectPane(app *App, node *explorerNode) {
 	if db.embedded {
@@ -229,32 +243,48 @@ func (db *DetailBrowser) prepareObjectPane(app *App, node *explorerNode) {
 	}
 	db.discardMouseGesture = db.discardMouseGesture || held
 	db.objectPane = nil
-	if enabled {
-		p := &objectDetailPane{app: app, db: db, node: node, key: node.data.key(), config: config}
-		if config.definition != nil {
-			p.definition = editor.NewEditor(sqledit.Highlighter(theme.Active()))
-			sqledit.Configure(p.definition)
-			p.definition.SetReadOnly(true)
-			// Against the panel frame's side, above the child pane's splitter bar
-			// (or, definition only, the frame's bottom): docs/ui-rules.md § Panels.
-			p.definition.SetFrameEdges(true, true)
-			p.definition.SetText(definitionLoading)
-			p.definition.OnRightClick = func(x, y int) { app.showClipboardMenu(p.definition, x, y) }
+	if !enabled {
+		db.grid.Focus(db.active)
+		db.layout()
+		return
+	}
+	p := &objectDetailPane{app: app, owner: db, node: node, key: node.data.key(), config: config}
+	if config.definition != nil {
+		p.definition = editor.NewEditor(sqledit.Highlighter(theme.Active()))
+		sqledit.Configure(p.definition)
+		p.definition.SetReadOnly(true)
+		// Against the panel frame's side, above the splitter bar (or,
+		// definition only, the frame's bottom): docs/ui-rules.md § Panels.
+		p.definition.SetFrameEdges(true, true)
+		p.definition.SetText(definitionLoading)
+		p.definition.OnRightClick = func(x, y int) { app.showClipboardMenu(p.definition, x, y) }
+	}
+	if config.folders {
+		p.child = app.newDetailBrowser()
+		p.child.setEmbedded(true)
+		// No /.. on the folder list, whatever the palette: the tabs switch
+		// folders, and the footer's Up leaves the object (gossms 8953d7ef).
+		p.child.grid.OnParentClick = nil
+		p.child.sorts = db.sorts
+		p.folders = make(map[nodeKey]*explorerNode)
+		// The document's own bar, as the query/results splitter: it titles
+		// the folder tabs below it.
+		p.split = layout.NewStackSplitter("─── Properties ─── " + layout.ResizeHint)
+		p.split.SetInner(true)
+		p.split.SetRatio(config.topRatio)
+		p.tabs = controls.NewTabGroupWithPages(nil, func(int) { p.selectFolder() })
+		p.tabs.SharedContent = p.child
+		p.tabs.Layout = controls.TabGroupLayout{MinWidth: 4, MinContentRows: 4}
+		p.tabs.Navigation = controls.TabNavigation{Paging: true, ConsumeBoundary: true}
+		p.tabs.ContentFocusOnly = true
+		if p.definition == nil {
+			// A press on the strip lands on the list, the only stop below.
+			p.tabs.OnFocus = func() { p.focusGroup.Select(objectChild) }
 		}
-		if config.folders {
-			p.child = app.newDetailBrowser()
-			p.child.setEmbedded(true)
-			// No /.. on the folder list: the selector's is the pane's.
-			p.child.grid.OnParentClick = nil
-			p.child.sorts = db.sorts
-			p.folders = make(map[nodeKey]*explorerNode)
-			p.split = layout.NewStackSplitter("")
-			p.split.SetRatio(objectTopRatio)
-			p.properties = propertiesLoading
-		} else {
-			p.focused = objectDefinition
-		}
-		db.objectPane = p
+	}
+	db.objectPane = p
+	if config.summary != nil {
+		p.setProperties(propertiesLoading)
 	}
 	db.layout()
 	db.SetActive(db.active)
@@ -262,75 +292,23 @@ func (db *DetailBrowser) prepareObjectPane(app *App, node *explorerNode) {
 
 // layout places the view in body: the editor over all of it when
 // definition-only, the grid given none so nothing draws or takes a click
-// behind it; else the selector, summary and child around the splitter.
+// behind it; else the top part and the folder tabs around the splitter
+// (layoutDetailTabs).
 func (p *objectDetailPane) layout(body core.Rect) {
-	db := p.db
-	if !p.config.folders {
-		db.grid.SetBounds(body.X, body.Y, 0, 0)
+	if p.child == nil {
+		p.owner.grid.SetBounds(body.X, body.Y, 0, 0)
 		p.propsRect = body
 		p.definition.SetBounds(body.X, body.Y, body.W, body.H)
+		p.focus()
 		return
 	}
-	p.split.SetBounds(body.X, body.Y, body.W, body.H)
-	top, bottom := p.split.FirstRect(), p.split.SecondRect()
-	leftW := min(objectSelectorWidth, max(top.W/3, 0))
-	// The selector's right edge is the │ draw puts before the summary
-	// (propsRect.X-1), which stands in for a frame there: no column bar or │
-	// scrollbar track beside it. Its last column's bar is dropped too (draw),
-	// since a narrow column puts it short of the edge.
-	db.grid.SetFrameBottom(true) // the child pane's splitter bar is below
-	db.grid.SetBounds(top.X, top.Y, leftW, top.H)
-	// One column between the selector and the summary for its rule.
-	p.propsRect = core.Rect{X: top.X + leftW + 1, Y: top.Y, W: max(top.W-leftW-1, 0), H: top.H}
-	p.propsScroll = min(p.propsScroll, max(len(p.properties)-p.propsRect.H, 0))
-	if p.definition != nil {
-		p.definition.SetBounds(p.propsRect.X, p.propsRect.Y, p.propsRect.W, p.propsRect.H)
-	}
-	p.child.SetBounds(bottom.X, bottom.Y, bottom.W, bottom.H)
+	p.layoutDetailTabs(body)
 }
 
-// focus gives the panel's focus, while it has it, to the focused part
-// alone; the splitter's bar draws as the panel's.
-func (p *objectDetailPane) focus(active bool) {
-	p.db.grid.Focus(active && p.focused == objectSelector)
-	if p.definition != nil {
-		p.definition.Focus(active && p.focused == objectDefinition)
-	}
-	if p.child != nil {
-		p.child.SetActive(active && p.focused == objectChild)
-		p.split.Focus(active)
-	}
-}
-
-// setFocus moves the focus to zone.
-func (p *objectDetailPane) setFocus(zone objectDetailZone) {
-	p.focused = zone
-	p.focus(p.db.active)
-}
-
-// tabStops lists the parts Tab visits, in order, skipping any the current
-// size leaves undrawn; none for a definition-only view (gossms a048389).
-func (p *objectDetailPane) tabStops() []objectDetailZone {
-	if p.child == nil {
-		return nil
-	}
-	stops := make([]objectDetailZone, 0, 3)
-	// A selector of three rows still shows its /.. row.
-	if r := p.db.grid.Bounds(); r.W > 0 && (r.H > 3 || r.H == 3 && p.db.grid.ParentRowAt(r.X, r.Y+1)) {
-		stops = append(stops, objectSelector)
-	}
-	if p.definition != nil && p.propsRect.W > 0 && p.propsRect.H > 0 {
-		stops = append(stops, objectDefinition)
-	}
-	if !gridShowsNoRows(p.child.grid) {
-		stops = append(stops, objectChild)
-	}
-	return stops
-}
-
-// FocusEntry implements core.FocusEntrant: it lands focus on the view's first
-// visible part (Tab from Object Explorer) or its last (Shift+Tab); a role's tabs enter at their
-// strip or page. A plain list or a definition-only view keeps its one part.
+// FocusEntry implements core.FocusEntrant: it lands focus on the view's
+// first visible part (Tab from Object Explorer) or its last (Shift+Tab); a
+// role's tabs enter at their strip or page. A plain list or a
+// definition-only view keeps its one part.
 func (db *DetailBrowser) FocusEntry(reverse bool) {
 	if p := db.principalPane; p != nil {
 		p.group.FocusEntry(reverse)
@@ -340,15 +318,83 @@ func (db *DetailBrowser) FocusEntry(reverse bool) {
 	if p == nil {
 		return
 	}
-	stops := p.tabStops()
-	if len(stops) == 0 {
+	p.focus()
+	p.focusGroup.FocusEntry(reverse)
+}
+
+// focus gives the panel's focus, while it has it, to the focus group's
+// selected part alone; the splitter's bar draws as the panel's. The stops
+// are the definition, the summary and the folder tabs, each while the
+// current size shows it.
+func (p *objectDetailPane) focus() {
+	p.owner.grid.Focus(false)
+	stops := make([]core.FocusStop[objectDetailZone], 0, 3)
+	if p.definition != nil {
+		stops = append(stops, core.FocusStop[objectDetailZone]{
+			ID: objectDefinition, Control: p.definition, Available: p.definitionVisible,
+		})
+	}
+	if p.summary != nil {
+		stops = append(stops, core.FocusStop[objectDetailZone]{
+			ID: objectSummary, Control: p.summary, Available: p.summaryVisible,
+		})
+	}
+	if p.tabs != nil {
+		stops = append(stops, core.FocusStop[objectDetailZone]{
+			ID: objectChild, Control: p.tabs, Available: p.childVisible,
+		})
+	}
+	p.focusGroup.SetStops(stops...)
+	p.focusGroup.Focus(p.owner.active)
+	if p.split != nil {
+		p.split.Focus(p.owner.active)
+	}
+}
+
+// definitionVisible reports the editor has a cell on screen.
+func (p *objectDetailPane) definitionVisible() bool {
+	return p.definition != nil && p.propsRect.W > 0 && p.propsRect.H > 0
+}
+
+// summaryVisible reports the property sheet has rows and a cell on screen.
+func (p *objectDetailPane) summaryVisible() bool {
+	return p.summary != nil && len(p.summary.Rows()) > 0 && p.propsRect.W > 0 && p.propsRect.H > 0
+}
+
+// childVisible reports the folder list shows a data row: its header,
+// separator and status row take three.
+func (p *objectDetailPane) childVisible() bool {
+	if p.child == nil {
+		return false
+	}
+	r := p.child.grid.Bounds()
+	return r.W > 0 && r.H > 3
+}
+
+// setProperties shows rows, a table's metrics, as a fresh read-only
+// property sheet; a drag in the one it replaces ends with it.
+func (p *objectDetailPane) setProperties(rows [][]string) {
+	p.properties = rows
+	if p.definition != nil {
 		return
 	}
-	stop := stops[0]
-	if reverse {
-		stop = stops[len(stops)-1]
+	if p.summary != nil {
+		p.summary.CancelMouseDrag()
 	}
-	p.setFocus(stop)
+	if zone, held := p.gesture.Owner(); held && zone == objectSummary {
+		p.gesture.Cancel()
+	}
+	var fields []propsheet.Row
+	for _, row := range rows {
+		if len(row) >= 2 {
+			fields = append(fields, propsheet.Static(row[0], row[1]))
+		}
+	}
+	p.summary = propsheet.NewForm(fields...)
+	p.summary.SetAutoLabelWidth(true)
+	p.summary.SetPane(true)
+	p.summary.SetBounds(p.propsRect.X, p.propsRect.Y, p.propsRect.W, p.propsRect.H)
+	p.focus()
 }
 
 // setDefinition shows text, unless it is what the editor already holds.
@@ -367,33 +413,34 @@ func (p *objectDetailPane) setResult(r *detailResult) {
 		p.setDefinition(r.definition)
 	}
 	if r.properties != nil {
-		p.properties, p.propsScroll = r.properties, 0
+		p.setProperties(r.properties)
 	}
 }
 
 // setStatus shows why the view has nothing to show (not connected, a read
 // that failed): in the editor as SQL comments, in the summary as a Status
-// row, and the child emptied.
+// row, and the folder tabs and their list emptied.
 func (p *objectDetailPane) setStatus(comment, status string) {
 	p.setDefinition(comment)
 	if p.child != nil {
-		p.properties, p.propsScroll = [][]string{{"Status", status}}, 0
+		p.setProperties([][]string{{"Status", status}})
 		p.child.ShowNodeDetails(p.app, nil)
+		p.setFolderTabs()
 	}
 }
 
-// selectFolder shows the selector's selected folder in the child: on a
-// selection change, and once the selector's rows land.
+// selectFolder shows the active tab's folder in the child: on a tab
+// change, and once the tabs' folders land.
 func (p *objectDetailPane) selectFolder() {
-	db := p.db
-	if p.child == nil || db.currentNode == nil || db.currentNode.Retired() || db.rowObjsNode != db.currentNode {
+	db := p.owner
+	if p.tabs == nil || db.currentNode == nil || db.currentNode.Retired() || db.rowObjsNode != db.currentNode {
 		return
 	}
-	row := db.grid.SelectedRow()
-	data, ok := db.rowObject(row)
-	if !ok {
+	row := p.tabs.ActiveIndex()
+	if row < 0 || row >= len(db.rowObjs) {
 		return
 	}
+	data := db.rowObjs[row]
 	key := data.key()
 	if cur := p.child.currentNode; cur != nil {
 		if cur.data.key() == key {
@@ -404,15 +451,19 @@ func (p *objectDetailPane) selectFolder() {
 	}
 	node := p.folders[key]
 	if node == nil {
-		node = &explorerNode{label: db.grid.Row(row)[0], Parent: db.currentNode, data: data}
+		label := ""
+		if row < len(db.base.rows) && len(db.base.rows[row]) > 0 {
+			label = db.base.rows[row][0]
+		}
+		node = &explorerNode{label: label, Parent: db.currentNode, data: data}
 		p.folders[key] = node
 	}
-	p.split.SetLabel("─── " + node.label + " ─── " + layout.ResizeHint)
 	p.child.ShowNodeDetails(p.app, node)
+	p.layout(db.bodyRect())
 }
 
 // matches reports whether match accepts one of the composite's folders:
-// one the child was shown, or one the selector lists.
+// one the child was shown, or one the tabs list.
 func (p *objectDetailPane) matches(match func(*explorerNode) bool) bool {
 	if p.child == nil {
 		return false
@@ -422,8 +473,8 @@ func (p *objectDetailPane) matches(match func(*explorerNode) bool) bool {
 			return true
 		}
 	}
-	for _, data := range p.db.rowObjs {
-		if match(&explorerNode{Parent: p.db.currentNode, data: data}) {
+	for _, data := range p.owner.rowObjs {
+		if match(&explorerNode{Parent: p.owner.currentNode, data: data}) {
 			return true
 		}
 	}
@@ -433,71 +484,22 @@ func (p *objectDetailPane) matches(match func(*explorerNode) bool) bool {
 // draw renders the view, each part clipped to its bounds: a panel too
 // small for it draws nothing outside.
 func (p *objectDetailPane) draw(s tcell.Screen) {
-	if !p.config.folders {
+	if p.child == nil {
 		drawClipped(s, p.definition.Bounds(), p.definition.Draw)
 		return
 	}
-	body := p.db.bodyRect()
+	body := p.owner.bodyRect()
 	if body.W <= 0 || body.H <= 0 {
 		return
 	}
 	p.split.Draw(s)
-	if r := p.db.grid.Bounds(); r.W > 0 && r.H > 0 {
-		p.db.grid.SetTrailingSeparator(false)
-		p.db.grid.Draw(s)
-	}
-	r := p.propsRect
-	if r.W > 0 && r.H > 0 {
-		for y := range r.H {
-			p.drawDivider(s, r.X-1, r.Y+y)
-		}
-		if p.definition != nil {
-			drawClipped(s, r, p.definition.Draw)
-		} else {
-			p.drawProperties(s)
-		}
+	if p.definition != nil {
+		drawClipped(s, p.propsRect, p.definition.Draw)
+	} else if p.summary != nil {
+		drawClipped(s, p.propsRect, p.summary.Draw)
 	}
 	// The child's popups are the owner's DrawOverlay's.
-	p.child.DrawContent(s)
-}
-
-// drawDivider draws one cell of the │ between the selector and the summary:
-// ┤ where a line the selector drew runs into it (its header separator), so
-// the line meets the divider as it meets the panel frame.
-func (p *objectDetailPane) drawDivider(s tcell.Screen, x, y int) {
-	divider := "│"
-	switch left, _, _ := s.Get(x-1, y); left {
-	case "─", "┼", "├", "┬", "┴", "┌", "└":
-		divider = "┤"
-	}
-	core.DrawTextClipped(s, x, y, 1, theme.StyleGridRow(), divider)
-}
-
-// drawProperties draws the metrics as label: value lines, the labels in a
-// column as wide as the widest, up to half the summary.
-func (p *objectDetailPane) drawProperties(s tcell.Screen) {
-	r := p.propsRect
-	style := theme.StyleGridRow()
-	core.FillRect(s, r, ' ', style)
-	labelW := 0
-	for _, row := range p.properties {
-		if len(row) >= 2 {
-			labelW = max(labelW, core.DisplayWidth(row[0])+1)
-		}
-	}
-	labelW = min(labelW, max(r.W/2, 0))
-	for y := range r.H {
-		i := p.propsScroll + y
-		if i >= len(p.properties) || len(p.properties[i]) < 2 {
-			continue
-		}
-		row := p.properties[i]
-		// Item text, as the grid's ordinary rows (MC Retro's grey; gossms
-		// a894673): only fixed folders take the grid's own colour.
-		item := theme.StyleGridItem()
-		core.DrawTextClipped(s, r.X, r.Y+y, labelW, item, row[0]+":")
-		core.DrawTextClipped(s, r.X+labelW+1, r.Y+y, max(r.W-labelW-1, 0), item, row[1])
-	}
+	p.tabs.DrawContent(s)
 }
 
 // drawClipped runs draw on a screen clipped to r; nothing for an empty r.
@@ -511,8 +513,9 @@ func drawClipped(s tcell.Screen, r core.Rect, draw func(tcell.Screen)) {
 }
 
 // handleKey routes a key: an open cell menu or value viewer first, F5 for
-// a Refresh, Tab and Shift+Tab across the parts, Ctrl+Up/Down to the
-// splitter, the rest to the focused part.
+// a Refresh, Ctrl+PgUp/PgDn to the folder tabs, Tab and Shift+Tab across
+// the parts (a table's property rows first), Ctrl+Up/Down to the splitter,
+// the rest to the focused part.
 //
 // A definition-only view declines Tab and Shift+Tab: with nothing else in
 // the panel to move to, they belong to the App's focus cycle. A composite
@@ -520,116 +523,105 @@ func drawClipped(s tcell.Screen, r core.Rect, draw func(tcell.Screen)) {
 // Explorer shows, so the App moves the focus there; it re-enters through
 // FocusEntry (gossms 30c4947, a048389).
 func (p *objectDetailPane) handleKey(ev *tcell.EventKey) bool {
-	db := p.db
+	db := p.owner
 	// A key between two clicks on /.. makes them no double-click.
-	db.grid.ResetParentClickPair()
 	if p.child != nil {
 		p.child.grid.ResetParentClickPair()
 	}
-	if p.child != nil && p.child.OverlayActive() {
-		return p.child.HandleKey(ev)
+	if p.focusGroup.OverlayActive() {
+		return p.focusGroup.HandleKey(ev)
 	}
-	if db.grid.OverlayActive() {
-		return db.grid.HandleKey(ev)
-	}
-	switch ev.Key() {
-	case tcell.KeyF5:
+	p.focus()
+	if ev.Key() == tcell.KeyF5 {
 		if db.OnRefresh != nil {
 			db.OnRefresh()
 		}
 		return true
-	case tcell.KeyTab, tcell.KeyBacktab:
-		stops := p.tabStops()
-		if len(stops) == 0 {
-			return false
-		}
-		i := 0
-		for k, z := range stops {
-			if z == p.focused {
-				i = k
-			}
-		}
-		reverse := ev.Key() == tcell.KeyBacktab || ev.Modifiers()&tcell.ModShift != 0
-		exit := !p.app.explorerHidden() &&
-			(reverse && i == 0 || !reverse && i == len(stops)-1)
-		if reverse {
-			i = (i + len(stops) - 1) % len(stops)
-		} else {
-			i = (i + 1) % len(stops)
-		}
-		p.setFocus(stops[i])
-		return !exit
 	}
-	if p.focused == objectDefinition {
-		return p.definition.HandleKey(ev)
-	}
-	if p.split.HandleKey(ev) {
-		p.layout(db.bodyRect())
+	if p.tabs != nil && p.detailTabsRect().H > 0 && p.tabs.HandleNavigation(ev) {
 		return true
 	}
-	if p.focused == objectChild {
-		return p.child.HandleKey(ev)
+	if core.TabDirection(ev) != 0 {
+		if p.focusGroup.Selected() == objectSummary && p.summary.HandleKey(ev) {
+			return true
+		}
+		if p.child == nil {
+			return false
+		}
+		p.focusGroup.Wrap = p.app.explorerHidden()
+		return p.focusGroup.HandleNavigation(ev)
 	}
-	if db.refusesHiddenRowKey() {
-		return false
+	if p.split != nil && p.focusGroup.Selected() != objectDefinition {
+		ratio := p.split.Ratio()
+		if p.split.HandleKey(ev) {
+			// The focused list keeps a data row on screen.
+			if p.focusGroup.Selected() == objectChild &&
+				p.tabs.Layout.Split(p.split.SecondRect()).Content.H <= 3 {
+				p.split.SetRatio(ratio)
+			}
+			p.layout(db.bodyRect())
+			return true
+		}
 	}
-	return db.grid.HandleKey(ev)
+	if child, ok := p.focusGroup.Child().(core.KeyHandler); ok {
+		return child.HandleKey(ev)
+	}
+	return false
 }
 
 // routeMouse hands an event to the part zone names.
 func (p *objectDetailPane) routeMouse(ev *tcell.EventMouse, zone objectDetailZone) bool {
 	switch zone {
-	case objectSelector:
-		return p.db.grid.HandleMouse(ev)
 	case objectChild:
-		return p.child.HandleMouse(ev)
+		return p.tabs.HandleMouseWithFresh(ev, false)
 	case objectSplitter:
 		p.split.HandleMouse(ev)
-		p.layout(p.db.bodyRect())
+		p.layout(p.owner.bodyRect())
 	case objectDefinition:
 		return p.definition.HandleMouse(ev)
+	case objectSummary:
+		return p.summary.HandleMouse(ev)
 	}
 	return true
 }
 
 // handleMouse routes a gesture to the part it starts on, or to the title
-// bar's refresh button; a press or right-click on a part focuses it. A
-// release reaches every part wherever it lands, so none's latch sticks —
-// the grid's included, for a press it took before this pane replaced it.
+// bar's refresh button; a press or right-click on a part focuses it. A press
+// on the tab strip switches the folder, and on a table also focuses the
+// list (the tab group's OnFocus); on a view it leaves the focus. A release
+// reaches every part wherever it lands, so none's latch sticks — the grid's
+// included, for a press it took before this pane replaced it.
 func (p *objectDetailPane) handleMouse(ev *tcell.EventMouse) bool {
-	db := p.db
+	db := p.owner
+	press := ev.Buttons() == tcell.Button1
+	focusing := press || ev.Buttons() == tcell.Button2
 	if ev.Buttons() == tcell.ButtonNone {
 		p.gesture.Release()
 		db.dragZone.Release()
 		db.grid.HandleMouse(ev)
-		if p.child != nil {
-			p.child.HandleMouse(ev)
-			p.split.HandleMouse(ev)
-		}
-		if p.definition != nil {
-			p.definition.HandleMouse(ev)
+		if p.split != nil {
+			p.focusGroup.ReleaseMouse(ev, p.split)
+		} else {
+			p.focusGroup.ReleaseMouse(ev)
 		}
 		return true
 	}
-	if p.child != nil && p.child.OverlayActive() {
-		return p.child.HandleMouse(ev)
-	}
-	if db.grid.OverlayActive() {
-		return db.grid.HandleMouse(ev)
+	if p.tabs != nil && p.tabs.OverlayActive() {
+		return p.tabs.HandleMouseWithFresh(ev, true)
 	}
 	if zone, held := p.gesture.Owner(); held {
+		if p.gesture.Cancelled() {
+			return true
+		}
 		return p.routeMouse(ev, zone)
 	}
+	if p.summary != nil {
+		p.summary.HandleMouse(core.ReleaseNowhere(ev))
+	}
 	x, y := ev.Position()
-	press := ev.Buttons() == tcell.Button1
-	if press {
-		// A press off a grid breaks a /.. double-click on it in two.
-		if !db.grid.Bounds().Contains(x, y) {
-			db.grid.ResetParentClickPair()
-		}
-		if p.child != nil && !p.child.grid.Bounds().Contains(x, y) {
-			p.child.grid.ResetParentClickPair()
-		}
+	// A press off the list breaks a /.. double-click on it in two.
+	if press && p.child != nil && !p.child.grid.Bounds().Contains(x, y) {
+		p.child.grid.ResetParentClickPair()
 	}
 	if press && db.frame.HandleHeaderMouse(ev, true) {
 		p.gesture.Arm(ev, objectActed)
@@ -637,52 +629,38 @@ func (p *objectDetailPane) handleMouse(ev *tcell.EventMouse) bool {
 	}
 	if p.propsRect.Contains(x, y) {
 		if p.definition != nil {
-			if press || ev.Buttons() == tcell.Button2 {
-				p.setFocus(objectDefinition)
+			if focusing {
+				p.focusGroup.Select(objectDefinition)
 			}
 			if press {
 				p.gesture.Arm(ev, objectDefinition)
 			}
 			return p.definition.HandleMouse(ev)
 		}
-		switch ev.Buttons() {
-		case tcell.WheelDown:
-			p.propsScroll = min(p.propsScroll+1, max(len(p.properties)-p.propsRect.H, 0))
-		case tcell.WheelUp:
-			p.propsScroll = max(p.propsScroll-1, 0)
-		case tcell.Button1:
-			p.gesture.Arm(ev, objectActed)
+		if focusing {
+			p.focusGroup.Select(objectSummary)
 		}
+		p.gesture.Arm(ev, objectSummary)
+		p.summary.HandleMouse(ev)
 		return true
 	}
-	var zone objectDetailZone
-	switch {
-	case p.child == nil:
-		// Definition-only, and outside the editor: the title bar.
-		if press {
-			p.gesture.Arm(ev, objectActed)
+	if p.child == nil || !p.split.SecondRect().Contains(x, y) {
+		if p.split == nil || !p.split.HandleMouse(ev) {
+			if press && db.frame.Bounds().Contains(x, y) {
+				p.gesture.Arm(ev, objectActed)
+				return true
+			}
+			return false
 		}
-		return db.frame.Bounds().Contains(x, y)
-	case p.split.SecondRect().Contains(x, y):
-		zone = objectChild
-	case p.split.FirstRect().Contains(x, y):
-		zone = objectSelector
-	case p.split.HandleMouse(ev):
 		p.gesture.Arm(ev, objectSplitter)
 		p.layout(db.bodyRect())
 		return true
-	default:
-		if press && db.frame.Bounds().Contains(x, y) {
-			p.gesture.Arm(ev, objectActed)
-			return true
-		}
-		return false
 	}
-	if press || ev.Buttons() == tcell.Button2 {
-		p.setFocus(zone)
+	if focusing && !p.tabs.Rects().Tabs.Contains(x, y) {
+		p.focusGroup.Select(objectChild)
 	}
 	if press {
-		p.gesture.Arm(ev, zone)
+		p.gesture.Arm(ev, objectChild)
 	}
-	return p.routeMouse(ev, zone)
+	return p.tabs.HandleMouseWithFresh(ev, true)
 }

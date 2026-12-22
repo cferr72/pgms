@@ -120,8 +120,8 @@ type DetailBrowser struct {
 
 	// objectPane is the object view of a node whose type has one
 	// (detail_browser_object_pane.go): a definition in place of the grid,
-	// or the grid narrowed to a selector of folders beside a summary, over
-	// an embedded browser. nil otherwise.
+	// or a summary or definition above folder tabs sharing an embedded
+	// browser, the grid then given no room. nil otherwise.
 	objectPane *objectDetailPane
 
 	// principalPane is a role's tabbed Details (detail_browser_principal.go)
@@ -136,10 +136,6 @@ type DetailBrowser struct {
 	// double-click drills through the live tree's folder
 	// (detail_browser_drill.go).
 	embedded bool
-
-	// settingRows is set while showRows installs rows, so the selector's
-	// OnSelectRow waits for them all before showing a folder.
-	settingRows bool
 
 	// discardMouseGesture swallows the rest of a press held while the
 	// object view came or went: the part that took it is gone.
@@ -242,12 +238,6 @@ func NewDetailBrowser() *DetailBrowser {
 			db.sorts[sortKeyOf(db.currentNode)] = order
 		}
 	}
-	// A composite's selector shows its selected folder below.
-	grid.OnSelectRow = func(int) {
-		if db.objectPane != nil && !db.settingRows {
-			db.objectPane.selectFolder()
-		}
-	}
 	db.showEmpty()
 	return db
 }
@@ -305,16 +295,26 @@ func (b detailBody) DrawOverlay(s tcell.Screen) { b.db.drawBodyOverlay(s) }
 // grid's own, so the cursor's row draws as a selection rather than in the
 // alternating-row grey an inactive grid falls back to.
 func (db *DetailBrowser) SetActive(v bool) {
+	if !v && db.objectPane != nil && db.objectPane.summary != nil {
+		db.objectPane.summary.CancelMouseDrag()
+	}
 	db.active = v
 	db.grid.Focus(v)
 	if db.objectPane != nil {
-		db.objectPane.focus(v)
+		db.objectPane.focus()
 	}
 	if db.principalPane != nil {
 		db.grid.Focus(false)
 		db.syncPrincipalPane()
 	}
 }
+
+// Focus implements core.Focusable for a composite's folder tabs, which host
+// an embedded browser as their shared content: SetActive.
+func (db *DetailBrowser) Focus(v bool) { db.SetActive(v) }
+
+// Focused reports whether the panel holds the focus (SetActive).
+func (db *DetailBrowser) Focused() bool { return db.active }
 
 // close stops whatever the browser is loading, an embedded one's included:
 // for a composite's child leaving with its pane.
@@ -793,15 +793,15 @@ func (db *DetailBrowser) DrawOverlay(s tcell.Screen) {
 	db.frame.DrawOverlay(s)
 }
 
-// drawBodyOverlay draws the composite's child popups, the chart readout,
-// then the grid's.
+// drawBodyOverlay draws the object view's popups (its focused part's: the
+// folder tabs' child grid's cell menu or value viewer), else the chart
+// readout, then the grid's.
 func (db *DetailBrowser) drawBodyOverlay(s tcell.Screen) {
-	if p := db.objectPane; p != nil && p.config.folders {
-		p.child.DrawOverlay(s)
+	if p := db.objectPane; p != nil {
+		p.focusGroup.DrawOverlay(s)
+		return
 	}
-	if db.objectPane == nil {
-		db.drawChartTooltip(s)
-	}
+	db.drawChartTooltip(s)
 	// After the strip: the grid's "Show Value" viewer and cell menu open over
 	// the whole panel, chart rows included.
 	db.grid.DrawOverlay(s)
@@ -851,11 +851,10 @@ func gridShowsNoRows(g *controls.DataGrid) bool {
 // refusesHiddenRowKey reports a key the grid must not get because it
 // shows no data row (gossms f47631a): its selected row is hidden, and the
 // key would act on what the user cannot see — Enter open an unseen child,
-// an arrow change which folder a composite shows, Ctrl+Space, Shift+F10 or
-// the Menu key a menu for it. When the /.. row still shows, the grid owns
-// the key itself (tuikit's parent-only handling, gossms 845b3c9): it focuses
-// the /.. row keeping the data cursor, and Enter there opens the parent. An
-// open popup still takes its keys.
+// Ctrl+Space, Shift+F10 or the Menu key a menu for it. When the /.. row
+// still shows, the grid owns the key itself (tuikit's parent-only handling,
+// gossms 845b3c9): it focuses the /.. row keeping the data cursor, and Enter
+// there opens the parent. An open popup still takes its keys.
 func (db *DetailBrowser) refusesHiddenRowKey() bool {
 	if db.grid.OverlayActive() || !gridShowsNoRows(db.grid) {
 		return false
@@ -899,8 +898,8 @@ func (db *DetailBrowser) OverlayActive() bool {
 	if db.principalPane != nil {
 		return db.principalPane.group.OverlayActive()
 	}
-	if p := db.objectPane; p != nil && p.child != nil && p.child.OverlayActive() {
-		return true
+	if p := db.objectPane; p != nil {
+		return p.focusGroup.OverlayActive()
 	}
 	return db.grid.OverlayActive()
 }
@@ -981,12 +980,13 @@ func (db *DetailBrowser) FocusedClipboardTarget() core.ClipboardTarget {
 		return db.principalPane.group.FocusedClipboardTarget()
 	}
 	if p := db.objectPane; p != nil {
-		if p.child != nil && p.child.OverlayActive() {
-			return p.child.FocusedClipboardTarget()
+		if p.tabs != nil && (p.focusGroup.Selected() == objectChild || p.tabs.OverlayActive()) {
+			return p.tabs.FocusedClipboardTarget()
 		}
 		if p.definition != nil && p.definition.Focused() {
 			return p.definition
 		}
+		return nil
 	}
 	if db.grid.HasSelection() {
 		return db.grid
