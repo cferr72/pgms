@@ -54,6 +54,11 @@ type App struct {
 	// dropped on release (handleMouse, routeRelease, dropExplorerNode).
 	drag core.Drag[*explorerNode]
 
+	// schemaMoveRun owns Move to Schema's schema list, from its read through
+	// the confirmation: any new input abandons it, so the list never opens over
+	// what the user went on to do (gossms 688a309, e1059aa).
+	schemaMoveRun latest
+
 	// buttonPress tracks whether Button1 is held, wherever the gesture
 	// started. The per-widget latches only catch a resend staying inside one
 	// widget; this lets handleMouse tell a drag that started elsewhere and
@@ -309,6 +314,7 @@ func (a *App) buildUI() {
 	// (P12) join them when they land.
 	a.toolbar = controls.NewToolbar()
 	a.toolbar.SetButtons(a.queryToolbar())
+	a.menuBar.SetToolbar(a.toolbar)
 
 	a.contextMenu = new(controls.ContextMenu{})
 
@@ -366,8 +372,6 @@ func (a *App) layoutAll() {
 	a.statusMenuRect = core.Rect{Y: h - 1, W: w, H: 1}
 
 	a.menuBar.SetBounds(0, 0, w)
-	labelsEnd := a.menuBar.LabelsEnd() + 1 // one blank column after Help
-	a.toolbar.SetBounds(labelsEnd, 0, w-labelsEnd)
 	a.explorerSplit.SetBounds(0, menuH, w, contentH)
 
 	// A hidden explorer is a collapsed first pane: an empty FirstRect, and
@@ -420,7 +424,6 @@ func (a *App) draw() {
 	}
 
 	a.menuBar.Draw(s)
-	a.toolbar.Draw(s)
 	if !a.explorerHidden() {
 		a.explorer.Draw(s)
 	}
@@ -443,10 +446,13 @@ func (a *App) draw() {
 	a.panels.DrawOverlay(s)
 
 	// Overlays last, so the panels and status bar don't paint over the rows the
-	// menu dropdown and context menu extend into.
-	a.menuBar.DrawOverlay(s)
-	a.toolbar.DrawOverlay(s)
-	if !a.explorerHidden() {
+	// menu dropdown and context menu extend into. The toolbar's and Object
+	// Explorer's hints are the lowest layer: any open overlay hides them.
+	overlays := a.overlaySnapshot()
+	if overlays.menuBar || overlays == (overlayStack{}) {
+		a.menuBar.DrawOverlay(s)
+	}
+	if !a.explorerHidden() && overlays == (overlayStack{}) {
 		a.explorer.DrawOverlay(s)
 	}
 	a.drawDragGhost(s, w)

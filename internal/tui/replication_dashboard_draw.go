@@ -8,8 +8,7 @@ import (
 
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/tui/dashboard"
-	"github.com/radix29/tuikit/charts"
-	"github.com/radix29/tuikit/controls"
+	"github.com/radix29/tuikit/containers"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/theme"
 )
@@ -30,31 +29,53 @@ const (
 	rdMinGrid    = rdGridChrome + 1
 )
 
+// initRegions composes the panel (gossms's AGDashboard.initRegions): the
+// header, the sections stacked at the heights SetBounds gave them, the hint
+// row. A section too short for a row of data is hidden (TitleMinRows), so it is
+// no focus stop.
+func (d *ReplicationDashboard) initRegions() {
+	stops := make([]containers.ReportStop[int], rdSectionCount)
+	for i, sec := range d.sections {
+		sec.node = &containers.ReportNode{Child: sec.grid, TitleMinRows: rdMinGrid + 1,
+			Title: func() string { return sec.title }}
+		stops[i] = containers.ReportStop[int]{ID: i, Node: sec.node}
+	}
+	// The last section takes what is left; each one above it, its height and
+	// its bar.
+	sections := d.sections[rdSectionCount-1].node
+	for i := rdSectionCount - 2; i >= 0; i-- {
+		sections = &containers.ReportNode{First: d.sections[i].node, Second: sections,
+			Measure: func(int) int {
+				if d.heights[i] == 0 {
+					return 0
+				}
+				return d.heights[i] + 1
+			}}
+	}
+	d.regions = containers.NewReportRegions(&containers.ReportNode{Rows: rdHeaderRows,
+		First: &containers.ReportNode{Paint: func(s tcell.Screen, _ core.Rect) { d.drawHeader(s) }},
+		Second: &containers.ReportNode{Rows: 1, FromEnd: true,
+			First: sections, Second: &containers.ReportNode{Paint: d.drawHint}},
+	}, stops...)
+	d.regions.FocusOnWheel = true
+	d.regions.ForwardHeldWheel = true
+	d.regions.BeforeKey = d.handleDashboardKey
+	d.regions.Wrap = d.app.explorerHidden
+}
+
 // SetBounds splits header, the three sections and the hint. Each section
 // is sized to its rows when all fit (few, as gossms's replica grid); when
 // not, a section wanting less than an even share gets its want and the
 // others share the rest. Too short for every section, the later ones get
 // none.
 func (d *ReplicationDashboard) SetBounds(x, y, w, h int) {
-	d.rect = core.Rect{X: x, Y: y, W: w, H: h}
-	avail := h - rdHeaderRows - 1 // less the hint row
 	wants := make([]int, rdSectionCount)
 	for i, sec := range d.sections {
 		wants[i] = max(len(sec.rows)+rdGridChrome, rdMinGrid)
 	}
-	heights := rdSplit(avail, wants)
-	top := y + rdHeaderRows
-	for i, sec := range d.sections {
-		sec.rect = core.Rect{X: x, Y: top + 1, W: w} // below the section's bar
-		if heights[i] > 0 {
-			sec.rect.H = heights[i]
-			top += 1 + heights[i]
-		}
-		sec.grid.SetBounds(sec.rect.X, sec.rect.Y, sec.rect.W, sec.rect.H)
-	}
-	if !rdGridHasDataSpace(d.sections[d.focus].rect) {
-		d.FocusEntry(false)
-	}
+	d.heights = rdSplit(h-rdHeaderRows-1, wants) // less the hint row
+	d.regions.SetBounds(x, y, w, h)
+	d.rect = d.regions.Bounds()
 }
 
 // rdSplit divides avail lines (each shown section also spending one on its
@@ -111,43 +132,16 @@ func (d *ReplicationDashboard) Draw(s tcell.Screen) {
 
 func (d *ReplicationDashboard) DrawContent(s tcell.Screen) {
 	core.FillRect(s, d.rect, ' ', theme.StylePanel())
-	d.drawHeader(s)
-	for i, sec := range d.sections {
-		if sec.rect.H <= 0 {
-			continue
-		}
-		d.drawSectionBar(s, sec.rect.Y-1, sec.title)
-		sec.grid.Focus(d.active && d.focus == i)
-		sec.grid.Draw(s)
-	}
-	d.drawHint(s)
+	d.regions.DrawContent(s)
 }
 
-func (d *ReplicationDashboard) DrawOverlay(s tcell.Screen) {
-	// Overlays after every grid so a "Show Value" popup isn't painted over
-	// by the next section bar.
-	for _, sec := range d.sections {
-		sec.grid.DrawOverlay(s)
-	}
-}
-
-// drawSectionBar draws a section title strip, the one the Activity Monitor
-// draws.
-func (d *ReplicationDashboard) drawSectionBar(s tcell.Screen, y int, title string) {
-	if y < d.rect.Y || y >= d.rect.Bottom() {
-		return
-	}
-	charts.DrawSectionBar(s, core.Rect{X: d.rect.X, Y: y, W: d.rect.W, H: charts.SectionBarHeight}, title, nil)
-}
+// DrawOverlay draws the popups after every grid, so a "Show Value" popup isn't
+// painted over by the next section bar.
+func (d *ReplicationDashboard) DrawOverlay(s tcell.Screen) { d.regions.DrawOverlay(s) }
 
 // drawHeader is the Activity Monitor's connection header (gossms 597bb9f
 // shares it with Replication Monitor), then the summary and the note.
 func (d *ReplicationDashboard) drawHeader(s tcell.Screen) {
-	if d.rect.H < rdHeaderRows {
-		clip := core.NewClipScreen(s)
-		clip.SetClip(d.rect)
-		s = clip
-	}
 	h := connectionHeader(d.app, d.conn)
 	h.SampleAt, h.Paused = d.snap.at, d.paused.Load()
 	dashboard.DrawMonitorHeader(s, core.Rect{X: d.rect.X, Y: d.rect.Y, W: d.rect.W, H: 1}, h)
@@ -209,104 +203,60 @@ func (d *ReplicationDashboard) note() string {
 	return "Enter on a sender or a subscription goes to its slot; on a slot, to the sender using it."
 }
 
-func (d *ReplicationDashboard) drawHint(s tcell.Screen) {
-	y := d.rect.Bottom() - 1
-	if y <= d.rect.Y || d.rect.W <= 2 {
+func (d *ReplicationDashboard) drawHint(s tcell.Screen, r core.Rect) {
+	if r.H <= 0 || r.W <= 2 {
 		return
 	}
 	pal := theme.Active()
 	style := theme.StyleMenuBar()
-	core.FillRect(s, core.Rect{X: d.rect.X, Y: y, W: d.rect.W, H: 1}, ' ', style)
+	core.FillRect(s, r, ' ', style)
 	resume := "P Pause"
 	if d.paused.Load() {
 		resume = "P Resume"
 	}
 	hint := strings.Join([]string{"F5 Refresh", resume, "+/- Rate: " + rdRateLabels[d.rateIdx.Load()], "Enter Go to slot/sender", "Tab Switch grid", "Ctrl+C Copy"}, "   ")
-	core.DrawTextClipped(s, d.rect.X+1, y, d.rect.W-2, style.Foreground(pal.TextDim), hint)
+	core.DrawTextClipped(s, r.X+1, r.Y, r.W-2, style.Foreground(pal.TextDim), hint)
 }
 
 // -- input ---------------------------------------------------------------------
 
 func rdGridHasDataSpace(r core.Rect) bool { return r.W > 0 && r.H > rdGridChrome }
 
-// shownSections is the indexes of the sections with room for data, in
-// order: the ones Tab visits.
-func (d *ReplicationDashboard) shownSections() []int {
-	var out []int
-	for i, sec := range d.sections {
-		if rdGridHasDataSpace(sec.rect) {
-			out = append(out, i)
-		}
-	}
-	return out
-}
-
 // FocusEntry implements core.FocusEntrant: it lands focus on the first shown
 // section (Tab from Object Explorer), or the last when reverse (Shift+Tab).
-func (d *ReplicationDashboard) FocusEntry(reverse bool) {
-	shown := d.shownSections()
-	switch {
-	case len(shown) == 0:
-		d.focus = 0
-	case reverse:
-		d.focus = shown[len(shown)-1]
-	default:
-		d.focus = shown[0]
-	}
-}
+func (d *ReplicationDashboard) FocusEntry(reverse bool) { d.regions.FocusEntry(reverse) }
 
-// grid is the focused section's grid, or nil when it has no room.
-func (d *ReplicationDashboard) grid() *controls.DataGrid {
-	sec := d.sections[d.focus]
-	if !rdGridHasDataSpace(sec.rect) {
-		return nil
-	}
-	return sec.grid
-}
-
-// overlayGrid returns the grid whose cell menu or value popup is open, or
-// nil. The overlay is drawn last and gets first refusal of every event.
-func (d *ReplicationDashboard) overlayGrid() *controls.DataGrid {
-	grids := make([]*controls.DataGrid, len(d.sections))
-	for i, sec := range d.sections {
-		grids[i] = sec.grid
-	}
-	g, _ := core.OpenOverlay(grids...)
-	return g
-}
+// CancelMouseDrag implements core.DragCanceller.
+func (d *ReplicationDashboard) CancelMouseDrag() { d.regions.CancelMouseDrag() }
 
 // OverlayActive implements layout.OverlayPanel.
-func (d *ReplicationDashboard) OverlayActive() bool { return d.overlayGrid() != nil }
+func (d *ReplicationDashboard) OverlayActive() bool { return d.regions.OverlayActive() }
 
 // overlayRouted hands an event's outcome back, installing a deferred
 // reading once its overlay and grid gesture have finished.
 func (d *ReplicationDashboard) overlayRouted(handled bool) bool {
-	if d.deferred != nil && d.overlayGrid() == nil {
-		if _, held := d.dragZone.Owner(); !held {
-			r := d.deferred
-			d.apply(r.snap, r.err)
-		}
+	if d.deferred != nil && !d.regions.InteractionBusy() {
+		r := d.deferred
+		d.apply(r.snap, r.err)
 	}
 	return handled
 }
 
-// HandleKey handles panel keys and passes the rest to the focused grid,
-// returning its answer so app accelerators aren't swallowed.
+// HandleKey offers an open popup the key, then the panel's own keys
+// (handleDashboardKey), then the focused grid and Tab, returning the answer so
+// app accelerators aren't swallowed.
 func (d *ReplicationDashboard) HandleKey(ev *tcell.EventKey) bool {
-	// An open cell menu takes Enter for its item, not a drill-down.
-	if g := d.overlayGrid(); g != nil {
-		return d.overlayRouted(g.HandleKey(ev))
-	}
+	return d.overlayRouted(d.regions.HandleKey(ev))
+}
+
+// handleDashboardKey is the panel's own keys, ahead of the grids'.
+func (d *ReplicationDashboard) handleDashboardKey(ev *tcell.EventKey) bool {
 	switch ev.Key() {
 	case tcell.KeyF5:
 		d.forceRefresh()
 		return true
 	case tcell.KeyEnter:
-		if d.drill() {
-			return true
-		}
-	case tcell.KeyTab, tcell.KeyBacktab:
-		return d.tab(ev.Key() == tcell.KeyBacktab || ev.Modifiers()&tcell.ModShift != 0)
+		return d.drill()
 	case tcell.KeyRune:
 		if ev.Modifiers()&(tcell.ModCtrl|tcell.ModAlt) != 0 {
 			return false
@@ -322,102 +272,42 @@ func (d *ReplicationDashboard) HandleKey(ev *tcell.EventKey) bool {
 			return d.setRate(int(d.rateIdx.Load()) + 1)
 		}
 	}
-	if g := d.grid(); g != nil {
-		return g.HandleKey(ev)
-	}
-	return false
-}
-
-// tab moves focus to the next shown section, or the previous when
-// reverse. Tab past the last leaves the panel (false), landing back on the
-// first next time; Shift+Tab before the first leaves too, but wraps to the
-// last with Object Explorer hidden (gossms's rule).
-func (d *ReplicationDashboard) tab(reverse bool) bool {
-	shown := d.shownSections()
-	pos := -1
-	for i, s := range shown {
-		if s == d.focus {
-			pos = i
-		}
-	}
-	switch {
-	case len(shown) == 0:
-		return false
-	case reverse && pos > 0:
-		d.focus = shown[pos-1]
-		return true
-	case reverse && d.app.explorerHidden():
-		d.focus = shown[len(shown)-1]
-		return true
-	case reverse:
-		return false
-	case pos >= 0 && pos < len(shown)-1:
-		d.focus = shown[pos+1]
-		return true
-	}
-	d.focus = shown[0]
 	return false
 }
 
 // HandleMouse routes a press to the grid under it and moves focus with it,
 // so wheel and keys act on the same grid; the rest of the gesture follows
-// the press (dragZone).
+// the press (ReportRegions).
 func (d *ReplicationDashboard) HandleMouse(ev *tcell.EventMouse) bool {
+	handled := d.regions.HandleMouse(ev)
 	if ev.Buttons() == tcell.ButtonNone {
-		// The release ends the gesture wherever the pointer is, so every
-		// grid sees it (ARCHITECTURE.md § The mouseDragging idiom).
-		for _, sec := range d.sections {
-			sec.grid.HandleMouse(ev)
-		}
-		d.dragZone.Release()
-		return d.overlayRouted(false)
+		handled = false
 	}
-	if g := d.overlayGrid(); g != nil {
-		return d.overlayRouted(g.HandleMouse(ev))
-	}
-	// The owning grid takes every button mid-gesture, the wheel included.
-	if zone, held := d.dragZone.Owner(); held {
-		if zone < rdSectionCount {
-			return d.sections[zone].grid.HandleMouse(ev)
-		}
-		return true
-	}
-	x, y := ev.Position()
-	for i, sec := range d.sections {
-		if sec.rect.Contains(x, y) {
-			d.focus = i
-			d.dragZone.Arm(ev, i)
-			return sec.grid.HandleMouse(ev)
-		}
-	}
-	if d.rect.Contains(x, y) {
-		d.dragZone.Arm(ev, rdSectionCount)
-	}
-	return false
+	return d.overlayRouted(handled)
 }
 
-// FocusedClipboardTarget implements core.ClipboardHost: the focused grid
-// while it holds a selection, else nothing (as TopQueriesPanel's).
+// FocusedClipboardTarget implements core.ClipboardHost: the grid with the
+// keyboard, nil when none has room.
 func (d *ReplicationDashboard) FocusedClipboardTarget() core.ClipboardTarget {
-	if g := d.grid(); g != nil && g.HasSelection() {
-		return g
-	}
-	return nil
+	return d.regions.FocusedClipboardTarget()
 }
 
 // -- drill-down ----------------------------------------------------------------
 
 // drill is Enter: from a sender or a subscription to its slot, from a slot
-// to the sender (its active PID) using it. False when the focused row has
-// nothing to go to, so the grid gets the key; a target that is not listed
-// says why on the status bar.
+// to the sender (its active PID) using it. False when the panel is too short
+// to show the focused row (gossms 8a9690e) or the row has nothing to go to, so
+// the grid gets the key; a target that is not listed says why on the status bar.
 func (d *ReplicationDashboard) drill() bool {
-	sec := d.sections[d.focus]
-	row := sec.grid.SelectedRow()
-	if row < 0 || !d.snap.ok() {
+	sec := d.sections[d.regions.Selected()]
+	if !rdGridHasDataSpace(sec.node.Bounds()) || !d.snap.ok() {
 		return false
 	}
-	switch d.focus {
+	row := sec.grid.SelectedRow()
+	if row < 0 {
+		return false
+	}
+	switch d.regions.Selected() {
 	case rdSenders:
 		if row >= len(d.snap.senders) || d.snap.senders[row].SlotName == "" {
 			return false
@@ -469,10 +359,10 @@ func (d *ReplicationDashboard) goToSlot(name, elsewhere string) bool {
 
 // goTo focuses section sec on row, when the section has room to show it.
 func (d *ReplicationDashboard) goTo(sec, row int) {
-	if !rdGridHasDataSpace(d.sections[sec].rect) {
+	if !rdGridHasDataSpace(d.sections[sec].node.Bounds()) {
 		d.app.setStatus("Enlarge the panel to show " + strings.ToLower(d.sections[sec].title))
 		return
 	}
-	d.focus = sec
+	d.regions.Select(sec)
 	d.sections[sec].grid.SetSelectedRow(row)
 }

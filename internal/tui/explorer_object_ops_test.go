@@ -288,7 +288,7 @@ func TestObjectOpsStatements(t *testing.T) {
 		{part(NodeRule, "r", "v", NodeView), `DROP RULE r ON app.v CASCADE`, `ALTER RULE r ON app.v RENAME TO "N n"`, ""},
 		{nodeData{Type: NodeTablespace, Name: "ts"}, `DROP TABLESPACE ts`, `ALTER TABLESPACE ts RENAME TO "N n"`, ""},
 		{nodeData{Type: NodeGroupRole, Name: "r"}, `DROP ROLE r`, `ALTER ROLE r RENAME TO "N n"`, ""},
-		{nodeData{Type: NodeDatabase, Name: "d", DBName: "d"}, `DROP DATABASE d`, `ALTER DATABASE d RENAME TO "N n"`, ""},
+		{nodeData{Type: NodeDatabase, Name: "d", DBName: "d"}, `DROP DATABASE d WITH (FORCE)`, `ALTER DATABASE d RENAME TO "N n"`, ""},
 	} {
 		op := objectOpFor(c.d)
 		run := func(what string, call func() error, want string) {
@@ -372,6 +372,48 @@ func TestDeleteDatabaseIsTyped(t *testing.T) {
 	waitWrites(t, a, f, 1)
 	if got := writes(f); !slices.Equal(got, []string{"DROP DATABASE shop"}) {
 		t.Errorf("sent %q", got)
+	}
+}
+
+// Force is opt-in beside the typed name, for Script as for Confirm, and the
+// next showing starts unticked.
+func TestDeleteDatabaseForceFollowsTheCheckbox(t *testing.T) {
+	a := newTestApp()
+	sc, f := opFake(t)
+	n := opNode(sc, NodeDatabase, "", "shop")
+	n.data.DBName = "shop"
+	d := a.confirmTypedDialog()
+	press := func(k tcell.Key) { d.HandleKey(tcell.NewEventKey(k, "", tcell.ModNone)) }
+	tick := func() {
+		press(tcell.KeyTab)
+		d.HandleKey(tcell.NewEventKey(tcell.KeyRune, " ", tcell.ModNone))
+	}
+
+	a.deleteObject(n)
+	tick()
+	press(tcell.KeyBacktab)
+	press(tcell.KeyBacktab) // Script, the last button
+	press(tcell.KeyEnter)
+	drainUntil(t, a, func() bool { return a.activeQueryPanel() != nil }, "the query window")
+	if text := a.activeQueryPanel().editor.Text(); !strings.Contains(text, "DROP DATABASE shop WITH (FORCE)") {
+		t.Errorf("script = %q", text)
+	}
+	if got := writes(f); len(got) != 0 {
+		t.Fatalf("Script sent %q", got)
+	}
+
+	a.deleteObject(n)
+	typeInto(d, "shop")
+	press(tcell.KeyEnter)
+	waitWrites(t, a, f, 1)
+	a.deleteObject(n)
+	typeInto(d, "shop")
+	tick()
+	press(tcell.KeyTab) // Confirm
+	press(tcell.KeyEnter)
+	waitWrites(t, a, f, 2)
+	if got, want := writes(f), []string{"DROP DATABASE shop", "DROP DATABASE shop WITH (FORCE)"}; !slices.Equal(got, want) {
+		t.Errorf("sent %q, want %q", got, want)
 	}
 }
 

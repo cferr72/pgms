@@ -225,36 +225,24 @@ func pageCronJobHistory(d *PropDialog, sc *db.ServerConn, dbName string, id int6
 			grid := controls.NewDataGrid()
 			grid.SetData([]string{"Start", "Status", "Duration", "Run ID"}, rows)
 
-			fields := []struct {
-				label string
-				value func(*pgmo.CronJobRun) string
-			}{
-				{"Run ID", func(r *pgmo.CronJobRun) string { return strconv.FormatInt(r.RunID, 10) }},
-				{"Status", func(r *pgmo.CronJobRun) string { return string(r.Status) }},
-				{"Start", func(r *pgmo.CronJobRun) string { return formatTime(r.Start) }},
-				{"End", func(r *pgmo.CronJobRun) string { return formatTime(r.End) }},
-				{"Duration", func(r *pgmo.CronJobRun) string { return cronRunDuration(r.Start, r.End) }},
-				{"Process ID", func(r *pgmo.CronJobRun) string { return strconv.Itoa(r.PID) }},
-				{"Database", func(r *pgmo.CronJobRun) string { return r.Database }},
-				{"User", func(r *pgmo.CronJobRun) string { return r.Username }},
-				{"Command", func(r *pgmo.CronJobRun) string { return oneLine(r.Command) }},
-				{"Message", func(r *pgmo.CronJobRun) string { return oneLine(r.Message) }},
+			statics := []*propsheet.StaticRow{
+				propsheet.Static("Run ID", ""),
+				propsheet.Static("Status", ""),
+				propsheet.Static("Start", ""),
+				propsheet.Static("End", ""),
+				propsheet.Static("Duration", ""),
+				propsheet.Static("Process ID", ""),
+				propsheet.Static("Database", ""),
+				propsheet.Static("User", ""),
+				propsheet.Static("Command", ""),
+				propsheet.Static("Message", ""),
 			}
-			statics := make([]*propsheet.StaticRow, len(fields))
-			for i, fl := range fields {
-				statics[i] = propsheet.Static(fl.label, "")
-			}
-			sync := func(row int) {
-				for i, fl := range fields {
-					v := ""
-					if row >= 0 && row < len(runs) {
-						v = fl.value(runs[row])
-					}
-					statics[i].SetValue(v)
-				}
-			}
-			grid.OnSelectRow = sync
-			sync(0)
+			propsheet.NewStaticBlock(statics...).BindGrid(grid, func(row int) []string {
+				r := runs[row]
+				return []string{strconv.FormatInt(r.RunID, 10), string(r.Status), formatTime(r.Start), formatTime(r.End),
+					cronRunDuration(r.Start, r.End), strconv.Itoa(r.PID), r.Database, r.Username,
+					oneLine(r.Command), oneLine(r.Message)}
+			})
 
 			viewFull := widgets.NewButton("View Full History", func() { d.app.showCronJobHistory(sc, dbName, id) })
 			formRows := []propsheet.Row{propsheet.Section("Recent runs"), propsheet.NewGridRow(grid, 10)}

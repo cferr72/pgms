@@ -25,6 +25,8 @@ run it:
   has extended keys: send them as CSI-u, `send-keys -l $'\e[9;5u'`
   (Ctrl+Tab, the focus cycle into the results grid) and `$'\e[32;5u'`
   (Ctrl+Space, a grid's cell menu).
+  Mouse works too, as raw SGR: `send-keys -l $'\e[<0;COL;ROWM'` presses,
+  `32;` drags, `2;` is the right button, a final `m` releases (1-based).
   Run it as `XDG_CONFIG_HOME=<tmpdir> ./pgms` so it neither reads nor
   writes the real config (killing the session is a SIGHUP: pgms saves its
   unsaved queries under `recovered/` there). The footer is Alt+digit, not

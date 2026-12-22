@@ -163,6 +163,11 @@ func (f *detailFill) fillCells(t NodeType) []string {
 //
 // The read's timeout derives from fetchCtx, the fetch's own: a superseded
 // fetch stops reading.
+//
+// A read that failed for a transient reason (a deadline, a lost connection)
+// leaves r uncacheable: its N/A is shown, and the next visit reads again
+// rather than showing it until a Refresh (gossms c59fbb7). A lasting one (a
+// database that takes no connections) is the answer, and cached.
 func (db *DetailBrowser) runFill(app *App, fetchCtx context.Context, seq int, r *detailResult, f *detailFill) {
 	if len(r.objs) != len(r.rows) {
 		return
@@ -184,16 +189,21 @@ func (db *DetailBrowser) runFill(app *App, fetchCtx context.Context, seq int, r 
 		}
 	}
 	if f.row != nil {
+		// Each slot is its own row's worker's; read once backfillRows has
+		// waited for them all.
+		errs := make([]error, len(mine))
 		db.backfillRows(app, fetchCtx, seq, len(mine), f.what,
 			func(ctx context.Context, j int) func() {
 				i := mine[j]
 				cells, err := f.row(ctx, r.objs[i])
+				errs[j] = err
 				if err != nil {
 					cells = nil
 				}
 				return func() { set(i, cells) }
 			},
 			func(j int) { set(mine[j], nil) })
+		r.uncacheable = summaryRetryable(errs...)
 		return
 	}
 	if fetchCtx.Err() != nil {
@@ -202,6 +212,7 @@ func (db *DetailBrowser) runFill(app *App, fetchCtx context.Context, seq int, r 
 	ctx, cancel := context.WithTimeout(fetchCtx, childFetchTimeout)
 	defer cancel()
 	cellsOf, err := f.whole(ctx)
+	r.uncacheable = summaryRetryable(err)
 	app.postAndWake(func() {
 		for _, i := range mine {
 			var cells []string

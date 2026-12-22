@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -76,5 +77,25 @@ func TestLiveAutocommitOff(t *testing.T) {
 	s.Execute(ctx, "COMMIT", off)
 	if res := s.Execute(ctx, "SELECT 1"); res.Tx != TxIdle {
 		t.Errorf("autocommit on opened a block: %v", res.Tx)
+	}
+}
+
+// A settings read that times out inside a transaction block fails the block,
+// and the run says so: a search_path of many schemas makes the read outlast
+// the script's own statement_timeout.
+func TestLiveSettingsReadFailsTransaction(t *testing.T) {
+	s := liveSession(t)
+	ctx := context.Background()
+	res := s.Execute(ctx, `SELECT length(pg_catalog.set_config('search_path',
+ (SELECT string_agg('nosuch_' || g, ',') FROM pg_catalog.generate_series(1, 100000) g), false));
+BEGIN; SET LOCAL statement_timeout = '1ms'`)
+	if res.Tx != TxFailed || res.SettingsRead || res.SessionLost {
+		t.Fatalf("tx %v, settings read %v, lost %v", res.Tx, res.SettingsRead, res.SessionLost)
+	}
+	if last := res.Messages[len(res.Messages)-1]; !last.IsError || !strings.Contains(last.Text, "failed the open transaction") {
+		t.Fatalf("last message %q", last.Text)
+	}
+	if err := s.EndTransaction(ctx, false); err != nil || s.State().Tx != TxIdle {
+		t.Fatalf("rollback: %v, tx %v", err, s.State().Tx)
 	}
 }

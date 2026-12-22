@@ -3,8 +3,8 @@ package tui
 import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/tuikit/controls/editor"
+	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/dialogs"
-	"github.com/radix29/tuikit/widgets"
 )
 
 // HandleKey routes keyboard events.
@@ -13,230 +13,144 @@ func (d *ConnectDialog) HandleKey(ev *tcell.EventKey) bool {
 		return false
 	}
 
-	// While an attempt is in flight every control but Cancel is inert;
-	// Escape and Enter both reach Cancel, and everything else is swallowed.
+	// While an attempt is in flight every control but Cancel is inert, so the
+	// fields can't be edited out from under the connection being made. Escape
+	// and Enter both reach Cancel, which is where focus already is; everything
+	// else is swallowed rather than passed on, so Tab can't walk into a
+	// disabled field.
 	if d.connecting {
 		switch ev.Key() {
 		case tcell.KeyEscape, tcell.KeyEnter:
-			d.btnFocus = connectBtnCancel
-			d.doButton()
+			d.ButtonGroup().Run(connectBtnCancel)
 		}
 		return true
 	}
 
+	before := d.focusedWidget()
+	defer d.afterInput(before)
+
 	// The tabs answer the keys the query panel's result tabs do.
-	switch {
-	case ev.Key() == tcell.KeyPgUp && ev.Modifiers()&tcell.ModCtrl != 0:
-		d.setTab(connectTabProperties)
-		return true
-	case ev.Key() == tcell.KeyPgDn && ev.Modifiers()&tcell.ModCtrl != 0:
-		d.setTab(connectTabString)
+	if d.tabs.HandleNavigation(ev) {
 		return true
 	}
 
 	if d.onButtons() {
-		return dialogs.ButtonRowKey(ev, &d.btnFocus, connectButtonCount, d.buttonsDisabled(), d.doButton, d.Hide, d.moveFocus)
+		return d.ButtonGroup().HandleKey(ev)
 	}
 
-	focused := d.focusedWidget()
+	focused := d.focusedScope()
 	// Tab and Backtab never reach an editor, which would indent with them:
-	// they are the only way out of it.
-	if _, ok := focused.(*editor.Editor); ok {
-		switch ev.Key() {
-		case tcell.KeyTab:
-			d.moveFocus(+1)
-			return true
-		case tcell.KeyBacktab:
-			d.moveFocus(-1)
+	// they are the only way out of it (propsheet.EditorRow's rule).
+	if _, ok := before.(*editor.Editor); ok && focused == focusable(d.fExtraProps) {
+		if dir := core.TabDirection(ev); dir != 0 {
+			d.moveFocus(dir)
 			return true
 		}
 	}
-	// The focused widget gets the key first (dialogs.FieldRingKey); what it
-	// declines is the ring's, and Enter left over presses Connect.
-	dialogs.FieldRingKey(ev, focused, d.doButton, d.Hide, d.moveFocus)
-	// A dropdown or checkbox changes a setting without a blur.
-	switch focused {
-	case d.ddSSLMode, d.ddService, d.cbRemember:
-		d.refreshConnStr()
+	// The focused widget gets the key first (dialogs.FieldRingKey): History
+	// its arrows and Enter (connect to the highlighted row), an open list its
+	// arrows, Enter and Escape, a closed dropdown Enter (opens it), a
+	// checkbox Enter, an editor Enter (a new line). What it declines is the
+	// ring's; Enter left over presses Connect.
+	dialogs.FieldRingKey(ev, focused, d.ButtonGroup().RunFocused, d.Hide, d.moveFocus)
+	if focused == d.focusedScope() && before != d.focusedWidget() && !d.onButtons() {
+		d.ButtonGroup().SetFocusedID(connectBtnConnect)
 	}
 	return true
 }
 
-// doButton runs the focused button. A gated button does nothing.
-func (d *ConnectDialog) doButton() {
-	if gated := d.buttonsDisabled(); d.btnFocus >= 0 && d.btnFocus < len(gated) && gated[d.btnFocus] {
+// afterInput follows a key or mouse event: an Authentication list closed
+// with a new method lays the form out for it, and a focus move inside a
+// page (setFocus covers the outer ones) applies or refreshes the string.
+func (d *ConnectDialog) afterInput(before focusable) {
+	if !d.Visible() {
 		return
 	}
-	switch d.btnFocus {
-	case connectBtnConnect:
-		// Text typed into the Connection String tab is what to connect to.
-		if !d.applyConnStr() {
-			d.app.alertDialog().ShowAlert("Connect", "The connection string does not parse: "+d.connStrErr)
-			return
-		}
-		opts, err := d.currentOptions()
-		if err != nil {
-			d.app.alertDialog().ShowAlert("Connect", "Cannot connect: "+err.Error())
-			return
-		}
-		d.startConnect(opts)
-	case connectBtnNew:
-		d.resetForm()
-	case connectBtnDelete:
-		d.deleteSelectedHistory()
-	case connectBtnProfile:
-		d.profileSelectedHistory()
-	case connectBtnCancel:
-		d.Hide()
+	d.syncAuthentication()
+	if before != d.focusedWidget() {
+		d.focusChanged(before)
 	}
 }
 
-// buttonClicked is SplitButtonClicked over both groups, an index into the
-// whole row.
-func (d *ConnectDialog) buttonClicked(ev *tcell.EventMouse) int {
-	return d.SplitButtonClicked(ev, connectLeftButtons, connectRightButtons)
-}
-
-// HandleMouse routes mouse events; ConsumeOutsideClick blocks clicks
-// outside the dialog.
+// HandleMouse routes mouse events; the embedded ModalDialog blocks clicks
+// outside its bounds via ConsumeOutsideClick. Connect keeps its own router
+// (its History, pages and shared editor are not one Form), with one gesture
+// owner per press.
 func (d *ConnectDialog) HandleMouse(ev *tcell.EventMouse) bool {
 	if !d.Visible() {
 		return false
 	}
-	// A release reaches every latched widget wherever it lands, or its next
-	// press is swallowed as a continuation of the stale drag.
+	d.TrackPress(ev)
 	if ev.Buttons() == tcell.ButtonNone {
-		d.cbRemember.HandleMouse(ev)
-		d.ddSSLMode.HandleMouse(ev)
-		d.ddService.HandleMouse(ev)
-		d.ddAuth.HandleMouse(ev)
+		d.gesture.Release()
+		d.tabs.HandleMouseWithFresh(ev, false)
 		d.history.HandleMouse(ev)
-		d.drag.Release(ev)
+		d.fExtraProps.HandleMouse(ev)
+		d.afterInput(d.focusedWidget())
+		return true
 	}
-	// A gesture the history list latched keeps its events past the edge.
-	if mx, my := ev.Position(); d.twoPane && !d.usingEntra() && !d.Rect().Contains(mx, my) {
-		d.TrackPress(ev)
-		if d.history.HandleMouse(ev) {
+	if d.connecting {
+		d.HandleButtonGroupMouse(ev)
+		return true
+	}
+	before := d.focusedWidget()
+	defer d.afterInput(before)
+	if d.gesture.Route(ev, d.routeMouse) {
+		return true
+	}
+	// The Connection String editor has its own menu; other fields use the
+	// app's clipboard route.
+	if ev.Buttons() == tcell.Button2 && !d.tabs.OverlayActive() &&
+		d.tabs.ActiveContent() == d.connStrPage && d.fConnStr.Bounds().Contains(ev.Position()) {
+		d.setFocus(dialogs.IndexOfFocusable(d.focusable, d.tabs))
+		d.tabs.HandleMouseWithFresh(ev, false)
+		return true
+	}
+	if d.tabs.OverlayActive() {
+		d.gesture.Arm(ev, d.tabs)
+		if d.tabs.HandleMouseWithFresh(ev, d.FreshPress(ev)) {
 			return true
 		}
 	}
 	if d.ConsumeOutsideClick(ev) {
+		d.gesture.Arm(ev, nil)
 		return true
 	}
-	if dialogs.ForwardReleaseToFocusedField(ev, d.focusedWidget()) {
+	if ev.Buttons() == tcell.Button1 && !d.FreshPress(ev) {
 		return true
 	}
-
-	// The wheel scrolls whatever it is over, without moving focus.
-	if ev.Buttons() == tcell.WheelUp || ev.Buttons() == tcell.WheelDown {
-		if d.twoPane && !d.usingEntra() && d.history.HandleMouse(ev) {
-			return true
-		}
-		for _, ed := range d.visibleEditors() {
-			if ed.HandleMouse(ev) {
-				return true
-			}
-		}
+	if ev.Buttons() == tcell.Button1 && d.ButtonGroup().HitTest(ev.Position()) {
+		d.gesture.Arm(ev, nil)
+		d.HandleButtonGroupMouse(ev)
 		return true
 	}
-
-	// A right-click in the connection string focuses it and opens its menu.
-	if ev.Buttons() == tcell.Button2 {
-		if !d.connecting && d.tab == connectTabString && d.fConnStr.HandleMouse(ev) {
-			d.setFocus(dialogs.IndexOfFocusable(d.focusable, d.fConnStr))
-		}
-		return true
-	}
-
-	if ev.Buttons() != tcell.Button1 {
-		return false
-	}
-
-	// While connecting only Cancel answers a click.
-	if d.connecting {
-		if i := d.buttonClicked(ev); i == connectBtnCancel {
-			d.btnFocus = connectBtnCancel
-			d.doButton()
-		}
-		return true
-	}
-
-	if d.drag.Replay(ev) {
-		return true
-	}
-	if d.target == nil && d.ddAuth.HandleMouse(ev) {
-		d.setFocus(dialogs.IndexOfFocusable(d.focusable, d.ddAuth))
-		return true
-	}
-
-	// An open dropdown list is an overlay: first refusal of every click, the
-	// open one first (its list may cover the other's row).
-	if d.tab == connectTabProperties {
-		dropdowns := []*widgets.DropDown{d.ddSSLMode, d.ddService}
-		if d.usingEntra() {
-			dropdowns = nil
-		}
-		if d.ddService.OverlayActive() {
-			if !d.usingEntra() {
-				dropdowns = []*widgets.DropDown{d.ddService, d.ddSSLMode}
-			}
-		}
-		for _, dd := range dropdowns {
-			if dd.HandleMouse(ev) {
-				d.setFocus(dialogs.IndexOfFocusable(d.focusable, dd))
-				d.refreshConnStr()
-				return true
-			}
-		}
-	}
-
-	if i := d.buttonClicked(ev); i >= 0 {
-		d.btnFocus = i
-		d.doButton()
-		return true
-	}
-
-	if d.tabBar().HandleMouse(ev) {
-		return true
-	}
-
 	mx, my := ev.Position()
-	if d.twoPane && !d.usingEntra() && d.history.HandleMouse(ev) {
-		d.setFocus(dialogs.IndexOfFocusable(d.focusable, d.history))
-		return true
-	}
-
-	if d.tab == connectTabProperties && !d.usingEntra() && d.cbRemember.HandleMouse(ev) {
-		d.setFocus(dialogs.IndexOfFocusable(d.focusable, d.cbRemember))
-		return true
-	}
-
-	for _, ed := range d.visibleEditors() {
-		if ed.HandleMouse(ev) {
-			d.setFocus(dialogs.IndexOfFocusable(d.focusable, ed))
+	for i, scope := range d.focusable {
+		if bounded, ok := scope.(core.Bounded); ok && bounded.Bounds().Contains(mx, my) {
+			d.gesture.Arm(ev, scope)
+			if ev.Buttons() == tcell.Button1 {
+				d.setFocus(i)
+			}
+			d.routeMouse(ev, scope)
 			return true
 		}
 	}
-
-	if d.tab == connectTabProperties {
-		for _, f := range d.inputFields() {
-			if f.HitTest(mx, my) {
-				d.setFocus(dialogs.IndexOfFocusable(d.focusable, f))
-				d.drag.Claim(f, ev)
-				return true
-			}
-		}
-	}
+	d.gesture.Arm(ev, nil)
 	return true
 }
 
-// visibleEditors is the editors the active tab shows, in focus order.
-func (d *ConnectDialog) visibleEditors() []*editor.Editor {
-	if d.usingEntra() {
-		return nil
+// routeMouse hands ev to the stop that owns its gesture.
+func (d *ConnectDialog) routeMouse(ev *tcell.EventMouse, scope focusable) {
+	if scope == d.tabs {
+		d.tabs.HandleMouseWithFresh(ev, d.FreshPress(ev))
+	} else if mouse, ok := scope.(core.MouseHandler); ok {
+		mouse.HandleMouse(ev)
 	}
-	if d.tab == connectTabString {
-		return []*editor.Editor{d.fConnStr, d.fExtraProps}
+}
+
+// cancelInput ends a held gesture, its owner getting an off-screen release.
+func (d *ConnectDialog) cancelInput() {
+	if owner, cancelled := d.gesture.Cancel(); cancelled {
+		d.routeMouse(tcell.NewEventMouse(-1, -1, tcell.ButtonNone, 0), owner)
 	}
-	return []*editor.Editor{d.fExtraProps}
 }

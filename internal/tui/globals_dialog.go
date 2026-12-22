@@ -14,6 +14,7 @@ import (
 	"github.com/radix29/pgms/internal/dump"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/dialogs"
+	"github.com/radix29/tuikit/propsheet"
 	"github.com/radix29/tuikit/theme"
 	"github.com/radix29/tuikit/widgets"
 )
@@ -27,26 +28,20 @@ import (
 // Task (Hide, Cancel Backup, Close). The output is always an SQL script,
 // replayed with psql.
 type GlobalsDialog struct {
-	dialogs.ModalDialog
+	*propsheet.FormDialog
 	app *App
 	sc  *db.ServerConn
 
 	mode int
 
-	ddContents  *widgets.DropDown // dump.Globals order
-	cbNoPasswd  *widgets.CheckBox
-	cbNoPriv    *widgets.CheckBox
-	fDest       *widgets.InputField
-	btnBrowse   *widgets.Button
-	ring        dialogs.FieldRing
-	focusable   []focusable
-	btnFocus    int
-	status      string
-	statusErr   bool
-	serverRowY  int
-	destLabelY  int
-	noteY       int
-	passwdNoteY int
+	ddContents     *widgets.DropDown
+	contentsChoice *widgets.DropDownBinding[dump.Globals]
+	cbNoPasswd     *widgets.CheckBox
+	cbNoPriv       *widgets.CheckBox
+	fDest          *widgets.InputField
+	btnBrowse      *widgets.Button
+	status         string
+	statusErr      bool
 
 	// mustOmitPasswords is set when the connected role is known not to be
 	// a superuser: pg_dumpall cannot read pg_authid for it, so the passwords
@@ -84,9 +79,19 @@ const (
 	globalsDialogH = 21
 )
 
-// globalsContents are the Contents dropdown's entries, in dump.Globals
-// order.
-var globalsContents = []string{"Roles and tablespaces", "Roles only", "Tablespaces only"}
+// globalsContents are the Contents dropdown's choices, in the order listed.
+var globalsContents = []dump.Globals{dump.GlobalsAll, dump.GlobalsRoles, dump.GlobalsTablespaces}
+
+func globalsLabel(g dump.Globals) string {
+	switch g {
+	case dump.GlobalsRoles:
+		return "Roles only"
+	case dump.GlobalsTablespaces:
+		return "Tablespaces only"
+	default:
+		return "Roles and tablespaces"
+	}
+}
 
 // globalsNote is the line under the destination.
 const globalsNote = "An SQL script for psql -f; with passwords it holds their hashes."
@@ -98,14 +103,22 @@ const globalsSuperuserNote = "Only a superuser can read role passwords: they are
 // NewGlobalsDialog creates the dialog; its widgets are built per show.
 func NewGlobalsDialog(app *App) *GlobalsDialog {
 	d := &GlobalsDialog{app: app, findPgDumpAll: findPgDumpAll, runGlobals: runGlobals}
-	d.InitModal("Back Up Globals", globalsDialogW, globalsDialogH)
-	d.ring = dialogs.FieldRing{
-		Fields:  func() []focusable { return d.focusable },
-		Buttons: func() []string { return backupFormButtons },
-		Press:   func(btn int) { d.btnFocus = btn; d.doFormButton() },
-		Dismiss: d.Hide,
-	}
+	d.FormDialog = propsheet.NewFormDialog("Back Up Globals", globalsDialogW, globalsDialogH, propsheet.NewForm(), nil)
+	d.FooterRows = backupStatusRows
+	d.OnCancel = d.Hide
+	d.setFormButtons()
 	return d
+}
+
+// setFormButtons is Back Up Database's.
+func (d *GlobalsDialog) setFormButtons() {
+	group := widgets.NewButtonGroup([]widgets.ButtonAction{
+		{ID: "start", Label: "Start Backup", Run: d.startBackup},
+		{ID: "validate", Label: "Validate", Run: d.validate},
+		{ID: "cancel", Label: "Cancel", Run: d.Hide},
+	})
+	group.SetOptions(dialogs.ModalButtonOptions("start", d.Hide, d.FocusForm))
+	d.SetButtonGroup(group)
 }
 
 // findPgDumpAll is the dialog's search for pg_dumpall.
@@ -145,18 +158,18 @@ func (a *App) showGlobalsDialog(sc *db.ServerConn) {
 func (d *GlobalsDialog) show(sc *db.ServerConn) {
 	d.sc = sc
 	d.mode = backupModeForm
-	d.btnFocus = 0
+	d.setFormButtons()
 	d.task, d.taskResult = nil, nil
 	d.pgDumpAll, d.toolErr = nil, nil
 	d.confirmedDest = ""
 	d.SetTitle("Back Up Globals")
 
-	d.ddContents = widgets.NewDropDown(backupLabel("Contents:"), globalsContents, backupDDWidth)
+	d.ddContents = widgets.NewDropDown(backupLabel("Contents:"), nil, backupDDWidth)
+	d.contentsChoice = widgets.BindDropDown(d.ddContents, globalsContents, globalsLabel)
 	d.cbNoPasswd = widgets.NewCheckBox("Without role passwords (--no-role-passwords)")
 	d.cbNoPriv = widgets.NewCheckBox("Without privileges (--no-privileges)")
 	d.btnBrowse = widgets.NewButton("Browse", d.browseDest)
-	d.fDest = widgets.NewInputField("", globalsDialogW-2-2-2-1-d.btnBrowse.Width(), false)
-	d.focusable = []focusable{d.ddContents, d.cbNoPasswd, d.cbNoPriv, d.fDest, d.btnBrowse}
+	d.fDest = widgets.NewInputField("", globalsDialogW, false)
 
 	caps := sc.Capabilities()
 	d.mustOmitPasswords = caps.Probed() && !caps.IsSuperuser()
@@ -166,17 +179,45 @@ func (d *GlobalsDialog) show(sc *db.ServerConn) {
 	d.applyRules()
 	d.setStatusMsg("Looking for pg_dumpall...", false)
 
-	d.ring.Reset()
-	d.ModalDialog.Show()
-	d.layoutForm()
+	d.setFormRows()
+	d.FormDialog.Show()
 	d.loadClient()
+}
+
+func (d *GlobalsDialog) setFormRows() {
+	rows := []propsheet.Row{
+		serverRow(d.sc),
+		propsheet.Note(""),
+		propsheet.NewFieldRow(d.ddContents),
+		propsheet.Note(""),
+		propsheet.NewFieldRow(d.cbNoPasswd),
+	}
+	if d.mustOmitPasswords {
+		rows = append(rows, &styledLinesRow{lines: [][]textSpan{{
+			{x: 4, style: theme.StyleDialogDim, text: globalsSuperuserNote},
+		}}})
+	}
+	d.Form.SetRows(append(rows,
+		propsheet.NewFieldRow(d.cbNoPriv),
+		propsheet.Note(""),
+		propsheet.Note("Destination (on this machine):"),
+		pathRow(d.fDest, d.btnBrowse),
+		propsheet.Note(""),
+		propsheet.Note(globalsNote),
+	)...)
+}
+
+// globals is the Contents choice.
+func (d *GlobalsDialog) globals() dump.Globals {
+	g, _ := d.contentsChoice.Selected()
+	return g
 }
 
 // Hide closes the dialog and abandons the search. A running backup is a
 // Task and carries on.
 func (d *GlobalsDialog) Hide() {
 	d.toolRun.Abandon()
-	d.ModalDialog.Hide()
+	d.FormDialog.Hide()
 }
 
 func (d *GlobalsDialog) setStatusMsg(msg string, isErr bool) {
@@ -211,7 +252,7 @@ func (d *GlobalsDialog) applyRules() {
 	if d.mustOmitPasswords {
 		d.cbNoPasswd.SetChecked(true)
 	}
-	d.cbNoPasswd.SetEnabled(!d.mustOmitPasswords && dump.Globals(d.ddContents.Selected()) != dump.GlobalsTablespaces)
+	d.cbNoPasswd.SetEnabled(!d.mustOmitPasswords && d.globals() != dump.GlobalsTablespaces)
 }
 
 // loadClient looks for pg_dumpall off the UI goroutine and checks it can
@@ -258,7 +299,7 @@ func (d *GlobalsDialog) browseDest() {
 
 // currentOptions is the form's dump.GlobalsOptions.
 func (d *GlobalsDialog) currentOptions() dump.GlobalsOptions {
-	g := dump.Globals(d.ddContents.Selected())
+	g := d.globals()
 	return dump.GlobalsOptions{
 		Path:            strings.TrimSpace(d.fDest.Value()),
 		Globals:         g,
@@ -328,16 +369,18 @@ func (d *GlobalsDialog) runBackup(o dump.GlobalsOptions) {
 	task, ctx := a.tasks.Start(sc.Server.Context(), "Backup globals of "+sc.Address())
 	task.Progress, task.Message = -1, "Starting "+c.String()+"..."
 	d.task, d.taskResult = task, nil
-	d.taskContents = globalsContents[o.Globals]
+	d.taskContents = globalsLabel(o.Globals)
 	d.taskDest = o.Path
 	d.lastDir = filepath.Dir(o.Path)
 	d.mode = backupModeProgress
-	d.btnFocus = 0
+	d.CancelMouseDrag()
+	d.Form.Focus(false)
+	d.SetButtonGroup(progressButtonGroup(task, backupCancelLabel, d.Hide))
 	d.SetTitle("Back Up Globals - Progress")
 
 	entry := config.BackupRecord{Server: sc.ClusterKey(), ServerLabel: sc.Address(), User: sc.User(),
 		Kind: config.BackupKindGlobals, Format: dump.FormatPlain.String(),
-		Contents: strings.ToLower(globalsContents[o.Globals]), Path: o.Path, Client: c.String()}
+		Contents: strings.ToLower(globalsLabel(o.Globals)), Path: o.Path, Client: c.String()}
 	a.safegoRepair("the globals backup", a.backupRepair(task), func() {
 		o.Progress = func(step string) { a.tasks.Progress(task, -1, "Dumping "+step+"...") }
 		entry.Started = time.Now()
@@ -371,98 +414,19 @@ func (d *GlobalsDialog) doneMessage(t *Task) string {
 	return msg
 }
 
-// progressButtons is Back Up Database's.
-func (d *GlobalsDialog) progressButtons() []string {
-	if d.task != nil && d.task.Done {
-		return []string{"Close"}
-	}
-	return []string{"Hide", "Cancel Backup"}
-}
-
-func (d *GlobalsDialog) doFormButton() {
-	switch d.btnFocus {
-	case 0:
-		d.startBackup()
-	case 1:
-		d.validate()
-	case 2:
-		d.Hide()
-	}
-}
-
-func (d *GlobalsDialog) doProgressButton() {
-	runProgressButton(d.task, d.btnFocus, d.Hide)
-}
-
 // Draw renders whichever mode the dialog is in.
 func (d *GlobalsDialog) Draw(s tcell.Screen) {
 	if !d.Visible() {
 		return
 	}
-	d.DrawBase(s)
 	if d.mode == backupModeProgress {
+		d.DrawBase(s)
 		d.drawProgress(s)
 		return
 	}
-	d.layoutForm()
-
-	st := theme.StyleDialog()
-	inner := d.InnerRect()
-	lx, w := inner.X+1, inner.W-2
-	core.DrawTextClipped(s, lx, d.serverRowY, w, st, backupLabel("Server:")+d.sc.Label())
-	if d.mustOmitPasswords {
-		core.DrawTextClipped(s, lx+4, d.passwdNoteY, w-4, theme.StyleDialogDim(), globalsSuperuserNote)
-	}
-	core.DrawText(s, lx, d.destLabelY, st, "Destination (on this machine):")
-	core.DrawTextClipped(s, lx, d.noteY, w, theme.StyleDialogDim(), globalsNote)
-	for _, wd := range []interface{ Draw(tcell.Screen) }{d.ddContents, d.cbNoPasswd, d.cbNoPriv, d.fDest, d.btnBrowse} {
-		wd.Draw(s)
-	}
-
-	stStatus := st
-	if d.statusErr {
-		stStatus = theme.StyleDialogError()
-	}
-	lines := wrapMessage(d.status, w, d.ButtonRowY()-1-(d.noteY+1))
-	y := d.ButtonRowY() - 1 - len(lines)
-	for i, ln := range lines {
-		core.DrawTextClipped(s, lx, y+i, w, stStatus, ln)
-	}
-	d.DrawSeparator(s)
-	active := -1
-	if d.ring.OnButtons() {
-		active = d.ring.BtnFocus
-	}
-	d.DrawButtons(s, backupFormButtons, active)
-	if dd, _ := core.OpenOverlay(d.ddContents); dd != nil {
-		dd.DrawOverlay(s)
-	}
-}
-
-// layoutForm positions the form's widgets (Back Up Database's rule: Show
-// runs it for hit-testing before the first frame, Draw every frame).
-func (d *GlobalsDialog) layoutForm() {
-	inner := d.InnerRect()
-	lx := inner.X + 1
-	row := inner.Y + 1
-	d.serverRowY = row
-	row += 2
-	d.ddContents.SetBounds(lx, row)
-	row += 2
-	d.cbNoPasswd.SetBounds(lx, row)
-	row++
-	d.passwdNoteY = row
-	if d.mustOmitPasswords {
-		row++
-	}
-	d.cbNoPriv.SetBounds(lx, row)
-	row += 2
-	d.destLabelY = row
-	row++
-	d.fDest.SetBounds(lx, row)
-	d.btnBrowse.SetBounds(lx+d.fDest.Width()+3, row)
-	row += 2
-	d.noteY = row
+	d.DrawContent(s)
+	drawFormStatus(s, d.FormDialog, d.status, d.statusErr)
+	d.DrawOverlay(s)
 }
 
 // drawProgress renders the progress view from the running or finished task.
@@ -479,48 +443,51 @@ func (d *GlobalsDialog) drawProgress(s tcell.Screen) {
 		return
 	}
 	d.DrawSeparator(s)
-	labels := d.progressButtons()
-	d.DrawButtons(s, labels, min(d.btnFocus, len(labels)-1))
+	syncProgressButtons(&d.ModalDialog, d.task, backupCancelLabel, d.Hide)
+	d.DrawButtonGroup(s)
 }
 
-// HandleKey routes keyboard events: the form's through its focus ring, its
-// rules after each; the progress view's to its buttons.
+// HandleKey routes keyboard events: the form's to FormDialog, with applyRules
+// after each (tablespaces alone have no passwords); the progress view's to its buttons, which swallow
+// every key: one falling through would edit a form the user cannot see.
 func (d *GlobalsDialog) HandleKey(ev *tcell.EventKey) bool {
 	if !d.Visible() {
 		return false
 	}
 	if d.mode == backupModeProgress {
-		return dialogs.ButtonsKey(ev, &d.btnFocus, len(d.progressButtons()), nil, d.doProgressButton, d.Hide)
+		syncProgressButtons(&d.ModalDialog, d.task, backupCancelLabel, d.Hide)
+		return d.ButtonGroup().HandleKey(ev)
 	}
-	d.ring.Key(ev)
+	handled := d.FormDialog.HandleKey(ev)
 	d.applyRules()
-	return true
+	return handled
 }
 
-// HandleMouse routes mouse events as Back Up Database does.
+// HandleMouse routes mouse events as HandleKey does keys. A release in the
+// progress view still reaches the form, which may hold the press that
+// started the run.
 func (d *GlobalsDialog) HandleMouse(ev *tcell.EventMouse) bool {
 	if !d.Visible() {
 		return false
 	}
 	if d.mode == backupModeForm {
-		handled := d.ring.Mouse(ev, &d.ModalDialog)
+		handled := d.FormDialog.HandleMouse(ev)
 		d.applyRules()
 		return handled
 	}
-	d.TrackPress(ev)
-	if d.ConsumeOutsideClick(ev) {
-		return true
+	if ev.Buttons() == tcell.ButtonNone {
+		d.FormDialog.HandleMouse(ev)
 	}
-	if i := d.ButtonClicked(ev, d.progressButtons()); i >= 0 {
-		d.btnFocus = i
-		d.doProgressButton()
+	if !d.ConsumeOutsideClick(ev) {
+		syncProgressButtons(&d.ModalDialog, d.task, backupCancelLabel, d.Hide)
+		d.HandleButtonGroupMouse(ev)
 	}
 	return true
 }
 
 // FocusClipboardTargetAt implements core.ClipboardFocuser for the form.
 func (d *GlobalsDialog) FocusClipboardTargetAt(x, y int) bool {
-	return d.mode == backupModeForm && d.ring.FocusClipboardTargetAt(x, y)
+	return d.mode == backupModeForm && d.FormDialog.FocusClipboardTargetAt(x, y)
 }
 
 // FocusedClipboardTarget implements core.ClipboardHost: the form's focused
@@ -529,5 +496,5 @@ func (d *GlobalsDialog) FocusedClipboardTarget() core.ClipboardTarget {
 	if d.mode != backupModeForm {
 		return nil
 	}
-	return d.ring.FocusedClipboardTarget()
+	return d.FormDialog.FocusedClipboardTarget()
 }

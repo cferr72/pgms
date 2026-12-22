@@ -10,10 +10,10 @@ import (
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/tui/dashboard"
 	"github.com/radix29/tuikit/charts"
+	"github.com/radix29/tuikit/containers"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/layout"
-	"github.com/radix29/tuikit/theme"
 )
 
 // amTab identifies an Activity Monitor tab: gossms's History, Sample,
@@ -83,9 +83,10 @@ type ActivityMonitor struct {
 	tabs  []amTab
 	group *controls.TabGroup
 
-	// vp is per tab, so returning to a tab restores its position; viewport
-	// sets the active one's geometry. Each holds its scrollbar drag latches.
-	vp [amTabCount]core.Viewport
+	// canvases are the dashboard tabs' pages, each owning its render cache,
+	// plot hits and scroll position (canvasFor binds them); a grid tab's stays
+	// zero.
+	canvases [amTabCount]charts.ChartCanvas[amCanvasKey]
 
 	// act is the dashboards' feed.
 	act amFeed
@@ -120,12 +121,9 @@ type ActivityMonitor struct {
 	// owned are connections this panel opened and must close on teardown.
 	owned []*db.ServerConn
 
-	// The group's tab and tool rows, and the showing page's rects (set by
-	// its SetBounds).
-	tabRect     core.Rect
-	toolRect    core.Rect
-	contentRect core.Rect // everything below the toolbar, scrollbars included
-	viewRect    core.Rect // the dashboard viewport, scrollbars excluded; zero on a grid tab
+	// The group's tab and tool rows.
+	tabRect  core.Rect
+	toolRect core.Rect
 
 	// tools is the panel's toolbar row (not App's icon strip). Rate controls
 	// disable only once their collector has started and stopped
@@ -133,21 +131,12 @@ type ActivityMonitor struct {
 	// startActivityCollector, so a connecting panel keeps them live. Its More
 	// cell holds controls the row is too narrow for.
 	tools        controls.ToolRow
+	rateChoice   containers.ChoiceSelector[time.Duration]
 	toolPrefix   string
 	refreshTools controls.ToolRow
 	refreshRect  core.Rect
 	loadingDone  chan struct{}
 	loadingAt    time.Time
-
-	// hits records where each History chart's plot landed, in canvas
-	// coordinates, on the last draw.
-	hits []charts.PlotHit
-
-	// canvas is the last rendered dashboard and canvasKey its inputs. Draw runs
-	// every event and a full render costs milliseconds, while views change only per
-	// sample.
-	canvas    *core.Buffer
-	canvasKey amCanvasKey
 
 	// viewGen counts view-model rebuilds and marks the canvas stale: store Len
 	// stops changing once pruning starts, but contents keep moving.
@@ -240,17 +229,13 @@ type amRunner interface {
 	Stop()
 }
 
-// amCanvasKey is everything a rendered canvas depends on; any change forces a
-// redraw.
+// amCanvasKey is everything of the panel's a rendered canvas depends on; any
+// change forces a redraw. ChartCanvas adds the size and the palette.
 type amCanvasKey struct {
 	tab      amTab
-	w, h     int
 	gen      uint64
 	header   dashboard.Header
 	interval time.Duration
-	// palette re-renders on a theme switch; without it a paused monitor (no new
-	// gen) keeps the old theme's colours.
-	palette theme.Palette
 }
 
 // NewActivityMonitor creates the panel for one server connection.
@@ -277,6 +262,7 @@ func NewActivityMonitor(app *App, sc *db.ServerConn) *ActivityMonitor {
 		Status:     app.setStatus,
 		Cells:      []controls.ToolCell{{Label: "Refresh", Action: am.refresh}},
 	}
+	am.bindRateChoice()
 	am.buildTools()
 	return am
 }
@@ -286,6 +272,9 @@ func (am *ActivityMonitor) Title() string { return "Activity Monitor" }
 
 // SetActive implements Activatable.
 func (am *ActivityMonitor) SetActive(v bool) {
+	if am.active && !v {
+		am.rateChoice.Invalidate()
+	}
 	am.active = v
 	if am.group != nil {
 		am.group.Focus(v)
@@ -296,6 +285,7 @@ func (am *ActivityMonitor) SetActive(v bool) {
 // Close releases the collector goroutine, the panel's connection and samples.
 func (am *ActivityMonitor) Close() {
 	am.SetActive(false)
+	am.rateChoice.SetConfig(containers.ChoiceConfig[time.Duration]{})
 	if am.group != nil {
 		am.group.SetPages(nil)
 		am.tabs = nil
@@ -330,7 +320,10 @@ func (am *ActivityMonitor) Close() {
 	am.invalidateView()
 	// The views are empty now, so drop it outright.
 	am.tooltip = nil
-	am.canvas = nil
+	for i := range am.canvases {
+		am.canvases[i].Invalidate()
+		am.canvases[i].CancelMouseDrag()
+	}
 }
 
 func (am *ActivityMonitor) detachEntra() {
@@ -520,47 +513,27 @@ func (am *ActivityMonitor) adopt(sc *db.ServerConn) {
 // SetBounds lays out the shared heading, tab/tool rows and active content.
 func (am *ActivityMonitor) SetBounds(x, y, w, h int) {
 	am.rect = core.Rect{X: x, Y: y, W: w, H: h}
-	// The group places the showing page, which sets contentRect and
-	// viewRect.
 	r := am.tabBar().Rects()
 	am.tabRect, am.toolRect = r.Tabs, r.Tools
 	am.buildTools()
 }
 
-// canvasSize is the active tab's canvas: its fixed height, and its width or
-// the viewport's, whichever is wider — a wider viewport widens the time
-// series rather than leaving a margin.
-func (am *ActivityMonitor) canvasSize() (int, int) {
-	cw, ch := dashboard.HistoryCanvasW, dashboard.HistoryCanvasH
-	if am.tab == amTabSample {
-		cw, ch = dashboard.SampleCanvasW, dashboard.SampleCanvasH-1
+// canvasSizeFor is tab's canvas: its fixed height, and its width or the
+// viewport's, whichever is wider — a wider viewport widens the time series
+// rather than leaving a margin. A grid tab has none, so its scroll keys
+// return false.
+func (am *ActivityMonitor) canvasSizeFor(tab amTab, view core.Rect) (int, int) {
+	switch tab {
+	case amTabHistory:
+		return max(dashboard.HistoryCanvasW, view.W), dashboard.HistoryCanvasH - historyHeaderCut
+	case amTabSample:
+		return max(dashboard.SampleCanvasW, view.W), dashboard.SampleCanvasH - sampleHeaderCut
 	}
-	return max(cw, am.viewRect.W), ch - 1
+	return 0, 0
 }
 
-// viewport is the active tab's viewport, its geometry refreshed from viewRect
-// and the tab's canvas (none on non-canvas tabs, making scroll keys return
-// false). The offset is not clamped here: every scroll clamps and goes through
-// panned, and Draw's clamp after a resize does too, so it drops the tooltip
-// like any other pan.
-func (am *ActivityMonitor) viewport() *core.Viewport {
-	vp := &am.vp[am.tab]
-	vp.View = am.viewRect
-	vp.ContentW, vp.ContentH = 0, 0
-	if am.tab.canvasTab() {
-		vp.ContentW, vp.ContentH = am.canvasSize()
-	}
-	return vp
-}
-
-// panned drops the pinned tooltip after a pan (it would cover what the user
-// scrolled to) and passes moved through.
-func (am *ActivityMonitor) panned(moved bool) bool {
-	if moved {
-		am.tooltip = nil
-	}
-	return moved
-}
+// viewport is the active tab's retained scroll model.
+func (am *ActivityMonitor) viewport() *core.Viewport { return am.canvas().Viewport() }
 
 // visibleTabs is this connection's tab bar, in order. Per-tab arrays stay
 // indexed by amTab.
@@ -572,6 +545,7 @@ func (am *ActivityMonitor) setTab(t amTab) {
 		return
 	}
 	am.tab = t
+	am.rateChoice.Invalidate()
 	am.tooltip = nil
 	// The new page takes the content area; the tools follow the tab.
 	am.SetBounds(am.rect.X, am.rect.Y, am.rect.W, am.rect.H)

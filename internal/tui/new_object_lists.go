@@ -48,6 +48,9 @@ type itemListSpec[E any] struct {
 type itemList[E any] struct {
 	items []*E
 	list  *propsheet.ListEditor[*E]
+	// move moves the selected item by delta places, the selection with it
+	// (propsheet.BindGridMove); nil on an unordered list.
+	move func(delta int) bool
 }
 
 // newItemList builds the page over spec.
@@ -103,6 +106,20 @@ func newItemList[E any](spec itemListSpec[E]) (*itemList[E], *propsheet.Form) {
 	})
 	rows := []propsheet.Row{propsheet.Section(spec.heading), l.list.GridRow()}
 	if spec.ordered {
+		l.move = propsheet.BindGridMove(l.list.Grid(), spec.headers,
+			func() [][]string {
+				out := make([][]string, len(l.items))
+				for i, e := range l.items {
+					out[i] = spec.cells(e)
+				}
+				return out
+			},
+			l.list.Commit,
+			func() {}, // the detail rows already show the item moved
+			func(from, to int) bool {
+				l.items[from], l.items[to] = l.items[to], l.items[from]
+				return true
+			})
 		rows = append(rows, propsheet.Buttons(
 			widgets.NewButton("Move Up", func() { l.move(-1) }),
 			widgets.NewButton("Move Down", func() { l.move(1) })))
@@ -118,18 +135,6 @@ func newItemList[E any](spec itemListSpec[E]) (*itemList[E], *propsheet.Form) {
 		rows = append(rows, propsheet.Note(spec.note))
 	}
 	return l, l.list.NewForm(rows...)
-}
-
-// move moves the selected item by delta places, the selection with it.
-func (l *itemList[E]) move(delta int) {
-	l.list.Commit()
-	i := slices.Index(l.items, l.list.Current())
-	j := i + delta
-	if i < 0 || j < 0 || j >= len(l.items) {
-		return
-	}
-	l.items[i], l.items[j] = l.items[j], l.items[i]
-	l.list.Reselect(j)
 }
 
 // uniqueItemName refuses name when one of items already has it (as named

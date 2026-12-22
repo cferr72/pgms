@@ -163,12 +163,14 @@ func TestAgentContextMissingPermissions(t *testing.T) {
 		return contextSet(t, env, "missing_permissions")
 	}
 	got := rows(newContextFake())
-	if len(got) != 2 || got[0][0] != "pg_read_all_settings (role)" || got[0][1] != "cluster" ||
-		got[1][0] != "pg_monitor (role)" || got[1][2] != "server log" {
+	if len(got) != 3 || got[0][0] != "pg_read_all_settings (role)" || got[0][1] != "cluster" ||
+		got[1][0] != "pg_monitor (role)" || got[1][2] != "server log" ||
+		got[2][0] != "ADMIN OPTION on a role, or CREATEROLE" {
 		t.Errorf("missing_permissions %v", got)
 	}
 	c := newContextFake()
 	c.held = append(c.held, "pg_read_all_settings", "pg_monitor")
+	c.admin = true
 	if got := rows(c); len(got) != 0 {
 		t.Errorf("held, still listed: %v", got)
 	}

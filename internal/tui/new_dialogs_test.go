@@ -335,7 +335,10 @@ func TestNewRoleRefuses(t *testing.T) {
 		formRow[*propsheet.TextRow](t, d.forms[0], "Password").Edit(c.pw)
 		formRow[*propsheet.TextRow](t, d.forms[0], "Confirm password").Edit(c.confirm)
 		if c.join >= 0 {
-			d.forms[1].Rows()[1].(*propsheet.ToggleGridRow).Toggle(c.join, 0)
+			// Facts probed since the dialog opened: OK refuses what the lock would.
+			g := d.forms[1].Rows()[1].(*propsheet.ToggleGridRow)
+			g.SetRowReadOnly(c.join, false)
+			g.Toggle(c.join, 0)
 		}
 		if _, err := scriptNew(t, &d.newObjectDialog); errString(err) != c.want {
 			t.Errorf("%+v: %v", c, err)
@@ -351,6 +354,33 @@ func TestNewRoleRefuses(t *testing.T) {
 		}
 		if formRow[*propsheet.CheckRow](t, d.forms[0], "Can log in").ReadOnly() {
 			t.Errorf("%d: Can log in read-only", v)
+		}
+	}
+}
+
+// Member Of locks the roles the connected role may not grant, and says so; the
+// rest stay live. 15's CREATEROLE grants them all, and an unprobed connection
+// leaves it to the server.
+func TestNewRoleLocksUngrantableRows(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		sc   *dbconn.ServerConn
+		want []bool // grp, managed, pg_monitor (not in the probe: offered)
+	}{
+		{"16", probedConn(t, 160000), []bool{true, false, false}},
+		{"15", probedConn(t, 150000), []bool{false, false, false}},
+		{"unprobed", unprobed(t), []bool{false, false, false}},
+	} {
+		d := nroleDialog(t, c.sc, false)
+		g := d.forms[1].Rows()[1].(*propsheet.ToggleGridRow)
+		for i, want := range c.want {
+			g.Toggle(i, 0)
+			if g.RowReadOnly(i) != want || g.Values()[i][0] == want {
+				t.Errorf("%s: row %q locked %v, toggled %v; want locked %v", c.name, g.Text()[i][0], g.RowReadOnly(i), g.Values()[i][0], want)
+			}
+		}
+		if got := formHasNote(d.forms[1], "a role you may not grant"); got != slices.Contains(c.want, true) {
+			t.Errorf("%s: lock note shown %v", c.name, got)
 		}
 	}
 }
@@ -430,7 +460,8 @@ func TestNewTablespace(t *testing.T) {
 }
 
 // nextAvailable are New Extension's extensions: trusted (any version),
-// untrusted, and one whose control file fixes its schema.
+// untrusted, one whose control file fixes its schema, and one whose default
+// version is not among those the server lists.
 func nextAvailable() []*pgmo.AvailableExtension {
 	return []*pgmo.AvailableExtension{
 		{Name: "trusted_ext", DefaultVersion: "1.1", Comment: "trusted", Versions: []pgmo.AvailableExtensionVersion{
@@ -439,6 +470,7 @@ func nextAvailable() []*pgmo.AvailableExtension {
 		}},
 		{Name: "untrusted_ext", DefaultVersion: "2.0", Versions: []pgmo.AvailableExtensionVersion{{Version: "2.0", Superuser: true}}},
 		{Name: "fixed_ext", DefaultVersion: "1.0", Versions: []pgmo.AvailableExtensionVersion{{Version: "1.0", Schema: "pg_catalog"}}},
+		{Name: "unlisted_ext", DefaultVersion: "3.0", Comment: "gone"},
 	}
 }
 
@@ -495,6 +527,20 @@ func TestNewExtension(t *testing.T) {
 	}
 	if got := mustScript(t, &d.newObjectDialog); !strings.HasPrefix(got, "CREATE EXTENSION fixed_ext CASCADE;") {
 		t.Errorf("fixed: %q", got)
+	}
+
+	// A default version the server lists no files for: nothing the last pick
+	// said of its own stays, nor its lock on the schema.
+	ext.Edit(0)
+	ext.Edit(2)
+	ext.Edit(3)
+	for label, want := range map[string]string{"Description": "gone", "Installed by": "(unknown)", "Requires": "", "Relocatable": ""} {
+		if got := formRow[*propsheet.StaticRow](t, page, label).Value(); got != want {
+			t.Errorf("unlisted version: %s %q, want %q", label, got, want)
+		}
+	}
+	if !schema.Enabled() {
+		t.Error("unlisted version: the schema picker stayed locked by the last pick")
 	}
 
 	// Unprobed, the untrusted one is offered.

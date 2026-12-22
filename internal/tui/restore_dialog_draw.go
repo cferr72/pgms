@@ -16,86 +16,19 @@ func (d *RestoreDialog) Draw(s tcell.Screen) {
 	if !d.Visible() {
 		return
 	}
-	d.DrawBase(s)
 	switch d.mode {
 	case restoreModeInspect:
+		d.DrawBase(s)
 		d.drawInspect(s)
 		return
 	case restoreModeProgress:
+		d.DrawBase(s)
 		d.drawProgress(s)
 		return
 	}
-	d.layoutForm()
-
-	st := theme.StyleDialog()
-	inner := d.InnerRect()
-	lx := inner.X + 1
-	core.DrawTextClipped(s, lx, d.serverRowY, inner.W-2, st, restoreLabel("Server:")+d.sc.Label())
-	core.DrawText(s, lx, d.fileLabelY, st, "Backup file or folder (on this machine):")
-	for _, w := range []interface{ Draw(tcell.Screen) }{
-		d.fFile, d.btnBrowse, d.btnHistory, d.fTarget, d.cbCreate, d.cbClean, d.cbIfExists, d.cbSingleTx, d.fJobs,
-		d.cbNoOwner, d.cbNoPriv,
-	} {
-		w.Draw(s)
-	}
-
-	d.drawStatus(s)
-	d.DrawSeparator(s)
-	active := -1
-	if d.ring.OnButtons() {
-		active = d.ring.BtnFocus
-	}
-	d.DrawButtons(s, restoreFormButtons, active)
-}
-
-// layoutForm positions the form's widgets. Show runs it so hit-testing works
-// before the first frame; Draw every frame, after a Relayout may have moved
-// the dialog.
-func (d *RestoreDialog) layoutForm() {
-	inner := d.InnerRect()
-	lx := inner.X + 1
-	row := inner.Y + 1
-	d.serverRowY = row
-	row += 2
-	d.fileLabelY = row
-	row++
-	d.fFile.SetBounds(lx, row)
-	d.btnBrowse.SetBounds(lx+d.fFile.Width()+3, row)
-	d.btnHistory.SetBounds(lx+d.fFile.Width()+3+d.btnBrowse.Width()+1, row)
-	row += 2
-	d.fTarget.SetBounds(lx, row)
-	row += 2
-	d.cbCreate.SetBounds(lx, row)
-	row++
-	d.cbClean.SetBounds(lx, row)
-	row++
-	d.cbIfExists.SetBounds(lx+4, row) // under --clean, which it qualifies
-	row++
-	d.cbSingleTx.SetBounds(lx, row)
-	cb := d.cbSingleTx.Bounds()
-	d.fJobs.SetBounds(cb.X+cb.W+3, row)
-	row++
-	d.cbNoOwner.SetBounds(lx, row)
-	row++
-	d.cbNoPriv.SetBounds(lx, row)
-	d.lastRowY = row
-}
-
-// drawStatus renders the status line, growing upward from the row above the
-// separator into the rows the form leaves free: pg_restore's errors and
-// Validate's command line both run to several lines.
-func (d *RestoreDialog) drawStatus(s tcell.Screen) {
-	st := theme.StyleDialog()
-	if d.statusErr {
-		st = theme.StyleDialogError()
-	}
-	inner := d.InnerRect()
-	w := inner.W - 2
-	lines := wrapMessage(d.status, w, d.ButtonRowY()-1-(d.lastRowY+2))
-	y := d.ButtonRowY() - 1 - len(lines)
-	for i, ln := range lines {
-		core.DrawTextClipped(s, inner.X+1, y+i, w, st, ln)
-	}
+	d.DrawContent(s)
+	drawFormStatus(s, d.FormDialog, d.status, d.statusErr)
+	d.DrawOverlay(s)
 }
 
 // restoreFormatNames are the inspect view's names of an archive's format.
@@ -153,7 +86,7 @@ func (d *RestoreDialog) drawInspect(s tcell.Screen) {
 			fmt.Sprintf("%5d %s", k.Count, strings.ToLower(k.Kind)))
 	}
 	d.DrawSeparator(s)
-	d.DrawButtons(s, restoreInspectButtons, d.btnFocus)
+	d.DrawButtonGroup(s)
 }
 
 // drawProgress renders the progress view from the running or finished task.
@@ -169,6 +102,6 @@ func (d *RestoreDialog) drawProgress(s tcell.Screen) {
 		return
 	}
 	d.DrawSeparator(s)
-	labels := d.progressButtons()
-	d.DrawButtons(s, labels, min(d.btnFocus, len(labels)-1))
+	syncProgressButtons(&d.ModalDialog, d.task, restoreCancelLabel, d.Hide)
+	d.DrawButtonGroup(s)
 }

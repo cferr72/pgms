@@ -47,16 +47,20 @@ delete an item here when done. Order is a suggestion.
   list/info/space/table-sizes` and (2026-12-17) the `object` and `script`
   groups whole, `data top/sample/profile/count/export`, `monitor
   sessions/blocking/waits/top-queries` and `security roles
-  list/role-members/permissions`.
+  list/role-members/permissions`; (2026-12-22) the write gate
+  (`internal/cli/cmd/write.go`), `monitor kill`, `security role
+  add-member/remove-member` and `security grant/revoke`.
   Still to port
   from gossms's `internal/cli`: `agent context`'s `--target-database`, with
   the first command that needs a privilege in a database it names; `query
   run`'s `--max-rows-affected` (needs the writes' targets checked for
   triggers and cascading foreign keys, as gossms's `checkWriteTargets`);
-  the writing groups (`monitor kill`, `data import`, `db set`, `db
+  the writing groups (`data import`, `db set`, `db
   create/drop`, `server
-  config set/reset` over ALTER SYSTEM and a reload, `maint`, `security
-  grant/revoke`, `security role add-member/remove-member`, cron jobs) with gossms's `write.go` gate and `--confirm`.
+  config set/reset` over ALTER SYSTEM and a reload, `maint`, cron jobs)
+  over that gate; `security grant/revoke` on parameters (pgmo reads no
+  parameter's ACL by name), large objects and `ALL … IN SCHEMA`, and default
+  privileges.
   Each command that needs a privilege beyond CONNECT adds its row to
   `permissionNeeds` (`internal/cli/cmd/agent.go`). gossms's
   `--continue-on-error` and `--statistics` are dropped (pgms stops at the
@@ -67,10 +71,6 @@ delete an item here when done. Order is a suggestion.
   `db log-usage` (no per-database files or log), `monitor querystore` (no
   Query Store), `monitor deadlocks` (only in the server log) and `security
   logins list/users list` (one kind of principal: `security roles list`).
-- **W16 tuikit changes (announce first, note impact on gossms, record in
-  `PLAN.md` § tuikit changes)**: `TypedConfirmDialog` option for DROP DATABASE
-  WITH (FORCE) (§ P8.7a); per-row lock in `ToggleGridRow` (§ P8.6, P8.7b); RadioBox
-  ↑/↓ stepping (§ P8.7c).
 - **W17 Smaller known gaps**: Windows-safe Validate command line quoting
   (§ P13.4); Backup/Restore extra switches (§ P13.3/P13.4); Max fetch rows inside a
   transaction (§ P9.5); user type names in `ColumnTypes` (§ P9.5); a psql meta-command
@@ -110,32 +110,13 @@ TLSv1.3. Left for the author to update (that file is preserved as is).
 
 ## Upstream drift
 
-Code copied from gossms (`PLAN.md` P7.2.4) and the gokit extraction (D11) drift from their source. The
+Code copied from gossms (`PLAN.md` P7.2.4) drifts from its source. The
 upstream check (`CLAUDE.md` § Upstream baseline) is how it is caught.
 
-**tuikit/gokit features reviewed 2026-12-10 and not yet adopted**: none
-left — the footer's Tab entry and too-small gating (gossms `a048389`) were
-ported 2026-12-15.
-
-**tuikit/gokit features reviewed 2026-12-15 and not yet adopted**
-(`PLAN.md` § Upstream sync log): none left — the wait hints, the tabbed
-role Details, hidden-row activation and the MC themes in Details were
-ported the same day.
-
-**For later phases** — built from the new baseline, so these come with the
-gossms code they read; listed so none is missed:
-
-- P9 (the executor's `4aae454`, `4326e0e`, `1ca0b10`, reviewed with P9.4,
-  are n/a: the session is pgmo's own connection, never a pool checkout,
-  and PostgreSQL has no `GO n`; the rest of P9's list, work list W6, was
-  closed 2026-12-16, `PLAN.md` § Upstream sync log): result-grid edges
-  (`bab00df`).
-- P15: Microsoft Store packaging (`a71a4d2`, `50d9512`, `cdf8461`,
-  `f8a1bd3`, `44b1146`, `00ba8e0`) only through P15.2.5. (`wintest.sh` env,
-  `36c62ca`, ported at P15.1.6.)
-- P16: every `internal/cli` commit (safety classification, parameters,
-  output escaping, response-file encodings), `56a219c`'s `readSQL` half
-  included (a script sent as read, its line endings unfolded).
+As of 2026-12-22 the baselines are gossms `df12c03` and tuikit `986533e`;
+later commits of both (gossms `b411c64` among them) are not reviewed. What was
+left unported from the reviewed range is under its feature's section below
+(§ P8.4c, § Found in W33).
 
 ## P7.2.4 leftovers: what the copied code waits for
 
@@ -183,8 +164,6 @@ P9's results and editor as in gossms.
   `connect_timeout` or a different port per host: `config.Connection` has none,
   so a connection string naming one is refused on the Connection String tab
   rather than dropped. A service entry may still set them; pgx applies them.
-- `pgms profile test <name>` (the Profile dialog's purpose) is P16's command
-  line; until then a profile name only labels the History row.
 - Object Explorer roots have no children until P8's tree; File > Disconnect
   acts on the selected root.
 - The Delete confirmation and History labels name a connection by
@@ -300,14 +279,25 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **The object view's definition does not wrap** until P9's Edit > Word
   Wrap (gossms's `toggleWordWrap` sets it on the editor too); it is
   highlighted since P9.2, as are the Properties Definition pages and the
-  New View/Routine query editors. Its mouse routing
-  (refresh button, click and right-click in the editor) is unit-tested
-  only: tmux sends no mouse events.
+  New View/Routine query editors.
 - **A dollar-quoted body is coloured as one string** (P9.2,
   `docs/decisions.md` § Highlighting): a function's code in the object
   view and Definition pages reads in the string colour. Colouring an
   `sql`/`plpgsql` body as code needs the lexer to lex inside the quote
   with a nested state the line cache carries; not attempted.
+- **No "Used by"** (gossms `a2567d8`, `97294eb`: a folder under each table,
+  view, function and procedure listing its dependents, each with its
+  definition). pgmo has the read (`Database.Dependents`), but it takes an OID
+  the tree's nodes do not carry and answers type and identity, not a node to
+  open: it needs its own node types, icons, loader and drill target. A
+  function's and procedure's Details therefore stay the definition alone.
+- **The tree and Details each read a listing** (gossms `db1ee42` shares one
+  Tables read between them, about 800 lines of leases). Not ported:
+  `decisions.md` § Object Explorer Details re-runs the tree's loaders has the
+  pane as fresh as its own fetch. The cost is a second Tables query when a
+  folder is expanded and selected.
+- **No composite Schema Details** (gossms `e486ee4`, `8953d7e` have one): a
+  schema is a leaf here and keeps its record.
 - **A relation's part folders re-read the whole part list** for a record
   (pgmo's part reads take no `ObjectFilter`, § P8.4 folder filter): one
   table's columns, cheap, but not narrowed.
@@ -426,10 +416,8 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 - **Menus**: Rename / Move to Schema / Delete are gated since P8.7a
   (`gatedObjectItem`), New since P8.7b (`newObjectEntries`).
-- **Member Of is gated as a page**: offered while the role may grant any
-  other role (ADMIN OPTION on one, or CREATEROLE before 16); a row for a
-  group it may not grant stays editable and the server refuses it. tuikit's
-  `ToggleGridRow` has no per-row lock.
+- **Member Of locks a row whose role the connected role may not grant**
+  (`lockUngrantable`; the page is read-only when it may grant none).
 - **A role created since the probe is unknown, so offered**, as is an object
   it owns; a server-node Refresh re-probes. Grants made since likewise reach
   the gate only after a Refresh.
@@ -449,11 +437,10 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P8.7a Delete, Rename, Move to Schema: what they leave out
 
-- **No DROP DATABASE … WITH (FORCE)**: pgMS closes its own idle pool on the
-  database (pgmo), and the server refuses while any other session is
-  connected (55006). The typed confirmation says so. pgmo has `Force`; a
-  checkbox beside the typed name needs tuikit's `TypedConfirmDialog` to take
-  an option.
+- **Force on Delete Database** (WITH (FORCE), never ticked when it opens)
+  signals the other sessions; it does not get past a prepared transaction, an
+  active logical slot or a subscription in the database, and a role that may
+  not signal them is refused by the server.
 - **What is withheld whatever the role holds** (`objectWithheld`): system
   objects and predefined roles, an extension's members (even their rename,
   which the server allows: the extension's scripts would name what is gone),
@@ -491,8 +478,8 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   refuses one the connected role is not a member of (16: with SET); the
   picker does not narrow to those.
 - **Member Of offers every role but `pg_database_owner`**; a row the role
-  may not grant is refused at OK (`RoleGrantor`), not locked in the grid
-  (tuikit's `ToggleGridRow` has no per-row lock, § P8.6). New Role's
+  may not grant is locked, and refused at OK (`RoleGrantor`) if the facts
+  were probed again since. New Role's
   memberships take the server's default options (16: INHERIT from the new
   role's Inherit, SET true); Role Properties' Member Of sets them per grant.
 - **The selection does not follow the created object** to its new node; the
@@ -510,10 +497,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P8.7c New dialogs on schemas and relations: what they leave out
 
-- **↑/↓ through a radio group changes its choice** (tuikit's `RadioBox`,
-  as goSSMS): stepping from New Policy's Name down to Roles passes Type
-  and leaves it Restrictive. Seen driving it; a tuikit change (announce
-  first) or a Select there would end it.
 - **An item list's grid row shows the detail rows' edits only once another
   row is selected**; OK and Script read the edited values (the form's
   commit), so only the grid lags.
@@ -727,6 +710,18 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   pgmo evicts it; those idle connections show on Processes with Idle
   Sessions on, as the monitor's own application name.
 
+## Found in W33 (2026-12-22)
+
+- **A held right button is resent to the panels.** gossms's `handleMouse`
+  drops a Button2 event while the button was already down (`24b9517`,
+  `a.events.LastButtons()&tcell.Button2 != 0`); W21 ported the event loop
+  without that gate. The four W33 panels hold their own gesture and are
+  unaffected; its test is
+  `TestPlanCompareAppRouteRightClickFallThroughAndResendGate`, ported here
+  without the App half.
+- **Topology with its details collapsed still draws their empty box**, over
+  the row above the help line (`DrawBox` on a zero-height `graphDetail`).
+
 ## P11.5 Top Queries: what it leaves out
 
 - **A window reaches back only as far as the panel has been open**: the
@@ -917,14 +912,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   Monitor does: seven short reads per tick, every 10 s by default.
 - **No history**: each reading replaces the last; lag over time would be
   an Activity Monitor–style collector.
-
-## gokit: two copies until gossms switches
-
-gokit (D11) was extracted from gossms `765e0891e2a3`; gossms still has its own
-`fileutil`, `textenc`, `textutil`, `export` and JSON/XML `format`. The author
-deferred gossms's switch (2026-12-02; `PLAN.md` § gossms switch to gokit,
-G1–G5). Until it happens, a fix in any of them has to land in both places.
-gokit also has no commits or tags yet, which the switch needs first.
 
 ## Packaging: .sql file association
 

@@ -107,6 +107,8 @@ type QueryPanel struct {
 	// this panel, "" when none; connectingDB the database it asked for.
 	connectingTo, connectingDB string
 	connectSource              *db.ServerConn
+	// connectRun owns the dial in flight: a newer dial or Close supersedes it.
+	connectRun latest
 	// profile is the saved profile conn was opened from, "" for none: the
 	// connection bar's name for the server.
 	profile string

@@ -3,6 +3,7 @@ package dashboard
 import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/tuikit/charts"
+	"github.com/radix29/tuikit/containers"
 	"github.com/radix29/tuikit/core"
 )
 
@@ -24,162 +25,65 @@ const IOLatencyUnavailableNote = "latency unavailable for this interval"
 // plus a row of panels; waits is full width since wait patterns need
 // horizontal history.
 //
-// r is normally HistoryCanvasW × HistoryCanvasH. A smaller rect loses the
-// sections and panels that don't fit, which is why the caller scrolls a viewport
-// rather than shrinking the rect. The returned hits give each chart's plot area
-// and what it plotted, so a click maps to a sample; they are in r's coordinates,
-// so a caller drawing off-screen must translate them as it does the pixels.
+// r is normally HistoryCanvasW × HistoryCanvasH. containers.ChartSections owns
+// stacking, clipping and which panel a narrow section keeps, so a caller
+// scrolls a viewport rather than shrinking the rect. The returned hits are the
+// plots as drawn, in r's coordinates.
 func DrawHistory(s tcell.Screen, r core.Rect, v HistoryView) []charts.PlotHit {
-	if r.W <= 0 || r.H <= 0 {
-		return nil
-	}
-	DrawHeader(s, core.Rect{X: r.X, Y: r.Y, W: r.W, H: historyHeaderH}, v.Header)
-
-	hits := make([]charts.PlotHit, 0, 12)
-	y := r.Y + historyHeaderH
-	y = historyActivity(s, r, y, v, &hits)
-	y = historyWaits(s, r, y, v, &hits)
-	y = historyIO(s, r, y, v, &hits)
-	historyCheckpoints(s, r, y, v, &hits)
-	return hits
+	return historySections(v).Draw(s, r)
 }
 
-// drawChart draws one overlaid history panel and records where its plot
-// landed.
-func drawChart(s tcell.Screen, panel core.Rect, title string, c charts.HistoryChart, hits *[]charts.PlotHit) {
-	inner := charts.DrawPanelTitle(s, panel, title)
-	plot, timeRow := c.DrawFrame(s, inner)
-	addHit(hits, title, plot, timeRow, c.Series)
-}
-
-// drawStackedChart draws one stacked history panel and records where its
-// plot landed.
-func drawStackedChart(s tcell.Screen, panel core.Rect, title string, c charts.StackedHistoryChart, hits *[]charts.PlotHit) {
-	inner := charts.DrawPanelTitle(s, panel, title)
-	plot, timeRow := c.DrawFrame(s, inner)
-	addHit(hits, title, plot, timeRow, c.Series)
-}
-
-// section draws one section's bar and returns the body rect under it plus
-// the row the next section starts on. A body past the bottom of r comes back
-// zero-sized, so panels drawn into it clip to nothing.
-func section(s tcell.Screen, r core.Rect, y, bodyH int, title string, kpis []charts.KPI) (core.Rect, int) {
-	if y < r.Bottom() {
-		// Guarded, not left to the helpers' clipping: a section bar is a filled
-		// row, so one past the bottom of r would stripe whatever lies below.
-		charts.DrawSectionBar(s, core.Rect{X: r.X, Y: y, W: r.W, H: sectionBarH}, title, kpis)
+func historySections(v HistoryView) containers.ChartSections {
+	overlaid := func(title string, series []charts.Series, scale charts.Scale) charts.Panel {
+		return charts.Panel{Title: title, Plot: charts.HistoryChart{
+			Series: series, Scale: scale, TimeLabel: v.Header.SampleTime, Interval: v.Interval,
+		}.DrawHit}
 	}
-	body := core.Rect{X: r.X, Y: y + sectionBarH, W: r.W, H: bodyH}
-	if body.Bottom() > r.Bottom() {
-		body.H = max(r.Bottom()-body.Y, 0)
+	stacked := func(title string, series []charts.Series, legendRows int) charts.Panel {
+		return charts.Panel{Title: title, Plot: charts.StackedHistoryChart{
+			Series: series, TimeLabel: v.Header.SampleTime, Interval: v.Interval, LegendRows: legendRows,
+		}.DrawHit}
 	}
-	return body, y + sectionBarH + bodyH
-}
-
-func historyActivity(s tcell.Screen, r core.Rect, y int, v HistoryView, hits *[]charts.PlotHit) int {
-	body, next := section(s, r, y, historyBodyH, "SERVER ACTIVITY", v.ActivityKPIs)
-	cols := splitColumns(body, 5)
-
-	// Stacked: the column height is every client session, the split how
-	// many are working.
-	// Two legend rows: four states do not fit one at this width.
-	drawStackedChart(s, cols[0], "SESSIONS", charts.StackedHistoryChart{
-		Series:     v.Sessions,
-		TimeLabel:  v.Header.SampleTime,
-		Interval:   v.Interval,
-		LegendRows: 2,
-	}, hits)
-	if len(cols) > 1 {
-		drawStackedChart(s, cols[1], "TRANSACTIONS/SEC", charts.StackedHistoryChart{
-			Series:    v.Transactions,
-			TimeLabel: v.Header.SampleTime,
-			Interval:  v.Interval,
-		}, hits)
+	auto := charts.Scale{}
+	return containers.ChartSections{
+		Header: headerBar(v.Header), HeaderRows: historyHeaderH,
+		Sections: []containers.ChartSection{
+			{
+				Title: "SERVER ACTIVITY", BodyRows: historyBodyH, KPIs: v.ActivityKPIs,
+				Panels: []charts.Panel{
+					// Stacked: the column height is every client session, the
+					// split how many are working. Two legend rows: four states
+					// do not fit one at this width.
+					stacked("SESSIONS", v.Sessions, 2),
+					stacked("TRANSACTIONS/SEC", v.Transactions, 0),
+					overlaid("CACHE HIT %", v.CacheHit, cacheHitScale),
+					overlaid("TUPLES/SEC", v.Tuples, auto),
+					overlaid("TEMP FILES MB/SEC", v.TempFiles, auto),
+				},
+			},
+			{
+				Title: "WAITS", BodyRows: historyBodyH, KPIs: v.WaitsKPIs,
+				Panels: []charts.Panel{stacked("ACTIVE SESSIONS BY WAIT TYPE", v.Waits, 1)},
+			},
+			{
+				Title: "DATA I/O", BodyRows: historyBodyH, KPIs: v.IOKPIs,
+				Panels: []charts.Panel{
+					overlaid("THROUGHPUT MB/SEC", v.IOThroughput, auto),
+					overlaid("LATENCY EST: MAY UNDERESTIMATE", v.IOLatency, auto),
+					overlaid("BLOCK LOOKUPS/SEC", v.BlockLookups, auto),
+				},
+			},
+			{
+				Title: "CHECKPOINTS / WAL", BodyRows: historyBodyH, KPIs: v.CheckpointKPIs,
+				Panels: []charts.Panel{
+					// Stacked: the height is every buffer written out, the split
+					// who wrote it; backends writing their own means neither
+					// writer kept up.
+					stacked("BUFFERS WRITTEN/SEC", v.BuffersWritten, 0),
+					overlaid("WAL MB/SEC", v.WAL, auto),
+					overlaid("WAL WRITES / SYNCS", v.WALWrites, auto),
+				},
+			},
+		},
 	}
-	if len(cols) > 2 {
-		drawChart(s, cols[2], "CACHE HIT %", charts.HistoryChart{
-			Series:    v.CacheHit,
-			Scale:     cacheHitScale,
-			TimeLabel: v.Header.SampleTime,
-			Interval:  v.Interval,
-		}, hits)
-	}
-	if len(cols) > 3 {
-		drawChart(s, cols[3], "TUPLES/SEC", charts.HistoryChart{
-			Series:    v.Tuples,
-			TimeLabel: v.Header.SampleTime,
-			Interval:  v.Interval,
-		}, hits)
-	}
-	if len(cols) > 4 {
-		drawChart(s, cols[4], "TEMP FILES MB/SEC", charts.HistoryChart{
-			Series:    v.TempFiles,
-			TimeLabel: v.Header.SampleTime,
-			Interval:  v.Interval,
-		}, hits)
-	}
-	return next
-}
-
-func historyWaits(s tcell.Screen, r core.Rect, y int, v HistoryView, hits *[]charts.PlotHit) int {
-	body, next := section(s, r, y, historyBodyH, "WAITS", v.WaitsKPIs)
-	drawStackedChart(s, body, "ACTIVE SESSIONS BY WAIT TYPE", charts.StackedHistoryChart{
-		Series:     v.Waits,
-		TimeLabel:  v.Header.SampleTime,
-		Interval:   v.Interval,
-		LegendRows: 1,
-	}, hits)
-	return next
-}
-
-func historyIO(s tcell.Screen, r core.Rect, y int, v HistoryView, hits *[]charts.PlotHit) int {
-	body, next := section(s, r, y, historyBodyH, "DATA I/O", v.IOKPIs)
-	cols := splitColumns(body, 3)
-
-	drawChart(s, cols[0], "THROUGHPUT MB/SEC", charts.HistoryChart{
-		Series:    v.IOThroughput,
-		TimeLabel: v.Header.SampleTime,
-		Interval:  v.Interval,
-	}, hits)
-	if len(cols) > 1 {
-		drawChart(s, cols[1], "LATENCY EST: MAY UNDERESTIMATE", charts.HistoryChart{
-			Series: v.IOLatency, TimeLabel: v.Header.SampleTime, Interval: v.Interval,
-		}, hits)
-	}
-	if len(cols) > 2 {
-		drawChart(s, cols[2], "BLOCK LOOKUPS/SEC", charts.HistoryChart{
-			Series:    v.BlockLookups,
-			TimeLabel: v.Header.SampleTime,
-			Interval:  v.Interval,
-		}, hits)
-	}
-	return next
-}
-
-func historyCheckpoints(s tcell.Screen, r core.Rect, y int, v HistoryView, hits *[]charts.PlotHit) int {
-	body, next := section(s, r, y, historyBodyH, "CHECKPOINTS / WAL", v.CheckpointKPIs)
-	cols := splitColumns(body, 3)
-
-	// Stacked: the height is every buffer written out, the split who wrote
-	// it; backends writing their own means neither writer kept up.
-	drawStackedChart(s, cols[0], "BUFFERS WRITTEN/SEC", charts.StackedHistoryChart{
-		Series:    v.BuffersWritten,
-		TimeLabel: v.Header.SampleTime,
-		Interval:  v.Interval,
-	}, hits)
-	if len(cols) > 1 {
-		drawChart(s, cols[1], "WAL MB/SEC", charts.HistoryChart{
-			Series:    v.WAL,
-			TimeLabel: v.Header.SampleTime,
-			Interval:  v.Interval,
-		}, hits)
-	}
-	if len(cols) > 2 {
-		drawChart(s, cols[2], "WAL WRITES / SYNCS", charts.HistoryChart{
-			Series:    v.WALWrites,
-			TimeLabel: v.Header.SampleTime,
-			Interval:  v.Interval,
-		}, hits)
-	}
-	return next
 }

@@ -22,9 +22,9 @@ import (
 	"github.com/radix29/pgms/internal/config"
 )
 
-// connectTimeout bounds one connection attempt per host (dial, TLS, login,
-// pgmo's version read). Written into the options as connect_timeout too, so
-// the driver's limit agrees.
+// connectTimeout bounds one connection attempt per host (dial, TLS, login),
+// as connect_timeout. pgmo's version read after it is bounded by Connect's
+// ctx alone.
 const connectTimeout = 30 * time.Second
 
 // Role says what a connection is for, which decides the application_name it
@@ -78,7 +78,7 @@ type ServerConn struct {
 }
 
 // Connect opens a connection for role. Cancelling ctx aborts the attempt in
-// flight; connectTimeout applies per host too. ctx covers only the attempt:
+// flight; connectTimeout applies per host. ctx covers only the attempt:
 // the connection lives until Close.
 //
 // A Custom Properties entry Connect would refuse fails here, before

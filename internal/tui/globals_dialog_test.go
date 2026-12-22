@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/dump"
@@ -78,7 +79,7 @@ func TestGlobalsFormRules(t *testing.T) {
 	if d.cbNoPasswd.Checked() || !d.cbNoPasswd.Enabled() || d.mustOmitPasswords {
 		t.Errorf("unprobed: passwords box checked %v, enabled %v", d.cbNoPasswd.Checked(), d.cbNoPasswd.Enabled())
 	}
-	d.ddContents.SetSelected(int(dump.GlobalsTablespaces))
+	d.contentsChoice.Select(dump.GlobalsTablespaces)
 	d.applyRules()
 	if d.cbNoPasswd.Enabled() {
 		t.Error("tablespaces alone: passwords box enabled")
@@ -102,7 +103,7 @@ func TestGlobalsFormRules(t *testing.T) {
 func TestGlobalsValidate(t *testing.T) {
 	sc, _ := opFake(t)
 	_, d, runs := globalsFixture(t, sc)
-	d.ddContents.SetSelected(int(dump.GlobalsRoles))
+	d.contentsChoice.Select(dump.GlobalsRoles)
 	d.cbNoPasswd.SetChecked(true)
 	d.cbNoPriv.SetChecked(true)
 	d.validate()
@@ -162,7 +163,7 @@ func TestGlobalsStartRunsATask(t *testing.T) {
 	if isErr || msg != "Backup completed successfully: 3.0 KB written." {
 		t.Errorf("done message %q", msg)
 	}
-	d.doProgressButton()
+	d.HandleKey(key(tcell.KeyEnter))
 	if d.Visible() {
 		t.Error("Close left the dialog open")
 	}

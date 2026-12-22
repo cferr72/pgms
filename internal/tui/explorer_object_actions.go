@@ -47,9 +47,17 @@ func (a *App) deleteObject(node *explorerNode) {
 // takes, so it is asked each time, never remembered (DropOptions.Cascade is
 // never a default).
 func (a *App) confirmDeleteObjects(sc *db.ServerConn, objs []nodeData, after func()) {
+	a.confirmDeleteObjectsWhen(sc, objs, after, func() bool { return true })
+}
+
+// confirmDeleteObjectsWhen is confirmDeleteObjects for objs taken from a list
+// that can be re-read under the question: valid is asked before it is put and
+// again once answered, and an answer about rows no longer shown does nothing
+// (gossms 8a3071a).
+func (a *App) confirmDeleteObjectsWhen(sc *db.ServerConn, objs []nodeData, after func(), valid func() bool) {
 	// Re-checked here rather than trusted from the menu: this function issues
 	// the DROP, so the guarantee belongs here.
-	if len(objs) == 0 || !a.requireConn(sc) {
+	if len(objs) == 0 || !valid() || !a.requireConn(sc) {
 		return
 	}
 	ops := make([]*objectOp, len(objs))
@@ -61,6 +69,13 @@ func (a *App) confirmDeleteObjects(sc *db.ServerConn, objs []nodeData, after fun
 		ops[i] = op
 	}
 	answered := func(ans dialogs.ConfirmAnswer, cascade bool) {
+		if ans != dialogs.ConfirmYes && ans != dialogs.ConfirmScript {
+			return
+		}
+		if !isConnected(sc) || !valid() {
+			a.setStatus("The list changed; select the objects again.")
+			return
+		}
 		switch ans {
 		case dialogs.ConfirmYes:
 			a.runDeletes(sc, objs, ops, cascade, after)
@@ -77,9 +92,7 @@ func (a *App) confirmDeleteObjects(sc *db.ServerConn, objs []nodeData, after fun
 		}
 		title := "Delete " + op.noun
 		if op.typed {
-			a.confirmTypedDialog().ShowTypedConfirmScript(title, msg, n.Name, func(ans dialogs.ConfirmAnswer) {
-				answered(ans, false)
-			})
+			a.confirmTypedDialog().ShowTypedConfirmScriptOption(title, msg, n.Name, op.cascadeLabel, false, answered)
 			return
 		}
 		a.confirmDialog().ShowConfirmScript(title, msg, op.cascadeLabel, false, answered)
@@ -334,16 +347,25 @@ func renamedKey(n nodeData, newName string) nodeKey {
 // System schemas are left out; a schema the role may not CREATE in is the
 // server's to refuse.
 func (a *App) moveObjectToSchema(node *explorerNode) {
+	a.schemaMoveRun.Abandon()
 	d := node.data
 	op := objectOpFor(d)
 	sc := resolveConn(node)
 	if op == nil || op.move == nil || !objectAllowed(sc, d, actionMove) || !a.requireConn(sc) {
 		return
 	}
+	if !schemaMoveSourceLive(sc, node, d) {
+		return
+	}
+	ctx, seq := a.schemaMoveRun.BeginTimeout(sc.Server.Context(), childFetchTimeout)
+	valid := func() bool { return a.schemaMoveRun.Current(seq) && schemaMoveSourceLive(sc, node, d) }
+	// Where the object is now, not where the selection is once the list lands.
+	x, y, ok := a.explorer.SelectionAnchor()
+	if !ok {
+		x, y = 0, 0
+	}
 	a.setStatus(fmt.Sprintf("Reading schemas in %s...", pgsql.QuoteIdent(d.DBName)))
-	a.safego("listing schemas", func() {
-		ctx, cancel := context.WithTimeout(sc.Server.Context(), childFetchTimeout)
-		defer cancel()
+	a.safegoRepair("listing schemas", func() { a.schemaMoveRun.Done(seq) }, func() {
 		user := false
 		schemas, err := dbOf(sc, d).Schemas(ctx, pgmo.ObjectFilter{System: &user})
 		var names []string
@@ -353,6 +375,15 @@ func (a *App) moveObjectToSchema(node *explorerNode) {
 			}
 		}
 		a.postAndWake(func() {
+			if !a.schemaMoveRun.Done(seq) || !valid() {
+				return
+			}
+			// The list must not open over what the user opened meanwhile.
+			a.modals.Sync()
+			if a.overlaySnapshot() != (overlayStack{}) {
+				a.schemaMoveRun.Abandon()
+				return
+			}
 			if err != nil {
 				a.setStatus(fmt.Sprintf("Could not list schemas: %v", displayError(err)))
 				return
@@ -365,12 +396,8 @@ func (a *App) moveObjectToSchema(node *explorerNode) {
 			items := make([]controls.MenuItem, 0, len(names))
 			for _, name := range names {
 				items = append(items, controls.MenuItem{Label: name, Action: func() {
-					a.confirmMoveToSchema(sc, node, op, name)
+					a.confirmMoveToSchema(sc, node, op, name, valid)
 				}})
-			}
-			x, y, ok := a.explorer.SelectionAnchor()
-			if !ok {
-				x, y = 0, 0
 			}
 			a.setStatus("")
 			a.contextMenu.Show(x, y+1, items)
@@ -378,16 +405,35 @@ func (a *App) moveObjectToSchema(node *explorerNode) {
 	})
 }
 
+// schemaMoveSourceLive reports whether node, and every node above it, is
+// still the tree's, names the object d did, and is on sc, still open. UI
+// goroutine only.
+func schemaMoveSourceLive(sc *db.ServerConn, node *explorerNode, d nodeData) bool {
+	if node.data.key() != d.key() || resolveConn(node) != sc || !isConnected(sc) {
+		return false
+	}
+	for n := node; n != nil; n = n.Parent {
+		if n.Retired() {
+			return false
+		}
+	}
+	return true
+}
+
 // confirmMoveToSchema asks before the move: what names the object by its old
 // schema — a function body, a search_path-less query — stops finding it.
-// Views and defaults follow it, holding its OID.
-func (a *App) confirmMoveToSchema(sc *db.ServerConn, node *explorerNode, op *objectOp, target string) {
+// Views and defaults follow it, holding its OID. valid says the pick still
+// stands, asked before the question and once it is answered.
+func (a *App) confirmMoveToSchema(sc *db.ServerConn, node *explorerNode, op *objectOp, target string, valid func() bool) {
+	if !valid() {
+		return
+	}
 	name := objectDataName(node.data)
 	a.confirmDialog().ShowConfirm("Move to Schema",
 		fmt.Sprintf("Move %s %s into schema %s? Code naming it by its old schema stops finding it.",
 			lowerNoun(op), name, pgsql.QuoteIdent(target)),
 		func(confirmed bool) {
-			if !confirmed {
+			if !confirmed || !valid() {
 				return
 			}
 			data, folder := node.data, node.listingParent()

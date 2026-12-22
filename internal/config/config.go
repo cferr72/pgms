@@ -216,6 +216,30 @@ type Connection struct {
 	sealed string
 }
 
+// UnmarshalJSON decodes a connection, a wrongly typed field losing only
+// itself: c is assigned before the error is returned, and encoding/json
+// carries on with the next connection. A max_allow of the wrong type becomes
+// AllowRead rather than "", which would lift the ceiling to AllowAdmin.
+func (c *Connection) UnmarshalJSON(data []byte) error {
+	type fields Connection // without this method
+	var w fields
+	err := json.Unmarshal(data, &w)
+	if err != nil {
+		if !isTypeError(err) {
+			return err
+		}
+		var raw struct {
+			MaxAllow any `json:"max_allow"`
+		}
+		_ = json.Unmarshal(data, &raw) // data parses: only its types are wrong
+		if _, isString := raw.MaxAllow.(string); raw.MaxAllow != nil && !isString {
+			w.MaxAllow = AllowRead
+		}
+	}
+	*c = Connection(w)
+	return err
+}
+
 // ConnectionName builds "host,port,database,user", the prefix of a saved
 // connection's generated name. Port 0 is spelled DefaultPort.
 func ConnectionName(host string, port int, database, user string) string {
@@ -478,15 +502,20 @@ var keepCorrupt = fileutil.KeepCorrupt
 // parseConfig decodes config.json's bytes, settings clamped, passwords still
 // sealed.
 //
-// Unparseable bytes are kept aside by fileutil.KeepCorrupt before the config
-// starts empty. The error is non-nil only when that copy failed: the bytes then
-// exist nowhere else, and the caller must not write over path.
+// Bytes that don't decode cleanly are kept aside by fileutil.KeepCorrupt: the
+// config then starts empty (unparseable) or with the bad values defaulted (a
+// wrongly typed field, see decodeConfig), and the next Save rewrites the file
+// without the original bytes. The error is non-nil only when that copy failed:
+// the bytes then exist nowhere else, and the caller must not write over path.
 func parseConfig(path string, data []byte) (*Config, error) {
 	cfg, err := decodeConfig(data)
 	var keepErr error
 	if err != nil {
 		if kept, kerr := keepCorrupt(path, data, time.Now()); kerr != nil {
 			keepErr = fmt.Errorf("%s did not parse (%v) and could not be kept aside: %w", path, err, kerr)
+		} else if isTypeError(err) {
+			log.Printf("config: %s has a wrongly typed value (%v); using the default "+
+				"for it, the rest loaded; original kept as %s", path, err, kept)
 		} else {
 			log.Printf("config: %s did not parse (%v); kept as %s", path, err, kept)
 		}
@@ -494,12 +523,25 @@ func parseConfig(path string, data []byte) (*Config, error) {
 	return cfg, keepErr
 }
 
-// decodeConfig is parseConfig without the corrupt-file copy: bytes that do
-// not parse give an empty, clamped Config and the error.
+// isTypeError reports whether a config decode error is only a wrongly typed
+// value: encoding/json then skips that value and decodes everything else.
+func isTypeError(err error) bool {
+	_, ok := errors.AsType[*json.UnmarshalTypeError](err)
+	return ok
+}
+
+// decodeConfig is parseConfig without the corrupt-file copy, returning the
+// decode error. Bytes that do not parse give an empty, clamped Config.
+//
+// A wrongly typed value (an older or newer build, a hand edit) is not a parse
+// failure: encoding/json zeroes just that value and decodes the rest, and the
+// partial Config is kept, its settings clamped below. Discarding it made one
+// bad setting hide every saved connection, and the next Save wrote the file
+// back without them (gossms 362b839).
 func decodeConfig(data []byte) (*Config, error) {
 	cfg := new(Config)
 	err := json.Unmarshal(data, cfg)
-	if err != nil {
+	if err != nil && !isTypeError(err) {
 		cfg = new(Config)
 	}
 	if cfg.MaxCellLength <= 0 {
@@ -607,7 +649,8 @@ func deepCopy(v reflect.Value) reflect.Value {
 }
 
 // mergeSettings copies into dst every setting cur changed since base (all
-// exported fields but Connections), by reflection like settingsSnapshot.
+// exported fields but Connections), by reflection like settingsSnapshot. A map
+// merges entry by entry (gossms 8a3071a).
 func mergeSettings(cur, base, dst *Config) {
 	if base == nil {
 		base = new(Config)
@@ -618,9 +661,33 @@ func mergeSettings(cur, base, dst *Config) {
 		if f := t.Field(i); !f.IsExported() || f.Name == "Connections" {
 			continue
 		}
-		if !reflect.DeepEqual(cv.Field(i).Interface(), bv.Field(i).Interface()) {
-			dv.Field(i).Set(cv.Field(i))
+		c, b, d := cv.Field(i), bv.Field(i), dv.Field(i)
+		if reflect.DeepEqual(c.Interface(), b.Interface()) {
+			continue
 		}
+		if c.Kind() != reflect.Map {
+			d.Set(deepCopy(c))
+			continue
+		}
+		// Only our edits and deletions win, not an unrelated entry still in
+		// our stale snapshot.
+		merged := deepCopy(d)
+		for _, key := range b.MapKeys() {
+			if !c.MapIndex(key).IsValid() && !merged.IsNil() {
+				merged.SetMapIndex(key, reflect.Value{})
+			}
+		}
+		for _, key := range c.MapKeys() {
+			value, before := c.MapIndex(key), b.MapIndex(key)
+			if before.IsValid() && reflect.DeepEqual(value.Interface(), before.Interface()) {
+				continue
+			}
+			if merged.IsNil() {
+				merged = reflect.MakeMap(c.Type())
+			}
+			merged.SetMapIndex(key, deepCopy(value))
+		}
+		d.Set(merged)
 	}
 }
 

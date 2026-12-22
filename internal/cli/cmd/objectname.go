@@ -211,6 +211,10 @@ func cutArgs(s string) (name string, args []string, hasArgs bool, err error) {
 // routineKinds are the kinds an argument list picks an overload of.
 var routineKinds = []string{kindFunction, kindProcedure, kindAggregate}
 
+// ambiguousKindHint is the hint for a name two objects of different kinds or
+// schemas have; a command without --type says it its own way.
+const ambiguousKindHint = "Name the schema (schema.name), or the kind with --type."
+
 // maxSuggestions caps the similar names a NOT_FOUND hint offers.
 const maxSuggestions = 5
 
@@ -272,7 +276,7 @@ func resolveObjectOf(ctx context.Context, dbase *pgmo.Database, n ObjectName, ki
 			triggers++
 		}
 	}
-	hint := "Name the schema (schema.name), or the kind with --type."
+	hint := ambiguousKindHint
 	switch len(found) {
 	case routines:
 		hint = "Give the overload's argument types: name(int, text), as listed."

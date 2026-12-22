@@ -35,6 +35,15 @@ func (p *QueryPanel) executeGenerated(text string) {
 	if p.editor.Text() != text {
 		return
 	}
+	if p.resultsMode == ResultsModeFile {
+		// The run would open a file prompt, which must not take over a dialog,
+		// tab or Object Explorer the user moved to meanwhile (gossms 31516bc).
+		a := p.app
+		a.modals.Sync()
+		if !a.panels.Focused() || a.panels.ActivePanel() != p || a.overlaySnapshot() != (overlayStack{}) {
+			return
+		}
+	}
 	p.editor.CloseCompletion()
 	p.runQuery(text, query.Origin{})
 }
@@ -126,6 +135,8 @@ func (p *QueryPanel) Reconnect() {
 // Close cancels a run in flight and ends the panel's session and
 // connection (layout.Disposable); App.closePanelAt calls it.
 func (p *QueryPanel) Close() {
+	p.connectRun.Abandon()
+	p.connectingTo, p.connectingDB, p.connectSource = "", "", nil
 	if p.executing && p.cancel != nil {
 		p.cancel()
 	}
@@ -178,9 +189,10 @@ func (p *QueryPanel) endTransaction(commit bool, then func()) {
 	p.app.safegoRepair("ending a query window's transaction", p.execPanicked, func() {
 		defer cancel()
 		err := sess.EndTransaction(ctx, commit)
-		state := sess.State()
 		// A ROLLBACK undoes a SET made inside the block.
 		settings, read := sess.Settings()
+		// After the read, which fails a block still open if it fails.
+		state := sess.State()
 		lost := sess.Lost()
 		p.app.postAndWake(func() {
 			p.executing, p.ending = false, ""

@@ -12,6 +12,7 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/topology"
+	"github.com/radix29/tuikit/containers"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/layout"
@@ -40,6 +41,12 @@ type topologyDisplayRow struct {
 	detailLines         []string
 }
 
+// topologyReading is one collection pass's outcome, as receive takes it.
+type topologyReading struct {
+	snapshot topology.Snapshot
+	err      error
+}
+
 // TopologyDashboard samples only the explicitly selected registered sessions.
 // It owns its refresh context but borrows every ServerConn from App.
 type TopologyDashboard struct {
@@ -61,33 +68,37 @@ type TopologyDashboard struct {
 	graphDetail                                                         core.Rect
 	graphCanvas                                                         core.Rect
 	graphViewport                                                       core.Viewport
-	viewportPress                                                       core.PressLatch
-	detailCollapsed                                                     bool
-	maximized                                                           bool
-	detailHeight                                                        int
-	view                                                                int // 0 topology, 1 observations, 2 diagnostics
-	diagnosticFilter                                                    string
-	detailOffset                                                        int
-	detailKey                                                           string
-	treeItems                                                           map[int]*topologyTreeItem
-	treeRows                                                            map[int]topologyDisplayRow
-	treeExpanded                                                        map[string]bool
-	selectedTree                                                        string
-	bounds                                                              core.Rect
-	modeSelect                                                          bool
-	filterEditing                                                       bool
-	filterText                                                          string
-	filterBefore                                                        string
-	closed                                                              atomic.Bool
-	ctx                                                                 context.Context
-	cancel                                                              context.CancelFunc
-	cancelPass                                                          context.CancelFunc
-	collecting                                                          bool
-	snapshot                                                            topology.Snapshot
-	hasSnapshot                                                         bool
-	err                                                                 error
-	rows                                                                []topologyDisplayRow
-	stale                                                               bool
+	// panes routes focus, keys and mouse to the view on screen
+	// (topology_panes.go); deferred is a pass that finished during a gesture
+	// or under a popup (receive).
+	panes            containers.Panes[topologyZone]
+	deferred         *topologyReading
+	detailCollapsed  bool
+	maximized        bool
+	detailHeight     int
+	view             int // 0 topology, 1 observations, 2 diagnostics
+	diagnosticFilter string
+	detailOffset     int
+	detailKey        string
+	treeItems        map[int]*topologyTreeItem
+	treeRows         map[int]topologyDisplayRow
+	treeExpanded     map[string]bool
+	selectedTree     string
+	bounds           core.Rect
+	modeSelect       bool
+	filterEditing    bool
+	filterText       string
+	filterBefore     string
+	closed           atomic.Bool
+	ctx              context.Context
+	cancel           context.CancelFunc
+	cancelPass       context.CancelFunc
+	collecting       bool
+	snapshot         topology.Snapshot
+	hasSnapshot      bool
+	err              error
+	rows             []topologyDisplayRow
+	stale            bool
 }
 
 func NewTopologyDashboard(app *App) *TopologyDashboard {
@@ -122,6 +133,7 @@ func NewTopologyDashboard(app *App) *TopologyDashboard {
 			d.refreshTopologyTree()
 		}
 	}
+	d.bindPanes()
 	d.refreshRegistrations(nil)
 	d.newRegistrations = 0
 	d.showSelectionRows()
@@ -373,33 +385,56 @@ func (d *TopologyDashboard) beginCollection() {
 		snapshot, err := d.collector.Refresh(ctx, connections)
 		cancel()
 		d.app.postAndWake(func() {
-			if d.closed.Load() || !d.app.panelHosted(d) {
-				return
-			}
-			d.collecting = false
-			d.cancelPass = nil
-			d.err = err
-			if err != nil {
-				if d.hasSnapshot {
-					d.snapshot = markTopologySnapshotStale(d.snapshot, err)
-					d.stale = true
-					d.refreshTopologyRows()
-					d.grid.SetStatus("Refresh failed; last sample is stale: " + firstErrorLine(err.Error()))
-				} else {
-					d.refreshTopologyRows()
-					d.grid.SetStatus("Collection failed: " + firstErrorLine(err.Error()))
-				}
-				return
-			}
-			if d.hasSnapshot {
-				snapshot = topology.MarkUnobservedAsStale(d.snapshot, snapshot)
-			}
-			d.snapshot, d.hasSnapshot = snapshot, true
-			d.pruneTopologyLabels()
-			d.stale = false
-			d.refreshTopologyRows()
+			d.receive(topologyReading{snapshot, err})
 		})
 	}()
+}
+
+// receive installs a finished pass, or holds it while a mouse gesture or an
+// open popup owns the rows it would replace (gossms 3ae4024): the held motion
+// would become a press on the new rows, the popup act on another one. The
+// pass counts as collecting until then.
+func (d *TopologyDashboard) receive(r topologyReading) {
+	if d.closed.Load() || !d.app.panelHosted(d) {
+		return
+	}
+	if d.panes.Held() || d.OverlayActive() {
+		d.deferred = &r
+		return
+	}
+	d.deferred = nil
+	d.collecting = false
+	d.cancelPass = nil
+	d.err = r.err
+	if err := r.err; err != nil {
+		if d.hasSnapshot {
+			d.snapshot = markTopologySnapshotStale(d.snapshot, err)
+			d.stale = true
+			d.refreshTopologyRows()
+			d.grid.SetStatus("Refresh failed; last sample is stale: " + firstErrorLine(err.Error()))
+		} else {
+			d.refreshTopologyRows()
+			d.grid.SetStatus("Collection failed: " + firstErrorLine(err.Error()))
+		}
+		return
+	}
+	snapshot := r.snapshot
+	if d.hasSnapshot {
+		snapshot = topology.MarkUnobservedAsStale(d.snapshot, snapshot)
+	}
+	d.snapshot, d.hasSnapshot = snapshot, true
+	d.pruneTopologyLabels()
+	d.stale = false
+	d.refreshTopologyRows()
+}
+
+// routed hands an event's outcome back, installing a held pass once the
+// gesture and the popup that held it have both ended.
+func (d *TopologyDashboard) routed(handled bool) bool {
+	if d.deferred != nil {
+		d.receive(*d.deferred)
+	}
+	return handled
 }
 
 // Keep historical labels while the corresponding observation is retained.
@@ -500,7 +535,7 @@ func (d *TopologyDashboard) refreshTopologyRows() {
 		status = "Collection in progress…"
 	}
 	if d.err != nil {
-		status = "Partial collection: " + firstErrorLine(d.err.Error())
+		status = "Collection failed: " + firstErrorLine(d.err.Error())
 	}
 	d.grid.SetStatus(status)
 	d.refreshTopologyTree()
@@ -952,10 +987,18 @@ func (d *TopologyDashboard) selectedDetail() topologyDisplayRow {
 	return topologyDisplayRow{}
 }
 
-func (d *TopologyDashboard) Title() string  { return "Replication Topology" }
-func (d *TopologyDashboard) SetActive(bool) {}
+func (d *TopologyDashboard) Title() string { return "Replication Topology" }
+
+// SetActive marks this panel focused (Activatable interface): its title and
+// the view on screen light up.
+func (d *TopologyDashboard) SetActive(v bool) { d.panes.Focus(v) }
+
+// CancelMouseDrag implements core.DragCanceller.
+func (d *TopologyDashboard) CancelMouseDrag() { d.panes.CancelMouseDrag() }
+
 func (d *TopologyDashboard) SetBounds(x, y, w, h int) {
 	d.bounds = core.Rect{X: x, Y: y, W: w, H: h}
+	d.panes.SetBounds(x, y, w, h)
 	header := 4
 	if d.modeSelect {
 		d.grid.SetBounds(x, y+2, w, max(1, h-2))
@@ -988,6 +1031,7 @@ func (d *TopologyDashboard) DrawContent(s tcell.Screen) {
 	if d.bounds.W <= 0 || d.bounds.H <= 0 {
 		return
 	}
+	d.panes.Sync() // a view switched since the last event takes the focus
 	core.FillRect(s, d.bounds, ' ', theme.StylePanel())
 	var title, help string
 	if d.modeSelect {
@@ -999,7 +1043,7 @@ func (d *TopologyDashboard) DrawContent(s tcell.Screen) {
 		} else if d.stale {
 			title += "  ·  STALE SAMPLE"
 		} else if d.err != nil {
-			title += "  ·  PARTIAL: " + firstErrorLine(d.err.Error())
+			title += "  ·  COLLECTION FAILED: " + firstErrorLine(d.err.Error())
 		}
 		help = "Ctrl+W close · ↑↓ select · PgUp/Dn/Home/End · wheel/bar drag · ←→ expand · M max · [ ] details · F5 · S subset · V view"
 		if d.useTreeFallback() {
@@ -1012,7 +1056,7 @@ func (d *TopologyDashboard) DrawContent(s tcell.Screen) {
 			help = "Filter: " + d.filterText + "_  Enter apply · Esc cancel"
 		}
 	}
-	core.DrawTextClipped(s, d.bounds.X+1, d.bounds.Y, max(0, d.bounds.W-2), theme.StyleTitleActive(), title)
+	layout.DrawTitleBar(s, d.bounds, title, d.panes.Focused(), "")
 	if d.modeSelect {
 		core.DrawTextClipped(s, d.bounds.X+1, d.bounds.Y+1, max(0, d.bounds.W-2), theme.StyleStatusBar(), help)
 		d.grid.Draw(s)
@@ -1047,11 +1091,12 @@ func (d *TopologyDashboard) DrawContent(s tcell.Screen) {
 		status += fmt.Sprintf(" · offset %d,%d", d.graphViewport.X, d.graphViewport.Y)
 		core.DrawTextClipped(s, d.bounds.X+1, d.bounds.Y+3, d.bounds.W-2, theme.StyleTitleActive(), status)
 	}
-	if d.view != 0 {
+	switch d.shownZone() {
+	case topologyGridZone:
 		d.grid.Draw(s)
-	} else if d.useTreeFallback() {
+	case topologyTreeZone:
 		d.tree.Draw(s)
-	} else {
+	default:
 		d.drawTopologyGraph(s)
 	}
 	core.DrawBox(s, d.graphDetail, theme.StylePanel())
@@ -1102,10 +1147,25 @@ func (d *TopologyDashboard) drawTopologyDetails(s tcell.Screen, rect core.Rect) 
 		lineY++
 	}
 }
-func (d *TopologyDashboard) DrawOverlay(tcell.Screen) {}
-func (d *TopologyDashboard) OverlayActive() bool      { return false }
+
+// DrawOverlay draws the grid's hover preview of a clipped value, and a popup
+// were one open (layout.LayeredPanel).
+func (d *TopologyDashboard) DrawOverlay(s tcell.Screen) { d.panes.DrawOverlay(s) }
+
+// OverlayActive implements layout.OverlayPanel.
+func (d *TopologyDashboard) OverlayActive() bool { return d.panes.OverlayActive() }
+
+// FocusedClipboardTarget implements core.ClipboardHost: the grid while it is
+// on screen; the graph and the tree have nothing to copy.
+func (d *TopologyDashboard) FocusedClipboardTarget() core.ClipboardTarget {
+	return d.panes.FocusedClipboardTarget()
+}
 
 func (d *TopologyDashboard) HandleKey(ev *tcell.EventKey) bool {
+	// An open grid popup takes every key.
+	if d.OverlayActive() {
+		return d.routed(d.panes.HandleKey(ev))
+	}
 	if d.filterEditing {
 		switch ev.Key() {
 		case tcell.KeyEscape:
@@ -1146,6 +1206,11 @@ func (d *TopologyDashboard) HandleKey(ev *tcell.EventKey) bool {
 			return true
 		}
 		if ev.Key() == tcell.KeyRune && ev.Str() == " " {
+			// Never a row the panel is too short to show.
+			if !rdGridHasDataSpace(d.grid.Bounds()) {
+				d.app.setStatus("Enlarge the panel to choose connections")
+				return true
+			}
 			d.toggleSelectedRow()
 			return true
 		}
@@ -1153,7 +1218,7 @@ func (d *TopologyDashboard) HandleKey(ev *tcell.EventKey) bool {
 			d.beginCollection()
 			return true
 		}
-		return d.grid.HandleKey(ev)
+		return d.panes.HandleKey(ev)
 	}
 	if ev.Modifiers()&tcell.ModCtrl != 0 {
 		switch ev.Key() {
@@ -1229,21 +1294,25 @@ func (d *TopologyDashboard) HandleKey(ev *tcell.EventKey) bool {
 			return true
 		}
 	}
-	if d.view != 0 {
-		return d.grid.HandleKey(ev)
-	}
-	if d.useTreeFallback() {
-		return d.tree.HandleKey(ev)
-	}
-	return d.handleGraphKey(ev)
+	return d.panes.HandleKey(ev)
 }
+
+// HandleMouse routes a press to what is under it; the rest of the gesture
+// follows the press (Panes), so a drag that wanders neither presses a counter
+// or tab it crosses nor starts a selection in the grid (gossms 91a6135).
 func (d *TopologyDashboard) HandleMouse(ev *tcell.EventMouse) bool {
-	if d.viewportPress.Release(ev) {
-		return d.graphViewport.Release()
+	if handled, done := d.panes.Intercept(ev); done {
+		return d.routed(handled)
 	}
-	if d.modeSelect {
-		return d.grid.HandleMouse(ev)
+	if !d.modeSelect && d.pressChrome(ev) {
+		d.panes.Claim(ev)
+		return true
 	}
+	return d.panes.Dispatch(ev)
+}
+
+// pressChrome handles a press on the summary's counters or the view tabs.
+func (d *TopologyDashboard) pressChrome(ev *tcell.EventMouse) bool {
 	x, y := ev.Position()
 	if ev.Buttons()&tcell.Button1 != 0 && y == d.bounds.Y+2 {
 		summary := d.topologySummary()
@@ -1260,45 +1329,39 @@ func (d *TopologyDashboard) HandleMouse(ev *tcell.EventMouse) bool {
 			}
 		}
 	}
-	if ev.Buttons()&tcell.Button1 != 0 && d.topologyTabs().TabAt(x, y) == 2 {
+	tabs := d.topologyTabs()
+	if ev.Buttons()&tcell.Button1 != 0 && tabs.TabAt(x, y) == 2 {
 		d.showDiagnostics("")
 		return true
 	}
-	if d.topologyTabs().HandleMouse(ev) {
+	return tabs.HandleMouse(ev)
+}
+
+// pressGraph scrolls the graph by its bars or the wheel, and selects the tile
+// pressed.
+func (d *TopologyDashboard) pressGraph(ev *tcell.EventMouse) bool {
+	if ev.Buttons() == tcell.Button1 && d.graphViewport.HandleScrollbars(ev, true) {
 		return true
 	}
-	if d.view != 0 {
-		return d.grid.HandleMouse(ev)
+	if wheel, _ := d.graphViewport.Wheel(ev, core.WheelCells, core.WheelRows*3); wheel {
+		return true
 	}
-	if ev.Buttons() == tcell.Button1 || d.graphViewport.Dragging() {
-		fresh := d.viewportPress.Fresh(ev)
-		if d.graphViewport.HandleScrollbars(ev, fresh) {
-			return true
-		}
+	if d.graphLayout == nil {
+		return false
 	}
-	if d.graphCanvas.Contains(ev.Position()) {
-		if wheel, _ := d.graphViewport.Wheel(ev, core.WheelCells, core.WheelRows*3); wheel {
-			return true
-		}
-	}
-	if d.useTreeFallback() {
-		return d.tree.HandleMouse(ev)
-	}
-	if d.graphLayout != nil && d.graphCanvas.Contains(ev.Position()) {
-		x, y := ev.Position()
-		cx := x - d.graphCanvas.X + d.graphViewport.X
-		cy := y - d.graphCanvas.Y + d.graphViewport.Y
-		for _, tile := range d.graphLayout.tiles {
-			if tile.rect.Contains(cx, cy) {
-				d.graphSelected = tile.item.key
-				if d.semanticView != "" && tile.item.row.node != nil {
-					d.semanticSelected = tile.item.row.node.ID
-					if d.semanticView == "focus" {
-						d.rebuildTopologyGraph()
-					}
+	x, y := ev.Position()
+	cx := x - d.graphCanvas.X + d.graphViewport.X
+	cy := y - d.graphCanvas.Y + d.graphViewport.Y
+	for _, tile := range d.graphLayout.tiles {
+		if tile.rect.Contains(cx, cy) {
+			d.graphSelected = tile.item.key
+			if d.semanticView != "" && tile.item.row.node != nil {
+				d.semanticSelected = tile.item.row.node.ID
+				if d.semanticView == "focus" {
+					d.rebuildTopologyGraph()
 				}
-				return true
 			}
+			return true
 		}
 	}
 	return false

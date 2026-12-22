@@ -55,6 +55,7 @@ func (d *ConnectDialog) deleteSelectedHistory() {
 			if !confirmed || !d.app.cfg.RemoveConnection(name) {
 				return
 			}
+			d.refreshConnectionTitles()
 			d.app.saveConfig(func(err error) {
 				if err != nil {
 					d.app.alertDialog().ShowAlert("Delete Connection",
@@ -99,6 +100,7 @@ func (d *ConnectDialog) profileSelectedHistory() {
 			}
 		})
 		d.reloadHistory()
+		d.refreshConnectionTitles()
 		for j, c := range d.historyConns {
 			if c.GeneratedName() == key {
 				d.history.SetSelected(j)
@@ -107,6 +109,16 @@ func (d *ConnectDialog) profileSelectedHistory() {
 		}
 		return nil
 	})
+}
+
+// refreshConnectionTitles repaints what names a connection by its profile: the
+// Object Explorer roots and the shown Details caption, without reloading either
+// (gossms 4cbf700).
+func (d *ConnectDialog) refreshConnectionTitles() {
+	d.app.explorer.rebuild()
+	if db := d.app.detailBrowser; db != nil {
+		db.Retitle(d.app, db.currentNode)
+	}
 }
 
 // reloadHistory refills the History pane from the saved connections, most

@@ -1211,3 +1211,136 @@ func TestTreeStylePerTheme(t *testing.T) {
 		t.Errorf("all defaults again, TreeStyles = %v, want nil", c.TreeStyles)
 	}
 }
+
+// wronglyTypedConfig has two connections and a setting of the wrong type, as a
+// hand edit or another build might write it.
+const wronglyTypedConfig = `{"connections":[` +
+	`{"name":"a","host":"srv-a","port":5432},` +
+	`{"name":"b","host":"srv-b","port":5433}],` +
+	`"max_cell_length":"40","indent_width":2}`
+
+// writeConfig writes raw as config.json in a scratch directory and returns
+// its path.
+func writeConfig(t *testing.T, raw string) string {
+	t.Helper()
+	cfgDir := scratchConfigDir(t)
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(cfgDir, "config.json")
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func connectionNames(cfg *Config) []string {
+	var names []string
+	for _, c := range cfg.Connections {
+		names = append(names, c.Name)
+	}
+	return names
+}
+
+// One wrongly typed setting must not discard the rest of the file: it once hid
+// every saved connection, and the next Save wrote the file back without them
+// (gossms 362b839).
+func TestLoadWronglyTypedSettingKeepsConnections(t *testing.T) {
+	path := writeConfig(t, wronglyTypedConfig)
+	cfg := Load()
+	if got := connectionNames(cfg); !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("connections = %q, want [a b]", got)
+	}
+	if cfg.MaxCellLength != DefaultMaxCellLength {
+		t.Errorf("MaxCellLength = %d, want the default %d", cfg.MaxCellLength, DefaultMaxCellLength)
+	}
+	if cfg.IndentWidth != 2 {
+		t.Errorf("IndentWidth = %d, want 2 (decoded after the bad value)", cfg.IndentWidth)
+	}
+	if got := corruptCopies(t, path); len(got) != 1 || got[0] != wronglyTypedConfig {
+		t.Errorf(".corrupt copies = %q, want one holding the original bytes", got)
+	}
+
+	// Save keeps both connections and rewrites the bad value as a valid one.
+	cfg.AddOrUpdate(Connection{Host: "srv-c"})
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := Load()
+	if got, want := connectionNames(reloaded), []string{"a", "b", ConnectionName("srv-c", 0, "", "")}; !slices.Equal(got, want) {
+		t.Errorf("after Save, connections = %q, want %q", got, want)
+	}
+	if reloaded.MaxCellLength != DefaultMaxCellLength || reloaded.IndentWidth != 2 {
+		t.Errorf("after Save, MaxCellLength, IndentWidth = %d, %d; want %d, 2",
+			reloaded.MaxCellLength, reloaded.IndentWidth, DefaultMaxCellLength)
+	}
+}
+
+// A wrongly typed field inside one connection costs that field only: the entry
+// keeps its other fields, and the connections after it still load. A ceiling
+// that cannot be read is the lowest, never the absent one's admin.
+func TestLoadWronglyTypedConnectionFieldKeepsTheRest(t *testing.T) {
+	writeConfig(t, `{"connections":[`+
+		`{"name":"a","host":"srv-a","port":"5432","user":"alice","max_allow":1},`+
+		`{"name":"b","host":"srv-b","port":5433,"max_allow":"ddl"},`+
+		`{"name":"c","host":7,"port":5434,"max_allow":null}],"indent_width":2}`)
+	readOnly := func() *Config {
+		c, err := LoadReadOnly()
+		if err != nil {
+			t.Fatalf("LoadReadOnly: %v, want the wrongly typed field tolerated", err)
+		}
+		return c
+	}
+	for _, load := range []func() *Config{readOnly, Load} {
+		cfg := load()
+		if got := connectionNames(cfg); !slices.Equal(got, []string{"a", "b", "c"}) {
+			t.Fatalf("connections = %q, want [a b c]", got)
+		}
+		a, b, c := cfg.Connections[0], cfg.Connections[1], cfg.Connections[2]
+		if a.Host != "srv-a" || a.Port != 0 || a.User != "alice" || a.Ceiling() != AllowRead {
+			t.Errorf("a = %q port %d user %q ceiling %q; want srv-a, 0, alice, read", a.Host, a.Port, a.User, a.Ceiling())
+		}
+		if b.Host != "srv-b" || b.Port != 5433 || b.Ceiling() != AllowDDL {
+			t.Errorf("b = %q port %d ceiling %q; want srv-b, 5433, ddl", b.Host, b.Port, b.Ceiling())
+		}
+		if c.Host != "" || c.Port != 5434 || c.Ceiling() != AllowAdmin {
+			t.Errorf("c = %q port %d ceiling %q; want no host, 5434, admin", c.Host, c.Port, c.Ceiling())
+		}
+		if cfg.IndentWidth != 2 {
+			t.Errorf("IndentWidth = %d, want 2", cfg.IndentWidth)
+		}
+	}
+}
+
+// LoadReadOnly reads past a wrongly typed setting as Load does, rather than
+// failing every command that needs a profile, and still writes nothing.
+func TestLoadReadOnlyWronglyTypedSettingKeepsConnections(t *testing.T) {
+	path := writeConfig(t, wronglyTypedConfig)
+	cfg, err := LoadReadOnly()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := connectionNames(cfg); !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("connections = %q, want [a b]", got)
+	}
+	if got := corruptCopies(t, path); len(got) != 0 {
+		t.Errorf("LoadReadOnly kept %d .corrupt copies, want none (it writes nothing)", len(got))
+	}
+}
+
+// A syntax error still starts empty; the original bytes survive in .corrupt.
+func TestLoadSyntaxErrorStillStartsEmpty(t *testing.T) {
+	raw := `{"connections":[{"name":"a","host":"srv-a"}],"max_cell_length":40,}`
+	path := writeConfig(t, raw)
+	cfg := Load()
+	if len(cfg.Connections) != 0 || cfg.MaxCellLength != DefaultMaxCellLength {
+		t.Errorf("connections = %q, MaxCellLength = %d; want none, %d",
+			connectionNames(cfg), cfg.MaxCellLength, DefaultMaxCellLength)
+	}
+	if got := corruptCopies(t, path); len(got) != 1 || got[0] != raw {
+		t.Errorf(".corrupt copies = %q, want one holding the original bytes", got)
+	}
+	if _, err := LoadReadOnly(); err == nil {
+		t.Error("LoadReadOnly on a syntax error: nil error, want one")
+	}
+}

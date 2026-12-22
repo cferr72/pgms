@@ -229,8 +229,11 @@ func boolCell(b bool) *string { return ptr(boolText(b)) }
 type permissionNeed struct {
 	permission string
 	roles      []string // predefined roles, holding any: not missing
-	commands   []string // the command paths it affects, as typed
-	effect     string
+	// held, when set, answers in place of roles: a need no predefined role
+	// covers.
+	held     func(*pgmo.Capabilities) bool
+	commands []string // the command paths it affects, as typed
+	effect   string
 }
 
 // permissionNeeds is what the implemented commands need beyond connecting.
@@ -267,12 +270,44 @@ var permissionNeeds = []permissionNeed{
 		effect: "PERMISSION_DENIED: --fragmentation (pgstatindex, which also needs the pgstattuple extension " +
 			"in the database)",
 	},
+	{
+		permission: signalBackend + " (role)",
+		roles:      []string{signalBackend},
+		commands:   []string{"monitor kill"},
+		effect: "PERMISSION_DENIED: the sessions of roles whose privileges the role does not hold (a superuser's " +
+			"need a superuser whatever is granted)",
+	},
+	{
+		permission: "ADMIN OPTION on a role, or CREATEROLE",
+		held:       administersRoles,
+		commands:   []string{"security role add-member", "security role remove-member"},
+		effect: "PERMISSION_DENIED: the role may grant and revoke no role. Holding it for one role is not holding " +
+			"it for another",
+	},
+}
+
+// administersRoles reports whether the role may change some role's members:
+// a superuser, CREATEROLE (from 16 it still administers the roles it
+// creates), or ADMIN OPTION on any role but itself.
+func administersRoles(caps *pgmo.Capabilities) bool {
+	if caps.IsSuperuser() || caps.CreateRole {
+		return true
+	}
+	for name, r := range caps.Roles {
+		if r.Admin && name != caps.Role {
+			return true
+		}
+	}
+	return false
 }
 
 // missing reports whether the need is known to be unmet by caps.
 func (n permissionNeed) missing(caps *pgmo.Capabilities) bool {
 	if !caps.Probed() {
 		return false
+	}
+	if n.held != nil {
+		return !n.held(caps)
 	}
 	answered := false
 	for _, r := range n.roles {

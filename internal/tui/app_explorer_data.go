@@ -110,6 +110,7 @@ func (a *App) primeDatabasePrivileges(node *explorerNode) {
 func (a *App) refreshSelected() { a.explorer.RefreshSelected() }
 
 func (a *App) showContextMenu(node *explorerNode, x, y int) {
+	a.schemaMoveRun.Abandon()
 	a.contextMenu.Show(x, y, a.contextMenuItemsForNode(node))
 }
 

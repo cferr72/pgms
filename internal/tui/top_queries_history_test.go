@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gdamore/tcell/v3/color"
 	"github.com/radix29/pgmo"
 )
 
@@ -122,7 +121,7 @@ func TestTQSeriesBucketsTheIntervalsAndMeansAreRatios(t *testing.T) {
 		h.add(tqReading(time.Duration(m)*time.Minute, tqStmt(1, calls, exec)))
 	}
 	st := tqStmt(1, calls, exec)
-	calls15 := h.series(st, tqOrders[2], 0, color.Red)
+	calls15 := h.series(st, tqOrders[2], 0)
 	if calls15.empty() || len(calls15.series[0].Values) != tqSeriesBuckets {
 		t.Fatalf("series = %+v", calls15)
 	}
@@ -133,7 +132,7 @@ func TestTQSeriesBucketsTheIntervalsAndMeansAreRatios(t *testing.T) {
 	if total != float64(calls) {
 		t.Fatalf("buckets sum to %v calls, want %d", total, calls)
 	}
-	mean := h.series(st, tqOrders[1], 0, color.Red)
+	mean := h.series(st, tqOrders[1], 0)
 	var maxMean float64
 	for _, v := range mean.series[0].Values {
 		maxMean = max(maxMean, v)
@@ -141,7 +140,7 @@ func TestTQSeriesBucketsTheIntervalsAndMeansAreRatios(t *testing.T) {
 	if maxMean < 49 || maxMean > 101 {
 		t.Fatalf("a bucket's mean time is %v ms, want between the two phases' 50 and 100", maxMean)
 	}
-	if s := h.series(tqStmt(9, 1, 1), tqOrders[2], 0, color.Red); !s.empty() || s.note == "" {
+	if s := h.series(tqStmt(9, 1, 1), tqOrders[2], 0); !s.empty() || s.note == "" {
 		t.Fatal("a statement that never ran must say so, not draw an empty axis")
 	}
 }

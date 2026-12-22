@@ -314,29 +314,6 @@ func TestDrawSampleEmptyView(t *testing.T) {
 	}
 }
 
-func TestSplitColumnsDividesAndCollapses(t *testing.T) {
-	r := core.Rect{X: 0, Y: 0, W: 150, H: 10}
-	cols := splitColumns(r, 5)
-	if len(cols) != 5 {
-		t.Fatalf("splitColumns(150, 5) returned %d columns, want 5", len(cols))
-	}
-	if cols[0].X != 0 || cols[4].Right() != r.Right() {
-		t.Errorf("columns %+v don't span the rect", cols)
-	}
-	for i := 1; i < len(cols); i++ {
-		if gap := cols[i].X - cols[i-1].Right(); gap != panelGutter {
-			t.Errorf("gap between columns %d and %d = %d, want %d", i-1, i, gap, panelGutter)
-		}
-	}
-
-	// Too narrow for three readable panels: one full-width panel instead of
-	// three unreadable slivers.
-	narrow := splitColumns(core.Rect{X: 0, Y: 0, W: 40, H: 10}, 3)
-	if len(narrow) != 1 || narrow[0].W != 40 {
-		t.Errorf("narrow split = %+v, want a single full-width panel", narrow)
-	}
-}
-
 // DrawHistory reports where it drew, so a click can be turned back into the
 // sample under it. Every hit has to sit inside the canvas and carry series;
 // a hit whose rect is stale points the reader at the wrong numbers.
@@ -398,10 +375,11 @@ func TestSampleLatencyPrecisionDistinguishesPositiveValuesFromZero(t *testing.T)
 		t.Run(fmt.Sprint(tc.value), func(t *testing.T) {
 			v := fullSample()
 			v.IOLatency.Bars = []charts.Bar{{Label: "read", Value: tc.value}, {Label: "write", Value: math.NaN()}}
-			c := core.NewBuffer(150, sampleBodyH+1)
-			sampleIO(c, c.Rect(), 0, v)
-			if !strings.Contains(c.Text(50, 2, 50), tc.want) || !strings.Contains(c.Text(50, 3, 50), "n/a") {
-				t.Errorf("latency %v: expected %q and n/a in %q", tc.value, tc.want, c.Rows())
+			rows := renderSample(v)
+			y := panelRow(t, rows, "LATENCY EST")
+			// The latency panel is the middle third.
+			if !strings.Contains(cols(rows[y+1], 50, 100), tc.want) || !strings.Contains(cols(rows[y+2], 50, 100), "n/a") {
+				t.Errorf("latency %v: expected %q and n/a in %q", tc.value, tc.want, rows[y:y+3])
 			}
 		})
 	}
@@ -410,11 +388,9 @@ func TestSampleLatencyPrecisionDistinguishesPositiveValuesFromZero(t *testing.T)
 func TestHistoryLatencyScaleShowsSmallValues(t *testing.T) {
 	v := fullHistory()
 	v.IOLatency = testSeries("ms/Read", 0.01, 0.005, 0.01)
-	c := core.NewBuffer(120, historyBodyH+1)
-	hits := []charts.PlotHit{}
-	historyIO(c, c.Rect(), 0, v, &hits)
-	if !rowsContain(c.Rows(), "0.01") {
-		t.Errorf("small latency axis should show a scale near 0.01 ms, got %q", c.Rows())
+	c, h := renderLatency(t, 120, v)
+	if axis := c.Text(h.Plot.X-8, h.Plot.Y, 8); !strings.Contains(axis, "0.01") {
+		t.Errorf("small latency axis should show a scale near 0.01 ms, got %q", axis)
 	}
 }
 
@@ -425,17 +401,11 @@ func TestHistoryLatencyScaleOutlierResizeAndGaps(t *testing.T) {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			v := fullHistory()
 			v.IOLatency = testSeries("ms/Read", 0.01, math.NaN(), 100)
-			c := core.NewBuffer(width, historyBodyH+1)
-			hits := []charts.PlotHit{}
-			historyIO(c, c.Rect(), 0, v, &hits)
-			if len(hits) != 3 {
-				t.Fatalf("got %d chart hits", len(hits))
-			}
-			h := hits[1]
+			c, h := renderLatency(t, width, v)
 			if !math.IsNaN(h.Series[0].Values[1]) {
 				t.Fatal("unavailable value was changed")
 			}
-			axis := c.Text(h.Plot.X-8, 2, 8)
+			axis := c.Text(h.Plot.X-8, h.Plot.Y, 8)
 			if !strings.Contains(axis, "100") {
 				t.Errorf("axis should include the outlier at width %d: %q", width, axis)
 			}
@@ -461,16 +431,111 @@ func TestHistoryLatencyAxisAcrossMagnitudes(t *testing.T) {
 		t.Run(fmt.Sprint(tc.value), func(t *testing.T) {
 			v := fullHistory()
 			v.IOLatency = testSeries("ms/Read", tc.value, math.NaN(), tc.value)
-			c := core.NewBuffer(150, historyBodyH+1)
-			hits := []charts.PlotHit{}
-			historyIO(c, c.Rect(), 0, v, &hits)
-			if len(hits) != 3 {
-				t.Fatalf("got %d hits", len(hits))
-			}
-			axis := c.Text(hits[1].Plot.X-8, 2, 8)
+			c, h := renderLatency(t, 150, v)
+			axis := c.Text(h.Plot.X-8, h.Plot.Y, 8)
 			if !strings.Contains(axis, tc.top) {
 				t.Errorf("axis for %v ms = %q; want %q", tc.value, axis, tc.top)
 			}
 		})
+	}
+}
+
+// renderLatency draws History at width and returns the latency panel's hit.
+func renderLatency(t *testing.T, width int, v HistoryView) (*core.Buffer, charts.PlotHit) {
+	t.Helper()
+	c := core.NewBuffer(width, HistoryCanvasH)
+	for _, h := range DrawHistory(c, c.Rect(), v) {
+		if strings.HasPrefix(h.Title, "LATENCY EST") {
+			return c, h
+		}
+	}
+	t.Fatalf("no latency plot at width %d", width)
+	return nil, charts.PlotHit{}
+}
+
+// panelRow is the row carrying a panel's title.
+func panelRow(t *testing.T, rows []string, title string) int {
+	t.Helper()
+	for y, r := range rows {
+		if strings.Contains(r, title) {
+			return y
+		}
+	}
+	t.Fatalf("no panel titled %q", title)
+	return 0
+}
+
+// cols is the runes of row in [from, to); every cell here is one wide.
+func cols(row string, from, to int) string {
+	r := []rune(row)
+	return string(r[min(from, len(r)):min(to, len(r))])
+}
+
+// A section too narrow for its row keeps its first panel at full width, plots
+// and hits agreeing, and gets the others back when it grows.
+func TestDrawHistoryNarrowKeepsOnePanelPerSection(t *testing.T) {
+	v := fullHistory()
+	for _, tc := range []struct{ width, hits int }{{40, 4}, {80, 8}, {150, 12}, {40, 4}} {
+		c := core.NewBuffer(tc.width, HistoryCanvasH)
+		hits := DrawHistory(c, c.Rect(), v)
+		if len(hits) != tc.hits {
+			t.Fatalf("width %d: %d plots, want %d", tc.width, len(hits), tc.hits)
+		}
+		if hits[0].Title != "SESSIONS" || &hits[0].Series[0] != &v.Sessions[0] {
+			t.Errorf("width %d: first plot = %q, want the sessions", tc.width, hits[0].Title)
+		}
+		for _, h := range hits {
+			if h.Plot.Right() > tc.width || h.TimeRow.Y != h.Plot.Bottom() {
+				t.Errorf("width %d: %s plot %+v, time row %+v", tc.width, h.Title, h.Plot, h.TimeRow)
+			}
+		}
+	}
+}
+
+// An emptied source loses its hit, not its heading; a replaced one is back.
+func TestDrawHistoryReplacedWaitsRetiresOldHitWithoutHidingHeading(t *testing.T) {
+	v := fullHistory()
+	waits := func() *charts.PlotHit {
+		c := core.NewBuffer(40, HistoryCanvasH)
+		hits := DrawHistory(c, c.Rect(), v)
+		if !strings.Contains(c.Row(16), "WAITS") {
+			t.Fatal("the waits heading is missing")
+		}
+		for i := range hits {
+			if hits[i].Title == "ACTIVE SESSIONS BY WAIT TYPE" {
+				return &hits[i]
+			}
+		}
+		return nil
+	}
+	if waits() == nil {
+		t.Fatal("no waits plot to start with")
+	}
+	v.Waits = nil
+	if h := waits(); h != nil {
+		t.Fatalf("an empty source kept a hit: %+v", h)
+	}
+	v.Waits = testSeries("New wait", 8, 9)
+	if h := waits(); h == nil || &h.Series[0] != &v.Waits[0] {
+		t.Fatal("the replaced source's plot did not come back")
+	}
+}
+
+func TestDrawSampleTinyHeaderDoesNotPaintOutsideCanvas(t *testing.T) {
+	c := core.NewBuffer(35, 10)
+	c.Fill('!', tcell.StyleDefault)
+	v := fullSample()
+	v.Header.Host = "host must be clipped"
+	r := core.Rect{X: 3, Y: 2, W: 25, H: 1}
+	DrawSample(c, r, v)
+	if !strings.Contains(c.Row(2), "pg18") {
+		t.Fatal("one-row Sample lost its header")
+	}
+	for y := range 10 {
+		for x := range 35 {
+			if cell, _, _ := c.Get(x, y); !r.Contains(x, y) && cell != "!" {
+				t.Fatalf("Sample painted outside its rect at %d,%d", x, y)
+			}
+		}
 	}
 }

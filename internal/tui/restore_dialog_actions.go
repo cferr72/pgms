@@ -161,8 +161,7 @@ func (d *RestoreDialog) analyze() {
 			d.autoFillTarget(a.Database)
 			d.applyRules()
 			d.setStatusMsg(d.restingStatus())
-			d.mode = restoreModeInspect
-			d.btnFocus = 0
+			d.setMode(restoreModeInspect)
 			d.SetTitle("Backup Information")
 		})
 	})
@@ -170,8 +169,7 @@ func (d *RestoreDialog) analyze() {
 
 // backToForm returns from the inspect view to the option form.
 func (d *RestoreDialog) backToForm() {
-	d.mode = restoreModeForm
-	d.btnFocus = 0
+	d.setMode(restoreModeForm)
 	d.SetTitle("Restore Database")
 	d.syncForm()
 }
@@ -342,8 +340,7 @@ func (d *RestoreDialog) beginRestore(p restorePlan) {
 	task.Progress, task.Message = -1, "Starting "+c.String()+"..."
 	d.task, d.taskResult = task, nil
 	d.taskTarget, d.taskSource = p.target, p.source
-	d.mode = restoreModeProgress
-	d.btnFocus = 0
+	d.setMode(restoreModeProgress)
 	d.SetTitle("Restore Database - Progress")
 
 	a.safegoRepair("the restore", a.backupRepair(task), func() {
@@ -394,39 +391,4 @@ func (d *RestoreDialog) restoreDoneMessage(t *Task) string {
 		msg += fmt.Sprintf(" %d warning(s): %s", len(r.Warnings), strings.Join(r.Warnings, " "))
 	}
 	return msg
-}
-
-// progressButtons is the progress view's button row: Hide keeps the restore
-// running without the dialog; once it has finished only Close remains.
-func (d *RestoreDialog) progressButtons() []string {
-	if d.task != nil && d.task.Done {
-		return []string{"Close"}
-	}
-	return []string{"Hide", "Cancel Restore"}
-}
-
-func (d *RestoreDialog) doFormButton() {
-	switch d.btnFocus {
-	case 0:
-		d.analyze()
-	case 1:
-		d.validate()
-	case 2:
-		d.startRestore()
-	case 3:
-		d.Hide()
-	}
-}
-
-func (d *RestoreDialog) doInspectButton() {
-	switch d.btnFocus {
-	case 0:
-		d.startRestore()
-	case 1:
-		d.backToForm()
-	}
-}
-
-func (d *RestoreDialog) doProgressButton() {
-	runProgressButton(d.task, d.btnFocus, d.Hide)
 }

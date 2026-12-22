@@ -154,7 +154,7 @@ func TestLogViewerReadsTheCurrentFile(t *testing.T) {
 		"some child process output\n", true)
 	lv := hostedLogViewer(t, l)
 	if lv.format != pgmo.LogStderr || !slices.Equal(lv.sel, []string{"cur.log"}) {
-		t.Fatalf("format %v, sel %v; status %q", lv.format, lv.sel, lv.grid.Status())
+		t.Fatalf("format %v, sel %v; status %q", lv.format, lv.sel, lv.Grid.Status())
 	}
 	if len(lv.entries) != 3 {
 		t.Fatalf("%d entries: %+v", len(lv.entries), lv.entries)
@@ -167,7 +167,7 @@ func TestLogViewerReadsTheCurrentFile(t *testing.T) {
 	if h := logHeaders(lv.columns(), false); !slices.Equal(h, []string{"Time ▼", "Severity", "PID", "User", "Database", "Message", "Statement"}) {
 		t.Errorf("columns %q", h)
 	}
-	if s := lv.grid.Status(); s != "stderr log cur.log — 3 entries" {
+	if s := lv.Grid.Status(); s != "stderr log cur.log — 3 entries" {
 		t.Errorf("status %q", s)
 	}
 	d := strings.Join(lv.detailLines(lv.shown[0], 80), "\n")
@@ -204,8 +204,8 @@ func TestLogViewerMergesAndFilters(t *testing.T) {
 	if len(lv.shown) != 1 || lv.shown[0].file != "b.log" {
 		t.Errorf("filter on the statement: %+v", lv.shown)
 	}
-	if !strings.Contains(lv.grid.Status(), "1 of 2 entries match the filter") {
-		t.Errorf("status %q", lv.grid.Status())
+	if !strings.Contains(lv.Grid.Status(), "1 of 2 entries match the filter") {
+		t.Errorf("status %q", lv.Grid.Status())
 	}
 	if x := lv.exportText(); !strings.HasPrefix(x, "Time\tFile\tSeverity\tPID\tUser\tDatabase\tMessage\tStatement\n") || !strings.Contains(x, "\tb.log\tERROR\t2\tradu\tapp\tboom\tselect boom()\n") {
 		t.Errorf("export %q", x)
@@ -224,13 +224,13 @@ func TestLogViewerFollowAppends(t *testing.T) {
 	l.appendTo("log/cur.log", logLine(2, 1, "LOG", "three"))
 	lv.setFollow(true)
 	drainUntil(t, lv.app, func() bool { return lv.tail != nil && len(lv.entries) == 3 }, "the follow step")
-	if lv.grid.SelectedRow() != 0 || lv.shown[0].entry.Message != "three" {
-		t.Errorf("cursor %d on %q", lv.grid.SelectedRow(), lv.shown[0].entry.Message)
+	if lv.Grid.SelectedRow() != 0 || lv.shown[0].entry.Message != "three" {
+		t.Errorf("cursor %d on %q", lv.Grid.SelectedRow(), lv.shown[0].entry.Message)
 	}
-	if !strings.Contains(lv.grid.Status(), "following") || !strings.Contains(gridText(lv), "Follow: On") {
-		t.Errorf("status %q", lv.grid.Status())
+	if !strings.Contains(lv.Grid.Status(), "following") || !strings.Contains(gridText(lv), "Follow: On") {
+		t.Errorf("status %q", lv.Grid.Status())
 	}
-	lv.grid.SetSelectedRow(1) // "two"
+	lv.Grid.SetSelectedRow(1) // "two"
 	l.appendTo("log/cur.log", logLine(3, 1, "LOG", "four"))
 	lv.followStep()
 	drainUntil(t, lv.app, func() bool { return lv.tail != nil && len(lv.entries) == 4 }, "the second step")
@@ -238,8 +238,8 @@ func TestLogViewerFollowAppends(t *testing.T) {
 		t.Errorf("cursor moved to %q", r.entry.Message)
 	}
 	lv.setFollow(false)
-	if lv.follow || strings.Contains(lv.grid.Status(), "following") {
-		t.Errorf("Follow still on: %q", lv.grid.Status())
+	if lv.follow || strings.Contains(lv.Grid.Status(), "following") {
+		t.Errorf("Follow still on: %q", lv.Grid.Status())
 	}
 }
 
@@ -260,8 +260,8 @@ func TestLogViewerFollowRotatesAndTruncates(t *testing.T) {
 	// Re-reading the two keeps following the newer, the current one.
 	lv.Refresh()
 	drainUntil(t, lv.app, func() bool { return !lv.busy }, "the refresh")
-	if !lv.follow || lv.tail == nil || lv.tail.file.Name != "b.log" || !strings.Contains(lv.grid.Status(), "following") {
-		t.Fatalf("refresh of the merged pair: follow %v, tail %v, status %q", lv.follow, lv.tail, lv.grid.Status())
+	if !lv.follow || lv.tail == nil || lv.tail.file.Name != "b.log" || !strings.Contains(lv.Grid.Status(), "following") {
+		t.Fatalf("refresh of the merged pair: follow %v, tail %v, status %q", lv.follow, lv.tail, lv.Grid.Status())
 	}
 	l.set("log/b.log", logLine(3, 1, "LOG", "b2"))
 	lv.followStep()
@@ -307,7 +307,7 @@ func TestLogViewerSaysWhatTheRoleNeeds(t *testing.T) {
 	lv.Refresh()
 	drainUntil(t, lv.app, func() bool { return !lv.busy }, "the second read")
 	if len(lv.entries) != 1 || len(lv.files) != 1 || lv.toolDisabled(logToolRotate) {
-		t.Errorf("entries %d, files %d, status %q", len(lv.entries), len(lv.files), lv.grid.Status())
+		t.Errorf("entries %d, files %d, status %q", len(lv.entries), len(lv.files), lv.Grid.Status())
 	}
 }
 
@@ -319,8 +319,8 @@ func TestLogViewerKeys(t *testing.T) {
 	lv := hostedLogViewer(t, l)
 	for i, want := range map[int]string{logToolFormat: "Format:", logToolFile: "File:", logToolRefresh: "Refresh",
 		logToolFollow: "Follow:", logToolRotate: "Rotate...", logToolExport: "Export..."} {
-		if !strings.HasPrefix(lv.tools.Cells[i].Label, want) {
-			t.Errorf("cell %d is %q, want %q", i, lv.tools.Cells[i].Label, want)
+		if !strings.HasPrefix(lv.Tools.Cells[i].Label, want) {
+			t.Errorf("cell %d is %q, want %q", i, lv.Tools.Cells[i].Label, want)
 		}
 	}
 	lv.HandleKey(tcell.NewEventKey(tcell.KeyRune, "f", 0))
@@ -332,10 +332,10 @@ func TestLogViewerKeys(t *testing.T) {
 	if lv.follow {
 		t.Error("F did not turn Follow off")
 	}
-	if !lv.HandleKey(tcell.NewEventKey(tcell.KeyTab, "", 0)) || !lv.filterFocused {
+	if !lv.HandleKey(tcell.NewEventKey(tcell.KeyTab, "", 0)) || !lv.FieldFocused() {
 		t.Error("Tab did not focus the filter")
 	}
-	if lv.HandleKey(tcell.NewEventKey(tcell.KeyTab, "", 0)) || lv.filterFocused {
+	if lv.HandleKey(tcell.NewEventKey(tcell.KeyTab, "", 0)) || lv.FieldFocused() {
 		t.Error("Tab did not leave the panel")
 	}
 }
@@ -366,24 +366,24 @@ func TestLogViewerToolbarAtAnyWidth(t *testing.T) {
 		lv.sel = []string{"postgresql-2026-12-11_085849.csv"}
 		lv.SetBounds(0, 0, w, 40)
 		lv.refreshToolLabels()
-		lv.layoutTools()
+		lv.LayoutTools()
 		inMenu := map[int]bool{}
-		for _, i := range lv.tools.Hidden {
+		for _, i := range lv.Tools.Hidden {
 			inMenu[i] = true
 		}
-		for i, c := range lv.tools.Cells {
+		for i, c := range lv.Tools.Cells {
 			if c.Rect.IsZero() != inMenu[i] {
 				t.Fatalf("width %d: cell %d (%q) is neither drawn nor in the More menu", w, i, c.Label)
 			}
 		}
-		if len(lv.tools.Hidden) > 0 {
+		if len(lv.Tools.Hidden) > 0 {
 			sawOverflow = true
-			if lv.tools.More.Rect.IsZero() && w > 12 {
-				t.Fatalf("width %d: %d cells hidden with no More cell", w, len(lv.tools.Hidden))
+			if lv.Tools.More.Rect.IsZero() && w > 12 {
+				t.Fatalf("width %d: %d cells hidden with no More cell", w, len(lv.Tools.Hidden))
 			}
 		}
 		need := core.DisplayWidth(logFilterLabel) + 1 + logFilterWidth + 2
-		if w >= 2*need && !lv.filterVisible() {
+		if w >= 2*need && !lv.FieldVisible() {
 			t.Fatalf("width %d: no filter field", w)
 		}
 	}
@@ -418,18 +418,18 @@ func TestLogViewerStatementShowValueOpensSQLPanel(t *testing.T) {
 	if h := logHeaders(lv.columns(), false); !slices.Equal(h[len(h)-3:], []string{"Message", "Statement", "Internal query"}) {
 		t.Errorf("columns %q", h)
 	}
-	stmtCol, internalCol := lv.grid.ColumnIndex(logColStatement.header), lv.grid.ColumnIndex(logColInternalQuery.header)
+	stmtCol, internalCol := lv.Grid.ColumnIndex(logColStatement.header), lv.Grid.ColumnIndex(logColInternalQuery.header)
 	if stmtCol < 0 || internalCol < 0 {
 		t.Fatalf("Statement column %d, Internal query column %d", stmtCol, internalCol)
 	}
 	showAt := func(row, col int) {
-		lv.grid.DismissOverlay()
-		lv.grid.SetCursorCell(row, col)
-		lv.grid.ShowValue()
+		lv.Grid.DismissOverlay()
+		lv.Grid.SetCursorCell(row, col)
+		lv.Grid.ShowValue()
 	}
 
-	showAt(1, lv.grid.ColumnIndex(logColMessage.header))
-	if a.activeQueryPanel() != nil || !lv.grid.OverlayActive() {
+	showAt(1, lv.Grid.ColumnIndex(logColMessage.header))
+	if a.activeQueryPanel() != nil || !lv.Grid.OverlayActive() {
 		t.Error("Show Value on Message did not stay the grid's popup")
 	}
 	showAt(2, stmtCol)
@@ -461,7 +461,7 @@ func TestLogViewerStatementShowValueOpensSQLPanel(t *testing.T) {
 
 	l2 := newFakeLog()
 	l2.add("log/cur.log", logLine(1, 10, "LOG", "database system is ready"), true)
-	if lv := hostedLogViewer(t, l2); lv.grid.ColumnIndex(logColStatement.header) >= 0 || lv.grid.ColumnIndex(logColInternalQuery.header) >= 0 {
+	if lv := hostedLogViewer(t, l2); lv.Grid.ColumnIndex(logColStatement.header) >= 0 || lv.Grid.ColumnIndex(logColInternalQuery.header) >= 0 {
 		t.Errorf("a log without statements has a Statement or Internal query column: %q", logHeaders(lv.columns(), false))
 	}
 }

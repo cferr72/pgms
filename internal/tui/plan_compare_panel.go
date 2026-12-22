@@ -7,6 +7,7 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/gokit/textutil"
 	"github.com/radix29/pgms/internal/explain"
+	"github.com/radix29/tuikit/containers"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/layout"
@@ -62,25 +63,10 @@ type PlanComparePanel struct {
 	ops   *controls.DataGrid
 	split *layout.Splitter
 
-	// focusOps names which grid has the keyboard, as TopQueriesPanel's focus does.
-	focusOps bool
-
-	// dragZone names the sub-region that claimed the in-progress gesture, as
-	// TopQueriesPanel's does: a gesture belongs to whatever claimed its first
-	// press until the release, so a selection dragged in the properties grid
-	// is not taken over by the splitter the moment the pointer crosses it.
-	dragZone core.Gesture[pcDragZone]
+	// regions composes the title, the pickers and the two grids either side of
+	// split; its stops are the properties (false) and the nodes (true).
+	regions *containers.ReportRegions[bool]
 }
-
-// pcDragZone names the sub-region owning a gesture between press and release.
-type pcDragZone int
-
-const (
-	pcZoneSplit pcDragZone = iota
-	pcZoneOps
-	pcZoneProps
-	pcZoneToolbar
-)
 
 // The toolbar's picker cells, in layout order.
 const (
@@ -110,10 +96,15 @@ func NewPlanComparePanel(app *App, title string, a, b *explain.Plan) *PlanCompar
 		{Action: func() { p.showStatementMenu(pcPickB) }},
 	}}
 	p.pickers.Disabled = p.pickerDisabled
+	p.pickers.ReasonOnly = true
+	p.pickers.Reason = func(i int) string {
+		return fmt.Sprintf("Plan %s has only the one statement", []string{"A", "B"}[i])
+	}
+	p.pickers.Status = p.app.setStatus
 	p.ops.OnMenuItems = p.operatorMenuItems
 	p.split.SetRatio(0.4)
 	p.compare()
-	p.applyFocus()
+	p.initRegions()
 	return p
 }
 
@@ -219,20 +210,8 @@ func statementMenuItems(plan *explain.Plan, current int, choose func(int)) []con
 	return items
 }
 
-// runPicker opens picker i's menu, or says why it did not: a one-statement side
-// is drawn dimmed, and a dimmed cell that swallowed its click silently is what
-// the context-gating rule exists to prevent.
-func (p *PlanComparePanel) runPicker(i int) {
-	if p.pickerDisabled(i) {
-		p.app.setStatus(fmt.Sprintf("Plan %s has only the one statement", []string{"A", "B"}[i]))
-		return
-	}
-	p.pickers.Cells[i].Action()
-}
-
 // pickerDisabled reports whether picker i is inert: its side has one statement,
-// so its menu would offer only the statement already compared. The row's gate,
-// so the draw dims on what runPicker refuses.
+// so its menu would offer only the statement already compared.
 func (p *PlanComparePanel) pickerDisabled(i int) bool {
 	plan, _ := p.side(i)
 	return statementCount(plan) < 2
@@ -418,40 +397,51 @@ func (p *PlanComparePanel) Title() string { return p.title }
 // SetActive marks this panel focused (Activatable interface).
 func (p *PlanComparePanel) SetActive(v bool) {
 	p.active = v
-	p.split.Focus(v)
-	p.applyFocus()
+	p.regions.Focus(v)
 }
 
-func (p *PlanComparePanel) applyFocus() {
-	p.props.Focus(p.active && !p.focusOps)
-	p.ops.Focus(p.active && p.focusOps)
-}
-
-// SetBounds positions the title bar and the two grids either side of the
-// splitter.
-func (p *PlanComparePanel) SetBounds(x, y, w, h int) {
-	p.rect = core.Rect{X: x, Y: y, W: w, H: h}
-	top := y + 1
-	p.toolRect = core.Rect{}
-	if p.hasPicker() && h > 2 {
-		p.toolRect = core.Rect{X: x, Y: top, W: w, H: 1}
-		top++
+// initRegions composes the panel (gossms's PlanComparePanel.initRegions). The
+// picker row exists only when a plan has a statement to choose, and yields to
+// the grids on a panel with no line to spare.
+func (p *PlanComparePanel) initRegions() {
+	props, ops := &containers.ReportNode{Child: p.props}, &containers.ReportNode{Child: p.ops}
+	pickerRows := 0
+	if p.hasPicker() {
+		pickerRows = 1
 	}
-	p.split.SetBounds(x, top, w, h-(top-y))
-	p.layoutChildren()
+	p.regions = containers.NewReportRegions(&containers.ReportNode{Rows: 1,
+		First: &containers.ReportNode{Paint: func(s tcell.Screen, r core.Rect) {
+			layout.DrawTitleBar(s, r, p.title, p.active, "")
+		}},
+		Second: &containers.ReportNode{Rows: pickerRows, ShowAbove: 1,
+			First: &containers.ReportNode{Tools: &p.pickers, Menu: p.app.contextMenu,
+				Place: func(r core.Rect) { p.toolRect = r }},
+			Second: &containers.ReportNode{Splitter: p.split, First: props, Second: ops}},
+	}, containers.ReportStop[bool]{Node: props}, containers.ReportStop[bool]{ID: true, Node: ops})
+	p.regions.FocusOnWheel = true
+	p.regions.BeforeKey = p.handleCompareKey
+	p.regions.Wrap = p.app.explorerHidden
+}
+
+// CancelMouseDrag implements core.DragCanceller.
+func (p *PlanComparePanel) CancelMouseDrag() { p.regions.CancelMouseDrag() }
+
+// FocusEntry implements core.FocusEntrant: Tab from Object Explorer enters
+// the first grid, Shift+Tab the last (gossms 2b5ebf9).
+func (p *PlanComparePanel) FocusEntry(reverse bool) { p.regions.FocusEntry(reverse) }
+
+// SetBounds positions the title bar, the pickers and the two grids either side
+// of the splitter.
+func (p *PlanComparePanel) SetBounds(x, y, w, h int) {
+	p.regions.SetBounds(x, y, w, h)
+	p.rect = p.regions.Bounds()
 	p.refreshPickerLabels() // the labels fit the row, so a new width relabels
 }
 
 // layoutPickers places the picker cells on every relabel (which every bounds
-// change makes), never in Draw, since a click is hit-tested against these rects.
+// change makes): a click before the next draw is hit-tested against these rects.
 func (p *PlanComparePanel) layoutPickers() {
 	p.pickers.Layout(p.toolRect, "")
-}
-
-func (p *PlanComparePanel) layoutChildren() {
-	a, b := p.split.FirstRect(), p.split.SecondRect()
-	p.props.SetBounds(a.X, a.Y, a.W, a.H)
-	p.ops.SetBounds(b.X, b.Y, b.W, b.H)
 }
 
 // Draw renders the title bar, the pickers and both grids.
@@ -461,36 +451,22 @@ func (p *PlanComparePanel) Draw(s tcell.Screen) {
 }
 
 // DrawContent is Draw without the overlays (layout.LayeredPanel).
-func (p *PlanComparePanel) DrawContent(s tcell.Screen) {
-	layout.DrawTitleBar(s, p.rect, p.title, p.active, "")
-	p.drawPickers(s)
-	p.split.Draw(s)
-	p.props.Draw(s)
-	p.ops.Draw(s)
-}
+func (p *PlanComparePanel) DrawContent(s tcell.Screen) { p.regions.DrawContent(s) }
 
 // DrawOverlay draws the grids' popups, last, over both grids: a cell's
 // context menu or value popup is drawn outside the grid's own rect, and
 // without this a right-click's menu is invisible while still eating every
 // key until Escape.
-func (p *PlanComparePanel) DrawOverlay(s tcell.Screen) {
-	p.props.DrawOverlay(s)
-	p.ops.DrawOverlay(s)
-}
+func (p *PlanComparePanel) DrawOverlay(s tcell.Screen) { p.regions.DrawOverlay(s) }
 
-// drawPickers paints the statement-picker row, a one-statement side dimmed
-// (pickerDisabled). The row has no More (NoOverflow).
-func (p *PlanComparePanel) drawPickers(s tcell.Screen) {
-	p.pickers.Draw(s, p.toolRect, nil, false)
-}
+// HandleKey offers an open popup the key, then the statement keys and Enter
+// (handleCompareKey), the splitter's bindings, the focused grid and Tab. Tab
+// leaves the panel on the second press: App moves focus out only when the
+// panel declines.
+func (p *PlanComparePanel) HandleKey(ev *tcell.EventKey) bool { return p.regions.HandleKey(ev) }
 
-// HandleKey routes to the focused grid, after Tab, the statement keys and the
-// splitter's bindings. Tab leaves the panel on the second press, as
-// TopQueriesPanel's does: App moves focus out only when the panel declines.
-func (p *PlanComparePanel) HandleKey(ev *tcell.EventKey) bool {
-	if g := p.overlayGrid(); g != nil {
-		return g.HandleKey(ev)
-	}
+// handleCompareKey is the panel's own keys, ahead of the grids'.
+func (p *PlanComparePanel) handleCompareKey(ev *tcell.EventKey) bool {
 	if ev.Modifiers()&(tcell.ModCtrl|tcell.ModAlt) == 0 {
 		switch core.EvRune(ev) {
 		case '[':
@@ -503,142 +479,24 @@ func (p *PlanComparePanel) HandleKey(ev *tcell.EventKey) bool {
 			return p.stepStatement(pcPickB, 1)
 		}
 	}
-	if ev.Key() == tcell.KeyEnter && p.focusOps {
+	if ev.Key() == tcell.KeyEnter && p.regions.Selected() {
 		if side, n := p.operatorSide(); n != nil {
 			p.openOperator(side, n)
 			return true
 		}
 	}
-	if dir := core.TabDirection(ev); dir != 0 {
-		return p.tab(dir < 0)
-	}
-	if p.split.HandleKey(ev) {
-		p.layoutChildren()
-		return true
-	}
-	return p.focusedGrid().HandleKey(ev)
-}
-
-func (p *PlanComparePanel) overlayGrid() *controls.DataGrid {
-	switch {
-	case p.props.OverlayActive():
-		return p.props
-	case p.ops.OverlayActive():
-		return p.ops
-	}
-	return nil
-}
-
-// OverlayActive implements layout.OverlayPanel.
-func (p *PlanComparePanel) OverlayActive() bool { return p.overlayGrid() != nil }
-
-func (p *PlanComparePanel) focusedGrid() *controls.DataGrid {
-	if p.focusOps {
-		return p.ops
-	}
-	return p.props
-}
-
-func (p *PlanComparePanel) setFocus(ops bool) {
-	p.focusOps = ops
-	p.applyFocus()
-}
-
-// tab steps Tab (the properties -> the operators) or Shift+Tab (back) and is
-// false past either end, so App moves focus to Object Explorer; it re-enters
-// through FocusEntry. With Explorer hidden the step wraps instead.
-func (p *PlanComparePanel) tab(reverse bool) bool {
-	switch {
-	case reverse == p.focusOps:
-		p.setFocus(!reverse)
-	case p.app.explorerHidden():
-		p.FocusEntry(reverse)
-	default:
-		return false
-	}
-	return true
-}
-
-// FocusEntry implements core.FocusEntrant: Tab from Object Explorer enters
-// the first grid, Shift+Tab the last (gossms 2b5ebf9).
-func (p *PlanComparePanel) FocusEntry(reverse bool) { p.setFocus(reverse) }
-
-// HandleMouse routes by sub-region: the press claims the gesture, and the
-// release goes to every latch-bearing child wherever the pointer ended up.
-func (p *PlanComparePanel) HandleMouse(ev *tcell.EventMouse) bool {
-	if g := p.overlayGrid(); g != nil {
-		return g.HandleMouse(ev)
-	}
-	if ev.Buttons() == tcell.ButtonNone {
-		handled := false
-		if p.split.HandleMouse(ev) {
-			p.layoutChildren()
-			handled = true
-		}
-		if p.props.HandleMouse(ev) {
-			handled = true
-		}
-		if p.ops.HandleMouse(ev) {
-			handled = true
-		}
-		p.dragZone.Release()
-		return handled
-	}
-	if p.dragZone.Route(ev, p.routeDrag) {
-		return true
-	}
-	mx, _ := ev.Position()
-	if mx < p.rect.X || mx >= p.rect.X+p.rect.W {
-		return false
-	}
-	if _, my := ev.Position(); ev.Buttons() == tcell.Button1 && p.toolRect.H == 1 && my == p.toolRect.Y {
-		if i := p.pickers.CellAt(mx, my); i >= 0 {
-			p.runPicker(i)
-		}
-		p.dragZone.Arm(ev, pcZoneToolbar)
-		return true
-	}
-	if p.split.HandleMouse(ev) {
-		p.layoutChildren()
-		p.dragZone.Arm(ev, pcZoneSplit)
-		return true
-	}
-	if p.ops.HandleMouse(ev) {
-		p.dragZone.Arm(ev, pcZoneOps)
-		p.setFocus(true)
-		return true
-	}
-	if p.props.HandleMouse(ev) {
-		p.dragZone.Arm(ev, pcZoneProps)
-		p.setFocus(false)
-		return true
-	}
 	return false
 }
 
-// routeDrag delivers a held-Button1 event to the sub-region that armed the
-// gesture and nothing else: no other sub-region sees the repeats.
-func (p *PlanComparePanel) routeDrag(ev *tcell.EventMouse, zone pcDragZone) {
-	switch zone {
-	case pcZoneSplit:
-		if p.split.HandleMouse(ev) {
-			p.layoutChildren()
-		}
-	case pcZoneOps:
-		p.ops.HandleMouse(ev)
-	case pcZoneProps:
-		p.props.HandleMouse(ev)
-	case pcZoneToolbar:
-		// The picker acted on the press; tcell's repeats while the button is held must
-		// not open its menu again.
-	}
-}
+// OverlayActive implements layout.OverlayPanel.
+func (p *PlanComparePanel) OverlayActive() bool { return p.regions.OverlayActive() }
 
-// FocusedClipboardTarget implements core.ClipboardHost: the focused grid
-// while it holds a selection, else nothing (as TopQueriesPanel's).
+// HandleMouse routes by region: the press claims the gesture, and the release
+// reaches every grid and the splitter wherever the pointer ended up.
+func (p *PlanComparePanel) HandleMouse(ev *tcell.EventMouse) bool { return p.regions.HandleMouse(ev) }
+
+// FocusedClipboardTarget implements core.ClipboardHost: the grid with the
+// keyboard.
 func (p *PlanComparePanel) FocusedClipboardTarget() core.ClipboardTarget {
-	if g := p.focusedGrid(); g.HasSelection() {
-		return g
-	}
-	return nil
+	return p.regions.FocusedClipboardTarget()
 }

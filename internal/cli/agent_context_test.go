@@ -32,6 +32,7 @@ type contextFake struct {
 	dbRows                           [][]any // the database list
 	paths                            []any   // data directory, config file, hba file
 	held                             []string
+	admin                            bool // the role holds ADMIN OPTION on readers
 	settings                         [][]any
 	sizes                            map[string]int64     // pg_database_size by name; absent is 42501
 	space                            map[string][]any     // SpaceByKind's row, read in the named database
@@ -74,7 +75,7 @@ func (c *contextFake) server(t *testing.T) *pgmotest.Fake {
 	f.On("pg_has_role", failing(&c.capsErr, func(pgmotest.Query) pgmotest.Result {
 		return pgmotest.Result{Rows: [][]any{{"app_reader", false, false, true, false, false,
 			[]string{"pg_monitor", "pg_read_all_settings", "pg_read_all_stats"}, c.held,
-			[]string{"app_reader"}, []bool{true}, []bool{false}, []bool{false}}}}
+			[]string{"app_reader", "readers"}, []bool{true, true}, []bool{false, c.admin}, []bool{false, false}}}}
 	}))
 	// pgmo's settingSelect: the list, or one name ($1, folded).
 	f.On("FROM pg_catalog.pg_settings s\nWHERE true", func(q pgmotest.Query) pgmotest.Result {

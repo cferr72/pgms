@@ -81,11 +81,10 @@ func TestNativeClipboardIntegrationPreservesProtectedFieldRefusal(t *testing.T) 
 	a, d := newConnectApp(t)
 	d.Show()
 	d.fPassword.SetValue("protected test value")
-	i := slices.Index(d.focusable, focusable(d.fPassword))
-	if i < 0 {
+	d.focusWidget(d.fPassword)
+	if d.FocusedClipboardTarget() != d.fPassword {
 		t.Fatal("password field is not reachable")
 	}
-	d.setFocus(i)
 	d.fPassword.SelectAll()
 	before := a.statusText
 	a.clip().Go = func(_ string, fn func()) { fn() }

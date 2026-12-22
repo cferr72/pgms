@@ -140,23 +140,23 @@ func TestActivityMonitorRetiresCapturedCanvasOnSwitch(t *testing.T) {
 	am := newTestActivityMonitor(100, 25)
 	defer am.Close()
 	old := am.tabBar().ActiveContent()
-	am.HandleMouse(tcell.NewEventMouse(am.viewRect.Right(), am.viewRect.Bottom()-2, tcell.Button1, 0))
-	before := am.vp[amTabHistory].Y
+	am.HandleMouse(tcell.NewEventMouse(am.viewport().View.Right(), am.viewport().View.Bottom()-2, tcell.Button1, 0))
+	before := am.canvases[amTabHistory].Viewport().Y
 	if before == 0 {
 		t.Fatal("fixture did not start a canvas scrollbar drag")
 	}
 	am.setTab(amTabSample)
-	am.HandleMouse(tcell.NewEventMouse(am.viewRect.Right(), am.viewRect.Bottom()-2, tcell.Button1, 0))
-	if am.vp[amTabHistory].Y != before || am.vp[amTabSample].Y != 0 {
+	am.HandleMouse(tcell.NewEventMouse(am.viewport().View.Right(), am.viewport().View.Bottom()-2, tcell.Button1, 0))
+	if am.canvases[amTabHistory].Viewport().Y != before || am.canvases[amTabSample].Viewport().Y != 0 {
 		t.Fatal("the held scrollbar gesture transferred to another canvas")
 	}
 	am.HandleMouse(tcell.NewEventMouse(-1, -1, tcell.ButtonNone, 0))
 	am.setTab(amTabHistory)
-	if am.tabBar().ActiveContent() != old || am.vp[amTabHistory].Y != before {
+	if am.tabBar().ActiveContent() != old || am.canvases[amTabHistory].Viewport().Y != before {
 		t.Fatal("returning did not keep the original canvas and its viewport")
 	}
-	amClick(am, am.viewRect.Right(), am.viewRect.Y)
-	if am.vp[amTabHistory].Y >= before {
+	amClick(am, am.viewport().View.Right(), am.viewport().View.Y)
+	if am.canvases[amTabHistory].Viewport().Y >= before {
 		t.Fatal("the cancellation left the original canvas's scrollbar latched")
 	}
 }

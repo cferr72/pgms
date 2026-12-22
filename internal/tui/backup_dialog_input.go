@@ -1,46 +1,42 @@
 package tui
 
-import (
-	"github.com/gdamore/tcell/v3"
-	"github.com/radix29/tuikit/dialogs"
-)
+import "github.com/gdamore/tcell/v3"
 
-// HandleKey routes keyboard events: the form's through its focus ring, with
-// syncForm after each (a pick can change the format's rules and the
-// generated destination); the progress view's to its buttons.
+// HandleKey routes keyboard events: the form's to FormDialog, with syncForm
+// after each (a pick can change the format's rules and the
+// generated destination); the progress view's to its buttons, which swallow
+// every key: one falling through would edit a form the user cannot see.
 func (d *BackupDialog) HandleKey(ev *tcell.EventKey) bool {
 	if !d.Visible() {
 		return false
 	}
 	if d.mode == backupModeProgress {
-		// Modal over the form: a key falling through would edit a page the
-		// user cannot see, so ButtonsKey swallows every key.
-		return dialogs.ButtonsKey(ev, &d.btnFocus, len(d.progressButtons()), nil, d.doProgressButton, d.Hide)
+		syncProgressButtons(&d.ModalDialog, d.task, backupCancelLabel, d.Hide)
+		return d.ButtonGroup().HandleKey(ev)
 	}
-	d.ring.Key(ev)
+	handled := d.FormDialog.HandleKey(ev)
 	d.syncForm()
-	return true
+	return handled
 }
 
-// HandleMouse routes mouse events: the form's through its focus ring
-// (dialogs.RingMouse: an open list first, releases to every widget), the
-// progress view's to its buttons.
+// HandleMouse routes mouse events as HandleKey does keys. A release in the
+// progress view still reaches the form, which may hold the press that
+// started the run.
 func (d *BackupDialog) HandleMouse(ev *tcell.EventMouse) bool {
 	if !d.Visible() {
 		return false
 	}
 	if d.mode == backupModeForm {
-		handled := d.ring.Mouse(ev, &d.ModalDialog)
+		handled := d.FormDialog.HandleMouse(ev)
 		d.syncForm()
 		return handled
 	}
-	d.TrackPress(ev)
-	if d.ConsumeOutsideClick(ev) {
-		return true
+	if ev.Buttons() == tcell.ButtonNone {
+		d.FormDialog.HandleMouse(ev)
 	}
-	if i := d.ButtonClicked(ev, d.progressButtons()); i >= 0 {
-		d.btnFocus = i
-		d.doProgressButton()
+	if !d.ConsumeOutsideClick(ev) {
+		syncProgressButtons(&d.ModalDialog, d.task, backupCancelLabel, d.Hide)
+		d.HandleButtonGroupMouse(ev)
 	}
 	return true
 }

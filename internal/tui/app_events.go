@@ -9,11 +9,17 @@ import (
 
 // handleKey processes keyboard events; returns true to quit.
 func (a *App) handleKey(ev *tcell.EventKey) (quit bool) {
+	// A key ends an Object Explorer drag, even if what it opens is closed again
+	// before the button is released (gossms e1059aa).
+	a.drag.Cancel()
+	if !a.schemaMoveRun.Idle() {
+		a.schemaMoveRun.Abandon()
+	}
 	// A key between two clicks on Details' /.. row makes them no
 	// double-click (gossms 8032d32).
 	if db := a.detailBrowser; db != nil {
 		db.grid.ResetParentClickPair()
-		if p := db.objectPane; p != nil && p.child != nil {
+		if p := db.objectPane; p != nil {
 			p.child.grid.ResetParentClickPair()
 		}
 	}
@@ -57,8 +63,8 @@ func (a *App) handleKey(ev *tcell.EventKey) (quit bool) {
 	if a.modals.HandleKey(ev) {
 		return false
 	}
-	if a.menuBar.OverlayActive() {
-		a.menuBar.HandleKey(ev)
+	// F10 opens the bar; Shift+F10, the context menu, falls through.
+	if a.menuBar.HandleKey(ev) {
 		return false
 	}
 
@@ -101,25 +107,15 @@ func (a *App) handleKey(ev *tcell.EventKey) (quit bool) {
 }
 
 // handleGlobalKey runs the app-wide shortcuts no Global menu item owns
-// (MenuBar.DispatchShortcut runs those first): keys with no menu item (F10),
-// keys that do more than their item (Ctrl+Q reports the quit; F5 asks the
-// panel first), and focus traversal. handled is false for a key that is not
-// one, or a modifier variant that falls through to the focused half
-// (Shift+F10, plain Ctrl+Left).
+// (MenuBar.DispatchShortcut runs those first, MenuBar.HandleKey F10): keys
+// that do more than their item (Ctrl+Q reports the quit; F5 asks the panel
+// first), and focus traversal. handled is false for a key that is not one, or
+// a modifier variant that falls through to the focused half (plain Ctrl+Left).
 //
 // gossms's bindings, kept to the ones whose action exists; each further one
 // arrives with its action (docs/open-threads.md § P7.4).
 func (a *App) handleGlobalKey(ev *tcell.EventKey) (handled, quit bool) {
 	switch ev.Key() {
-	case tcell.KeyF10:
-		// Plain F10 opens the menu bar (the OverlayActive check above handles
-		// closing). Shift+F10 is the context menu and falls through.
-		if ev.Modifiers()&tcell.ModShift == 0 {
-			if a.menuBar.Bounds().W > 0 {
-				a.menuBar.Open()
-			}
-			return true, false
-		}
 	case tcell.KeyCtrlQ:
 		// Returns true only if quitting went through; a prompt quits from its
 		// callback.
@@ -223,6 +219,11 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		a.gestureOwner.Release()
 	}
 	freshPress := a.buttonPress.Fresh(ev)
+	// New input abandons Move to Schema's pending list; the rest of the press
+	// that asked for it does not.
+	if !a.schemaMoveRun.Idle() && (freshPress || ev.Buttons()&^tcell.Button1 != tcell.ButtonNone) {
+		a.schemaMoveRun.Abandon()
+	}
 	// Another button, or a fresh press off Details' grid (or with a popup
 	// over it), breaks a /.. double-click in two.
 	if db := a.detailBrowser; db != nil {
@@ -237,7 +238,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			}
 		}
 		reset(db)
-		if p := db.objectPane; p != nil && p.child != nil {
+		if p := db.objectPane; p != nil {
 			reset(p.child)
 		}
 	}
@@ -260,7 +261,9 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	// ModalDialog.ButtonClicked and ContextMenu.HandleMouse treat the first Button1
 	// they see as a fresh press, so a resend could activate a button on a dialog a
 	// menu action just opened. Releases still pass so latches reset.
-	if a.gestureOverlay.Drop(ev, freshPress, a.overlaySnapshot) {
+	// Wheel ticks may omit Button1 while the router still owns the press.
+	if a.gestureOverlay.DropWithHeld(ev, freshPress, a.buttonPress.Held(), a.overlaySnapshot) {
+		a.drag.Cancel()
 		return
 	}
 
@@ -274,7 +277,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	// dialogs too, since one can open over a dialog's field — and decides what
 	// closes it: any press outside. A right-click that closed it falls through
 	// (core.MouseHandler), so it opens the next menu where it landed.
-	if core.RouteOverlay(a.contextMenu, ev) {
+	if a.contextMenu.OverlayActive() && a.contextMenu.HandleMouseWithFresh(ev, freshPress, a.buttonPress.Held()) {
 		return
 	}
 	// A fresh right-click on a dialog's text field opens its Cut/Copy/Paste menu
@@ -287,7 +290,9 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	if a.modals.HandleMouse(ev) {
 		return
 	}
-	if core.RouteOverlay(a.menuBar, ev) {
+	// A closed bar observes outside presses without taking their owner. Its own
+	// row still routes below panel overlays.
+	if (a.menuBar.OverlayActive() || !a.menuBar.Bounds().Contains(mx, my)) && a.menuBar.HandleMouseWithFresh(ev, freshPress) {
 		return
 	}
 	// Then the active panel's overlay, by the same rule (layout.OverlayPanel).
@@ -311,13 +316,9 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		return
 	}
 
-	if my == 0 {
-		// The toolbar sits at the right end of MenuBar's row. MenuBar still
-		// sees every event first, so its hover clears when moving onto the
-		// toolbar.
+	if a.menuBar.Bounds().Contains(mx, my) {
 		a.gestureOwner.Arm(ev, ownerMenuRow)
-		a.menuBar.HandleMouse(ev)
-		a.toolbar.HandleMouse(ev)
+		a.menuBar.HandleMouseWithFresh(ev, freshPress)
 		return
 	}
 
@@ -352,15 +353,19 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		if a.panels.Focused() {
 			a.focusExplorer()
 		}
+		// Read before the press acts: collapsing a node can scroll another row
+		// under the pointer.
+		var pressed *explorerNode
+		if freshPress {
+			pressed = a.explorer.NodeAt(mx, my)
+		}
 		a.explorer.HandleMouse(ev)
 		// Armed from what the press hit (NodeAt), only on a fresh press. Selected()
 		// may be a node never touched (a press on the scrollbar, border or blank
 		// space leaves the selection), and arming from it drags the wrong object
 		// and kills the scrollbar drag.
-		if freshPress {
-			if n := a.explorer.NodeAt(mx, my); n != nil && isDraggableNode(n.data.Type) {
-				a.drag.Arm(n, mx, my)
-			}
+		if pressed != nil && !pressed.Retired() && isDraggableNode(pressed.data.Type) {
+			a.drag.Arm(pressed, mx, my)
 		}
 		return
 	}
@@ -394,13 +399,14 @@ const (
 // often isn't where the release would route.
 //
 // Dialogs open on the press, so they're on the stack when the release arrives.
-// Returning early there would leave MenuBar's and Toolbar's latches armed, so the
-// next click reads as a resend. It's ModalDialog's "a latch must not survive into
+// Returning early there would leave MenuBar's latches (its Toolbar's too)
+// armed, so the next click reads as a resend. It's ModalDialog's "a latch must not survive into
 // the next showing" rule one layer up.
 //
 // So the top overlay gets the release first, then every latch owner regardless.
 // Off-bounds, each only resets.
 func (a *App) routeRelease(ev *tcell.EventMouse) {
+	allowDrop := a.overlaySnapshot() == (overlayStack{})
 	// Every open dialog gets the release, bottom to top, not only the front one
 	// (dialogs.Stack.HandleMouse): a dialog that opened a nested one from a button
 	// press never saw its release while the child was up.
@@ -410,15 +416,15 @@ func (a *App) routeRelease(ev *tcell.EventMouse) {
 	// their latches without lighting hover under the menu.
 	modalEv := ev
 	if a.contextMenu.OverlayActive() {
-		a.contextMenu.HandleMouse(ev)
+		a.contextMenu.HandleMouseWithFresh(ev, false, false)
 		modalEv = core.ReleaseNowhere(ev)
 	}
 	a.modals.HandleMouse(modalEv)
 
 	// Complete a pending Object Explorer drop only if the drag started (moved
-	// past the threshold) and nothing modal opened mid-drag. Release disarms it
+	// past the threshold) and no dialog, menu or popup is open. Release disarms it
 	// either way; armed, it swallows all later mouse events.
-	if n, started := a.drag.Release(); started && a.modals.Top() == nil {
+	if n, started := a.drag.Release(); started && allowDrop {
 		mx, my := ev.Position()
 		a.dropExplorerNode(n, mx, my)
 	}
@@ -431,23 +437,34 @@ func (a *App) routeRelease(ev *tcell.EventMouse) {
 	if a.modals.Top() != nil || a.contextMenu.OverlayActive() {
 		base = core.ReleaseNowhere(ev)
 	}
-	a.menuBar.HandleMouse(base)
-	a.toolbar.HandleMouse(base)
-	a.explorerSplit.HandleMouse(base)
-	a.explorer.HandleMouse(base)
+	// An open main menu or panel popup is an overlay too: only it sees the
+	// position, and the closed menu bar's headers stay unlit under a popup
+	// (gossms e1059aa, e6c9e0c).
+	menuOpen, popupOpen := a.menuBar.OverlayActive(), a.panels.OverlayActive()
+	menuEv, panelEv := base, base
+	if popupOpen && !menuOpen {
+		menuEv = core.ReleaseNowhere(base)
+	}
 	// Panels never laid out (a start below the minimum size) take no
 	// position.
-	if a.panels.Bounds().W <= 0 {
+	if menuOpen || a.panels.Bounds().W <= 0 {
+		panelEv = core.ReleaseNowhere(base)
+	}
+	if menuOpen || popupOpen {
 		base = core.ReleaseNowhere(base)
 	}
-	a.panels.HandleMouse(base)
+	a.menuBar.HandleMouseWithFresh(menuEv, false)
+	a.explorerSplit.HandleMouse(base)
+	a.explorer.HandleMouse(base)
+	a.panels.HandleMouse(panelEv)
 }
 
-// routeGesture delivers a held-Button1 event to the arming region. ownerMenuRow
-// and ownerStatusRow swallow it: MenuBar and Toolbar acted on the press and
-// latch against repeats, and the status row acts only on fresh presses.
+// routeGesture delivers held input to its owning native control. The status
+// row acts only on fresh presses and consumes the rest of its gesture.
 func (a *App) routeGesture(ev *tcell.EventMouse, region appGestureOwner) {
 	switch region {
+	case ownerMenuRow:
+		a.menuBar.HandleMouseWithFresh(ev, false)
 	case ownerSplitter:
 		if a.explorerSplit.HandleMouse(ev) {
 			a.layoutAll()
@@ -476,7 +493,7 @@ func (a *App) overlaySnapshot() overlayStack {
 	return overlayStack{
 		dialog:      a.modals.Top(),
 		contextMenu: a.contextMenu.OverlayActive(),
-		menuBar:     a.menuBar.OverlayActive(),
+		menuBar:     a.menuBar != nil && a.menuBar.OverlayActive(),
 		panels:      a.panels.OverlayActive(),
 	}
 }

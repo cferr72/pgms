@@ -18,7 +18,7 @@ import (
 // and the server's rendering of its query; its triggers, rules and indexes
 // are the folders below — or, when it cannot be read, why, as SQL comment
 // lines. Called off the UI goroutine with a snapshot.
-func viewDefinitionText(ctx context.Context, sc *dbconn.ServerConn, node *explorerNode) string {
+func viewDefinitionText(ctx context.Context, sc *dbconn.ServerConn, node *explorerNode) (string, error) {
 	d := node.data
 	s := pgmo.NewScripter(sc.Server.DatabaseRef(d.DBName), pgmo.ScriptOptions{SchemaQualify: true})
 	script := s.ScriptViewDefinition
@@ -27,10 +27,10 @@ func viewDefinitionText(ctx context.Context, sc *dbconn.ServerConn, node *explor
 	}
 	body, err := script(ctx, d.Schema, d.Name)
 	if err != nil {
-		return definitionErrorText(err)
+		return definitionErrorText(err), err
 	}
 	if body = strings.TrimSpace(body); body == "" {
-		return "-- Definition unavailable."
+		return "-- Definition unavailable.", nil
 	}
-	return body
+	return body, nil
 }

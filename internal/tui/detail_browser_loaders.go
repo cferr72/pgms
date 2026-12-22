@@ -158,15 +158,24 @@ func addDatabaseUsage(l loaderCtx, dbName string, r *detailResult) {
 	d := l.database(dbName)
 	size := "N/A"
 	var spp *pgmo.DatabaseSpace
-	if sp, err := d.SpaceByKind(l.ctx); err == nil {
+	sp, spaceErr := d.SpaceByKind(l.ctx)
+	var sizeErr error
+	if spaceErr == nil {
 		size, spp = core.FormatBytes(sp.Total), &sp
-	} else if n, err := d.Size(l.ctx); err == nil {
-		size = core.FormatBytes(n)
+	} else {
+		var n int64
+		if n, sizeErr = d.Size(l.ctx); sizeErr == nil {
+			size = core.FormatBytes(n)
+		}
 	}
 	var rowsp *pgmo.TupleCounts
-	if rows, err := d.TupleCounts(l.ctx); err == nil {
+	rows, rowsErr := d.TupleCounts(l.ctx)
+	if rowsErr == nil {
 		rowsp = &rows
 	}
+	// Only a transient failure keeps the record out of the cache (gossms
+	// b3b4501); template0's refusal is the answer.
+	r.uncacheable = l.ctx.Err() != nil || summaryRetryable(spaceErr, sizeErr, rowsErr)
 	r.rows = append(r.rows, []string{"Size", size})
 	r.charts = databaseCharts(spp, rowsp)
 }

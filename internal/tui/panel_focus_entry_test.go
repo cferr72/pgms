@@ -24,33 +24,41 @@ var (
 func TestTabFromExplorerEntersPanelByDirection(t *testing.T) {
 	tab := tcell.NewEventKey(tcell.KeyTab, "", tcell.ModNone)
 	backtab := tcell.NewEventKey(tcell.KeyBacktab, "", tcell.ModNone)
-	for _, kind := range []string{"compare", "top-queries", "replication"} {
+	for _, kind := range []string{"details", "compare", "top-queries", "replication"} {
 		t.Run(kind, func(t *testing.T) {
 			var a *App
 			var first, last func() bool
 			var stops int
 			switch kind {
+			case "details":
+				var db *DetailBrowser
+				a, db, _ = showComposite(t, compositeFake(t), nodeData{Type: NodeTable, Schema: "app", Name: "orders"})
+				a.panels.AddPanel(db)
+				p := db.objectPane
+				first = func() bool { return p.focusGroup.Selected() == objectSummary }
+				last = func() bool { return p.focusGroup.Selected() == objectChild }
+				stops = len(p.summary.Rows()) + 1 // Tab walks the metrics' rows
 			case "compare":
 				a = newTestApp()
 				plan := mustParsePlan(t, comparePlanJSON("orders_date", 10, 1))
 				p := NewPlanComparePanel(a, "Compare", plan, plan)
 				a.panels.AddPanel(p)
-				first = func() bool { return !p.focusOps }
-				last = func() bool { return p.focusOps }
+				first = func() bool { return !p.regions.Selected() }
+				last = func() bool { return p.regions.Selected() }
 				stops = 2
 			case "top-queries":
 				f, _ := tqFake(t, 160004, true)
 				p := hostedTopQueries(t, f)
 				a = p.app
-				first = func() bool { return p.focus == tqFocusReport }
-				last = func() bool { return p.focus == tqFocusDetails }
+				first = func() bool { return p.regions.Selected() == tqFocusReport }
+				last = func() bool { return p.regions.Selected() == tqFocusDetails }
 				stops = 2
 			case "replication":
 				d := rdTestDashboard(t, rdTestSnapshot(), 120, 60)
 				a = d.app
 				a.panels.AddPanel(d)
-				first = func() bool { return d.focus == rdSenders }
-				last = func() bool { return d.focus == rdSubscriptions }
+				first = func() bool { return d.regions.Selected() == rdSenders }
+				last = func() bool { return d.regions.Selected() == rdSubscriptions }
 				stops = int(rdSectionCount)
 			}
 			a.menuBar = controls.NewMenuBar()

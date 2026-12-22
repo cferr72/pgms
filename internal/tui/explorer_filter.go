@@ -247,7 +247,17 @@ func (a *App) restoreFilters(sc *db.ServerConn, children []*explorerNode) {
 // applyNodeFilter installs f (nil to clear) on a folder node and reloads it.
 // The reload reads with the filter, and the rebuild repaints the
 // "(filtered)" label suffix even while collapsed.
+//
+// A folder a background reload replaced under the dialog is refused: its
+// replacement never got the filter (gossms 688a309).
 func (a *App) applyNodeFilter(node *explorerNode, f *nodeFilter) {
+	if node.Retired() {
+		a.setStatus("Folder changed; reopen Filter Settings")
+		return
+	}
+	if !a.requireConn(resolveConn(node)) {
+		return
+	}
 	node.data.Filter = f
 	a.rememberFilter(resolveConn(node), node.data, f)
 	a.explorer.Reload(node)

@@ -349,11 +349,10 @@ refused before anything is sent. Every ungated option is sent explicitly
 true or false, so release defaults (18's `BUFFERS` under `ANALYZE`) never
 change a plan's shape (P6.5).
 
-## gokit: pgms only for now, app-neutral (2026-12-02)
+## gokit: app-neutral (2026-12-02)
 
-pgms uses gokit (D11); gossms keeps its own `fileutil`, `textenc`, `textutil`,
-`export` and JSON/XML `format` and switches later, in its own change (the
-P7.2.3 proposal, `PLAN.md` § gossms switch to gokit, is deferred). gokit
+pgms uses gokit (D11), and since 2026-12-08 gossms does too (`PLAN.md`
+§ gossms switch to gokit). gokit
 refers to neither pgms nor pgmo: it is a generic stdlib library, its README
 names no consuming app, and pgms-specific mapping (PostgreSQL types to
 `export.Kind`, the SQL formatter) stays in pgms.
@@ -1137,7 +1136,7 @@ statement. What differs is PostgreSQL's:
 
 ## Server Log viewer: gossms's Log File Viewer over the log directory's files (2026-12-11)
 
-P11.6. gossms's `LogViewer` ported (its `viewerPanel` shell, toolbar row
+P11.6. gossms's `LogViewer` ported (its viewer shell, since W34 tuikit's `GridDetailView`, toolbar row
 with More, Filter field, merge checklist, details pane, Export, the busy
 latch and `latest` reads, the gesture routing), over pgmo's server log
 (P6.4: `ServerLog`, `LogFiles`, `LogFile.Read`, `LogParser`,
@@ -2004,3 +2003,51 @@ W15, gossms's `security` reads (`docs/cli.md` § Security).
   server`'s CONNECT rows, so it is a usage error.
 - **Exact names**, as `db info` and libpq: a role argument is a stored
   name, not folded.
+
+## Command line: the write gate, monitor kill and role membership (2026-12-22)
+
+W15, the first of gossms's writing commands (`docs/cli.md` § Writing
+commands).
+
+- **gossms's `write.go` as is**: gate before connecting, `applyWrite` over
+  pgmo's `WithScript`. The dry run's field is `sql`, not `tsql`. gossms's
+  `gateClass` (a class that depends on options) comes with `data import`.
+- **`monitor kill` terminates; `--cancel` cancels.** KILL has one form,
+  PostgreSQL two signals. It is sent without the server's own wait, whose
+  false means "not a session" or "still exiting" alike; the CLI watches the
+  pid instead, for the TUI's 5 s.
+- **Client sessions only.** The server would signal an autovacuum worker or
+  a WAL sender; gossms refuses system sessions, and `query run --allow
+  admin` remains for the deliberate case.
+- **No permission refusal before the signal**, unlike gossms's VIEW SERVER
+  STATE check: another role's session is still listed without
+  `pg_read_all_stats`, so an absent pid really is gone.
+- **Role membership has no `--scope`** (one kind of role) and gains the
+  grant's own options, `--granted-by` above all: from 16 a superuser's
+  REVOKE takes back the bootstrap superuser's grant alone, and succeeds
+  with a mere warning when the grant is another's.
+
+## Command line: security grant and revoke (2026-12-22)
+
+W15, gossms's `security grant/deny/revoke` (`docs/cli.md` § Security).
+
+- **`--on` keeps gossms's `CLASS::name`**, with GRANT's own class words. An
+  object may share its name with a function here, so the kinds are classes
+  too; `SERVER` has no counterpart, and `DATABASE::` takes any database, the
+  ACL being a shared catalog's.
+- **One statement for several privileges**, where gossms sends one each and
+  may stop half-way.
+- **No refusal of an ineffective REVOKE, a warning instead**: PostgreSQL
+  succeeds silently when the privilege comes from PUBLIC (every function's
+  EXECUTE), from the whole table, or from another grantor.
+- **No `missing_permissions` row**: the need is ownership of, or a grant
+  option on, the one object named.
+
+## Component adoption: what stays in the host (2026-12-22)
+
+gossms's settled calls, taken over with the 2026-12-20 catch-up:
+
+- **Connect, Back Up and Restore keep their own mouse handling** where the
+  dialog is more than one `Form`.
+- **Expanding or collapsing a group row stays the host's rebuild.**
+- **No App-level `layout.Shell` router.**

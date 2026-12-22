@@ -1,14 +1,13 @@
 package tui
 
 import (
-	"strconv"
-
 	"github.com/radix29/tuikit/controls"
+	"github.com/radix29/tuikit/core"
 )
 
 // top_queries_panel_toolbar.go is the panel's two tool rows: what each cell
-// says, when it is dimmed and why, and the menu each selector pops
-// (gossms's query_store_panel_toolbar.go).
+// says, when it is dimmed and why (gossms's query_store_panel_toolbar.go).
+// The selectors' values and menus are top_queries_panel_choices.go's.
 
 // Selector-row cell indexes, in buildTools' order. HandleKey runs Refresh
 // for F5.
@@ -31,16 +30,11 @@ const (
 )
 
 // buildTools defines both rows in the order the constants name;
-// refreshToolLabels rewrites the selectors' labels every draw.
+// refreshToolLabels rebuilds the selectors' cells every draw.
 func (p *TopQueriesPanel) buildTools() {
-	p.sel.Cells = []controls.ToolCell{
-		{Action: p.showOrderMenu},
-		{Action: p.showWindowMenu},
-		{Action: p.showDatabaseMenu},
-		{Action: p.showTopMenu},
-		{Action: p.showStatementsMenu},
-		{Label: "Refresh", Action: p.Refresh},
-	}
+	p.bindChoices()
+	p.sel.Cells = make([]controls.ToolCell, tqToolRefresh+1)
+	p.sel.Cells[tqToolRefresh] = controls.ToolCell{Label: "Refresh", Action: p.Refresh}
 	p.acts.Cells = []controls.ToolCell{
 		{Label: "Show Plan", Action: p.showPlan},
 		{Label: "Open in Query Window", Action: p.openInQueryWindow},
@@ -57,24 +51,18 @@ func (p *TopQueriesPanel) buildTools() {
 
 // refreshToolLabels labels each selector with what it points at.
 func (p *TopQueriesPanel) refreshToolLabels() {
-	p.sel.Cells[tqToolOrder].Label = "Order: " + p.order().label + " ▾"
-	p.sel.Cells[tqToolWindow].Label = "Window: " + tqWindows[p.windowIdx].label + " ▾"
+	bounds := func() core.Rect { return p.rect }
+	menu := p.app.contextMenu
+	p.sel.Cells[tqToolOrder] = p.choices.order.Button(&p.sel, tqToolOrder, menu, bounds)
+	p.sel.Cells[tqToolWindow] = p.choices.window.Button(&p.sel, tqToolWindow, menu, bounds)
+	p.sel.Cells[tqToolDatabase] = p.choices.database.Button(&p.sel, tqToolDatabase, menu, bounds)
+	p.sel.Cells[tqToolTop] = p.choices.top.Button(&p.sel, tqToolTop, menu, bounds)
+	p.sel.Cells[tqToolStatements] = p.choices.statements.Button(&p.sel, tqToolStatements, menu, bounds)
 	// What the press does, not what is on screen.
 	p.acts.Cells[tqActPlot].Label = "Plot History"
 	if p.seriesMode {
 		p.acts.Cells[tqActPlot].Label = "Plot Ranking"
 	}
-	db := p.dbName
-	if p.allDBs {
-		db = "All"
-	}
-	p.sel.Cells[tqToolDatabase].Label = "Database: " + db + " ▾"
-	p.sel.Cells[tqToolTop].Label = "Top: " + strconv.Itoa(tqTopCounts[p.topIdx]) + " ▾"
-	stmts := "All"
-	if p.topLevel {
-		stmts = "Top level"
-	}
-	p.sel.Cells[tqToolStatements].Label = "Statements: " + stmts + " ▾"
 }
 
 // selDisabled dims the whole selector row while a read or reset is out.
@@ -136,60 +124,6 @@ func (p *TopQueriesPanel) actReason(i int) string {
 		return p.resetDeniedReason()
 	}
 	return ""
-}
-
-// popMenu shows items as selector cell i's menu (ToolRow.ShowMenu).
-func (p *TopQueriesPanel) popMenu(i int, items []controls.MenuItem) {
-	p.sel.ShowMenu(p.app.contextMenu, i, p.rect, items)
-}
-
-func (p *TopQueriesPanel) showOrderMenu() {
-	p.popMenu(tqToolOrder, controls.ChoiceItems(tqIndexes(len(tqOrders)), p.orderIdx,
-		func(i int) string { return tqOrders[i].label },
-		func(i int) { p.orderIdx = i; p.Load() }))
-}
-
-func (p *TopQueriesPanel) showWindowMenu() {
-	p.popMenu(tqToolWindow, controls.ChoiceItems(tqIndexes(len(tqWindows)), p.windowIdx,
-		func(i int) string { return tqWindows[i].label },
-		func(i int) { p.windowIdx = i; p.Load() }))
-}
-
-func (p *TopQueriesPanel) showDatabaseMenu() {
-	p.popMenu(tqToolDatabase, controls.ChoiceItems([]bool{false, true}, p.allDBs,
-		func(all bool) string {
-			if all {
-				return "All databases"
-			}
-			return p.dbName
-		},
-		func(all bool) { p.allDBs = all; p.Load() }))
-}
-
-func (p *TopQueriesPanel) showTopMenu() {
-	p.popMenu(tqToolTop, controls.ChoiceItems(tqIndexes(len(tqTopCounts)), p.topIdx,
-		func(i int) string { return strconv.Itoa(tqTopCounts[i]) },
-		func(i int) { p.topIdx = i; p.Load() }))
-}
-
-func (p *TopQueriesPanel) showStatementsMenu() {
-	p.popMenu(tqToolStatements, controls.ChoiceItems([]bool{false, true}, p.topLevel,
-		func(top bool) string {
-			if top {
-				return "Top level (sent by a client)"
-			}
-			return "All (nested in functions too)"
-		},
-		func(top bool) { p.topLevel = top; p.Load() }))
-}
-
-// tqIndexes is 0..n-1, for a selector whose menu picks a table position.
-func tqIndexes(n int) []int {
-	idxs := make([]int, n)
-	for i := range idxs {
-		idxs[i] = i
-	}
-	return idxs
 }
 
 // plotRefusal is why the history cannot be plotted for the selected

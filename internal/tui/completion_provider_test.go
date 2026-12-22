@@ -382,3 +382,31 @@ func TestCompletionSystemRelationsOnThePath(t *testing.T) {
 		t.Errorf("pg_cl = %q", got)
 	}
 }
+
+// Typing a built-in's name keeps it first, so Tab inserts its call: a user
+// function of the same name is hidden by pg_catalog's, one starting with it
+// sorts after (gossms 16f8cec, whose schema-qualified functions could not).
+func TestCompletionBuiltinStaysAheadOfUserFunctions(t *testing.T) {
+	inv := &completionInventory{}
+	inv.apply(&pgmo.Catalog{
+		SearchPath: []string{"pg_catalog", "public"},
+		Schemas:    []string{"pg_catalog", "public"},
+		Routines: []pgmo.CatalogRoutine{
+			{Schema: "public", Name: "SUM_all", Kind: "function", Returns: "integer"},
+			{Schema: "public", Name: "sum", Kind: "function", Returns: "text"},
+			{Schema: "public", Name: "checksum", Kind: "function", Returns: "text"},
+			{Schema: "pg_catalog", Name: "sum", Kind: "aggregate", Returns: "bigint"},
+		},
+	})
+	c := &sqlCompletion{app: newTestApp()}
+	for _, tc := range []struct{ typed, rest, want string }{{"sum", "", "sum()"}, {"SU", "", "sum()"}, {"su", "(x)", "sum"}} {
+		pos, ok := c.positionAt(editor.CompletionRequest{Lines: [][]rune{[]rune("SELECT " + tc.typed + tc.rest)}, Col: len("SELECT " + tc.typed)})
+		if !ok {
+			t.Fatalf("%q: nothing completes", tc.typed)
+		}
+		items := c.candidates(pos, inv)
+		if got := itemRows(items); !slices.Equal(got, []string{"sum|aggregate", "SUM_all|integer", "checksum|text"}) || items[0].Text != tc.want {
+			t.Errorf("%q: %q, first inserts %q; want sum first, inserting %q", tc.typed, got, items[0].Text, tc.want)
+		}
+	}
+}

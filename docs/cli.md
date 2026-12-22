@@ -19,14 +19,13 @@ list/search/describe/definition/dependencies/indexes/stats`, `query
 classify/run/parse`,
 `plan estimated/actual`, `script object/db`, `data
 top/sample/profile/count/export`, `monitor
-sessions/blocking/waits/top-queries` and `security roles
-list/role-members/permissions`; the formats `text`, `json`,
+sessions/blocking/waits/top-queries/kill` and `security roles
+list/role-members/permissions/grant/revoke/role add-member/role remove-member`; the formats `text`, `json`,
 `jsonl`, `csv`, `tsv` and `markdown`. `profile test`, the `server`, `db`,
 `object`, `script`, `data`, `monitor` and `security` commands, `query run`, `query parse`, the `plan` commands,
 `agent context` and `agent guide` given a connection connect; nothing else
 does. gossms's other groups
-(`job`, `maint`), `security grant/deny/revoke` and `security role
-add-member/remove-member`, `monitor kill`, `data import`, the writing
+(`job`, `maint`), `data import`, the writing
 `db` commands (`db set`, `db create/drop`, scoped
 configurations), `server config set/reset`, `agent context`'s
 `--target-database`, and `query run`'s `--max-rows-affected` are later work
@@ -249,15 +248,18 @@ Named sets:
   were not read, or for a database created since.
 - `missing_permissions` — `permission`, `scope` (`cluster`), `commands`,
   `effect`: each privilege a command needs beyond connecting that the role
-  is known to lack. Today four rows: `pg_read_all_settings (role)`, for
+  is known to lack. Today six rows: `pg_read_all_settings (role)`, for
   `server info` (the file paths) and `server config list/get` (the
   superuser-only parameters); `pg_read_all_stats (role)`, for `db list`
   and `db info` (the size of a database the role holds no CONNECT on) and
   the four `monitor` commands (other roles' sessions and statements);
   `pg_monitor (role)`, for `server log` (listing the log directory; the
   EXECUTE grants reading a file also needs are not probed);
-  `pg_stat_scan_tables (role)`, for `object indexes` (`--fragmentation`).
-  A superuser holds all four; a role whose
+  `pg_stat_scan_tables (role)`, for `object indexes` (`--fragmentation`);
+  `pg_signal_backend (role)`, for `monitor kill`; `ADMIN OPTION on a role, or
+  CREATEROLE`, for `security role add-member/remove-member` — listed when the
+  role administers no other role, since the need is per role.
+  A superuser holds all six; a role whose
   capabilities were not probed lists nothing, since "not probed" is not "not
   held".
 - `profiles` — `name`, `server`, `database`, `max_allow`: the saved profiles,
@@ -656,8 +658,11 @@ second Ctrl+C kills the process.
 | `data export [<object>]` | read | Every row to `--out-file`, which it requires (§ Data) |
 | `monitor sessions` / `monitor blocking` | read | § Monitoring |
 | `monitor waits` / `monitor top-queries` | read | Record, then the sets (§ Monitoring) |
+| `monitor kill <pid> --confirm <pid>` | admin | Record: `action`, `dryRun`, `sql` (dry run), `signalled`, `ended` (after a real terminate); set `session` (§ Monitoring) |
 | `security roles list` / `security role-members <role>` | read | § Security |
 | `security permissions <role>` | read | Record: `role`, `type`, `superuser`, `scope`, `mode`, `memberOf`; set `permissions` (§ Security) |
+| `security grant <privilege>… --on <object> --to <role>` / `security revoke <privilege>… --on <object> --from <role>` | admin | Record: `verb`, `permission`, `class`, `object`, `owner`, `columns`, `principal`, `principalType`, `modifier`, `dryRun`, `sql` (dry run); set `permissions` (§ Security) |
+| `security role add-member <role> <member>` / `security role remove-member <role> <member>` | admin | Record: `role`, `member`, `memberType`, `wasMember`, `dryRun`, `sql` (dry run), `isMember` (real run); set `grants` (§ Security) |
 | `query classify` | read | Classifies a script without connecting (§ Safety) |
 | `query run` | read | Runs a script, gated by `--allow` on what it does (§ Running SQL); `--param` binds `$n` (§ Parameters) |
 | `query parse` | read | Record: `valid`, `statementCount` (statements the server checked), `detectedClass`; each error a `SQL_ERROR` with its script line (§ Checking SQL) |
@@ -1329,7 +1334,7 @@ a sequence, function or other kind is exit 2 naming its kind, anything else
 
 `monitor` reads what the server is doing — pg_stat_activity, pg_locks'
 blockers and pg_stat_statements, through pgmo, the TUI's Activity Monitor's
-and Top Queries' reads. Every `monitor` command is `read`.
+and Top Queries' reads. Every `monitor` command is `read` but `kill`, `admin`.
 
 - **Permissions.** Any role may run them. Without `pg_read_all_stats` (or
   the privileges of the role concerned) the server shows another role's
@@ -1399,15 +1404,27 @@ and Top Queries' reads. Every `monitor` command is `read`.
 - **Not ported.** `monitor querystore`: PostgreSQL has no Query Store
   (pg_stat_statements is the one history; it has no time windows or
   plans). `monitor deadlocks`: PostgreSQL records a deadlock only in the
-  server log (`server log --search deadlock`). `monitor kill` waits for the
-  writing groups' gate (`pg_cancel_backend`/`pg_terminate_backend`,
-  `docs/open-threads.md`).
+  server log (`server log --search deadlock`).
+- **`kill <pid>`.** A writing command (§ Writing commands), `admin`, with
+  `--confirm <pid>` exactly as given. `pg_terminate_backend`, or with
+  `--cancel` `pg_cancel_backend`: the statement fails, the session stays.
+  The session is read first and returned as the set `session` (`sessions`'
+  columns): gone is exit 8; a server process (`backend_type` other than
+  `client backend`) exit 7; the command's own session exit 2 — nothing sent
+  in each case. `signalled` is the function's answer; false is exit 8, the
+  session having ended since the read. After a terminate the pid is watched
+  for up to 5 s: `ended` false, warned, if the process is still there (a
+  new session on the pid counts as ended). A cancel is not watched; one of
+  a session running nothing is warned about. Signalling another role's
+  session needs that role's privileges or `pg_signal_backend`, a
+  superuser's a superuser: exit 9.
 
 ## Security
 
 `security` reads who may do what, through pgmo — what the TUI's Roles
-folders and a role's Details pages show. Every `security` command is
-`read`.
+folders and a role's Details pages show — and changes privileges and role
+memberships. Every `security` command is `read` but `grant`, `revoke`, `role
+add-member` and `role remove-member`, `admin`.
 
 - **One kind of principal.** PostgreSQL has roles, cluster-wide, where SQL
   Server has logins, server roles, database users and database roles. So
@@ -1418,8 +1435,8 @@ folders and a role's Details pages show. Every `security` command is
 - **Names match exactly**, as libpq matches a role (`App` is not `app`);
   not found is `NOT_FOUND`, exit 8.
 - **Visibility.** pg_roles, pg_auth_members and every ACL are readable by
-  any role, and `has_*_privilege` answers about any role: no `security`
-  command needs a privilege beyond CONNECT, and nothing is hidden — unlike
+  any role, and `has_*_privilege` answers about any role: no reading
+  `security` command needs a privilege beyond CONNECT, and nothing is hidden — unlike
   gossms, where a login without VIEW DEFINITION saw only itself. `agent
   context` lists nothing for them.
 - **`roles list`.** Set `roles`, by name: `name`, `oid`, `type` (`login`;
@@ -1463,10 +1480,50 @@ folders and a role's Details pages show. Every `security` command is
   schema are not asked. `--effective --scope all` is exit 2. gossms
   impersonated (EXECUTE AS) and so refused a role, and a caller without
   IMPERSONATE; PostgreSQL's functions take any role, so neither applies.
-- **Not ported.** `logins list` and `users list` (above). The changes —
-  `grant`/`deny`/`revoke` (PostgreSQL has no DENY) and `role
-  add-member/remove-member` — wait for the writing groups' gate
-  (`docs/open-threads.md`).
+- **`grant <privilege>… --on <object> --to <role>`**, **`revoke
+  <privilege>… --on <object> --from <role>`.** Writing commands (§ Writing
+  commands), `admin`, no `--confirm`: each undoes the other. Privileges are
+  comma-separated, any case; `ALL [PRIVILEGES]` stands alone; `TEMP` is
+  `TEMPORARY`. All go in one statement: all or none.
+  - `--on`: a bare name is a table, view, sequence, routine, type or domain
+    of the connection's database, resolved as § Objects does. `<class>::<name>`
+    picks the kind: `TABLE` (views and foreign tables too), `SEQUENCE`,
+    `FUNCTION` (aggregates too), `PROCEDURE`, `ROUTINE`, `TYPE` (domains
+    too), `DOMAIN`, `OBJECT` (any of these), `SCHEMA`, `LANGUAGE`, `FOREIGN
+    DATA WRAPPER`, `FOREIGN SERVER`, and any `DATABASE` or `TABLESPACE` of
+    the cluster; `DATABASE` alone is the connection's. Names fold as
+    identifiers. Parameters, large objects and `ALL … IN SCHEMA` go through
+    `query run`.
+  - `--to`/`--from`: a role exactly as stored, or `PUBLIC`, every role.
+  - `--columns a,b` narrows to a table's or view's columns. `--with-grant-option`
+    on `grant`; `--cascade` and `--grant-option-only` on `revoke`. A grant
+    option for `PUBLIC` is exit 2.
+  - Object, columns and role are read first (missing: exit 8). A privilege
+    the object does not take is exit 2, listing those it does; `MAINTAIN`
+    before 17 exit 11; dependent grants without `--cascade` exit 5; not
+    allowed to grant exit 9.
+  - Set `permissions`: the role's own entries on the object and its columns
+    (`column`, `privilege`, `grantor`, `grantable`), after the change or,
+    dry, as they stand. Warned: a change that changes nothing; a privilege
+    not there after a GRANT (the server grants what it may and only warns);
+    after a REVOKE, an entry of another grantor, and what the role still
+    holds through `PUBLIC` or, for a column, on the whole table. What it
+    holds through its roles is not looked at.
+- **`role add-member <role> <member>`**, **`role remove-member <role>
+  <member>`.** Writing commands (§ Writing commands), `admin`, no
+  `--confirm`: each undoes the other. `GRANT role TO member` and `REVOKE`,
+  both roles read first (missing: exit 8). `add-member`: `--admin`,
+  `--inherit`, `--set` write that option, their `--no-` forms clear it, one
+  not given is left to the server; `--inherit`, `--set` and `--no-admin`
+  need 16 (exit 11). `remove-member`: `--option admin|inherit|set` revokes
+  that option alone, `--cascade` also the grants the member made (without
+  it, exit 5 while one exists). `--granted-by` on both: from 16 a REVOKE
+  takes back one grantor's grant only, so a member that stays one is a
+  warning naming the grantors left. Set `grants`: the member's grants of the
+  role, a row per grantor (`grantor`, `admin`, `inherit`, `set`), after the
+  change or, dry, as they stand. A change that changes nothing is a warning.
+- **Not ported.** `logins list` and `users list` (above), `deny`
+  (PostgreSQL has none).
 
 ## Safety
 
@@ -1541,6 +1598,23 @@ lower of `--allow` and the profile's ceiling, each refused statement as
 `UPDATE sales.t (line 3): reason`, and a hint: re-run with `--allow <class>`,
 or — when the ceiling is what refuses — use a profile whose ceiling allows
 it.
+
+## Writing commands
+
+A command that changes the server itself (`internal/cli/cmd/write.go`), as
+against `query run`, whose class is its script's:
+
+- **`--allow`.** Its class is fixed. Above `--allow` (default `read`) or the
+  profile's ceiling it is `BLOCKED`, exit 7, before connecting, the record
+  naming `detectedClass` and `allowedClass`. `--dry-run` is refused alike.
+- **`--confirm <target>`**, where no opposite command undoes the change
+  (`monitor kill`): the target exactly as given, checked before `--allow`;
+  missing or different is exit 7.
+- **`--dry-run`** connects and reads what the change needs, then prints the
+  SQL pgmo would send as the `sql` section (pgmo `WithScript`: the same code
+  the real run takes) without sending it. `dryRun` is in the record either
+  way.
+- A change that cannot be audited is not made (§ Audit log).
 
 ## Audit log
 

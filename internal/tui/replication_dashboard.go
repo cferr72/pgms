@@ -8,6 +8,7 @@ import (
 
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgms/internal/db"
+	"github.com/radix29/tuikit/containers"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/layout"
@@ -63,9 +64,9 @@ type rdSection struct {
 	title   string
 	columns []string
 	grid    *controls.DataGrid
-	// rect is the grid's bounds, for mouse routing (DataGrid has no bounds
-	// accessor); its section bar is the row above.
-	rect core.Rect
+	// node is the grid's slot in the panel's regions; its bounds exclude the
+	// section bar above.
+	node *containers.ReportNode
 	rows [][]string
 }
 
@@ -80,13 +81,11 @@ type ReplicationDashboard struct {
 	active bool
 
 	sections [rdSectionCount]*rdSection
-	// focus indexes the keyboard's section; Tab leaves after the last.
-	focus int
-
-	// dragZone is the section that claimed the current gesture's press
-	// (rdSectionCount for the chrome): motion and the held button go to it
-	// until release, wherever the pointer drifts (gossms's agDragZone).
-	dragZone core.Gesture[int]
+	// regions composes the header, the sections and the hint row; its stops
+	// are the section indexes. heights is what rdSplit gave each section's
+	// grid at the last SetBounds.
+	regions *containers.ReportRegions[int]
+	heights []int
 
 	// deferred holds a reading that arrived during a grid gesture or
 	// overlay: rebuilding would cancel its owner and turn held motion into
@@ -161,6 +160,7 @@ func NewReplicationDashboard(app *App, conn *db.ServerConn) *ReplicationDashboar
 		sec.grid.SetData(sec.columns, nil)
 		sec.grid.SetStatus("Loading...")
 	}
+	d.initRegions()
 	d.rateIdx.Store(rdDefaultRate)
 
 	ctx, cancel := context.WithCancel(conn.Server.Context())
@@ -193,7 +193,10 @@ func (d *ReplicationDashboard) refreshPanicked() {
 
 func (d *ReplicationDashboard) Title() string { return "Dashboard: Replication" }
 
-func (d *ReplicationDashboard) SetActive(v bool) { d.active = v }
+func (d *ReplicationDashboard) SetActive(v bool) {
+	d.active = v
+	d.regions.Focus(v)
+}
 
 // Close stops the refresh loop; the panel's context derives from the
 // longer-lived connection's.
@@ -312,7 +315,7 @@ func (d *ReplicationDashboard) apply(snap rdSnapshot, err error) {
 	if !d.app.panelHosted(d) {
 		return // closed while the read was in flight
 	}
-	if _, held := d.dragZone.Owner(); held || d.overlayGrid() != nil {
+	if d.regions.InteractionBusy() {
 		d.deferred = &rdReading{snap, err}
 		return
 	}

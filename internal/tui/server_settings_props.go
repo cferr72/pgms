@@ -304,22 +304,6 @@ func (p *settingsPlace) setName(name string) {
 // through srv.
 func settingsForm(srv *pgmo.Server, edits []*settingEdit, place *settingsPlace) (*propsheet.Form, propApply) {
 	term, focus := place.get()
-	view := propsheet.NewFilterIndex(func(e *settingEdit, term string) bool {
-		return core.MatchesAny(term, e.st.Name, e.st.Category, e.st.Description)
-	})
-	view.SetItems(edits)
-	view.Apply(term)
-	rowsFor := func() [][]string { return view.Rows((*settingEdit).cells) }
-
-	grid := controls.NewDataGrid()
-	grid.SetData(settingColumns, rowsFor())
-	// A long value (a preload list, a file path) would push Change off the
-	// page; New value below shows it whole, and a drag widens the column.
-	grid.SetColumnWidth(1, settingValueWidth)
-	// Change starts empty, so its computed width would be the header's and
-	// "→ (reset)" cut short.
-	grid.SetColumnWidth(2, settingValueWidth/2+2)
-
 	section := propsheet.Section("Selected setting")
 	details := []*propsheet.StaticRow{
 		propsheet.Static("Description", ""),
@@ -344,12 +328,14 @@ func settingsForm(srv *pgmo.Server, edits []*settingEdit, place *settingsPlace) 
 		}
 		return validateSettingValue(current.st, v)
 	})
+	var list *propsheet.FilterGrid[*settingEdit]
 	// Each edit lands at once, so the grid's Change column follows the typing
-	// (show's SetValue and SetChecked fire neither callback).
+	// and moving off a parameter has nothing left to commit (show's SetValue
+	// and SetChecked fire neither callback).
 	edited := func() {
 		if current != nil && !current.fixed() {
 			current.cur, current.reset = value.Value(), reset.Checked()
-			redrawGrid(grid, settingColumns, rowsFor())
+			list.Refresh()
 		}
 	}
 	value.SetOnChange(func(string) { edited() })
@@ -358,15 +344,9 @@ func settingsForm(srv *pgmo.Server, edits []*settingEdit, place *settingsPlace) 
 		edited()
 	})
 
-	commit := func() {
-		if current != nil && !current.fixed() {
-			current.cur = value.Value()
-			current.reset = reset.Checked()
-		}
-	}
-	show := func() {
-		e, ok := view.At(grid.SelectedRow())
-		if !ok {
+	show := func(e *settingEdit, present bool) {
+		place.setTerm(list.Filter.Value())
+		if !present {
 			current = nil
 			section.SetTitle("Selected setting")
 			block.Set()
@@ -392,28 +372,34 @@ func settingsForm(srv *pgmo.Server, edits []*settingEdit, place *settingsPlace) 
 		// Nothing to remove is known only when the files are readable.
 		reset.SetReadOnly(e.fixed() || e.autoKnown && !e.inAuto)
 	}
-	reload := propsheet.BindGridDetail(grid, settingColumns, rowsFor, commit, show)
+	list = propsheet.NewFilterGrid(propsheet.FilterGridSpec[*settingEdit]{
+		Headers: settingColumns, Height: 14,
+		FilterLabel: "Filter", FilterWidth: 28,
+		Match: func(e *settingEdit, term string) bool {
+			return core.MatchesAny(term, e.st.Name, e.st.Category, e.st.Description)
+		},
+		Cells: (*settingEdit).cells,
+		Show:  show,
+	})
+	// A long value (a preload list, a file path) would push Change off the
+	// page; New value below shows it whole, and a drag widens the column.
+	list.Grid.SetColumnWidth(1, settingValueWidth)
+	// Change starts empty, so its computed width would be the header's and
+	// "→ (reset)" cut short.
+	list.Grid.SetColumnWidth(2, settingValueWidth/2+2)
+	// Edit, not SetValue: it narrows the list as typing does. Before the
+	// items, so the first one shown is the first that matches.
+	list.Filter.Edit(term)
+	list.SetItems(edits)
 	if focus != "" {
-		for i, e := range view.Visible() {
-			if strings.EqualFold(e.st.Name, focus) {
-				// Scrolled into view when the grid is first laid out.
-				grid.SetSelectedRow(i)
-				reload()
-				break
-			}
+		if i := slices.IndexFunc(edits, func(e *settingEdit) bool { return strings.EqualFold(e.st.Name, focus) }); i >= 0 {
+			// Scrolled into view when the grid is first laid out; refused when
+			// the filter hides it.
+			list.Select(edits[i])
 		}
 	}
 
-	filter := view.FilterRow("Filter", 28, func() {
-		place.setTerm(view.Term())
-		commit()
-		redrawGrid(grid, settingColumns, rowsFor())
-		grid.SetSelectedRow(0)
-		show()
-	})
-	filter.SetValue(term)
-
-	gridRow := propsheet.NewGridRow(grid, 14)
+	gridRow := list.Row
 	gridRow.DirtyFn = func() bool {
 		for _, e := range edits {
 			if e.changed() {
@@ -426,7 +412,9 @@ func settingsForm(srv *pgmo.Server, edits []*settingEdit, place *settingsPlace) 
 		for _, e := range edits {
 			e.cur, e.reset = e.orig, false
 		}
-		reload()
+		list.Refresh()
+		// Refresh leaves the editors alone; they still show what was typed.
+		show(list.Selected())
 	}
 	gridRow.ValidateFn = func() error {
 		for _, e := range edits {
@@ -447,7 +435,7 @@ func settingsForm(srv *pgmo.Server, edits []*settingEdit, place *settingsPlace) 
 	}
 	rows := []propsheet.Row{
 		propsheet.Section("Settings (pg_settings)"),
-		filter,
+		list.Filter,
 		gridRow,
 	}
 	if len(edits) > 0 && !slices.ContainsFunc(edits, func(e *settingEdit) bool { return e.st.CanAlterSystem }) {
@@ -466,7 +454,6 @@ func settingsForm(srv *pgmo.Server, edits []*settingEdit, place *settingsPlace) 
 		propsheet.Note("Apply writes each change to postgresql.auto.conf (ALTER SYSTEM) and reloads the configuration; a postmaster parameter then waits for a restart. Value is this session's: one its database, role or connection set (Source) does not follow the file."),
 	)
 	f := propsheet.NewForm(rows...)
-	f.SetCommit(commit)
 	apply := func(ctx context.Context) error { return applySettings(ctx, srv, edits) }
 	return f, apply
 }

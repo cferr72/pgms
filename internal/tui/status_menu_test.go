@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -108,7 +110,7 @@ func TestStatusPackedFooterKeepsQuitTenthThenOverflows(t *testing.T) {
 	st, _ := statusDetails(t)
 	a := st.a
 	row := drawStatusRow(a, 50)
-	if a.statusMenu.Uniformed() || len(a.statusMenu.Hidden) != 0 || !strings.Contains(row, "10Quit") {
+	if a.statusMenu.Uniformed() || len(a.statusMenu.Hidden) != 0 || !strings.Contains(row, "5Props ") || !strings.Contains(row, "10Quit") {
 		t.Fatalf("50 columns should pack everything, Quit still 10: %q", row)
 	}
 	row = drawStatusRow(a, 30)
@@ -130,7 +132,8 @@ func TestStatusLabelsHaveNoSpacesAndShrinkToFourColumns(t *testing.T) {
 					t.Errorf("%s: footer label %q has a space or dot", context, label)
 				}
 			}
-			if w := core.DisplayWidth(action.labelWithin(4)); w > 4 {
+			labels := append([]string{action.Label}, action.shorts...)
+			if w := core.DisplayWidth(labels[len(labels)-1]); w > 4 {
 				t.Errorf("%s: %q shrinks only to %d columns", context, action.Label, w)
 			}
 		}
@@ -295,5 +298,145 @@ func TestStatusExplorerRefreshKeepsItsPositionWhenMonitorDisappears(t *testing.T
 	if actions[4].key != "refresh" ||
 		slices.ContainsFunc(actions, func(action statusAction) bool { return action.key == "activity" }) {
 		t.Fatalf("closed connection moved Refresh or kept Monitor: %v", statusLabels(a))
+	}
+}
+
+// Whatever the width, the shown actions are an ordered prefix under their own
+// numbers and one of their labels; More comes last, holds exactly the rest
+// under their numbers, and hides nothing that would have fitted.
+func TestStatusOverflowIsAlwaysLastAndContainsOnlyTheRemainingSuffix(t *testing.T) {
+	for _, contextName := range []string{"explorer", "details"} {
+		for _, hidden := range []bool{false, true} {
+			t.Run(contextName+"/hidden="+strconv.FormatBool(hidden), func(t *testing.T) {
+				st, _ := statusDetails(t)
+				a, s := st.a, screenOf(st.a)
+				if hidden {
+					a.hideExplorer()
+				}
+				if contextName == "explorer" {
+					st.selectNode(t, st.alice)
+					a.panels.Focus(false)
+				}
+				for width := 30; width <= 180; width++ {
+					s.SetSize(width, 30)
+					a.layoutAll()
+					a.drawStatusMenu(s)
+					row := a.statusMenu
+					if row.Uniformed() {
+						checkUniformStatusRow(t, s, a.statusMenuRect, row)
+						continue
+					}
+					// Blank slots are neither placed nor hidden, but every
+					// action, shown or in More, keeps its slot number, and More
+					// takes the number of the first action it holds.
+					var cells []int
+					for i, cell := range row.Cells {
+						if cell.Label != "" {
+							cells = append(cells, i)
+						}
+					}
+					shown, end := 0, a.statusMenuRect.X
+					for n, i := range cells {
+						cell := row.Cells[i]
+						if cell.Rect.IsZero() {
+							continue
+						}
+						if n != shown || cell.Rect.X <= end || cell.Rect.Right() > a.statusMenuRect.Right() {
+							t.Fatalf("width %d: visible actions are not an ordered prefix: %v", width, statusLabels(a))
+						}
+						text := strings.TrimLeft(s.Row(cell.Rect.Y)[cell.Rect.X:cell.Rect.Right()], " ")
+						labels := append([]string{cell.Label}, cell.Shorts...)
+						if !slices.ContainsFunc(labels, func(label string) bool {
+							return strings.TrimSpace(text) == strconv.Itoa(i+1)+label
+						}) {
+							t.Fatalf("width %d: action %d has incorrect number or label: %q", width, n, text)
+						}
+						shown++
+						end = cell.Rect.Right()
+					}
+					if shown == len(cells) {
+						if !row.More.Rect.IsZero() || len(row.Hidden) != 0 {
+							t.Fatalf("width %d: fitting actions still have overflow", width)
+						}
+						continue
+					}
+					if shown == 0 || row.More.Rect.IsZero() || row.More.Rect.X <= end ||
+						row.More.Rect.Right() > a.statusMenuRect.Right() {
+						t.Fatalf("width %d: More is not after all visible actions", width)
+					}
+					text := strings.TrimLeft(s.Row(row.More.Rect.Y)[row.More.Rect.X:], " ")
+					if !strings.HasPrefix(text, strconv.Itoa(cells[shown]+1)+row.More.Label) {
+						t.Fatalf("width %d: More = %q, want position %d before %q", width, text, cells[shown]+1, row.More.Label)
+					}
+					items := row.OverflowItems(nil, nil, row.RunCell)
+					if len(items) != len(cells)-shown {
+						t.Fatalf("width %d: overflow lost remaining actions", width)
+					}
+					// Numbers are right-aligned to the widest (the last).
+					numberW := len(strconv.Itoa(row.Hidden[len(row.Hidden)-1] + 1))
+					for n, item := range items {
+						i := cells[shown+n]
+						label := row.Cells[i].Label
+						if row.Cells[i].Selected {
+							label = controls.ChoiceMark + label
+						}
+						if row.Hidden[n] != i || item.Label != fmt.Sprintf("%*d %s", numberW, i+1, label) ||
+							item.Shortcut != "Alt+"+strconv.Itoa((i+1)%10) {
+							t.Fatalf("width %d: overflow reordered or skipped remaining actions", width)
+						}
+					}
+					next := row.Cells[cells[shown]]
+					if len(next.Shorts) > 0 {
+						next.Label = next.Shorts[len(next.Shorts)-1]
+					}
+					nextEnd := end + controls.ToolRowGap + core.DisplayWidth(next.Label) +
+						1 + len(strconv.Itoa(len(row.Cells)))
+					if len(items) > 1 {
+						nextEnd += controls.ToolRowGap + row.More.Rect.W
+					}
+					if nextEnd <= a.statusMenuRect.Right() {
+						t.Fatalf("width %d: next action fits without losing More", width)
+					}
+				}
+			})
+		}
+	}
+}
+
+// checkUniformStatusRow: ten equal slots fill the footer, each showing its
+// slot number and the longest of its Label and Shorts that fits that slot
+// (number, label, one space), nothing behind More. One shortening level for
+// the whole row once drew Dtls in a slot that holds Details.
+func checkUniformStatusRow(t *testing.T, s *tuikittest.Screen, r core.Rect, row *controls.ToolRow) {
+	t.Helper()
+	if len(row.Cells) != statusSlotCount || !row.More.Rect.IsZero() || len(row.Hidden) != 0 {
+		t.Fatalf("width %d: uniform footer has %d slots, hidden %v", r.W, len(row.Cells), row.Hidden)
+	}
+	x := r.X
+	for i, cell := range row.Cells {
+		if cell.Rect.X != x || cell.Rect.W < r.W/statusSlotCount || cell.Rect.W > r.W/statusSlotCount+1 {
+			t.Fatalf("width %d: slot %d = %+v", r.W, i, cell.Rect)
+		}
+		text := strings.TrimSpace(s.Row(cell.Rect.Y)[cell.Rect.X:cell.Rect.Right()])
+		number := strconv.Itoa(i + 1)
+		want := number
+		if cell.Label != "" {
+			labels := append([]string{cell.Label}, cell.Shorts...)
+			k := slices.IndexFunc(labels, func(label string) bool {
+				// Every number is right-aligned in the width of "10".
+				return len(strconv.Itoa(len(row.Cells)))+core.DisplayWidth(label)+1 <= cell.Rect.W
+			})
+			if k < 0 {
+				t.Fatalf("width %d: slot %d holds none of %q", r.W, i, labels)
+			}
+			want = number + labels[k]
+		}
+		if text != want {
+			t.Fatalf("width %d: slot %d shows %q, want %q", r.W, i, text, want)
+		}
+		x = cell.Rect.Right()
+	}
+	if x != r.Right() {
+		t.Fatalf("width %d: slots end at %d", r.W, x)
 	}
 }

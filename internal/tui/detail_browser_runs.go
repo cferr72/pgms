@@ -215,12 +215,15 @@ func (db *DetailBrowser) postFinalResult(app *App, node *explorerNode, seq int, 
 // cacheIfCurrent caches result for node if seq is still the newest fetch
 // dispatched for it, and ends that fetch's pending entry. UI goroutine only.
 // A fetch stopped by detailRuns.stop has no pending entry left, so nothing
-// it produced is cached.
+// it produced is cached; nor is a result cut short (uncacheable, a retryable
+// error), which would otherwise answer every revisit until a Refresh.
 func (db *DetailBrowser) cacheIfCurrent(node *explorerNode, seq int, result *detailResult) {
 	db.run.end(seq)
 	if db.run.pending[node] != seq {
 		return
 	}
-	db.cache[node] = result
+	if !result.uncacheable && !summaryRetryable(result.err) {
+		db.cache[node] = result
+	}
 	db.run.forget(node)
 }

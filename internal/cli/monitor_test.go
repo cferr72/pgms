@@ -91,10 +91,26 @@ func monSessions() []pgmo.Session {
 type monFake struct {
 	sessions []pgmo.Session
 	scopes   []bool // each session read's $1: client backends only
+	// onSignal answers a cancel or terminate; signals is each one sent.
+	onSignal func(pid int) pgmotest.Result
+	signals  []string
 }
 
 func (m *monFake) server(t *testing.T) *pgmotest.Fake {
 	f := pgmotest.New(t)
+	f.On("a.pid = $1", func(q pgmotest.Query) pgmotest.Result {
+		r := pgmotest.Result{Types: monSessionTypes}
+		for _, s := range m.sessions {
+			if fmt.Sprint(s.PID) == fmt.Sprint(q.Arg(0)) {
+				r.Rows = append(r.Rows, monSessionRow(s))
+			}
+		}
+		return r
+	})
+	f.OnRegexp(`pg_(cancel|terminate)_backend\(`, func(q pgmotest.Query) pgmotest.Result {
+		m.signals = append(m.signals, strings.TrimSpace(q.Bound()))
+		return m.onSignal(q.Arg(0).(int))
+	})
 	f.On("pg_stat_activity", func(q pgmotest.Query) pgmotest.Result {
 		clientOnly, _ := q.Arg(0).(bool)
 		m.scopes = append(m.scopes, clientOnly)

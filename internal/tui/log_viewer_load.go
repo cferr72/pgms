@@ -38,7 +38,7 @@ func (lv *LogViewer) ShowFiles(names []string) {
 	if lv.follow && len(lv.sel) > 0 && !slices.ContainsFunc(lv.sel, lv.isCurrentName) {
 		lv.stopFollow()
 	}
-	lv.detail.Scroll = 0
+	lv.Details.Scroll = 0
 	lv.Load()
 }
 
@@ -71,7 +71,7 @@ type logRead struct {
 func (lv *LogViewer) Load() {
 	if !isConnected(lv.conn) {
 		lv.entries, lv.shown, lv.readErrs, lv.clips, lv.tail = nil, nil, nil, nil, nil
-		lv.grid.SetData(logGridColumns, nil)
+		lv.Grid.SetData(logGridColumns, nil)
 		lv.setStatus(notConnectedMessage)
 		return
 	}
@@ -79,7 +79,7 @@ func (lv *LogViewer) Load() {
 	// statement below gets its own logReadTimeout under it.
 	ctx, seq := lv.read.Begin(lv.conn.Server.Context())
 	lv.busy = true
-	lv.tail = nil // a follow step's parser is the superseded read's
+	lv.tail, lv.deferred = nil, nil // a follow step's parser is the superseded read's
 	lv.setStatus(fmt.Sprintf("Reading %s...", lv.scopeLabel()))
 	lv.refreshToolLabels()
 
@@ -119,7 +119,7 @@ func (lv *LogViewer) applyRead(r *logRead) {
 		}
 		lv.stopFollow()
 		lv.refreshToolLabels()
-		lv.grid.SetError(displayError(err))
+		lv.Grid.SetError(displayError(err))
 		return
 	}
 	lv.sel, lv.readErrs, lv.clips, lv.tail = r.sel, r.errs, r.clips, r.tail
@@ -133,7 +133,7 @@ func (lv *LogViewer) applyRead(r *logRead) {
 		lv.scheduleFollow()
 	}
 	lv.refreshToolLabels()
-	lv.applyFilter() // resets detail.Scroll itself
+	lv.applyFilter() // resets Details.Scroll itself
 }
 
 // readServerLog is Load's goroutine: the settings, the listing, the format
@@ -426,7 +426,7 @@ func (lv *LogViewer) followStep() {
 			if !lv.read.Done(seq) {
 				return
 			}
-			lv.applyFollow(r)
+			lv.receiveFollow(r)
 		})
 	})
 }
@@ -484,6 +484,26 @@ func followLog(ctx context.Context, sc *db.ServerConn, t *logTail) *logFollow {
 		r.files, _ = sc.Server.LogFiles(ctx) // the old listing lacks the new file
 	}
 	return r
+}
+
+// receiveFollow installs a follow step, or holds it while a mouse gesture or the
+// grid's popup is up: new rows end both (gossms 91a6135, 3ae4024). The event
+// that ends them installs it (flushFollow); Follow's next step is scheduled
+// only then.
+func (lv *LogViewer) receiveFollow(r *logFollow) {
+	if lv.held || lv.OverlayActive() {
+		lv.deferred = r
+		return
+	}
+	lv.deferred = nil
+	lv.applyFollow(r)
+}
+
+// flushFollow offers a held follow step again.
+func (lv *LogViewer) flushFollow() {
+	if lv.deferred != nil {
+		lv.receiveFollow(lv.deferred)
+	}
 }
 
 // applyFollow merges a follow step's rows into the grid. The cursor stays on

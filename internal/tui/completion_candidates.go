@@ -362,10 +362,16 @@ func (c *sqlCompletion) refItems(refs []resolvedRef, prefix string) []editor.Com
 	return items
 }
 
-// sortItems orders a popup: full matches before partial ones, then columns,
-// references, relations and CTEs, routines and types, schemas; by label
-// within each. Duplicate rows (the same text and detail) are dropped.
-func sortItems(items []editor.CompletionItem) []editor.CompletionItem {
+// sortItems orders a popup of items and routines: full matches before partial
+// ones, then columns, references, relations and CTEs, routines and types,
+// schemas; by label within each. Duplicate rows (the same text and detail)
+// are dropped.
+//
+// routines come apart because nothing in the row tells one from a column when
+// it inserts no parentheses (a '(' already follows, or current_user): its
+// detail is a type name too, and "su|(x)" then led with sum_all, not sum.
+func sortItems(items []editor.CompletionItem, routines ...editor.CompletionItem) []editor.CompletionItem {
+	const routineGroup = 5
 	group := func(it editor.CompletionItem) int {
 		switch {
 		case it.Placeholder:
@@ -384,22 +390,37 @@ func sortItems(items []editor.CompletionItem) []editor.CompletionItem {
 			return 6
 		case it.CursorOffset != 0 || it.Detail == "type" || it.Detail == "domain" || strings.HasSuffix(it.Detail, "function") ||
 			it.Detail == "aggregate":
-			return 5
+			return routineGroup
 		}
 		return 1 // columns
 	}
-	slices.SortStableFunc(items, func(a, b editor.CompletionItem) int {
+	type ranked struct {
+		editor.CompletionItem
+		group int
+	}
+	rows := make([]ranked, 0, len(items)+len(routines))
+	for _, it := range items {
+		rows = append(rows, ranked{it, group(it)})
+	}
+	for _, it := range routines {
+		rows = append(rows, ranked{it, routineGroup})
+	}
+	slices.SortStableFunc(rows, func(a, b ranked) int {
 		if a.Partial != b.Partial {
 			if a.Partial {
 				return 1
 			}
 			return -1
 		}
-		if ag, bg := group(a), group(b); ag != bg {
-			return ag - bg
+		if a.group != b.group {
+			return a.group - b.group
 		}
 		return strings.Compare(strings.ToLower(a.Label), strings.ToLower(b.Label))
 	})
+	items = items[:0]
+	for _, r := range rows {
+		items = append(items, r.CompletionItem)
+	}
 	return slices.CompactFunc(items, func(a, b editor.CompletionItem) bool {
 		return a.Text == b.Text && a.Detail == b.Detail && a.Label == b.Label
 	})

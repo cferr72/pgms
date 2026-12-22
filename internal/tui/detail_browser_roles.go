@@ -23,21 +23,22 @@ func roleDetailTypes(role NodeType) []NodeType {
 	return []NodeType{role, NodeRoleMembers, NodeRoleMemberOf, NodeRolePrivileges, NodeRoleOwnership}
 }
 
-// roleDetailsInfo is page tab's description line under the tab bar.
+// roleDetailsInfo is page tab's description under the tab bar: two lines, each
+// short enough for the pane of a narrow terminal (gossms 7f04fad, 4c740f3).
 func roleDetailsInfo(_ *explorerNode, tab int) string {
 	switch tab {
 	case 1:
-		return "Roles granted this role directly; members of a member are not listed.\n" +
-			"Inherit and Set are each grant's options (16+); before 16 Inherit is the member's attribute."
+		return "Roles granted this role directly; no nested members.\n" +
+			"Inherit and Set are per grant (16+), else the member's attribute."
 	case 2:
-		return "Roles this role was granted directly; no nested membership expansion.\n" +
-			"Inherit and Set are each grant's options (16+); before 16 Inherit is this role's attribute."
+		return "Roles this role was granted directly; no nested membership.\n" +
+			"Inherit and Set are per grant (16+), else this role's attribute."
 	case 3:
-		return "Privileges granted to this role or by it, and the policies naming it, in every database it\n" +
-			"appears in and cluster-wide. Explicit grants only: an owner's own rights are on Ownership."
+		return "Grants to or by this role and policies naming it, cluster-wide.\n" +
+			"Explicit grants only: an owner's own rights are on Ownership."
 	case 4:
-		return "Objects this role owns, in every database and cluster-wide (databases, tablespaces):\n" +
-			"what DROP ROLE needs reassigned first (REASSIGN OWNED). A database you cannot connect to shows why."
+		return "Objects this role owns, in every database and cluster-wide.\n" +
+			"DROP ROLE needs them reassigned first (REASSIGN OWNED)."
 	}
 	return "A cluster-wide role: its attributes, membership and settings.\n" +
 		"Use Properties to make changes."

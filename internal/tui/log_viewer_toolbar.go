@@ -25,7 +25,7 @@ const (
 // buildTools defines the toolbar: the two selectors, then the buttons, in
 // logTool* order. refreshToolLabels rebuilds labels every draw.
 func (lv *LogViewer) buildTools() {
-	lv.tools.Cells = []controls.ToolCell{
+	lv.Tools.Cells = []controls.ToolCell{
 		{Action: lv.showFormatMenu},
 		{Action: lv.showLogFileMenu},
 		{Label: "Refresh", Action: lv.Refresh},
@@ -34,7 +34,7 @@ func (lv *LogViewer) buildTools() {
 		{ID: "rotate", Label: "Rotate...", Action: lv.rotate},
 		{Label: "Export...", Action: lv.export},
 	}
-	lv.tools.Disabled, lv.tools.Reason, lv.tools.Status = lv.toolDisabled, lv.toolReason, lv.setStatus
+	lv.Tools.Disabled, lv.Tools.Reason, lv.Tools.Status = lv.toolDisabled, lv.toolReason, lv.setStatus
 	lv.refreshToolLabels()
 	// The filter box on the same row re-filters on every edit, a paste or cut
 	// included (InputField.OnChange); SetValue does not fire it.
@@ -73,13 +73,13 @@ func (lv *LogViewer) toolReason(i int) string {
 // refreshToolLabels updates the selectors' labels from the current selection
 // and the Follow cell's from its state.
 func (lv *LogViewer) refreshToolLabels() {
-	lv.tools.Cells[logToolFormat].Label = "Format: " + lv.formatLabel() + " ▾"
-	lv.tools.Cells[logToolFile].Label = "File: " + lv.selectionLabel() + " ▾"
+	lv.Tools.Cells[logToolFormat].Label = "Format: " + lv.formatLabel() + " ▾"
+	lv.Tools.Cells[logToolFile].Label = "File: " + lv.selectionLabel() + " ▾"
 	follow := "Follow: Off"
 	if lv.follow {
 		follow = "Follow: On"
 	}
-	lv.tools.Cells[logToolFollow].Label = follow
+	lv.Tools.Cells[logToolFollow].Label = follow
 }
 
 // formatLabel names the format on screen, "…" before the first read chose

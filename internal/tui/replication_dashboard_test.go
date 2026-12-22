@@ -27,6 +27,7 @@ func rdTestDashboard(t *testing.T, snap rdSnapshot, w, h int) *ReplicationDashbo
 	for _, sec := range d.sections {
 		sec.grid = newRDGrid(a)
 	}
+	d.initRegions()
 	d.snap = snap
 	d.setRows(d.sections[rdSenders], rdSenderRows(snap.senders))
 	d.setRows(d.sections[rdSlots], rdSlotRows(snap.slots, snap.walRetention))
@@ -169,7 +170,7 @@ func TestRDSlotTooltipShowsFullClippedRiskAndName(t *testing.T) {
 		at: at,
 	}
 	d := rdTestDashboard(t, snap, 84, 24)
-	d.focus = rdSlots
+	d.regions.Select(rdSlots)
 	screen := tuikittest.NewScreen(84, 24)
 	d.DrawContent(frameScreen{screen}) // settle widths before selection, like the first UI frame
 	grid := d.sections[rdSlots].grid
@@ -469,22 +470,22 @@ func TestRDSplit(t *testing.T) {
 // and from a subscription to its slot.
 func TestRDDrill(t *testing.T) {
 	d := rdTestDashboard(t, rdTestSnapshot(), 120, 40)
-	d.focus = rdSenders
+	d.regions.Select(rdSenders)
 	d.sections[rdSenders].grid.SetSelectedRow(1) // sub1's sender
 	if !d.HandleKey(key(tcell.KeyEnter)) {
 		t.Fatal("Enter on a sender was not handled")
 	}
-	if d.focus != rdSlots || d.sections[rdSlots].grid.SelectedRow() != 2 {
-		t.Fatalf("after Enter: focus %d row %d, want slots row 2", d.focus, d.sections[rdSlots].grid.SelectedRow())
+	if d.regions.Selected() != rdSlots || d.sections[rdSlots].grid.SelectedRow() != 2 {
+		t.Fatalf("after Enter: focus %d row %d, want slots row 2", d.regions.Selected(), d.sections[rdSlots].grid.SelectedRow())
 	}
 	d.HandleKey(key(tcell.KeyEnter))
-	if d.focus != rdSenders || d.sections[rdSenders].grid.SelectedRow() != 1 {
-		t.Fatalf("back from the slot: focus %d row %d, want senders row 1", d.focus, d.sections[rdSenders].grid.SelectedRow())
+	if d.regions.Selected() != rdSenders || d.sections[rdSenders].grid.SelectedRow() != 1 {
+		t.Fatalf("back from the slot: focus %d row %d, want senders row 1", d.regions.Selected(), d.sections[rdSenders].grid.SelectedRow())
 	}
-	d.focus = rdSubscriptions
+	d.regions.Select(rdSubscriptions)
 	d.HandleKey(key(tcell.KeyEnter))
-	if d.focus != rdSlots || d.sections[rdSlots].grid.SelectedRow() != 2 {
-		t.Errorf("from the subscription: focus %d row %d, want slots row 2", d.focus, d.sections[rdSlots].grid.SelectedRow())
+	if d.regions.Selected() != rdSlots || d.sections[rdSlots].grid.SelectedRow() != 2 {
+		t.Errorf("from the subscription: focus %d row %d, want slots row 2", d.regions.Selected(), d.sections[rdSlots].grid.SelectedRow())
 	}
 	// An inactive slot has no sender: Enter is the grid's.
 	d.sections[rdSlots].grid.SetSelectedRow(0)
@@ -499,22 +500,22 @@ func TestRDTab(t *testing.T) {
 	d := rdTestDashboard(t, rdTestSnapshot(), 120, 40)
 	d.FocusEntry(false)
 	for _, want := range []int{rdSlots, rdSubscriptions} {
-		if !d.HandleKey(key(tcell.KeyTab)) || d.focus != want {
-			t.Fatalf("Tab: focus %d, want %d", d.focus, want)
+		if !d.HandleKey(key(tcell.KeyTab)) || d.regions.Selected() != want {
+			t.Fatalf("Tab: focus %d, want %d", d.regions.Selected(), want)
 		}
 	}
 	if d.HandleKey(key(tcell.KeyTab)) {
 		t.Error("Tab past the last section stayed in the panel")
 	}
-	if d.focus != rdSenders {
-		t.Errorf("after leaving, focus %d, want the first", d.focus)
+	if d.regions.Selected() != rdSenders {
+		t.Errorf("after leaving, focus %d, want the first", d.regions.Selected())
 	}
 	if d.HandleKey(key(tcell.KeyBacktab)) {
 		t.Error("Shift+Tab before the first section stayed in the panel")
 	}
 	d.FocusEntry(true)
-	if d.focus != rdSubscriptions {
-		t.Errorf("reverse entry: focus %d, want the last", d.focus)
+	if d.regions.Selected() != rdSubscriptions {
+		t.Errorf("reverse entry: focus %d, want the last", d.regions.Selected())
 	}
 }
 
