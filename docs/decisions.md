@@ -1215,6 +1215,11 @@ viewer unchanged. What the package adds is what a viewer derives:
   inclusive less the children's, at least zero; buffers the same, out of
   pgmo's (inclusive) counts. On the corpus and live on pg15–pg18 the own
   times and buffers sum to the root's.
+- **A SubPlan of the Gather itself is not divided**: the Gather's own
+  expressions run in the leader. It can run while the workers scan, so the
+  Gather's children may take more than the Gather did: its own time is then
+  zero and the own times sum to more than the root's (pg18: 248 ms of 222).
+  The buffers still sum. A share of the time is of that sum (`TimeShare`).
 - **An InitPlan is charged where it ran**, not to the node it is listed
   under: a CTE to the first CTE Scan of it, a scalar subquery to the first
   node (preorder) whose keys reference it — `$N` before 17 (from its

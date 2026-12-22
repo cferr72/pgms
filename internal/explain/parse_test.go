@@ -172,6 +172,40 @@ func TestParallelTimes(t *testing.T) {
 	}
 }
 
+// A SubPlan in a Gather's own output or filter is run by the leader alone,
+// so its time is not divided among the workers; one below the Gather is
+// (figures from pg16: a parallel restricted function in the SELECT list).
+func TestSubPlanOfGather(t *testing.T) {
+	const node = `{"Node Type": %q, "Parent Relationship": %q%s,
+		"Actual Total Time": %s, "Actual Rows": 1, "Actual Loops": %d%s}`
+	subPlan := func(name string) string {
+		return fmt.Sprintf(node, "Result", "SubPlan", fmt.Sprintf(`, "Subplan Name": %q`, name), "0.1", 900, "")
+	}
+	for _, gather := range []string{"Gather", "Gather Merge"} {
+		scan := fmt.Sprintf(node, "Seq Scan", "Outer", "", "50.0", 3, `, "Plans": [`+subPlan("SubPlan 1")+"]")
+		doc := fmt.Sprintf(`[{"Plan": {"Node Type": %q, "Actual Total Time": 150.0, "Actual Rows": 900, "Actual Loops": 1,
+			"Plans": [%s, %s]}}]`, gather, scan, subPlan("SubPlan 2"))
+		p, err := Parse([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := p.Statements[0].Nodes()
+		root, below, own := n[0], n[2], n[3]
+		if below.Processes != 3 || below.InclusiveTime != 30*time.Millisecond {
+			t.Errorf("%s: SubPlan below it: %d processes, %v", gather, below.Processes, below.InclusiveTime)
+		}
+		if own.Processes != 1 || own.InclusiveTime != 90*time.Millisecond {
+			t.Errorf("%s: its own SubPlan: %d processes, %v", gather, own.Processes, own.InclusiveTime)
+		}
+		if root.ExclusiveTime != 10*time.Millisecond {
+			t.Errorf("%s: own time %v", gather, root.ExclusiveTime)
+		}
+		if len(own.Warnings) != 1 || !strings.HasPrefix(own.Warnings[0], "Most time: 90.000 ms") {
+			t.Errorf("%s: SubPlan's warnings %q", gather, own.Warnings)
+		}
+	}
+}
+
 // An InitPlan's time comes out of the node that used it: a CTE's out of its
 // CTE Scan, a scalar subquery's out of the scan whose filter compares with
 // it — "$3" on 15, "(InitPlan 3).col1" on 18 — not out of the root it is

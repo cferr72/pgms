@@ -77,8 +77,9 @@ type Node struct {
 	// Processes is how many processes ran the node: below a Gather or
 	// Gather Merge, its workers and, as it usually does, the leader —
 	// counted from the loops of the Gather's child, so a leader that did
-	// not take part is not counted; 1 elsewhere. The node's loops are
-	// spread over them, and so is its time.
+	// not take part is not counted; 1 elsewhere, a SubPlan of the Gather
+	// itself included, which the leader runs. The node's loops are spread
+	// over them, and so is its time.
 	Processes int
 
 	// InclusiveTime is the node's time with its children's: what it took
