@@ -238,6 +238,58 @@ func TestInitPlanInRescannedIndexCond(t *testing.T) {
 	}
 }
 
+// An InitPlan used below a Gather ran in the Gather, which evaluates it
+// before it starts its workers, not in the scan whose filter uses it. Up to
+// 16 the Gather names it in "Params Evaluated"; from 17 it does not.
+func TestInitPlanBelowGather(t *testing.T) {
+	const initPlan = `{"Node Type": "Aggregate", "Parent Relationship": "InitPlan", "Subplan Name": %q,
+		"Actual Total Time": 17.0, "Actual Rows": 1, "Actual Loops": 1, "Shared Hit Blocks": 1344}`
+	const scan = `{"Node Type": "Seq Scan", "Parent Relationship": %q, "Alias": %q, "Filter": "(id > %s)",
+		"Actual Total Time": 104.0, "Actual Rows": 1, "Actual Loops": 3, "Shared Hit Blocks": 9408%s}`
+	const gather = `{"Node Type": %q, "Parent Relationship": "Outer"%s,
+		"Actual Total Time": 150.0, "Actual Rows": 3, "Actual Loops": 1, "Shared Hit Blocks": 10752, "Plans": [%s]}`
+	const root = `[{"Plan": {"Node Type": "Aggregate",
+		"Actual Total Time": 151.0, "Actual Rows": 1, "Actual Loops": 1, "Shared Hit Blocks": 10752, "Plans": [%s]}}]`
+	const name17, ref17 = "InitPlan 1", "(InitPlan 1).col1"
+	const name16, ref16 = "InitPlan 1 (returns $0)", "$0"
+	init := func(name string) string { return fmt.Sprintf(initPlan, name) }
+	input := func(ref string) string { return fmt.Sprintf(scan, "Outer", "big", ref, "") }
+	for _, tc := range []struct{ name, doc, want string }{
+		{"17, listed above", fmt.Sprintf(root, init(name17)+","+fmt.Sprintf(gather, "Gather", "", input(ref17))), "Gather"},
+		{"17, listed under the Gather", fmt.Sprintf(root, fmt.Sprintf(gather, "Gather", "", init(name17)+","+input(ref17))), "Gather"},
+		{"17, Gather Merge", fmt.Sprintf(root, init(name17)+","+fmt.Sprintf(gather, "Gather Merge", "", input(ref17))), "Gather Merge"},
+		{"16", fmt.Sprintf(root, init(name16)+","+fmt.Sprintf(gather, "Gather", `, "Params Evaluated": ["$0"]`, input(ref16))), "Gather"},
+		{"no Gather", fmt.Sprintf(root, init(name17)+","+input(ref17)), "Seq Scan"},
+		// The leader runs the Gather's own SubPlan, after the workers start.
+		{"17, in a SubPlan of the Gather", fmt.Sprintf(root, init(name17)+","+fmt.Sprintf(gather, "Gather", "",
+			input("1")+","+fmt.Sprintf(scan, "SubPlan", "sub", ref17, `, "Subplan Name": "SubPlan 2"`))), "Seq Scan"},
+	} {
+		p, err := Parse([]byte(tc.doc))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		var charged *Node
+		for _, n := range p.Statements[0].Nodes() {
+			if len(n.charged) > 0 {
+				charged = n
+			}
+		}
+		if charged == nil || charged.NodeType != tc.want {
+			t.Errorf("%s: charged to %v, want the %s", tc.name, charged, tc.want)
+			continue
+		}
+		if tc.want == "Seq Scan" {
+			continue
+		}
+		scan := p.Statements[0].Nodes()[3]
+		if scan.ExclusiveTime != 104*time.Millisecond || scan.ExclusiveBuffers.SharedHit != 9408 ||
+			charged.ExclusiveTime != 29*time.Millisecond || charged.ExclusiveBuffers.SharedHit != 0 {
+			t.Errorf("%s: scan %v, %d hits; Gather %v, %d hits", tc.name, scan.ExclusiveTime, scan.ExclusiveBuffers.SharedHit,
+				charged.ExclusiveTime, charged.ExclusiveBuffers.SharedHit)
+		}
+	}
+}
+
 func TestInitPlanRefs(t *testing.T) {
 	for _, tc := range []struct {
 		name, text string

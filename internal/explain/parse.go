@@ -113,7 +113,9 @@ func firstInput(pn *pgmo.PlanNode) *pgmo.PlanNode {
 // scan is rescanned, and a Nested Loop rescans its inner side itself, before
 // the scan is timed: an InitPlan used only there ran in the Nested Loop's
 // time (probed on pg16 and pg17: the inner scan took less time than the
-// InitPlan). Last, on a timed plan, a node that took less time than the
+// InitPlan). A Gather or Gather Merge evaluates the InitPlans its input uses
+// before it starts its workers (nodeGather.c's initParam), so one used below
+// it, and listed at or above it, ran in the Gather's time. Last, on a timed plan, a node that took less time than the
 // InitPlan cannot hold it: the charge moves up to the first that can.
 func charge(attach, init *Node) {
 	var uses func(n *Node, key string) bool
@@ -169,10 +171,22 @@ func charge(attach, init *Node) {
 		!slices.ContainsFunc(used, func(k string) bool { return !runtimeKeys[k] }):
 		target = target.Parent
 	}
+	for n := target; n != attach; n = n.Parent {
+		// A SubPlan of the Gather is not its input: the leader runs it.
+		if n.Parent.isGather() && !n.IsSubplan() {
+			target = n.Parent
+			break
+		}
+	}
 	for target != attach && init.InclusiveTime > target.InclusiveTime {
 		target = target.Parent
 	}
 	target.charged = append(target.charged, init)
+}
+
+// isGather reports a node that starts parallel workers.
+func (n *Node) isGather() bool {
+	return n.NodeType == "Gather" || n.NodeType == "Gather Merge"
 }
 
 // cteName is a CTE Scan's "CTE Name".
