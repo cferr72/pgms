@@ -378,6 +378,13 @@ func (d *ConnectDialog) syncPages() {
 	d.lastTab = connectTabProperties
 }
 
+// historyStop reports whether History takes focus: only while it shows rows.
+// A list with none would still move and activate an unseen selection. Entra
+// has no History pane.
+func (d *ConnectDialog) historyStop() bool {
+	return d.twoPane && !d.usingEntra() && d.history.Bounds().H > 0
+}
+
 // rebuildFocusable maintains only the outer stops; TabGroup and the Forms own
 // the active page and its fields. A disappearing History stop cannot retain
 // focus, and focus stays on the button row if it was there.
@@ -385,7 +392,7 @@ func (d *ConnectDialog) rebuildFocusable() {
 	onButtons := d.focusable != nil && d.onButtons()
 	prev := d.focusedScope()
 	var list []focusable
-	if d.twoPane && !d.usingEntra() {
+	if d.historyStop() {
 		list = append(list, d.history)
 	}
 	list = append(list, d.tabs)
@@ -717,7 +724,7 @@ func (d *ConnectDialog) Show() {
 	d.syncRows()
 	// On History when it has a row to pick; an empty one would only swallow
 	// the Enter meant for Connect.
-	if len(d.historyConns) > 0 && !d.usingEntra() && d.twoPane {
+	if len(d.historyConns) > 0 && d.historyStop() {
 		d.setFocus(0)
 	} else {
 		d.focusWidget(d.fHost)
@@ -912,6 +919,7 @@ func (d *ConnectDialog) showConnStrMenu(x, y int) {
 		{Label: "Select All", Shortcut: "Ctrl+A", Action: a.selectAllInTarget,
 			Enabled: func() bool { return ed.Text() != "" }},
 	})
+	a.contextMenu.MarkContext()
 }
 
 // port reads the Port field: 0 when empty (the service, PGPORT or 5432

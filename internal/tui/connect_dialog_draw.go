@@ -23,7 +23,7 @@ func (d *ConnectDialog) layoutFields() {
 	if shown := d.usingEntra() && d.fabricDraft(); shown != d.scopeShown {
 		d.syncRows()
 	}
-	wasTwoPane := d.twoPane
+	wasHistoryStop := d.historyStop()
 	d.twoPane = d.Rect().W >= connectTwoPaneWidth
 	inner := d.InnerRect()
 	// The last row content may use: the separator sits one above the button
@@ -49,7 +49,7 @@ func (d *ConnectDialog) layoutFields() {
 	d.extraPropsLabelY = max(inner.Y, bottom-3)
 	d.fExtraProps.SetBounds(rx, d.extraPropsLabelY+1, w, max(0, bottom-d.extraPropsLabelY))
 	d.tabs.SetBounds(rx, inner.Y, w, max(0, d.extraPropsLabelY-1-inner.Y))
-	if d.focusable == nil || wasTwoPane != d.twoPane {
+	if d.focusable == nil || wasHistoryStop != d.historyStop() {
 		d.rebuildFocusable()
 	}
 }
@@ -101,7 +101,7 @@ func (d *ConnectDialog) Draw(s tcell.Screen) {
 // the vertical rule dividing it from the tabbed pane.
 func (d *ConnectDialog) drawHistoryPane(s tcell.Screen, labelStyle tcell.Style) {
 	core.DrawTextClipped(s, d.InnerRect().X, d.historyHeaderY, connectHistoryPane,
-		labelStyle.Bold(true), fmt.Sprintf("Recent Connections (%d)", len(d.historyConns)))
+		theme.StyleTitleWeight(labelStyle), fmt.Sprintf("Recent Connections (%d)", len(d.historyConns)))
 	ruleStyle := theme.StyleDialogLine()
 	core.DrawVLine(s, d.paneRuleX, d.InnerRect().Y, max(0, d.ButtonRowY()-1-d.InnerRect().Y), ruleStyle)
 	d.history.Draw(s)

@@ -36,7 +36,8 @@ func (d Deps) objectIndexesCommand() *spec.Command {
 			"unusable), size, and the scans the server has counted since its statistics were last reset " +
 			"(pg_stat_all_indexes, any role may read them) — last_scan from PostgreSQL 16, NULL before. " +
 			"tuples_read are the index entries the scans returned, tuples_fetched the table rows a plain index " +
-			"scan fetched through them. A partitioned table's own indexes have no storage and no scans: their " +
+			"scan fetched through them. With the track_counts setting off nothing is counted, so a zero is no " +
+			"evidence an index is unused; the answer warns of it. A partitioned table's own indexes have no storage and no scans: their " +
 			"partitions' indexes do. --fragmentation adds each B-tree's pgstatindex: leaf density, leaf " +
 			"fragmentation, leaf and deleted pages — it reads every page, so it is off by default; it needs " +
 			"the pgstattuple extension in the database and a superuser or " + pgStatScanTables + ". Other " +
@@ -249,8 +250,23 @@ func (d Deps) objectIndexes(ctx context.Context, inv *spec.Invocation) (*output.
 	set.TotalRowCount = len(set.Rows)
 	res.Fields = objectFields(o)
 	res.Sets = []output.Set{set}
+	if len(set.Rows) > 0 {
+		track, err := dbase.Server().SettingByName(ctx, "track_counts")
+		if err != nil {
+			return res, readError(err)
+		}
+		if track.Value == "off" {
+			res.Warnings = append(res.Warnings, trackCountsWarning)
+		}
+	}
 	return res, nil
 }
+
+// trackCountsWarning is object indexes' when track_counts is off for this
+// connection — by the server, the database or the role: a scan by such a
+// session is not counted (checked on pg15 and pg18).
+const trackCountsWarning = "track_counts is off here, so scans, last_scan, tuples_read and tuples_fetched " +
+	"are not being counted: a zero or an old value does not mean the index is unused."
 
 // fragmentationError is a failed pgstatindex read, hinted with what it
 // needs.

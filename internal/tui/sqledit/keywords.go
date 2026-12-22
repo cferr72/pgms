@@ -1,8 +1,10 @@
 package sqledit
 
 // sqlKeywords is every word the highlighter colours as a keyword, upper-cased:
-// PostgreSQL's keywords, its built-in type names and its aggregate and window
-// functions. Each group is what the server reports, not a list from memory,
+// PostgreSQL's keywords and its built-in type names. init adds
+// sqlSystemFunctions, its aggregate and window functions, which colour as
+// keywords unless the palette gives EditorSystemFunction a colour of its own.
+// Each group is what the server reports, not a list from memory,
 // taken from pg15 and pg18 and merged so a word either version knows is
 // coloured (RECHECK is 15's only; ABSENT, JSON_TABLE, MERGE_ACTION and the
 // rest of 16-18's SQL/JSON words are newer). A word in an earlier group is
@@ -164,11 +166,14 @@ var sqlKeywords = map[string]bool{
 	"TSM_HANDLER": true, "TSQUERY": true, "TSRANGE": true, "TSTZMULTIRANGE": true,
 	"TSTZRANGE": true, "TSVECTOR": true, "TXID_SNAPSHOT": true, "UUID": true,
 	"VARBIT": true, "VOID": true, "XID": true, "XID8": true,
+}
 
-	// Aggregate and window functions not already keywords:
-	//
-	//	SELECT DISTINCT upper(proname) FROM pg_catalog.pg_proc
-	//	WHERE pronamespace = 'pg_catalog'::regnamespace AND prokind IN ('a','w')
+// sqlSystemFunctions are the aggregate and window functions not already
+// keywords:
+//
+//	SELECT DISTINCT upper(proname) FROM pg_catalog.pg_proc
+//	WHERE pronamespace = 'pg_catalog'::regnamespace AND prokind IN ('a','w')
+var sqlSystemFunctions = map[string]bool{
 	"ANY_VALUE": true, "ARRAY_AGG": true, "AVG": true, "BIT_AND": true,
 	"BIT_OR": true, "BIT_XOR": true, "BOOL_AND": true, "BOOL_OR": true,
 	"CORR": true, "COUNT": true, "COVAR_POP": true, "COVAR_SAMP": true,
@@ -188,3 +193,26 @@ var sqlKeywords = map[string]bool{
 	"STDDEV_POP": true, "STDDEV_SAMP": true, "STRING_AGG": true, "SUM": true,
 	"VARIANCE": true, "VAR_POP": true, "VAR_SAMP": true, "XMLAGG": true,
 }
+
+func init() {
+	for w := range sqlSystemFunctions {
+		sqlKeywords[w] = true
+	}
+}
+
+// sqlOperatorWords are the keywords SSMS colours as operators rather than as
+// keywords, logical operators and join qualifiers, with PostgreSQL's own
+// (ILIKE, SIMILAR, ISNULL, NOTNULL, OVERLAPS, NATURAL). Each is also in
+// sqlKeywords, which colours them under palettes without
+// EditorOperatorWordsAsOperators.
+var sqlOperatorWords = map[string]bool{
+	"ALL": true, "AND": true, "ANY": true, "BETWEEN": true, "CROSS": true,
+	"EXISTS": true, "FULL": true, "ILIKE": true, "IN": true, "INNER": true,
+	"IS": true, "ISNULL": true, "JOIN": true, "LEFT": true, "LIKE": true,
+	"NATURAL": true, "NOT": true, "NOTNULL": true, "NULL": true, "OR": true,
+	"OUTER": true, "OVERLAPS": true, "RIGHT": true, "SIMILAR": true, "SOME": true,
+}
+
+// systemSchemas are the schemas whose objects colour as system objects:
+// pg_catalog.pg_class, information_schema.tables.
+var systemSchemas = map[string]bool{"PG_CATALOG": true, "INFORMATION_SCHEMA": true}

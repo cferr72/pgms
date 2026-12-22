@@ -112,6 +112,7 @@ func (a *App) refreshSelected() { a.explorer.RefreshSelected() }
 func (a *App) showContextMenu(node *explorerNode, x, y int) {
 	a.schemaMoveRun.Abandon()
 	a.contextMenu.Show(x, y, a.contextMenuItemsForNode(node))
+	a.contextMenu.MarkContext()
 }
 
 // contextMenuItemsForNode is a node's context menu. P8.1 brings Refresh on

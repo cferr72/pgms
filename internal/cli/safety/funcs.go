@@ -85,6 +85,9 @@ func funcClass(schema, name string, quoted bool) (spec.Class, Flag, string) {
 	case builtin && sequenceFuncs[name]:
 		return spec.ClassWrite, FlagSequence, "advances a sequence"
 	case builtin && writeFuncs[name]:
+		if strings.HasPrefix(name, "lo") { // a large object's
+			return spec.ClassWrite, FlagUncounted, "changes data"
+		}
 		return spec.ClassWrite, 0, "changes data"
 	case adminFuncs[name] || hasPrefix(name, adminPrefixes):
 		return spec.ClassAdmin, 0, "is administration"

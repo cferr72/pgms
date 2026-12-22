@@ -11,6 +11,7 @@ import (
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/dialogs"
 	"github.com/radix29/tuikit/propsheet"
+	"github.com/radix29/tuikit/theme"
 	"github.com/radix29/tuikit/tuikittest"
 	"github.com/radix29/tuikit/widgets"
 )
@@ -197,7 +198,7 @@ func TestBackupHeldStartDoesNotPressAProgressButton(t *testing.T) {
 	if d.mode != backupModeProgress {
 		t.Fatalf("the press did not start the backup: %q", d.status)
 	}
-	drainUntil(t, a, func() bool { return d.task.Done }, "the backup")
+	drainUntil(t, a, func() bool { return lastTaskDone(a) }, "the backup")
 	d.Draw(s)
 	r := d.Rect()
 	for mx := r.X; mx < r.Right(); mx++ {
@@ -258,5 +259,8 @@ func TestBackupStatusWrapsAboveTheButtons(t *testing.T) {
 	if first := s.RowOf("connection refused"); note < 0 || first <= note || last <= first || last >= d.ButtonRowY()-1 {
 		t.Errorf("the form ends on row %d, the status is on rows %d to %d, the separator on %d",
 			note, first, last, d.ButtonRowY()-1)
+	}
+	if got := s.StyleAt(d.InnerRect().X+1, last); got != theme.StyleDialogError() {
+		t.Errorf("the error is drawn as %v", got)
 	}
 }

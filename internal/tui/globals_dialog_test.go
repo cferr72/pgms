@@ -13,6 +13,7 @@ import (
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/dump"
+	"github.com/radix29/tuikit/theme"
 )
 
 // Back Up Globals (P13.5, pg_dumpall's globals): the menu item, the form's
@@ -147,20 +148,20 @@ func TestGlobalsStartRunsATask(t *testing.T) {
 
 	d.fDest.SetValue(filepath.Join(d.lastDir, "new.sql"))
 	d.startBackup()
-	if d.mode != backupModeProgress || d.task == nil {
+	if d.mode != backupModeProgress || lastTask(a) == nil {
 		t.Fatalf("not in progress: %q", d.status)
 	}
-	drainUntil(t, a, func() bool { return d.task.Done }, "the globals backup")
-	if len(*runs) != 1 || (*runs)[0].Path != d.taskDest || (*runs)[0].Globals != dump.GlobalsAll {
+	drainUntil(t, a, func() bool { return lastTaskDone(a) }, "the globals backup")
+	if len(*runs) != 1 || (*runs)[0].Path != d.fDest.Value() || (*runs)[0].Globals != dump.GlobalsAll {
 		t.Fatalf("runs %+v", *runs)
 	}
 	if got := config.Backups().All(); len(got) != 1 || got[0].Kind != config.BackupKindGlobals ||
 		got[0].Database != "" || got[0].Format != "plain" || got[0].Contents != "roles and tablespaces" ||
-		got[0].Bytes != 3072 || got[0].Path != d.taskDest {
+		got[0].Bytes != 3072 || got[0].Path != d.fDest.Value() {
 		t.Errorf("history %+v, want the globals script", got)
 	}
-	msg, isErr := taskProgressMessage("Backup", d.doneMessage)(d.task)
-	if isErr || msg != "Backup completed successfully: 3.0 KB written." {
+	msg, style := progressMessage(t, d)
+	if style != theme.StyleDialog() || msg != "Backup completed successfully: 3.0 KB written." {
 		t.Errorf("done message %q", msg)
 	}
 	d.HandleKey(key(tcell.KeyEnter))

@@ -135,8 +135,10 @@ type TopQueriesPanel struct {
 	acts    controls.ToolRow
 	choices tqChoices
 
-	// regions composes the tool rows, the chart and the grids around the
-	// splitters; chartRegion is the chart's slot.
+	// header names the ranking above the tool rows, lit with the panel's tab.
+	header controls.HeaderBar
+	// regions composes the header, the tool rows, the chart and the grids
+	// around the splitters; chartRegion is the chart's slot.
 	regions     *containers.ReportRegions[tqFocus]
 	chartRegion *containers.ReportNode
 
@@ -210,6 +212,10 @@ func (p *TopQueriesPanel) showValue(_ int, column, _ string) bool {
 // order is the ranking selected.
 func (p *TopQueriesPanel) order() tqOrder { return tqOrders[p.orderIdx] }
 
+// viewTitle names the ranking for the header (gossms's
+// QueryStorePanel.viewTitle, which names the report).
+func (p *TopQueriesPanel) viewTitle() string { return "Statements by " + lowerFirst(p.order().label) }
+
 // Title returns the panel's tab title (Panel interface).
 func (p *TopQueriesPanel) Title() string { return "Top Queries — " + p.dbName }
 
@@ -227,13 +233,17 @@ func (p *TopQueriesPanel) SetActive(v bool) {
 func (p *TopQueriesPanel) initRegions() {
 	report, details := &containers.ReportNode{Child: p.grid}, &containers.ReportNode{Child: p.details}
 	p.chartRegion = &containers.ReportNode{Paint: func(s tcell.Screen, _ core.Rect) { p.drawChart(s) }}
+	p.header.Title = true
 	busy := func() bool { return p.busy }
 	p.regions = containers.NewReportRegions(&containers.ReportNode{
-		Rows: 1, First: &containers.ReportNode{Tools: &p.sel, Menu: p.app.contextMenu, Disabled: busy},
+		Rows: 1, First: &containers.ReportNode{Child: &p.header},
 		Second: &containers.ReportNode{
-			Rows: 1, First: &containers.ReportNode{Tools: &p.acts, Menu: p.app.contextMenu, Disabled: busy},
-			Second: &containers.ReportNode{Splitter: p.chartSplit, First: p.chartRegion,
-				Second: &containers.ReportNode{Splitter: p.detailSplit, First: report, Second: details}},
+			Rows: 1, First: &containers.ReportNode{Tools: &p.sel, Menu: p.app.contextMenu, Disabled: busy},
+			Second: &containers.ReportNode{
+				Rows: 1, First: &containers.ReportNode{Tools: &p.acts, Menu: p.app.contextMenu, Disabled: busy},
+				Second: &containers.ReportNode{Splitter: p.chartSplit, First: p.chartRegion,
+					Second: &containers.ReportNode{Splitter: p.detailSplit, First: report, Second: details}},
+			},
 		},
 	}, containers.ReportStop[tqFocus]{ID: tqFocusReport, Node: report},
 		containers.ReportStop[tqFocus]{ID: tqFocusDetails, Node: details})
@@ -252,8 +262,8 @@ func (p *TopQueriesPanel) Close() {
 	p.plan.Cancel()
 }
 
-// SetBounds positions the panel: the two toolbar rows, then the chart and
-// the two grids either side of the splitters.
+// SetBounds positions the panel: the header and the two toolbar rows, then
+// the chart and the two grids either side of the splitters.
 func (p *TopQueriesPanel) SetBounds(x, y, w, h int) {
 	p.regions.SetBounds(x, y, w, h)
 	p.rect = p.regions.Bounds()
@@ -267,6 +277,8 @@ func (p *TopQueriesPanel) Draw(s tcell.Screen) {
 
 // DrawContent is Draw without the overlays (layout.LayeredPanel).
 func (p *TopQueriesPanel) DrawContent(s tcell.Screen) {
+	p.header.Left = "Top Queries — " + p.viewTitle()
+	p.header.Active = p.active
 	// Every selector is labelled with what it points at, so the labels are
 	// refreshed before each draw, which lays the rows out again (gossms's
 	// QueryStorePanel.DrawContent).

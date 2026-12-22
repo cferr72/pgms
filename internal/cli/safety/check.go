@@ -19,6 +19,10 @@ type Policy struct {
 	// (--transaction rollback or commit), which it must not end or need to
 	// be outside of.
 	Transaction bool
+
+	// MaxRowsAffected: --max-rows-affected decides from the command tags' row
+	// counts whether to commit, so every change must be one they count.
+	MaxRowsAffected bool
 }
 
 // Blocked is a refusal: what Check found and why the run may not go ahead.
@@ -43,9 +47,15 @@ func effective(allow, ceiling spec.Class) spec.Class {
 	return allow
 }
 
+// uncountedHint is the hint of a --max-rows-affected refusal: a script whose
+// rows the limit cannot count is tried under a rollback first.
+const uncountedHint = "Run it without --max-rows-affected. Try it under --transaction rollback first, " +
+	"and check the changed tables themselves: its rowsAffected does not show everything either."
+
 // Check decides whether sc may run under p, nil when it may. The checks run in
 // a fixed order, and the first that refuses is reported: the class against
-// --allow and the ceiling, then what a wrapping transaction cannot hold.
+// --allow and the ceiling, then what a wrapping transaction cannot hold, then
+// what --max-rows-affected cannot count.
 func Check(sc *Script, p Policy) *Blocked {
 	allowed := p.Allowed()
 	if b := p.Refuse("the script", sc.Class); b != nil {
@@ -67,7 +77,55 @@ func Check(sc *Script, p Policy) *Blocked {
 			return b
 		}
 	}
+	if p.MaxRowsAffected {
+		const blind = FlagDynamic | FlagExec | FlagUncounted
+		if sc.Flags&blind != 0 {
+			b.Statements = matching(sc, func(st Statement) bool { return st.Flags&blind != 0 })
+			b.Message = "--max-rows-affected cannot count every row this script changes (code it cannot see: DO, CALL, a " +
+				"function, an unknown EXECUTE; a write in a WITH or under EXPLAIN ANALYZE; TRUNCATE, DROP TABLE, DROP … " +
+				"CASCADE, or an ALTER TABLE that drops or rewrites a column; a large object)"
+			b.Hint = uncountedHint
+			return b
+		}
+		writes := sc.Writes()
+		if len(writes) > 0 && sc.Flags.Has(FlagRewires) {
+			b.Statements = flagged(sc, FlagRewires)
+			b.Message = "--max-rows-affected checks the written tables for triggers, rules and cascading foreign keys " +
+				"before the script runs, and this script changes them or renames a table"
+			b.Hint = "Run that DDL in a call of its own first, or: " + uncountedHint
+			return b
+		}
+		// A write's triggers, rules and cascades are checked on the server
+		// (cmd.checkWriteTargets); one whose table cannot be named is refused
+		// here.
+		for _, w := range writes {
+			if w.Unresolvable != "" {
+				b.Statements = append(b.Statements, w.Describe(w.Unresolvable))
+			}
+		}
+		if len(b.Statements) > 0 {
+			b.Message = "--max-rows-affected cannot tell which table this script writes, so it cannot check it for " +
+				"triggers, rules and cascading foreign keys, whose changes the server does not count"
+			b.Hint = uncountedHint
+			return b
+		}
+	}
 	return nil
+}
+
+// RefuseUncounted is the refusal of the writes --max-rows-affected's check on
+// the server found it cannot count — statements describes each, with what it
+// found: a trigger, a rule, a cascading foreign key, a view, a foreign table,
+// no table at all. Nil when statements is empty.
+func (p Policy) RefuseUncounted(sc *Script, statements []Statement) *Blocked {
+	if len(statements) == 0 {
+		return nil
+	}
+	return &Blocked{Detected: sc.Class, Allowed: p.Allowed(), Statements: statements,
+		Message: "--max-rows-affected cannot count every row this script changes: a trigger, a rule or a foreign " +
+			"key's ON DELETE/ON UPDATE action changes rows the server does not count, and a view, a foreign table " +
+			"or an unknown name cannot be checked for them",
+		Hint: uncountedHint}
 }
 
 // Refuse is the class check alone: the refusal of what — "the script", or a

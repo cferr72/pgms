@@ -9,6 +9,7 @@ import (
 	"github.com/radix29/pgmo/pgmotest"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
+	"github.com/radix29/tuikit/theme"
 )
 
 // Object Explorer actions and presses stay with what they started on
@@ -60,6 +61,12 @@ func TestMoveToSchemaListYieldsToNewInput(t *testing.T) {
 			settleDetails(a)
 			if got := a.contextMenu.OverlayActive(); got != tc.opens {
 				t.Errorf("the list opened: %v, want %v", got, tc.opens)
+			}
+			if tc.opens {
+				usePalette(t, theme.Classic)
+				if got := menuFrame(t, a.contextMenu); got != theme.StyleContextMenuBorder() {
+					t.Errorf("the list's frame = %v, want a context menu's", got)
+				}
 			}
 		})
 	}

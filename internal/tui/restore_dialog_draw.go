@@ -16,19 +16,12 @@ func (d *RestoreDialog) Draw(s tcell.Screen) {
 	if !d.Visible() {
 		return
 	}
-	switch d.mode {
-	case restoreModeInspect:
+	if d.mode == restoreModeInspect {
 		d.DrawBase(s)
 		d.drawInspect(s)
 		return
-	case restoreModeProgress:
-		d.DrawBase(s)
-		d.drawProgress(s)
-		return
 	}
-	d.DrawContent(s)
-	drawFormStatus(s, d.FormDialog, d.status, d.statusErr)
-	d.DrawOverlay(s)
+	d.FormDialog.Draw(s)
 }
 
 // restoreFormatNames are the inspect view's names of an archive's format.
@@ -86,22 +79,5 @@ func (d *RestoreDialog) drawInspect(s tcell.Screen) {
 			fmt.Sprintf("%5d %s", k.Count, strings.ToLower(k.Kind)))
 	}
 	d.DrawSeparator(s)
-	d.DrawButtonGroup(s)
-}
-
-// drawProgress renders the progress view from the running or finished task.
-func (d *RestoreDialog) drawProgress(s tcell.Screen) {
-	dialogs.DrawTaskProgress(s, d.InnerRect(), d.ButtonRowY()-1, d.task, dialogs.TaskProgressView{
-		Header: []string{
-			"Database : " + d.taskTarget,
-			"Source   : " + d.taskSource,
-		},
-		Message: taskProgressMessage("Restore", d.restoreDoneMessage),
-	})
-	if d.task == nil {
-		return
-	}
-	d.DrawSeparator(s)
-	syncProgressButtons(&d.ModalDialog, d.task, restoreCancelLabel, d.Hide)
 	d.DrawButtonGroup(s)
 }

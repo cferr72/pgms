@@ -36,6 +36,8 @@ const (
 	optDryRun      = "dry-run"
 	optTimeout     = "timeout"
 	optTransaction = "transaction"
+
+	optMaxRowsAffected = "max-rows-affected"
 )
 
 // defaultTimeout is --timeout's default, in seconds.
@@ -94,12 +96,15 @@ func QueryCommands(d Deps) []*spec.Command {
 				"(BLOCKED, exit 7, before connecting) when it is above --allow (default read) or the profile's ceiling. " +
 				"The run stops at the first statement that fails. --transaction rollback runs the whole script in one " +
 				"transaction block and rolls it back, to measure rowsAffected without keeping the change (DDL " +
-				"included: PostgreSQL's is transactional); commit commits it only when every statement succeeded. " +
+				"included: PostgreSQL's is transactional); commit commits it only when every statement succeeded; " +
+				"--max-rows-affected n commits only when at most n rows changed too, else rolls back (BLOCKED, exit 7), " +
+				"and refuses a script whose changes the server's row counts do not all show: code the classifier " +
+				"cannot see, TRUNCATE, or a written table with a trigger, a rule or a cascading foreign key. " +
 				"--dry-run classifies and checks without connecting. --param n=value:type binds $n of a one-statement " +
 				"script as a parameter of that type, so a value is never pasted into the SQL; the script is classified " +
 				"as written.",
 			Options: append(append(append(sqlInputOptions(), ConnectOptions()...), runOptions()...),
-				timeoutOption(), paramOption()),
+				maxRowsAffectedOption(), timeoutOption(), paramOption()),
 			Class: spec.ClassRead,
 			Run:   d.queryRun,
 			Examples: []string{
@@ -107,6 +112,7 @@ func QueryCommands(d Deps) []*spec.Command {
 				"pgms query run -p dev --file - -o json",
 				"pgms query run -p dev --file fix.sql --allow write --transaction rollback",
 				"pgms query run -p dev --file migrate.sql --allow ddl --transaction commit",
+				"pgms query run -p dev --file fix.sql --allow write --max-rows-affected 10",
 				"pgms query run -p dev --file fix.sql --allow write --dry-run",
 				"pgms query run -p dev --file big.sql --out-file rows.csv",
 				"pgms query run -p dev --file by-id.sql --param 1=42:int4 --param 2=2026-01-01:date",
@@ -145,6 +151,13 @@ func runOptions() []spec.Option {
 			Default: tranAuto,
 			Help:    "auto: each statement commits itself; rollback: run in one transaction block and roll it back; commit: commit it only if every statement succeeded"},
 	}
+}
+
+// maxRowsAffectedOption is query run's alone: plan actual rolls every
+// statement it explains back.
+func maxRowsAffectedOption() spec.Option {
+	return spec.Option{Name: optMaxRowsAffected, Type: spec.TypeInt,
+		Help: "Run in one transaction block and commit only if at most this many rows changed; over it, roll back and answer BLOCKED"}
 }
 
 // maxTimeout bounds --timeout: int32 seconds (about 68 years), well inside
@@ -261,17 +274,27 @@ type runSettings struct {
 	dryRun      bool
 	transaction string        // tranAuto, tranCommit, tranRollback
 	timeout     time.Duration // 0: none
+
+	limited         bool  // --max-rows-affected given
+	maxRowsAffected int64 // its value
 }
 
 // wrapped reports whether the script runs inside one transaction block the
 // command ends itself.
-func (r runSettings) wrapped() bool { return r.transaction != tranAuto }
+func (r runSettings) wrapped() bool { return r.limited || r.transaction != tranAuto }
 
 func readRunSettings(inv *spec.Invocation) (runSettings, error) {
 	r := runSettings{
 		allow:       spec.Class(inv.Values[optAllow].(string)),
 		dryRun:      inv.Values[optDryRun].(bool),
 		transaction: inv.Values[optTransaction].(string),
+	}
+	if inv.Given[optMaxRowsAffected] {
+		n := inv.Values[optMaxRowsAffected].(int)
+		if n < 0 {
+			return r, usageError(fmt.Sprintf("--max-rows-affected: %d is negative", n), "0 commits only a script that changes no row.")
+		}
+		r.limited, r.maxRowsAffected = true, int64(n)
 	}
 	var err error
 	r.timeout, err = readTimeout(inv)
@@ -406,7 +429,7 @@ func (d Deps) runScript(ctx context.Context, inv *spec.Invocation, in scriptInpu
 	noteTarget(inv, cfg, profile)
 	// The check runs before anything connects: a refused script never reaches
 	// the server, and --dry-run answers the same refusal.
-	policy := safety.Policy{Allow: run.allow, Ceiling: ceiling, Transaction: run.wrapped()}
+	policy := safety.Policy{Allow: run.allow, Ceiling: ceiling, Transaction: run.wrapped(), MaxRowsAffected: run.limited}
 	blocked := safety.Check(sc, policy)
 	if blocked == nil && sc.Class != spec.ClassRead {
 		if err := checkAudit(inv); err != nil {
@@ -451,6 +474,22 @@ func (d Deps) runScript(ctx context.Context, inv *spec.Invocation, in scriptInpu
 			return res, nil, err
 		}
 		opts = append(opts, query.WithParams(bound))
+	}
+
+	if run.limited {
+		// The offline check passed; what each write's target does beyond its
+		// own rows needs the server.
+		blocked, err := checkWriteTargets(rctx, c.conn.Server, sc, policy)
+		switch {
+		case timedOut():
+			return res, nil, timeoutError(run.timeout)
+		case err != nil:
+			return res, nil, readError(err)
+		case blocked != nil:
+			b, err := blockedResult(blocked)
+			res.Fields = b.Fields
+			return res, nil, err
+		}
 	}
 
 	if run.wrapped() {
@@ -513,8 +552,9 @@ func warnSequenceRollback(res *output.Result, sc *safety.Script) {
 }
 
 // endTransaction ends a wrapped run's transaction block by its outcome and
-// records that outcome in res: rolled back unless the run asked to commit
-// and every statement succeeded.
+// records that outcome in res: rolled back unless the run asked to commit,
+// every statement succeeded and the rows changed stayed within
+// --max-rows-affected.
 //
 // The script cannot end the block itself (safety.Check refuses it), and a
 // procedure called inside a block cannot COMMIT (PostgreSQL refuses it), so
@@ -523,6 +563,9 @@ func warnSequenceRollback(res *output.Result, sc *safety.Script) {
 func endTransaction(ctx context.Context, sess Session, qr *query.Result, run runSettings, res *output.Result) {
 	failed := len(res.Errors) > 0
 	outcome := func(v string) { res.Fields = append(res.Fields, output.Field{Key: "transaction", Value: v}) }
+	if run.limited {
+		res.Fields = append(res.Fields, output.Field{Key: "maxRowsAffected", Value: strconv.FormatInt(run.maxRowsAffected, 10)})
+	}
 	if qr.SessionLost {
 		// The server rolls back a transaction whose connection is gone.
 		outcome(outcomeRolledBack)
@@ -537,6 +580,12 @@ func endTransaction(ctx context.Context, sess Session, qr *query.Result, run run
 		return
 	}
 	commit := !failed && run.transaction != tranRollback && qr.Tx == query.TxActive
+	if run.limited && res.RowsAffected != nil && *res.RowsAffected > run.maxRowsAffected {
+		commit = false
+		res.Errors = append(res.Errors, output.NewError(output.CodeBlocked,
+			fmt.Sprintf("%d rows affected, over --max-rows-affected %d; the transaction was rolled back", *res.RowsAffected, run.maxRowsAffected),
+			"Check the WHERE clause with --transaction rollback, or raise --max-rows-affected if the change is intended."))
+	}
 	if err := sess.EndTransaction(ctx, commit); err != nil {
 		code := output.CodeGeneralError
 		if _, ok := pgmo.AsPgError(err); ok {

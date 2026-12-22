@@ -1,15 +1,16 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
+	"github.com/radix29/pgms/internal/dump"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/propsheet"
 	"github.com/radix29/tuikit/theme"
@@ -19,26 +20,20 @@ import (
 // backup_common.go holds what the Backup (backup_dialog.go) and Restore
 // (restore_dialog.go) dialogs share (gossms 1613e24866d7, backup_common.go):
 // the form's rows and status line, the progress view's wording (the view is
-// dialogs.DrawTaskProgress), and the throttle on a client tool's progress
+// FormDialog.ShowTaskProgress's), and the throttle on a client tool's progress
 // lines; and the local backup history (P13.6) they write and read.
 
-// drawFormStatus draws a form's status line in the footer rows the dialog
-// reserves above the separator, wrapped and bottom-aligned. pg_dump's and
-// libpq's errors run long ("connection to server at … failed: … Is the server
-// running on that host and accepting TCP/IP connections?"), and so does
-// Validate's command line: on one clipped line, the part saying what went
-// wrong is cut off.
-func drawFormStatus(s tcell.Screen, d *propsheet.FormDialog, text string, isErr bool) {
+// formStatus is a form's status line (FormDialog.StatusFrame), which the
+// dialog wraps into its StatusRows. pg_dump's and libpq's errors run long
+// ("connection to server at … failed: … Is the server running on that host and
+// accepting TCP/IP connections?"), and so does Validate's command line: on one
+// clipped line, the part saying what went wrong is cut off.
+func formStatus(text string, isErr bool) widgets.StateFrame {
 	frame := widgets.StateFrame{Text: text}
 	if isErr {
 		frame.Severity = widgets.StateError
 	}
-	inner := d.InnerRect()
-	height := min(d.FooterRows, max(0, d.ButtonRowY()-1-inner.Y))
-	widgets.StateRegion{
-		Rect:         core.Rect{X: inner.X + 1, Y: d.ButtonRowY() - 1 - height, W: inner.W - 2, H: height},
-		StateOptions: widgets.StateOptions{State: frame, Wrap: true, Bottom: true},
-	}.Draw(s)
+	return frame
 }
 
 // serverRow is a form's first line: the connection, clipped rather than
@@ -79,7 +74,7 @@ func besideRow(left propsheet.Field, gap int, right propsheet.Field) propsheet.R
 // (dialogs.TaskProgressView.Message): the operation's name in it, and done,
 // when set, the success message in place of "<verb> completed
 // successfully.".
-func taskProgressMessage(verb string, done func(*Task) string) func(*Task) (string, bool) {
+func taskProgressMessage(verb string, done func() string) func(*Task) (string, bool) {
 	return func(t *Task) (string, bool) {
 		switch {
 		case t.Done && t.Cancelled:
@@ -87,7 +82,7 @@ func taskProgressMessage(verb string, done func(*Task) string) func(*Task) (stri
 		case t.Done && t.Err != nil:
 			return "Failed: " + t.Err.Error(), true
 		case t.Done && done != nil:
-			return done(t), false
+			return done(), false
 		case t.Done:
 			return verb + " completed successfully.", false
 		case t.Message == "":
@@ -95,6 +90,25 @@ func taskProgressMessage(verb string, done func(*Task) string) func(*Task) (stri
 		}
 		return t.Message, false
 	}
+}
+
+// dumpDoneMessage is a finished dump's success message: the size written, and
+// the tool's warnings when it gave any.
+func dumpDoneMessage(r *dump.DumpResult) string {
+	if r == nil {
+		return "Backup completed successfully."
+	}
+	return fmt.Sprintf("Backup completed successfully: %s written.", core.FormatBytes(r.Bytes)) +
+		warningsNote(r.Warnings)
+}
+
+// warningsNote is the tail of a success message counting the tool's warnings;
+// "" without any.
+func warningsNote(warnings []string) string {
+	if len(warnings) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" %d warning(s): %s", len(warnings), strings.Join(warnings, " "))
 }
 
 // progressThrottle is the least time between two of a run's progress

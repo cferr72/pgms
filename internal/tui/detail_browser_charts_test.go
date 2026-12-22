@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/gdamore/tcell/v3"
@@ -12,6 +13,7 @@ import (
 	dbconn "github.com/radix29/pgms/internal/db"
 	"github.com/radix29/tuikit/charts"
 	"github.com/radix29/tuikit/core"
+	"github.com/radix29/tuikit/tuikittest"
 )
 
 // stripCharts is a database record's two-panel strip, without needing a
@@ -192,22 +194,22 @@ func TestDetailChartClickPinsTheSegmentValues(t *testing.T) {
 	if tip == nil {
 		t.Fatal("no tooltip pinned by a click on the space bar")
 	}
-	if tip.title != "SPACE BY KIND" {
-		t.Errorf("tooltip title = %q, want the panel clicked", tip.title)
+	if tip.Caption != "SPACE BY KIND" {
+		t.Errorf("tooltip title = %q, want the panel clicked", tip.Caption)
 	}
-	if len(tip.rows) != 4 {
-		t.Fatalf("tooltip rows = %d, want one per segment (4)", len(tip.rows))
+	if len(tip.Rows) != 4 {
+		t.Fatalf("tooltip rows = %d, want one per segment (4)", len(tip.Rows))
 	}
 	// Tables are 10 of 20 MiB — the size the bar cannot show and the share
 	// it can, so the box and the bar can be read against each other.
-	first := tip.rows[0]
+	first := tip.Rows[0]
 	if first.Label != "Tables" {
 		t.Errorf("first row = %q, want Tables", first.Label)
 	}
 	if want := "10.0 MB  50.0%"; first.Value != want {
 		t.Errorf("Tables value = %q, want %q", first.Value, want)
 	}
-	last := tip.rows[3]
+	last := tip.Rows[3]
 	if last.Color != db.charts[0].Series[3].Color {
 		t.Error("row colour differs from the segment's, so box and bar can't be matched by eye")
 	}
@@ -225,11 +227,11 @@ func TestDetailChartClickPinsThePanelClicked(t *testing.T) {
 	if db.tooltip == nil {
 		t.Fatal("no tooltip pinned by a click on the rows bar")
 	}
-	if db.tooltip.title != "ROWS" {
-		t.Errorf("tooltip title = %q, want the rows panel", db.tooltip.title)
+	if db.tooltip.Caption != "ROWS" {
+		t.Errorf("tooltip title = %q, want the rows panel", db.tooltip.Caption)
 	}
-	if want := "100  10.0%"; db.tooltip.rows[1].Value != want {
-		t.Errorf("Dead value = %q, want %q", db.tooltip.rows[1].Value, want)
+	if want := "100  10.0%"; db.tooltip.Rows[1].Value != want {
+		t.Errorf("Dead value = %q, want %q", db.tooltip.Rows[1].Value, want)
 	}
 }
 
@@ -465,5 +467,45 @@ func TestFormatSizeShort(t *testing.T) {
 		if got := formatSizeShort(c.mib); got != c.want {
 			t.Errorf("formatSizeShort(%v) = %q, want %q", c.mib, got, c.want)
 		}
+	}
+}
+
+// A click pins a readout that is actually drawn: the chart's title as its
+// caption and every segment's size and share, placed against the click inside
+// the panel. A panel too small for the box draws none rather than a clipped one.
+func TestDetailChartPinnedReadoutIsDrawn(t *testing.T) {
+	db := NewDetailBrowser()
+	db.SetBounds(4, 2, 100, 30)
+	db.setCharts(stripCharts())
+	x, y := chartPoint(db)
+	clickAt(db, x, y)
+	if db.tooltip == nil {
+		t.Fatal("no readout pinned")
+	}
+	s := tuikittest.NewScreen(110, 34)
+	db.drawBodyOverlay(s)
+	screen := strings.Join(s.Rows(), "\n")
+	for _, want := range []string{"SPACE BY KIND", "Tables", "10.0 MB  50.0%"} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("drawn readout is missing %q", want)
+		}
+	}
+	w, h := charts.ReadoutSize(db.tooltip.Caption, db.tooltip.Rows)
+	box := charts.PlaceReadout(w, h, x, y, db.frame.Bounds(), -1)
+	for row, line := range s.Rows() {
+		for col, r := range []rune(line) {
+			if r != ' ' && !box.Contains(col, row) {
+				t.Fatalf("readout drew %q at %d,%d, outside its place by the click %+v", r, col, row, box)
+			}
+		}
+	}
+
+	small := NewDetailBrowser()
+	small.SetBounds(0, 0, w-1, 30)
+	small.tooltip = db.tooltip
+	s = tuikittest.NewScreen(w+10, 34)
+	small.drawChartTooltip(s)
+	if strings.Contains(strings.Join(s.Rows(), "\n"), "Tables") {
+		t.Errorf("a %d-wide panel drew a %dx%d readout, want none", w-1, w, h)
 	}
 }

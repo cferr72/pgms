@@ -571,6 +571,10 @@ lexes.
   and window functions from `pg_proc`. pg15's and pg18's lists are merged,
   so a word either knows is coloured. Common column names (`name`, `type`,
   `value`) are coloured with them, as goSSMS colours `PATH` or `KEY`.
+- **Four palette roles split that set, never widen it** (gossms `da2c5ca`):
+  operators and the operator words, the aggregate and window functions, and
+  `pg_catalog.x`/`information_schema.x`. A role equal to `Text` emits no run,
+  so the themes without them colour what they did.
 - **A dollar-quoted body is one string run** (`docs/ui-rules.md` §
   pgMS-specific): the highlighter agrees with what the executor and
   Ctrl+Enter treat as code. A `plpgsql` body therefore reads in the

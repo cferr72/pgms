@@ -52,9 +52,7 @@ delete an item here when done. Order is a suggestion.
   add-member/remove-member` and `security grant/revoke`.
   Still to port
   from gossms's `internal/cli`: `agent context`'s `--target-database`, with
-  the first command that needs a privilege in a database it names; `query
-  run`'s `--max-rows-affected` (needs the writes' targets checked for
-  triggers and cascading foreign keys, as gossms's `checkWriteTargets`);
+  the first command that needs a privilege in a database it names;
   the writing groups (`data import`, `db set`, `db
   create/drop`, `server
   config set/reset` over ALTER SYSTEM and a reload, `maint`, cron jobs)
@@ -113,10 +111,21 @@ TLSv1.3. Left for the author to update (that file is preserved as is).
 Code copied from gossms (`PLAN.md` P7.2.4) drifts from its source. The
 upstream check (`CLAUDE.md` § Upstream baseline) is how it is caught.
 
-As of 2026-12-22 the baselines are gossms `df12c03` and tuikit `986533e`;
-later commits of both (gossms `b411c64` among them) are not reviewed. What was
-left unported from the reviewed range is under its feature's section below
-(§ P8.4c, § Found in W33).
+As of 2026-12-22 the baselines are gossms `19cf0d0`, gosmo `e8305ff`, tuikit
+`f900877` and gotuipic `f552036`. What was left unported from the reviewed
+ranges is under its feature's section below (§ P8.4c).
+
+## Shared with gossms (checked 2026-12-22)
+
+From gossms's own open threads; both are tuikit's, so a fix is announced
+first and reaches gossms too:
+
+- **F1 help ignores Home and End**: `dialogs.TextDialog.HandleKey` takes only
+  the arrows and Page Up/Down.
+- **A grid keeps its horizontal scroll once every column fits**, hiding the
+  leading ones (a Details grid scrolled right, then widened): `DataGrid`
+  bounds `scrollCol` by the column count, not by what fits. Read in the
+  source, not driven.
 
 ## P7.2.4 leftovers: what the copied code waits for
 
@@ -219,6 +228,9 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   (P8.5c), the Settings folder and each setting (P8.5d), Rename / Move to
   Schema / Delete (P8.7a), a folder's New <object>... (P8.7b): New Query (P9)
   and Script As (P10) join in gossms's positions.
+- **The database the selection is in is not bold** (gossms `da2c5ca`,
+  `ObjectExplorer.selectedDB` and `TreeNode.Bold`): only the active query
+  tab's database is marked. Found in W44; no step names it.
 
 ## P8.3 Group by Schema: what waits for later phases
 
@@ -293,7 +305,8 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   open: it needs its own node types, icons, loader and drill target. A
   function's and procedure's Details therefore stay the definition alone.
 - **The tree and Details each read a listing** (gossms `db1ee42` shares one
-  Tables read between them, about 800 lines of leases). Not ported:
+  Tables read between them, about 800 lines of leases; `cacbb1b`, `8665e13`
+  the Databases listing). Not ported:
   `decisions.md` § Object Explorer Details re-runs the tree's loaders has the
   pane as fresh as its own fetch. The cost is a second Tables query when a
   folder is expanded and selected.

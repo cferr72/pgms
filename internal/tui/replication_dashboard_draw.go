@@ -9,6 +9,7 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/tui/dashboard"
 	"github.com/radix29/tuikit/containers"
+	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/theme"
 )
@@ -207,15 +208,15 @@ func (d *ReplicationDashboard) drawHint(s tcell.Screen, r core.Rect) {
 	if r.H <= 0 || r.W <= 2 {
 		return
 	}
-	pal := theme.Active()
-	style := theme.StyleMenuBar()
-	core.FillRect(s, r, ' ', style)
 	resume := "P Pause"
 	if d.paused.Load() {
 		resume = "P Resume"
 	}
 	hint := strings.Join([]string{"F5 Refresh", resume, "+/- Rate: " + rdRateLabels[d.rateIdx.Load()], "Enter Go to slot/sender", "Tab Switch grid", "Ctrl+C Copy"}, "   ")
-	core.DrawTextClipped(s, r.X+1, r.Y, r.W-2, style.Foreground(pal.TextDim), hint)
+	style := theme.StyleMenuBar()
+	bar := controls.HeaderBar{Left: hint, Style: style, LeftStyle: style.Foreground(theme.Active().TextDim)}
+	bar.SetBounds(r.X, r.Y, r.W, r.H)
+	bar.Draw(s)
 }
 
 // -- input ---------------------------------------------------------------------

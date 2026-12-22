@@ -327,3 +327,30 @@ func TestSearch_BackspaceRemovesWholeCharacter(t *testing.T) {
 		t.Errorf("query after second Backspace = %q, want empty", v.find.Value())
 	}
 }
+
+// The Find row's parts stay inside it at every width, and the tools never
+// squeeze the box below two columns: at one, its end caret hid every typed
+// character, and the tools ended a column past the row (widths 11-22).
+func TestFindRowFitsItsPartsAtEveryWidth(t *testing.T) {
+	v := newTreeTabView(t)
+	v.openFind()
+	typeString(v, "seek")
+	for w := 10; w <= 140; w++ {
+		v.SetBounds(0, 0, w, 24)
+		row, field, tools := v.findRect, v.find.Bounds(), v.findToolsRect
+		if row.W < 10 {
+			continue
+		}
+		if field.X < row.X || field.Right() > row.Right() {
+			t.Errorf("width %d: field %+v outside row %+v", w, field, row)
+		}
+		if tools.W > 0 {
+			if tools.X <= field.Right() || tools.Right() > row.Right() {
+				t.Errorf("width %d: tools %+v overlap the field %+v or leave row %+v", w, tools, field, row)
+			}
+			if v.find.Width() < findMinBox {
+				t.Errorf("width %d: box = %d columns beside the tools, want >= %d", w, v.find.Width(), findMinBox)
+			}
+		}
+	}
+}

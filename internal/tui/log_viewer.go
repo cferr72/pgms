@@ -171,7 +171,10 @@ func NewLogViewer(app *App, sc *db.ServerConn) *LogViewer {
 	// going altogether.
 	lv.ReserveField = true
 	lv.ToolsDisabled = func() bool { return !lv.toolsEnabled() }
-	lv.OnFieldMenu = func(field *widgets.InputField, x, y int) { lv.app.showClipboardMenu(field, x, y) }
+	lv.OnFieldMenu = func(field *widgets.InputField, x, y int) {
+		lv.app.showClipboardMenu(field, x, y)
+		lv.app.contextMenu.MarkContext()
+	}
 	lv.Details.Empty = "No entry selected"
 	lv.Details.Key = func() any {
 		if row, ok := lv.selectedLogRow(); ok {

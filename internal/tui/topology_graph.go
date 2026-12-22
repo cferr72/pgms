@@ -676,8 +676,7 @@ func (d *TopologyDashboard) drawTopologyGraph(s tcell.Screen) {
 		d.drawTopologyTile(clipped, tile, pal)
 	}
 	track := tcell.StyleDefault.Background(pal.PanelBg).Foreground(pal.Border)
-	thumb := tcell.StyleDefault.Background(pal.BorderActive).Foreground(pal.BorderActive)
-	vp.DrawScrollbars(s, track, thumb)
+	vp.DrawScrollbars(s, track, theme.StyleScrollThumb())
 }
 
 func (d *TopologyDashboard) drawTopologyEdgeStage(s tcell.Screen, edge topologyGraphEdge, pal *theme.Palette, annotations bool) {
@@ -872,7 +871,8 @@ func (d *TopologyDashboard) drawTopologyTile(s tcell.Screen, tile topologyGraphT
 	text := tcell.StyleDefault.Background(pal.PanelBg).Foreground(pal.Text)
 	box := core.SingleBox
 	if tile.item.key == d.graphSelected {
-		border = theme.StyleActiveBorder()
+		// The active frame's line on the canvas ground, not the window frame's.
+		border = border.Foreground(theme.StyleActiveBorder().GetForeground())
 		box = core.DoubleBox
 	}
 	role := topologyCardRole(tile.item)
