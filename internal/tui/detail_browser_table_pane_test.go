@@ -109,16 +109,17 @@ func selectFolderTab(t *testing.T, a *App, p *objectDetailPane, i int) {
 	}, "folder "+p.tabs.Labels[i])
 }
 
-// A table's Details is the composite: its metrics as a form above a tab per
-// folder, the first folder listed by the embedded grid, Ctrl+PgDn listing
-// the next from any part, F5 keeping the folder selected, Tab going from the
-// metrics to the grid and out to Object Explorer, and leaving the table
-// dropping it all (gossms 8953d7e).
+// A table's Details is the composite (gossms 8953d7ef): its metrics as a
+// property sheet over the whole width on top, its folders as tabs below
+// the splitter sharing the embedded grid, which lists the first; Ctrl+PgDn
+// lists another folder there, F5 keeps the tab, Tab runs the property rows
+// then the list and leaves the last for Object Explorer, and leaving the
+// table drops it all.
 func TestTableDetailsComposite(t *testing.T) {
 	f := compositeFake(t)
 	a, db, node := showComposite(t, f, nodeData{Type: NodeTable, Schema: "app", Name: "orders"})
 	p := db.objectPane
-	if p == nil || p.tabs == nil || p.definition != nil {
+	if p == nil || p.child == nil || p.tabs == nil || p.definition != nil {
 		t.Fatalf("pane %+v: want a table composite", p)
 	}
 	want := []string{"Columns", "Constraints", "Indexes", "Triggers", "Policies", "Rules", "Statistics"}
@@ -137,59 +138,133 @@ func TestTableDetailsComposite(t *testing.T) {
 			t.Errorf("%s = %q, want %q", label, got, want)
 		}
 	}
-
-	if g, s := db.grid.Bounds(), p.summary.Bounds(); g.H != 0 || s != p.propsRect || s.Y != 1 || s.W != 100 {
-		t.Errorf("own grid %v, summary %v: want no grid and a full-width summary under the title", g, s)
+	if len(p.summary.Rows()) != len(p.properties) {
+		t.Errorf("summary has %d rows, want the %d metrics", len(p.summary.Rows()), len(p.properties))
 	}
-	if strip, c := p.tabs.Rects().Tabs, p.child.Bounds(); strip.H != 1 || strip.Y <= p.propsRect.Bottom() || c.Y < strip.Bottom() || c.Bottom() > 30 {
-		t.Errorf("summary %v, strip %v, child %v: want them one under the other", p.propsRect, strip, c)
+
+	body := db.bodyRect()
+	if r := db.grid.Bounds(); r.W != 0 || r.H != 0 {
+		t.Errorf("the panel's grid kept %v under the composite", r)
+	}
+	if p.propsRect != p.split.FirstRect() || p.propsRect.W != body.W || p.propsRect.Y != body.Y ||
+		p.summary.Bounds() != p.propsRect {
+		t.Errorf("summary %v, sheet %v: want the whole top of %v", p.propsRect, p.summary.Bounds(), body)
+	}
+	if p.tabs.ActiveContent() != p.child || p.child.Bounds() != p.tabs.Rects().Content ||
+		p.detailTabsRect().Y <= p.propsRect.Bottom() || p.child.Bounds().Bottom() > body.Bottom() {
+		t.Errorf("tabs %v, child %v: want the strip, then the shared list, below the summary",
+			p.detailTabsRect(), p.child.Bounds())
 	}
 	assertDrawsInside(t, db)
 
 	db.SetActive(true)
+	if p.focusGroup.Selected() != objectSummary || !p.summary.Focused() || p.child.active {
+		t.Error("the composite did not start on the summary alone")
+	}
 	for range 3 {
 		if !db.HandleKey(ctrlKey(tcell.KeyPgDn)) {
-			t.Fatal("Ctrl+PgDn was not the folder tabs'")
+			t.Fatal("Ctrl+PgDn was not the tabs'")
 		}
 	}
 	drainUntil(t, a, func() bool {
 		c := p.child.currentNode
 		return c.data.Type == NodeTriggers && p.child.run.Idle()
 	}, "the Triggers folder")
+	if p.tabs.ActiveIndex() != 3 || p.focusGroup.Selected() != objectSummary {
+		t.Errorf("Ctrl+PgDn x3: tab %d, focus %v; want Triggers, the summary kept", p.tabs.ActiveIndex(), p.focusGroup.Selected())
+	}
 	if got := column(p.child, "Name"); len(got) != 1 || !strings.Contains(got[0], "touch_orders") {
 		t.Errorf("Triggers listed %q, want touch_orders", got)
 	}
 	triggers := p.child.currentNode
+	db.HandleKey(ctrlKey(tcell.KeyPgUp))
+	drainUntil(t, a, func() bool { return p.child.currentNode.data.Type == NodeIndexes && p.child.run.Idle() }, "Ctrl+PgUp's Indexes")
+	db.HandleKey(ctrlKey(tcell.KeyPgDn))
+	drainUntil(t, a, func() bool { return p.child.currentNode == triggers && p.child.run.Idle() }, "Triggers again")
 
 	db.HandleKey(paneKey(tcell.KeyF5))
 	waitComposite(t, a, db)
 	if db.objectPane != p || p.child.currentNode != triggers || p.tabs.ActiveIndex() != 3 {
-		t.Errorf("F5 moved the composite: pane kept %v, folder %v, row %d", db.objectPane == p, p.child.currentNode.label, p.tabs.ActiveIndex())
+		t.Errorf("F5 moved the composite: pane kept %v, folder %v, tab %d", db.objectPane == p, p.child.currentNode.label, p.tabs.ActiveIndex())
 	}
 
-	focused := func() objectDetailZone { return p.focusGroup.Selected() }
-	db.FocusEntry(false)
-	if focused() != objectSummary || !p.summary.Focused() || p.child.active {
-		t.Error("Tab entry did not land on the metrics alone")
+	// Tab runs the property rows, then the list.
+	for range len(p.summary.Rows()) - 1 {
+		if !db.HandleKey(paneKey(tcell.KeyTab)) || p.focusGroup.Selected() != objectSummary {
+			t.Fatal("Tab left the summary before its last row")
+		}
 	}
-	db.FocusEntry(true)
-	if focused() != objectChild || !p.child.active || p.summary.Focused() || db.grid.Focused() {
-		t.Error("Shift+Tab entry did not land on the folder grid alone")
+	if !db.HandleKey(paneKey(tcell.KeyTab)) || p.focusGroup.Selected() != objectChild || !p.child.active ||
+		p.summary.Focused() || db.grid.Focused() {
+		t.Error("Tab from the summary's last row did not focus the child grid alone")
+	}
+	if src, _ := statusDetailsSource(db); src != p.child {
+		t.Error("the status bar did not follow the focused list")
 	}
 	if db.HandleKey(paneKey(tcell.KeyTab)) {
 		t.Error("Tab from the last part kept the focus in the panel")
 	}
-	db.FocusEntry(true)
-	if !db.HandleKey(paneKey(tcell.KeyBacktab)) || focused() != objectSummary {
-		t.Error("Shift+Tab from the folder grid did not reach the metrics")
+	db.FocusEntry(false)
+	if p.focusGroup.Selected() != objectSummary {
+		t.Error("Tab entry did not land on the summary")
 	}
 	if db.HandleKey(paneKey(tcell.KeyBacktab)) {
 		t.Error("Shift+Tab from the first part kept the focus in the panel")
+	}
+	db.FocusEntry(true)
+	if p.focusGroup.Selected() != objectChild {
+		t.Error("Shift+Tab entry did not land on the child grid")
 	}
 
 	db.ShowNodeDetails(a, nil)
 	if db.objectPane != nil || !p.child.run.Idle() {
 		t.Error("leaving the table kept its composite or its child's run")
+	}
+}
+
+// A press on a folder tab lists that folder and focuses the list; a press
+// on the summary takes the focus back; a press on the splitter's bar drags
+// it, the list keeping its rows.
+func TestCompositeFolderTabsMouse(t *testing.T) {
+	f := compositeFake(t)
+	a, db, _ := showComposite(t, f, nodeData{Type: NodeTable, Schema: "app", Name: "orders"})
+	p := db.objectPane
+	db.SetActive(true)
+	scr := core.NewBuffer(100, 30)
+	db.Draw(scr)
+	r := p.detailTabsRect()
+	line := scr.Row(r.Y)
+	pos := strings.Index(line, "Triggers")
+	if pos < 0 {
+		t.Fatalf("strip %q has no Triggers tab", line)
+	}
+	x := core.DisplayWidth(line[:pos])
+	db.HandleMouse(tcell.NewEventMouse(x, r.Y, tcell.Button1, 0))
+	db.HandleMouse(tcell.NewEventMouse(x, r.Y, tcell.ButtonNone, 0))
+	drainUntil(t, a, func() bool { return p.child.currentNode.data.Type == NodeTriggers && p.child.run.Idle() }, "the clicked Triggers")
+	if p.tabs.ActiveIndex() != 3 || p.focusGroup.Selected() != objectChild || !p.child.active || p.summary.Focused() {
+		t.Errorf("tab click: tab %d, focus %v; want Triggers and the list focused", p.tabs.ActiveIndex(), p.focusGroup.Selected())
+	}
+
+	s := p.propsRect
+	db.HandleMouse(tcell.NewEventMouse(s.X+1, s.Y, tcell.Button1, 0))
+	db.HandleMouse(tcell.NewEventMouse(s.X+1, s.Y, tcell.ButtonNone, 0))
+	if p.focusGroup.Selected() != objectSummary || !p.summary.Focused() || p.child.active {
+		t.Error("a press on the summary did not take the focus back")
+	}
+
+	bar := p.split.SplitPos()
+	db.HandleMouse(tcell.NewEventMouse(s.X+30, bar, tcell.Button1, 0))
+	db.HandleMouse(tcell.NewEventMouse(s.X+30, bar+3, tcell.Button1, 0))
+	db.HandleMouse(tcell.NewEventMouse(s.X+30, bar+3, tcell.ButtonNone, 0))
+	if p.split.SplitPos() != bar+3 || p.propsRect.H != s.H+3 || p.child.Bounds() != p.tabs.Rects().Content {
+		t.Errorf("dragging the bar from %d to %d left it at %d", bar, bar+3, p.split.SplitPos())
+	}
+	db.HandleMouse(tcell.NewEventMouse(s.X+30, p.split.SplitPos(), tcell.Button1, 0))
+	db.HandleMouse(tcell.NewEventMouse(s.X+30, db.bodyRect().Bottom(), tcell.Button1, 0))
+	db.HandleMouse(tcell.NewEventMouse(s.X+30, db.bodyRect().Bottom(), tcell.ButtonNone, 0))
+	if p.child.grid.Bounds().H < 4 {
+		t.Errorf("a drag to the bottom left the list %v: no data row", p.child.grid.Bounds())
 	}
 }
 
@@ -202,6 +277,7 @@ func TestViewDetailsComposite(t *testing.T) {
 	d := f.Database("appdb")
 	d.On("WHERE c.relkind = 'v'", rowsOf(viewTypes, viewRow(" SELECT 1 AS one;")))
 	d.On("FROM pg_catalog.pg_attribute a", rowsOf(nil))
+	d.On("FROM pg_catalog.pg_trigger tg", rowsOf(triggerTypes))
 	a, db, _ := showComposite(t, f, nodeData{Type: NodeView, Schema: "app", Name: "v"})
 	p := db.objectPane
 	if p == nil || p.tabs == nil || p.definition == nil {
@@ -241,6 +317,12 @@ func TestViewDetailsComposite(t *testing.T) {
 	}
 	if db.HandleKey(paneKey(tcell.KeyTab)) {
 		t.Error("Tab from the folder grid kept the focus in the panel")
+	}
+	db.FocusEntry(false)
+	db.HandleKey(ctrlKey(tcell.KeyPgDn))
+	drainUntil(t, a, func() bool { return p.child.currentNode.data.Type == NodeTriggers && p.child.run.Idle() }, "the view's Triggers")
+	if !p.definition.Focused() {
+		t.Error("Ctrl+PgDn took the focus from the definition")
 	}
 }
 
@@ -448,6 +530,42 @@ func TestCompositeHiddenTabsRefuseKeys(t *testing.T) {
 	}
 	waitComposite(t, a, db)
 	if p.child.currentNode.data.Type != NodeConstraints {
+		t.Errorf("Ctrl+PgDn showed %v, want Constraints", p.child.currentNode.data.Type)
+	}
+}
+
+// The composite shrunk: the strip hides on a short body, and Ctrl+PgDn
+// then shows no folder unseen; a list showing no data row is no Tab stop;
+// grown back, both act again.
+func TestCompositeSmallLayouts(t *testing.T) {
+	f := compositeFake(t)
+	a, db, _ := showComposite(t, f, nodeData{Type: NodeTable, Schema: "app", Name: "orders"})
+	p := db.objectPane
+	db.SetActive(true)
+	db.SetBounds(0, 0, 100, 7) // a body of six rows
+	if p.detailTabsRect().H != 0 || p.child.Bounds() != p.tabs.Rects().Content || p.child.Bounds().H <= 0 {
+		t.Fatalf("a six-row body kept the strip %v, or the list lost its rows %v", p.detailTabsRect(), p.child.Bounds())
+	}
+	// With the strip hidden the key falls to the focused part (gossms keeps
+	// it there too; nothing app-wide binds it): no folder changes unseen.
+	if db.HandleKey(ctrlKey(tcell.KeyPgDn)); p.tabs.ActiveIndex() != 0 || p.child.currentNode.data.Type != NodeColumns {
+		t.Fatalf("Ctrl+PgDn with the strip hidden showed another folder: tab %d, %v", p.tabs.ActiveIndex(), p.child.currentNode.data.Type)
+	}
+	db.SetBounds(0, 0, 100, 4)
+	if !gridShowsNoRows(p.child.grid) {
+		t.Fatalf("a list of %v counts as visible", p.child.grid.Bounds())
+	}
+	db.FocusEntry(true)
+	if p.focusGroup.Selected() == objectChild {
+		t.Error("Shift+Tab entry landed on a list showing no row")
+	}
+	assertDrawsInside(t, db)
+	db.SetBounds(0, 0, 100, 30)
+	if !db.HandleKey(ctrlKey(tcell.KeyPgDn)) {
+		t.Fatal("a visible strip refused Ctrl+PgDn")
+	}
+	waitComposite(t, a, db)
+	if p.child.currentNode.data.Type != NodeConstraints || p.propsRect.W != db.bodyRect().W {
 		t.Errorf("Ctrl+PgDn showed %v, want Constraints", p.child.currentNode.data.Type)
 	}
 }

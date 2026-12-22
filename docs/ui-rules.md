@@ -127,7 +127,8 @@ Added as code lands.
   flush against the frame calls `SetFrameEdges` for each side touching it
   and `SetFrameBottom` when a frame or splitter line is the next row down
   (not over the Details chart strip, which opens with a text bar); an
-  editor there calls `Editor.SetFrameEdges` the same way. A new panel grid, editor or viewport does the same. Property
+  editor there calls `Editor.SetFrameEdges` the same way. A new panel grid,
+  editor or viewport does the same. Property
   sheets need nothing: tuikit's `PropertySheet` frames its forms. Test:
   `TestWorkspaceFrameTracksLayoutAndFocus`.
   Query results and Details read the palette's `ShowGridLeadingSeparator`/
@@ -151,8 +152,11 @@ Added as code lands.
   over one embedded `DetailBrowser` (`SharedContent`); the owner's rows are
   the tabs, its own grid has no bounds. Change folder with
   `tabs.SetActiveIndex`, focus with `focusGroup.Select`, and re-run
-  `layout` after a splitter move: `clampSplit` keeps what the user chose
-  apart from what the height allows. Folder listings cache in the owner's
+  `layout` after a splitter move: `layoutDetailTabs` keeps what the user
+  chose apart from what the height allows. The metrics are a form with
+  `SetPane(true)`, whose rows Tab walks before the folder list;
+  `ContentFocusOnly` keeps the strip out of the focus ring, and it hides on
+  a body under seven rows. Drawing and resizing never load data. Folder listings cache in the owner's
   `childCache` under `embeddedFolders`, so they outlive the pane: every
   path that drops an object's entry drops its folders' (`Invalidate`,
   `Forget`, `PurgeConn`). A role's General page is a Form too: use
@@ -266,8 +270,9 @@ Added as code lands.
 - **A grid showing no data row claims no key** (gossms `f47631a`). Its
   selected row is hidden; Enter, an arrow or Ctrl+Space would act on what
   the user cannot see (Details: `refusesHiddenRowKey`; a composite's folder
-  tabs do not page while their strip is hidden). A grid still showing its `/..` row
-  is the next rule's case. An open popup still takes its keys.
+  tabs do not page while their strip is hidden). When its `/..` row still shows, that row
+  takes the focus (`focusParentKeepingCursor`) and Enter there opens the
+  parent. An open popup still takes its keys.
 - **A context menu opened from the keyboard starts on its first item**;
   one opened by a right-click starts on nothing, the pointer choosing. A
   grid's cell menu (Ctrl+Space, Shift+F10, the Menu key) does it in tuikit
@@ -399,11 +404,12 @@ Added as code lands.
   Backtab) enter a panel with several stops through `core.FocusEntrant` —
   its first stop or its last — and return to Explorer at the opposite
   boundary: Details (a role's tabs at strip/page; parts the size leaves
-  undrawn are skipped, `objectDetailPane.tabStops`), Plan Compare, Top
-  Queries and Replication. A new multi-stop panel implements `FocusEntry`
-  and joins the assertions in `panel_focus_entry_test.go`. A hidden
-  Explorer stays skipped (the panel's ring wraps), the SQL editor keeps
-  indent/dedent, and an open panel menu takes even Ctrl+Tab.
+  undrawn are skipped, `objectDetailPane.focus`'s `FocusStop.Available`),
+  Plan Compare, Top Queries and Replication. A new multi-stop panel
+  implements `FocusEntry` and joins the assertions in
+  `panel_focus_entry_test.go`. A hidden Explorer stays skipped (the panel's
+  ring wraps), the SQL editor keeps indent/dedent, and an open panel menu
+  takes even Ctrl+Tab.
 - **Below 20x5 the frame is only a resize hint** (`App.screenTooSmall`,
   `undersizeHint`), saying when a dialog is waiting. Keys other than Escape
   and Ctrl+Q do nothing and the clipboard has no target; Escape still

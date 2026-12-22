@@ -29,7 +29,7 @@ func TestOptionListsAndLabels(t *testing.T) {
 	for _, th := range themes {
 		themeLabels = append(themeLabels, ColorThemeName(th))
 	}
-	if want := []string{"Dark", "Light", "mc", "mc - retro"}; !slices.Equal(themeLabels, want) {
+	if want := []string{"Dark", "Light", "Classic", "Midnight", "Midnight Blue", "Norton"}; !slices.Equal(themeLabels, want) {
 		t.Errorf("theme labels = %q, want %q", themeLabels, want)
 	}
 

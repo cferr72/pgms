@@ -16,14 +16,14 @@ installer, client libraries or separate drivers.
   an encrypted password store, libpq service names, `~/.pgpass`, TLS modes
   (`sslmode`), connection strings and URIs.
 - **Object Explorer** drawn in either of two tree styles, picked per color
-  theme in Tools > Options > Tree style: **[+]** expanders (Dark and Light's
-  default) or **lines**, Midnight Commander's connected branches (mc and
-  mc - retro's default) with `/ Profile (server)` roots, `/Folder` names
+  theme in Tools > Options > Tree style: **[+]** expanders (Dark, Light and
+  Classic's default) or **lines**, Midnight Commander's connected branches
+  (Midnight, Midnight Blue and Norton's default) with `/ Profile (server)` roots, `/Folder` names
   and a click on a branch's connector to expand or collapse it. Group by
   Schema, filters, a Details pane (with
   database, schema, table, materialized view and index sizes, and a
   database's space and row charts; under
-  the MC Retro theme, Midnight Commander's `/..` row and `/Folder` names) and
+  the Midnight Blue theme, Midnight Commander's `/..` row and `/Folder` names) and
   Properties dialogs for databases, roles, schemas, tables, views,
   materialized views, indexes (a B-tree's Fragmentation page: leaf density
   and fragmentation from pgstattuple, a recommendation, and Reindex /

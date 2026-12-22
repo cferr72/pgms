@@ -37,7 +37,7 @@ func TestTabFromExplorerEntersPanelByDirection(t *testing.T) {
 				p := db.objectPane
 				first = func() bool { return p.focusGroup.Selected() == objectSummary }
 				last = func() bool { return p.focusGroup.Selected() == objectChild }
-				stops = 2
+				stops = len(p.summary.Rows()) + 1 // Tab walks the metrics' rows
 			case "compare":
 				a = newTestApp()
 				plan := mustParsePlan(t, comparePlanJSON("orders_date", 10, 1))

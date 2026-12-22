@@ -29,7 +29,8 @@ import (
 //     (detail_browser_view_summary.go) above a splitter, and below it a
 //     TabGroup with one tab per folder of the object over one embedded
 //     DetailBrowser listing the selected folder, as the folder's own
-//     Details would. Tab goes summary, folder grid, then on to Object
+//     Details would (detail_browser_tabs.go). Tab walks a table's
+//     metrics, then goes to the folder grid, then on to Object
 //     Explorer; Ctrl+PgUp/PgDn switch folders from either.
 //
 // The definition's wrap waits for Edit > Word Wrap. A write's completion
@@ -283,6 +284,8 @@ func newObjectDetailPane(app *App, db *DetailBrowser, node *explorerNode, config
 		db.embeddedFolders[node] = p.folders
 	}
 	p.split = layout.NewStackSplitter("─── Properties ─── " + layout.ResizeHint)
+	// The document's own bar, as the query/results splitter.
+	p.split.SetInner(true)
 	p.split.SetRatio(config.topRatio)
 	p.tabs = controls.NewTabGroupWithPages(nil, func(int) { p.selectFolder() })
 	p.tabs.SharedContent = p.child
@@ -298,7 +301,8 @@ func newObjectDetailPane(app *App, db *DetailBrowser, node *explorerNode, config
 }
 
 // layout places the view in body: the editor over all of it when
-// definition-only, else the summary and the tabs around the splitter. The
+// definition-only, else the summary and the tabs around the splitter
+// (layoutDetailTabs, detail_browser_tabs.go). The
 // browser's own grid gets no room, so nothing draws or takes a click behind
 // the view.
 func (p *objectDetailPane) layout(body core.Rect) {
@@ -309,49 +313,7 @@ func (p *objectDetailPane) layout(body core.Rect) {
 		p.focus()
 		return
 	}
-	p.split.SetBounds(body.X, body.Y, body.W, body.H)
-	p.tabs.Layout.Hidden = body.H < 7
-	p.clampSplit(body)
-	top, bottom := p.split.FirstRect(), p.split.SecondRect()
-	p.propsRect = top
-	if p.definition != nil {
-		p.definition.SetBounds(top.X, top.Y, top.W, top.H)
-	} else {
-		p.summary.SetBounds(top.X, top.Y, top.W, top.H)
-	}
-	p.tabs.SetBounds(bottom.X, bottom.Y, bottom.W, bottom.H)
-	// A strip with no room is not switched unseen.
-	p.tabs.Navigation.Paging = p.tabs.Rects().Tabs.H > 0
-	p.focus()
-}
-
-// clampSplit keeps the splitter where the tab strip and a data row of the
-// folder grid still show, and the summary one row (gossms 4c740f3). Only a
-// move that lands on another row than the last layout's replaces the
-// preference, so a move blocked at a limit keeps it; what is saved is the
-// row's centre, so sampled and coalesced drags agree at either limit.
-func (p *objectDetailPane) clampSplit(body core.Rect) {
-	ratio := p.split.Ratio()
-	minRatio, maxRatio := 0.0, 1.0
-	minLowerH := 4
-	if p.tabs.Layout.Split(body).Tabs.H > 0 {
-		minLowerH++
-	}
-	if body.W > 0 && body.H >= minLowerH+2 {
-		minRatio = 1 / float64(body.H)
-		maxRatio = float64(body.H-minLowerH-1) / float64(body.H)
-	}
-	p.split.SetRatio(core.Clamp(ratio, minRatio, maxRatio))
-	position := p.split.SplitPos()
-	p.split.SetRatio(core.Clamp(p.layoutRatio, minRatio, maxRatio))
-	if p.preferredRatio == 0 {
-		p.preferredRatio = ratio
-	} else if p.split.SplitPos() != position {
-		p.split.SetRatio(core.Clamp((float64(position-body.Y)+0.5)/float64(body.H), minRatio, maxRatio))
-		p.preferredRatio = p.split.Ratio()
-	}
-	p.split.SetRatio(core.Clamp(p.preferredRatio, minRatio, maxRatio))
-	p.layoutRatio = p.split.Ratio()
+	p.layoutDetailTabs(body)
 }
 
 // focus binds the parts as the pane's focus stops, in Tab order and only
@@ -429,6 +391,7 @@ func (p *objectDetailPane) setProperties(rows [][]string) {
 	p.summary = propsheet.NewForm(fields...)
 	p.summary.SetAutoLabelWidth(true)
 	p.summary.SetFrameRight(true)
+	p.summary.SetPane(true)
 	p.summary.SetBounds(p.propsRect.X, p.propsRect.Y, p.propsRect.W, p.propsRect.H)
 	p.focus()
 }
@@ -446,38 +409,14 @@ func (p *objectDetailPane) setResult(r *detailResult) {
 
 // setStatus shows why the view has nothing to show (not connected, a read
 // that failed): in the editor as SQL comments, in the summary as a Status
-// row, and the child emptied.
+// row, and the folder tabs and their list emptied.
 func (p *objectDetailPane) setStatus(comment, status string) {
 	p.setDefinition(comment)
 	p.setProperties([][]string{{"Status", status}})
 	p.child.ShowNodeDetails(p.app, nil)
-}
-
-// setFolderTabs makes the owner's rows, the object's folders, the tabs,
-// keeping the selected folder's tab selected.
-func (p *objectDetailPane) setFolderTabs() {
-	db := p.owner
-	pages := make([]controls.TabPage, len(db.rowObjs))
-	active := max(p.tabs.ActiveIndex(), 0)
-	var selected nodeKey
-	known := active < len(p.tabFolders)
-	if known {
-		selected, active = p.tabFolders[active].key(), 0
+	if p.tabs != nil {
+		p.setFolderTabs()
 	}
-	changed := len(pages) != len(p.tabs.Labels)
-	for i, data := range db.rowObjs {
-		pages[i].Label = db.base.rows[i][0]
-		changed = changed || pages[i].Label != p.tabs.Labels[i]
-		if known && selected == data.key() {
-			active = i
-		}
-	}
-	p.tabFolders = db.rowObjs
-	if changed {
-		p.tabs.SetPages(pages)
-	}
-	p.tabs.SetActiveIndex(active)
-	p.layout(db.bodyRect())
 }
 
 // selectFolder shows the selected tab's folder in the child: on a tab
@@ -556,7 +495,8 @@ func drawClipped(s tcell.Screen, r core.Rect, draw func(tcell.Screen)) {
 }
 
 // handleKey routes a key: an open popup first, F5 for a Refresh,
-// Ctrl+PgUp/PgDn to the folder tabs, Tab and Shift+Tab across the parts,
+// Ctrl+PgUp/PgDn to the folder tabs, Tab and Shift+Tab across the parts
+// (a table's property rows first),
 // Ctrl+Up/Down to the splitter, the rest to the focused part.
 //
 // Tab is declined past the last part, and Shift+Tab past the first, while
@@ -579,6 +519,9 @@ func (p *objectDetailPane) handleKey(ev *tcell.EventKey) bool {
 		return true
 	}
 	if core.TabDirection(ev) != 0 {
+		if p.focusGroup.Selected() == objectSummary && p.summary.HandleKey(ev) {
+			return true
+		}
 		if p.tabs == nil {
 			return false // one part: Tab is the App's focus cycle's
 		}
