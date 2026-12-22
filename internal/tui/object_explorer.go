@@ -384,7 +384,8 @@ func (oe *ObjectExplorer) staleDetailFolders(match func(*explorerNode) bool) {
 func (oe *ObjectExplorer) ReloadFolders(sc *db.ServerConn, match func(nodeData) bool) {
 	if !oe.reloadFolders(sc, match) {
 		oe.app.detailBrowser.InvalidateWhere(oe.app, func(n *explorerNode) bool {
-			return resolveConn(n) == sc && match(n.data)
+			return resolveConn(n) == sc && (match(n.data) ||
+				isSchemaDetailFolder(n) && match(schemaDetailTreeFolder(n.data)))
 		})
 	}
 }

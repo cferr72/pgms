@@ -110,10 +110,25 @@ func (db *DetailBrowser) sourceLive() bool {
 // the pane has left meanwhile, and the tree never loaded, is matched by
 // nothing on screen: its object's cached summary goes too.
 func (a *App) reloadDetailSource(sc *dbconn.ServerConn, folder *explorerNode) {
-	a.explorer.ReloadFolders(sc, sameFolderAs(folder))
-	if owner := folder.Parent; owner != nil && objectDetailEnabled(owner.data.Type) && a.detailBrowser.currentNode != owner {
-		a.detailBrowser.InvalidateWhere(a, sameDetailNode(owner))
+	match := sameFolderAs(folder)
+	if isSchemaDetailFolder(folder) {
+		// A schema's tab is the pane's: the tree's is its database's folder,
+		// whose reload reaches every schema's tab (schemaDetailDependsOn).
+		tree := schemaDetailTreeFolder(folder.data).key()
+		match = func(d nodeData) bool { return d.key() == tree }
 	}
+	a.detailBrowser.batchInvalidations(a, func() {
+		a.explorer.ReloadFolders(sc, match)
+		switch folder.data.Type {
+		case NodeColumns, NodeIndexes, NodeConstraints:
+			a.detailBrowser.InvalidateWhere(a, func(n *explorerNode) bool {
+				return resolveConn(n) == sc && schemaDetailDependsOn(n, folder.data)
+			})
+		}
+		if owner := folder.Parent; owner != nil && objectDetailEnabled(owner.data.Type) && a.detailBrowser.currentNode != owner {
+			a.detailBrowser.InvalidateWhere(a, sameDetailNode(owner))
+		}
+	})
 }
 
 // sameDetailNode matches the nodes standing for what node does: the same

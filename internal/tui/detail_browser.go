@@ -579,7 +579,8 @@ func (db *DetailBrowser) Invalidate(app *App, node *explorerNode) {
 		}
 		k := n.data.key()
 		return k == key || owner != nil && k == *owner ||
-			ownsFolders && n.Parent != nil && n.Parent.data.key() == key
+			ownsFolders && n.Parent != nil && n.Parent.data.key() == key ||
+			schemaDetailDependsOn(n, node.data)
 	})
 }
 

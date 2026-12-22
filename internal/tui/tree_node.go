@@ -141,6 +141,11 @@ const (
 	NodeRolePrivileges
 	NodeRoleOwnership
 
+	// NodeSchemaPrivileges is a schema's Privileges tab in Details
+	// (detail_browser_schema.go, gossms's NodeSchemaPermissions): never in
+	// the tree. Schema is the schema's.
+	NodeSchemaPrivileges
+
 	NodeLoading
 	NodeError
 

@@ -177,6 +177,12 @@ type relFolderDialog[P any] struct {
 // show was given, matched by what it is (as initInFolder).
 func (d *relFolderDialog[P]) initOnRelation(app *App, cfg newObjectConfig[P]) {
 	cfg.refresh = func(sc *db.ServerConn) {
+		if d.folder == NodeIndexes {
+			d.app.reloadDetailSource(sc, &explorerNode{data: nodeData{
+				Type: d.folder, DBName: d.dbName, Schema: d.schema, Name: d.table, Relation: d.relationType,
+			}})
+			return
+		}
 		d.app.explorer.ReloadFolders(sc, func(n nodeData) bool {
 			return n.Type == d.folder && n.DBName == d.dbName && n.Schema == d.schema && n.Name == d.table
 		})

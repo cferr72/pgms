@@ -206,6 +206,13 @@ func (a *App) statusProperties(n *explorerNode) (statusAction, bool) {
 	if show == nil {
 		return statusAction{}, false
 	}
+	if isSchemaDetailFolder(n.Parent) {
+		open := show
+		show = func() {
+			open()
+			a.propDialog().detailTarget = n
+		}
+	}
 	return statusCommand("properties", "Properties", show, nil).abbreviated("Props", "Prop"), true
 }
 

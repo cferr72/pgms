@@ -174,6 +174,8 @@ func detailRowIDOf(node *explorerNode, rows [][]string, objs []nodeData, i int) 
 			fields = 7 // Database to grantor; Grantable may change.
 		case NodeRoleOwnership:
 			fields = 3 // Database, type and object.
+		case NodeSchemaPrivileges:
+			fields = 3 // Grantee, privilege and grantor; Grantable may change.
 		case NodeRoleMembers, NodeRoleMemberOf:
 			fields = 2 // Role and grantor; the options may change.
 		case NodeCronJobHistory:

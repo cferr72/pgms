@@ -51,6 +51,9 @@ type objectDetailConfig struct {
 	// loader's children) as tabs, the selected one's listing in the embedded
 	// grid.
 	folders bool
+	// folderTabs, when set, is the composite's tabs in place of its tree
+	// loader's children: a schema's, which has none in the tree.
+	folderTabs func(loaderCtx, *explorerNode) *detailResult
 	// topRatio is a composite's summary's share of the body.
 	topRatio float64
 }
@@ -63,6 +66,7 @@ var objectDetailConfigs = map[NodeType]objectDetailConfig{
 	NodeEventTrigger: {definition: moduleDefinitionText},
 
 	NodeTable:            {summary: tableSummaryRows, folders: true, topRatio: 0.4},
+	NodeSchema:           {summary: schemaSummaryRows, folders: true, folderTabs: schemaFolderDetails, topRatio: 0.4},
 	NodeView:             {definition: viewDefinitionText, folders: true, topRatio: 0.5},
 	NodeMaterializedView: {definition: viewDefinitionText, folders: true, topRatio: 0.5},
 }
@@ -100,7 +104,11 @@ func (db *DetailBrowser) loadObjectDetails(fetchCtx context.Context, app *App, s
 			})
 			return
 		}
-		r := objectFolderDetails(loaderCtx{ctx: ctx, sc: sc}, snap)
+		tabs := objectFolderDetails
+		if config.folderTabs != nil {
+			tabs = config.folderTabs
+		}
+		r := tabs(loaderCtx{ctx: ctx, sc: sc}, snap)
 		if r.err != nil {
 			db.postFinalResult(app, node, seq, r)
 			return
