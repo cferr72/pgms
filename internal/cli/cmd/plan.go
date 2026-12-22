@@ -14,6 +14,7 @@ import (
 	"github.com/radix29/pgms/internal/cli/spec"
 	"github.com/radix29/pgms/internal/explain"
 	"github.com/radix29/pgms/internal/query"
+	"github.com/radix29/pgms/internal/sqltext"
 )
 
 // The plan commands' options.
@@ -350,7 +351,7 @@ func statementsSet(plan *explain.Plan) output.Set {
 		if _, ok := st.Properties.Get("Execution Time"); ok {
 			execution = msCell(st.ExecutionTime)
 		}
-		leader := query.FirstKeyword(st.QueryText)
+		leader := sqltext.FirstKeyword(st.QueryText)
 		if leader == "(" {
 			leader = "SELECT"
 		}

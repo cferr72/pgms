@@ -1565,7 +1565,10 @@ closed**: a statement it does not recognise is `write`.
 It lexes with pgms's one lexer (`internal/sqltext`), so a keyword inside a
 comment, a literal, a dollar quote or a quoted identifier means nothing, and
 splits by `SplitStatements`, so a statement is exactly what the executor
-sends. Keywords fold in ASCII only (`ın` is a name, not `IN`).
+sends. Keywords fold in ASCII only (`ın` is a name, not `IN`). Names compare
+as the server compares them: a bare one folded, a quoted one exact with its
+`U&` escapes undone, both cut to 63 bytes, a setting's in any case. A name
+whose escapes cannot be read counts as the higher class.
 
 **By leader:**
 
@@ -1574,13 +1577,22 @@ sends. Keywords fold in ASCII only (`ın` is a name, not `IN`).
 | read | `SELECT`, `VALUES`, `TABLE`, `WITH`, `SHOW`, `EXPLAIN` without `ANALYZE` (nothing runs), `DECLARE`, `FETCH`, `MOVE`, `CLOSE`, `LISTEN`, `UNLISTEN`, `PREPARE` (nothing runs until `EXECUTE`), `DEALLOCATE`, `DISCARD`, `RESET`, `SET` (a session or transaction setting, `SET ROLE` included, as gossms's `EXECUTE AS`), `SAVEPOINT`, `RELEASE`, `ROLLBACK TO SAVEPOINT`, `COPY … TO STDOUT` |
 | write | `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY … FROM STDIN`, `LOCK`, `NOTIFY`, `CALL` (its body is unseen), `DO` (code the classifier cannot see), `EXECUTE` of a statement not prepared in the script, `BEGIN`/`START TRANSACTION`/`COMMIT`/`END`/`ROLLBACK`/`ABORT` (as gossms's `BEGIN TRAN`) |
 | ddl | `CREATE`, `ALTER`, `DROP` of anything not admin, `SELECT … INTO`, `TRUNCATE`, `VACUUM`, `ANALYZE`, `CLUSTER`, `REINDEX`, `REFRESH MATERIALIZED VIEW`, `COMMENT ON`, `IMPORT FOREIGN SCHEMA` |
-| admin | `CREATE`/`ALTER`/`DROP` of a database, role, user, group, tablespace, subscription, publication, server, foreign-data wrapper, user mapping, extension (its script runs as its installer), event trigger, language or access method; `ALTER SYSTEM`; `ALTER DEFAULT PRIVILEGES`; `DROP OWNED`; `REASSIGN OWNED`; `GRANT`; `REVOKE`; `SECURITY LABEL`; `CHECKPOINT`; `LOAD`; `REINDEX SYSTEM`/`DATABASE`; `PREPARE TRANSACTION`; `COMMIT`/`ROLLBACK PREPARED`; `COPY` to or from a server file or `PROGRAM`; `SET session_replication_role` (it switches off triggers and foreign-key checks) |
+| admin | `CREATE`/`ALTER`/`DROP` of a database, role, user, group, tablespace, subscription, publication, server, foreign-data wrapper, user mapping, extension (its script runs as its installer), event trigger, language or access method; `ALTER SYSTEM`; `ALTER DEFAULT PRIVILEGES`; `DROP OWNED`; `REASSIGN OWNED`; `GRANT`; `REVOKE`; `SECURITY LABEL`; `CHECKPOINT`; `LOAD`; `REINDEX SYSTEM`/`DATABASE`; `PREPARE TRANSACTION`; `COMMIT`/`ROLLBACK PREPARED`; `COPY` to or from a server file or `PROGRAM`; `SET session_replication_role`, quoted or not, or by `set_config` (it switches off triggers and foreign-key checks) |
 
 `EXPLAIN ANALYZE` runs its statement and takes its class. `EXECUTE` of a
-statement the script prepared takes that statement's class. `CREATE TABLE …
-AS` and `CREATE MATERIALIZED VIEW … AS` run their query now, so it is read
-as below; a column default, an index expression, a view's or a function's
-body runs later, and is not.
+statement the script prepared takes that statement's class — the higher one
+when the name is prepared twice — and its arguments are read as below.
+`CREATE TABLE … AS` and `CREATE MATERIALIZED VIEW … AS` run their query now,
+so it is read as below, and so are the other expressions DDL evaluates at
+once: in `ALTER TABLE` an added column's or constraint's, a new column
+type's `USING`, a partition's bounds; a `CHECK` added to a domain; the
+`WHERE` of `COPY … FROM`. A new table's column default, an index expression,
+a view's or a function's body runs later, and is not.
+
+Turning `standard_conforming_strings` off, by `SET` or `set_config`, is
+`write` with `dynamic-sql`: a backslash then escapes a quote, so the
+classifier cannot tell where a literal ends. A `set_config` whose setting is
+not a literal is `write`.
 
 **Function calls.** A PostgreSQL function can write, so a `SELECT` is `read`
 only when every function it calls is a built-in that cannot:
@@ -1604,10 +1616,21 @@ only when every function it calls is a built-in that cannot:
   outside `pg_catalog`, or a quoted name — is `write` with `exec`: its body
   is unseen.
 
-A call is a name followed by `(` where an expression may start; not after
-`AS` or `::` (a type, an alias), not after a name or `)` (an alias's column
-list: `FROM f() AS g(i)`), and not the keywords that take parentheses
-themselves (`CAST`, `EXTRACT`, `COALESCE`, `numeric(10,2)`, …).
+Every name followed by `(` is a call but where the grammar takes something
+else: after `AS` or `::` (a type, an alias), after a name, a literal or `)`
+(an alias's column list: `FROM f() g(i)`; not after `DISTINCT ON (…)`,
+`OPERATOR(…)` or `RETURNING WITH (…)`), a `WITH` query's column list, and
+the keywords that take parentheses themselves (`CAST`, `EXTRACT`,
+`numeric(10,2)`). A keyword that can name a function (`search`, `options`)
+is one unless it stands where the grammar takes the keyword (`GROUP BY CUBE
+(…)`). The keywords come from `pg_get_keywords()` on the lab clusters
+(`keywords_gen.go`, the same script).
+
+**What it cannot see**, and calls `read`: a user function behind an
+operator, a cast, a view or `t.f` (the attribute notation of `f(t)`); one
+that shadows a built-in through `search_path`, or on an older server has the
+name of a newer one's keyword (`json_exists` on 15); and a server, database
+or role that sets `standard_conforming_strings` off before the script starts.
 
 **The floor.** An `INSERT`, `UPDATE`, `DELETE` or `MERGE` anywhere in a
 reading statement raises it to `write` (a data-modifying `WITH`, `COPY

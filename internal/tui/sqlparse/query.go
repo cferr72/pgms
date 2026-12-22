@@ -1,5 +1,7 @@
 package sqlparse
 
+import "github.com/radix29/pgms/internal/sqltext"
+
 // ---------------------------------------------------------------------------
 // Query tree: CTEs, derived tables and subqueries
 //
@@ -706,7 +708,7 @@ func classifySelectItem(item []Token) (SelectItem, bool) {
 		it.Name = "case"
 	case len(item) >= 1 && item[0].Kind == TokenKeyword && item[0].Text == "CAST" ||
 		len(item) >= 1 && item[0].Kind == TokenKeyword && item[0].Text == "ARRAY":
-		it.Name = lowerASCII(item[0].Text)
+		it.Name = sqltext.LowerASCII(item[0].Text)
 	}
 	if !it.Star && it.OutputName() == "" && len(item) == 0 {
 		return SelectItem{}, false
@@ -947,19 +949,9 @@ func aliasAt(toks []Token, i int) (string, int) {
 // to lower case as a bare name is.
 func aliasText(t Token) string {
 	if t.Kind == TokenKeyword {
-		return lowerASCII(t.Text)
+		return sqltext.LowerASCII(t.Text)
 	}
 	return t.Text
-}
-
-func lowerASCII(s string) string {
-	b := []byte(s)
-	for i, c := range b {
-		if c >= 'A' && c <= 'Z' {
-			b[i] = c + ('a' - 'A')
-		}
-	}
-	return string(b)
 }
 
 // parseParenGroup walks the group at p.i and leaves p.i past its ')'. A group

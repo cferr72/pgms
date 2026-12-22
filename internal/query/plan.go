@@ -23,12 +23,10 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/radix29/pgmo"
-	"github.com/radix29/pgmo/pgsql"
 	"github.com/radix29/pgms/internal/sqltext"
 )
 
@@ -138,7 +136,7 @@ func (s *Session) explainStatement(r *run, st sqltext.Statement) stmtOutcome {
 		return stmtFailed
 	}
 	r.plans = append(r.plans, planDoc{json: doc, text: strings.TrimSpace(st.Text)})
-	kw := FirstKeyword(st.Text)
+	kw := sqltext.FirstKeyword(st.Text)
 	if kw == "(" {
 		kw = "SELECT"
 	}
@@ -167,7 +165,7 @@ func shiftPosition(err error, head string) error {
 // skipNote is the Messages note for statement n of an estimated plan,
 // which EXPLAIN cannot take.
 func skipNote(n int, text string) string {
-	kw := FirstKeyword(text)
+	kw := sqltext.FirstKeyword(text)
 	if kw == "" || kw == "(" {
 		kw = "it"
 	}
@@ -233,9 +231,9 @@ var explainable = map[string]bool{
 // Explainable reports whether EXPLAIN takes text, a statement: by its first
 // keyword, as the server's grammar tells them apart.
 func Explainable(text string) bool {
-	kw := FirstKeyword(text)
+	kw := sqltext.FirstKeyword(text)
 	if kw == "CREATE" {
-		return HasWord(text, "AS")
+		return sqltext.HasWord(text, "AS")
 	}
 	return kw == "(" || explainable[kw]
 }
@@ -250,62 +248,18 @@ var writeKeywords = []string{"INSERT", "UPDATE", "DELETE", "MERGE"}
 // prepared statement may be any of them. A function a SELECT calls may
 // write too, which the text does not tell.
 func Writes(text string) bool {
-	switch kw := FirstKeyword(text); kw {
+	switch kw := sqltext.FirstKeyword(text); kw {
 	case "INSERT", "UPDATE", "DELETE", "MERGE", "CREATE", "EXECUTE":
 		return true
 	case "WITH":
 		for _, w := range writeKeywords {
-			if HasWord(text, w) {
+			if sqltext.HasWord(text, w) {
 				return true
 			}
 		}
-		return HasWord(text, "INTO")
+		return sqltext.HasWord(text, "INTO")
 	case "SELECT", "(":
-		return HasWord(text, "INTO")
-	}
-	return false
-}
-
-// FirstKeyword is text's first word, upper-cased, comments skipped; "(" for
-// a parenthesised statement, "" for none.
-func FirstKeyword(text string) string {
-	for sp := range pgsql.Spans(text) {
-		if sp.IsComment() {
-			continue
-		}
-		if sp.Kind != pgsql.SpanCode {
-			return ""
-		}
-		code := strings.TrimLeftFunc(text[sp.Start:sp.End], unicode.IsSpace)
-		if code == "" {
-			continue
-		}
-		if code[0] == '(' {
-			return "("
-		}
-		end := strings.IndexFunc(code, func(r rune) bool { return !unicode.IsLetter(r) && r != '_' })
-		if end < 0 {
-			end = len(code)
-		}
-		return strings.ToUpper(code[:end])
-	}
-	return ""
-}
-
-// HasWord reports word (upper case) as a keyword of text's code, outside
-// every literal, quoted identifier and comment.
-func HasWord(text, word string) bool {
-	for sp := range pgsql.Spans(text) {
-		if sp.Kind != pgsql.SpanCode {
-			continue
-		}
-		for f := range strings.FieldsFuncSeq(text[sp.Start:sp.End], func(r rune) bool {
-			return !unicode.IsLetter(r) && r != '_'
-		}) {
-			if strings.EqualFold(f, word) {
-				return true
-			}
-		}
+		return sqltext.HasWord(text, "INTO")
 	}
 	return false
 }

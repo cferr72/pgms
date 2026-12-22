@@ -1354,7 +1354,10 @@ is PostgreSQL's:
 - **An error's position is the statement's**: the EXPLAIN head's length is
   taken off, so the caret and Messages' go-to-line point into the editor.
 - **Top Queries' keyword classifier moved** to `internal/query`
-  (`FirstKeyword`, `HasWord`, `Explainable`), shared with the plans.
+  (`Explainable`, `Writes`), shared with the plans. The keyword helpers under
+  it are `internal/sqltext`'s since 2026-12-22 (W57): `FirstKeyword`,
+  `HasWord` and `ObjectType` read `sqltext.Next` tokens, so `x2into` holds no
+  `INTO`, and fold in ASCII only.
 
 ## Plan comparison and plan files: gossms's Compare Showplan, a .json plan (2026-12-12)
 
@@ -1653,6 +1656,15 @@ W15, P16.1's first slice (`docs/cli.md`).
   listed as reading. The user's own functions, extensions' and unlisted
   volatile built-ins are `write`; `pg_terminate_backend` and its kind
   `admin`. Fail closed, as gossms's procedure allow-list.
+- **The call scan lists where a call cannot be, not where it can** (W58,
+  2026-12-22). It listed the words a call may follow, so each one forgotten
+  (`DISTINCT ON (…)`, `VARIADIC`, `ZONE`) let an admin call through as
+  `read`. Now a position nobody thought of is a call, and the cost of an
+  omission is a false `write`. `callPlaces` (`safety/calls_test.go`) has a
+  statement per position; `TestLiveCallPlaces` has the servers parse them.
+- **`standard_conforming_strings` off is `write` with `dynamic-sql`, not
+  `admin`**: like DO, it is SQL the classifier cannot see, not
+  administration.
 - **Utility statements:** VACUUM, ANALYZE, CLUSTER, REINDEX, TRUNCATE,
   REFRESH are `ddl` (gossms's UPDATE STATISTICS and TRUNCATE TABLE);
   extensions, roles, databases, tablespaces, replication, foreign servers,

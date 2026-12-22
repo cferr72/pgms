@@ -12,6 +12,7 @@ import (
 
 	"github.com/radix29/pgms/internal/cli/output"
 	"github.com/radix29/pgms/internal/cli/spec"
+	"github.com/radix29/pgms/internal/sqltext"
 )
 
 // security grant / revoke: gossms's security_permissions.go over pgmo's
@@ -138,7 +139,7 @@ func parseOn(s string) (onSpec, error) {
 		return onSpec{}, usageError("--on is required", onHelp+".")
 	}
 	if before, name, ok := strings.Cut(s, "::"); ok && !strings.ContainsAny(before, `".(`) {
-		class := strings.Join(strings.Fields(lowerASCII(before)), " ")
+		class := strings.Join(strings.Fields(sqltext.LowerASCII(before)), " ")
 		_, known := onObjectKinds[class]
 		switch class {
 		case onDatabase, onSchema, onTablespace, onLanguage, onWrapper, onForeignServer:
@@ -153,7 +154,7 @@ func parseOn(s string) (onSpec, error) {
 		}
 		return onSpec{class, name}, nil
 	}
-	if lowerASCII(s) == onDatabase {
+	if sqltext.LowerASCII(s) == onDatabase {
 		return onSpec{class: onDatabase}, nil
 	}
 	return onSpec{onObject, s}, nil
@@ -165,7 +166,7 @@ func parseOn(s string) (onSpec, error) {
 func parsePrivileges(words []string) (privs []pgmo.Privilege, all bool, err error) {
 	text := strings.Join(words, " ")
 	for part := range strings.SplitSeq(text, ",") {
-		name := strings.Join(strings.Fields(upperASCII(part)), " ")
+		name := strings.Join(strings.Fields(sqltext.UpperASCII(part)), " ")
 		switch name {
 		case "":
 			return nil, false, usageError(fmt.Sprintf("privilege %q: an empty name", text),
@@ -184,18 +185,6 @@ func parsePrivileges(words []string) (privs []pgmo.Privilege, all bool, err erro
 		return nil, false, usageError(fmt.Sprintf("privilege %q: ALL is every privilege, and stands alone", text), "Write ALL alone, or list the privileges.")
 	}
 	return privs, all, nil
-}
-
-// upperASCII is s with ASCII a–z raised and every other byte kept: a keyword
-// folds in ASCII only.
-func upperASCII(s string) string {
-	b := []byte(s)
-	for i, c := range b {
-		if c >= 'a' && c <= 'z' {
-			b[i] = c - ('a' - 'A')
-		}
-	}
-	return string(b)
 }
 
 func joinPrivileges(ps []pgmo.Privilege) string {
@@ -292,8 +281,8 @@ func resolveGrantTarget(ctx context.Context, srv *pgmo.Server, on onSpec) (grant
 	if on.name != "" {
 		parts, err := pgsql.SplitIdentifiers(on.name, '.')
 		if err != nil || len(parts) != 1 {
-			return nil, usageError(fmt.Sprintf("--on %s::%s: a %s's name is one identifier", upperASCII(on.class), on.name, on.class),
-				`Double-quote a name holding a dot, a space or capitals: `+upperASCII(on.class)+`::"A.b".`)
+			return nil, usageError(fmt.Sprintf("--on %s::%s: a %s's name is one identifier", sqltext.UpperASCII(on.class), on.name, on.class),
+				`Double-quote a name holding a dot, a space or capitals: `+sqltext.UpperASCII(on.class)+`::"A.b".`)
 		}
 		name = parts[0]
 	}

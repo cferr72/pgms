@@ -434,29 +434,12 @@ func refused(text string) string {
 			w := string(buf[t.Start:t.End])
 			switch {
 			case first:
-				isCopy = equalFold(w, "copy")
-			case isCopy && (equalFold(w, "stdin") || equalFold(w, "stdout")):
+				isCopy = sqltext.EqualFoldASCII(w, "copy")
+			case isCopy && (sqltext.EqualFoldASCII(w, "stdin") || sqltext.EqualFoldASCII(w, "stdout")):
 				return "COPY … FROM STDIN and COPY … TO STDOUT are not supported in the query editor: " +
 					"use COPY with a server-side file, or psql's \\copy."
 			}
 		}
 		first = false
 	}
-}
-
-// equalFold reports whether w is k, ASCII case folded.
-func equalFold(w, k string) bool {
-	if len(w) != len(k) {
-		return false
-	}
-	for i := range len(w) {
-		c := w[i]
-		if 'A' <= c && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		if c != k[i] {
-			return false
-		}
-	}
-	return true
 }

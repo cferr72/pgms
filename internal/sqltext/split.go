@@ -195,17 +195,8 @@ func oneOfFold(w []rune, words ...string) bool {
 	return false
 }
 
-// equalFold reports whether w is the lower-case ASCII word k in any ASCII
-// case, as psql's pg_strcasecmp compares: no Unicode folding, so the Kelvin
-// sign is no k.
+// equalFold is EqualFoldASCII on a word still in runes, as psql's
+// pg_strcasecmp compares it.
 func equalFold(w []rune, k string) bool {
-	if len(w) != len(k) {
-		return false
-	}
-	for i, r := range w {
-		if r >= 0x80 || byte(r)|0x20 != k[i] {
-			return false
-		}
-	}
-	return true
+	return len(w) == len(k) && EqualFoldASCII(string(w), k)
 }

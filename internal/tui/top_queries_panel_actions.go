@@ -9,6 +9,7 @@ import (
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgsql"
 	"github.com/radix29/pgms/internal/query"
+	"github.com/radix29/pgms/internal/sqltext"
 	"github.com/radix29/tuikit/core"
 )
 
@@ -31,14 +32,14 @@ func tqHasParams(text string) bool {
 
 // planRefusal is why Show Plan cannot plan st, "" when it can.
 func (p *TopQueriesPanel) planRefusal(st *pgmo.StatementStats) string {
-	switch kw := query.FirstKeyword(st.Query); {
+	switch kw := sqltext.FirstKeyword(st.Query); {
 	case st.DetailsHidden:
 		return "The server withholds this statement's text from your role (it needs that role's privileges or pg_read_all_stats)"
 	case st.Database == "":
 		return "The statement's database no longer exists"
 	case !query.Explainable(st.Query):
 		return fmt.Sprintf("EXPLAIN takes SELECT, INSERT, UPDATE, DELETE, MERGE, VALUES, EXECUTE, DECLARE and CREATE TABLE … AS; this is %s",
-			strings.TrimSpace(strings.ToUpper(kw)+" …"))
+			strings.TrimSpace(kw+" …"))
 	case tqHasParams(st.Query) && p.conn != nil && p.conn.Server != nil && p.conn.Server.Version() < pgmo.PostgreSQL16:
 		return fmt.Sprintf("Planning a statement with parameters ($1 …) needs EXPLAIN (GENERIC_PLAN), PostgreSQL 16 or later; the server is %s",
 			p.conn.Server.Version())

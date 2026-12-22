@@ -11,7 +11,6 @@ import (
 	"github.com/radix29/pgmo/pgmotest"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/format"
-	"github.com/radix29/pgms/internal/query"
 	"github.com/radix29/tuikit/charts"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/theme"
@@ -212,31 +211,7 @@ func TestTopQueriesShowPlan(t *testing.T) {
 	}
 }
 
-func TestTQFirstKeyword(t *testing.T) {
-	for in, want := range map[string]string{
-		"select 1":                    "SELECT",
-		"-- note\n  /* x */ with a":   "WITH",
-		"(select 1) union select 2":   "(",
-		"create_x":                    "CREATE_X",
-		"":                            "",
-		"  vacuum analyze t":          "VACUUM",
-		"insert into t values ($1)":   "INSERT",
-		"'lit'":                       "",
-		"EXECUTE p($1)":               "EXECUTE",
-		"\tDECLARE c CURSOR FOR …":    "DECLARE",
-		"merge into t using s on …":   "MERGE",
-		"table t":                     "TABLE",
-		"values ($1), ($2)":           "VALUES",
-		"refresh materialized view x": "REFRESH",
-	} {
-		if got := query.FirstKeyword(in); got != want {
-			t.Errorf("%q: %q, want %q", in, got, want)
-		}
-	}
-	if !query.HasWord("CREATE TABLE x as select 1", "AS") || query.HasWord("CREATE TABLE t (\"as\" int, b text) -- as", "AS") ||
-		query.HasWord("create table alias (a int)", "AS") {
-		t.Error("tqHasWord")
-	}
+func TestTQHasParams(t *testing.T) {
 	if !tqHasParams("select $1") || tqHasParams("select '$1'") || tqHasParams("select 1 -- $1") {
 		t.Error("tqHasParams")
 	}

@@ -432,10 +432,10 @@ func matchColumns(names []string, cols []*pgmo.Column, object string) ([]*pgmo.C
 
 func columnNotFound(name string, cols []*pgmo.Column, object string) *output.Error {
 	var similar, all []string
-	want := lowerASCII(name)
+	want := sqltext.LowerASCII(name)
 	for _, c := range cols {
 		all = append(all, pgsql.QuoteIdent(c.Name))
-		if strings.Contains(lowerASCII(c.Name), want) && len(similar) < maxSuggestions {
+		if strings.Contains(sqltext.LowerASCII(c.Name), want) && len(similar) < maxSuggestions {
 			similar = append(similar, pgsql.QuoteIdent(c.Name))
 		}
 	}
