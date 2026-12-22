@@ -101,6 +101,17 @@ Added as code lands. Expected first entries:
   `ConnectDialog.refreshConnectionTitles` rebuilds Object Explorer's roots and
   retitles Details without reloading it (gossms `4cbf700`).
 
+- **A New dialog's pages take sheet rows only** (`propsheet.Text`, `Select`,
+  `Check`, `ListEditor`…): `FieldRow`, `FieldsRow` and `Columns` carry no
+  dirty tracking, so an edit in one would close without the discard prompt.
+  They are for `FormDialog`. An ordered list's Move Up/Down is
+  `propsheet.BindGridMove` (gossms `46da152`; `newItemList`), which also
+  redraws a typed edit when there is nowhere to move. Static rows that follow
+  a pick are one `StaticBlock`, so none keeps describing the last pick.
+- **A dialog showing one thing to copy is a copy-only clipboard host**
+  (gossms `59d311f`, `DeviceCodeDialog`): Ctrl+C and a right-click's Copy take
+  it wherever the focus is; `Cut` returns "" and no message repeats the code.
+
 ### Panels
 
 - **One line between frames, never two or three** (gossms `dbcbd7c`,

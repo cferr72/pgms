@@ -77,3 +77,32 @@ func (d *DeviceCodeDialog) doButton(i int) {
 		d.cancelSignIn()
 	}
 }
+
+// FocusClipboardTargetAt implements core.ClipboardFocuser: a right-click
+// anywhere in the dialog's content, above its buttons, offers the code's Copy
+// (gossms 59d311f).
+func (d *DeviceCodeDialog) FocusClipboardTargetAt(x, y int) bool {
+	return d.prompt.Code != "" && d.InnerRect().Contains(x, y) && y < d.ButtonRowY()
+}
+
+// FocusedClipboardTarget implements core.ClipboardHost: the code, so Ctrl+C
+// copies it wherever the focus is.
+func (d *DeviceCodeDialog) FocusedClipboardTarget() core.ClipboardTarget {
+	if d.prompt.Code == "" {
+		return nil
+	}
+	return d
+}
+
+// The code is the dialog's one piece of text, always selected and never
+// editable: Copy is all its menu offers, Cut and Paste do nothing.
+
+func (d *DeviceCodeDialog) HasSelection() bool   { return d.prompt.Code != "" }
+func (d *DeviceCodeDialog) SelectedText() string { return d.prompt.Code }
+func (d *DeviceCodeDialog) Cut() string          { return "" }
+func (d *DeviceCodeDialog) Paste(string)         {}
+func (d *DeviceCodeDialog) SelectAll()           {}
+func (d *DeviceCodeDialog) CanCopy() bool        { return d.HasSelection() }
+func (d *DeviceCodeDialog) CanCut() bool         { return false }
+func (d *DeviceCodeDialog) CanPaste() bool       { return false }
+func (d *DeviceCodeDialog) CanSelectAll() bool   { return false }

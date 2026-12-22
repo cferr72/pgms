@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -150,6 +151,9 @@ func (d *NewExtensionDialog) build(pf *nextPrefetch) {
 	requires := propsheet.Static("Requires", "")
 	install := propsheet.Static("Installed by", "")
 	relocatable := propsheet.Static("Relocatable", "")
+	// A block, so that a pick the server lists no such version of clears what
+	// the last one said.
+	control := propsheet.NewStaticBlock(comment, install, requires, relocatable)
 
 	picked := func() *pgmo.AvailableExtension { return pf.available[ext.Selected()] }
 	var versionOf func(string) string
@@ -158,23 +162,18 @@ func (d *NewExtensionDialog) build(pf *nextPrefetch) {
 	syncVersion := func() {
 		e := picked()
 		v := extensionVersionOf(e, versionOf(version.Value()))
-		desc := e.Comment
-		if v != nil {
-			if v.Comment != "" {
-				desc = v.Comment
-			}
-			requires.SetValue(orNone(strings.Join(v.Requires, ", ")))
-			relocatable.SetValue(boolStr(v.Relocatable))
-			// A control file fixing the schema refuses any other.
-			if v.Schema != "" {
-				schema.SetSelected(0)
-				schema.SetEnabled(false)
-			} else {
-				schema.SetEnabled(true)
-			}
+		// A control file fixing the schema refuses any other.
+		fixed := v != nil && v.Schema != ""
+		if fixed {
+			schema.SetSelected(0)
 		}
-		comment.SetValue(desc)
-		install.SetValue(extensionTrust(v))
+		schema.SetEnabled(!fixed)
+		if v == nil {
+			control.Set(e.Comment, extensionTrust(v))
+			return
+		}
+		control.Set(cmp.Or(v.Comment, e.Comment), extensionTrust(v),
+			orNone(strings.Join(v.Requires, ", ")), boolStr(v.Relocatable))
 	}
 	syncExtension := func() {
 		var items []string

@@ -430,7 +430,8 @@ func TestNewTablespace(t *testing.T) {
 }
 
 // nextAvailable are New Extension's extensions: trusted (any version),
-// untrusted, and one whose control file fixes its schema.
+// untrusted, one whose control file fixes its schema, and one whose default
+// version is not among those the server lists.
 func nextAvailable() []*pgmo.AvailableExtension {
 	return []*pgmo.AvailableExtension{
 		{Name: "trusted_ext", DefaultVersion: "1.1", Comment: "trusted", Versions: []pgmo.AvailableExtensionVersion{
@@ -439,6 +440,7 @@ func nextAvailable() []*pgmo.AvailableExtension {
 		}},
 		{Name: "untrusted_ext", DefaultVersion: "2.0", Versions: []pgmo.AvailableExtensionVersion{{Version: "2.0", Superuser: true}}},
 		{Name: "fixed_ext", DefaultVersion: "1.0", Versions: []pgmo.AvailableExtensionVersion{{Version: "1.0", Schema: "pg_catalog"}}},
+		{Name: "unlisted_ext", DefaultVersion: "3.0", Comment: "gone"},
 	}
 }
 
@@ -495,6 +497,20 @@ func TestNewExtension(t *testing.T) {
 	}
 	if got := mustScript(t, &d.newObjectDialog); !strings.HasPrefix(got, "CREATE EXTENSION fixed_ext CASCADE;") {
 		t.Errorf("fixed: %q", got)
+	}
+
+	// A default version the server lists no files for: nothing the last pick
+	// said of its own stays, nor its lock on the schema.
+	ext.Edit(0)
+	ext.Edit(2)
+	ext.Edit(3)
+	for label, want := range map[string]string{"Description": "gone", "Installed by": "(unknown)", "Requires": "", "Relocatable": ""} {
+		if got := formRow[*propsheet.StaticRow](t, page, label).Value(); got != want {
+			t.Errorf("unlisted version: %s %q, want %q", label, got, want)
+		}
+	}
+	if !schema.Enabled() {
+		t.Error("unlisted version: the schema picker stayed locked by the last pick")
 	}
 
 	// Unprobed, the untrusted one is offered.

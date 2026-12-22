@@ -185,3 +185,47 @@ func TestDeviceCodeDeadlineAndProviderFailureClearThePrompt(t *testing.T) {
 		a.drainPending()
 	})
 }
+
+// Ctrl+C and a right-click's Copy take the code wherever the focus is, as
+// gossms's do; the dialog's text cannot be cut or pasted over, and no message
+// repeats the code.
+func TestDeviceCodeDialogIsACopyOnlyClipboardHost(t *testing.T) {
+	a := newFrameApp(100, 30)
+	d := a.deviceCodeDialog()
+	d.showCode(testDeviceCode, nil, &entraConnectAttempt{})
+	a.modals.Sync()
+	copies := make(chan string, 1)
+	previous := clipboardWriter
+	defer func() { clipboardWriter = previous }()
+	clipboardWriter = func(s string) bool { copies <- s; return true }
+
+	target := a.activeClipboardTarget()
+	if got := target.Cut(); got != "" {
+		t.Errorf("Cut took %q", got)
+	}
+	target.Paste("other")
+	a.copySelection()
+	select {
+	case got := <-copies:
+		if got != testDeviceCode.Code {
+			t.Errorf("Ctrl+C copied %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Ctrl+C did not reach the clipboard")
+	}
+	if strings.Contains(a.statusText, testDeviceCode.Code) {
+		t.Errorf("status %q repeats the code", a.statusText)
+	}
+
+	r := d.InnerRect()
+	if a.openDialogClipboardMenu(r.X+2, d.ButtonRowY()) {
+		t.Error("a right-click on the buttons opened the menu")
+	}
+	if !a.openDialogClipboardMenu(r.X+2, r.Y+2) || !a.contextMenu.OverlayActive() {
+		t.Error("a right-click on the text opened no menu")
+	}
+	d.close()
+	if d.FocusedClipboardTarget() != nil {
+		t.Error("a closed prompt still offers a code")
+	}
+}

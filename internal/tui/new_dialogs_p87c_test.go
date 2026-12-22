@@ -488,6 +488,31 @@ func TestNewTypeStatements(t *testing.T) {
 	wantScript(t, &d.newObjectDialog, "CREATE TYPE public.span AS RANGE (SUBTYPE = float8, SUBTYPE_DIFF = float8mi, MULTIRANGE_TYPE_NAME = app.spans);\n")
 }
 
+// Move Up and Move Down (propsheet.BindGridMove, gossms 46da152) keep the
+// moved item selected with its own detail rows, and show what was typed even
+// when there is nowhere to move it.
+func TestItemListMoveKeepsTheItemAndShowsItsEdits(t *testing.T) {
+	l, f := columnsPage()
+	for _, c := range []string{"a", "b"} {
+		addItem(t, f, "New column", c)
+	}
+	grid := l.list.Grid()
+	text(t, f, "Data type", "int")
+	pressButton(t, f, "Move Down")
+	if got := grid.Row(1); grid.SelectedRow() != 1 || got[0] != "b" || got[1] != "int" {
+		t.Errorf("at the end: row %d selected, row 1 %q; want b's typed int", grid.SelectedRow(), got)
+	}
+	pressButton(t, f, "Move Up")
+	if grid.SelectedRow() != 0 || l.list.Current() != l.items[0] || l.items[0].name != "b" || grid.Row(0)[0] != "b" {
+		t.Errorf("moved up: row %d selected, current %+v, row 0 %q", grid.SelectedRow(), l.list.Current(), grid.Row(0))
+	}
+	text(t, f, "Data type", "text")
+	pressButton(t, f, "Move Up")
+	if got := grid.Row(0)[1]; got != "text" || l.items[0].dataType != "text" || l.items[1].dataType != "" {
+		t.Errorf("at the top: row 0 shows %q, items %+v %+v", got, l.items[0], l.items[1])
+	}
+}
+
 // New Domain: base type, collation, default, NOT NULL and named checks in
 // one CREATE DOMAIN; the base type and each check's expression required.
 func TestNewDomainStatement(t *testing.T) {
