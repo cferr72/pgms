@@ -65,12 +65,15 @@ type NewExtensionDialog struct {
 // NewNewExtensionDialog creates the dialog and wires its callbacks.
 func NewNewExtensionDialog(app *App) *NewExtensionDialog {
 	d := &NewExtensionDialog{}
-	d.initInFolder(app, newObjectConfig[nextPrefetch]{
+	d.init(app, newObjectConfig[nextPrefetch]{
 		title: "New Extension",
 		noun:  "Extension",
 		pages: []string{"General", "Comment"},
 		fetch: fetchNewExtensionPrefetch,
 		build: d.build,
+		refresh: func(sc *db.ServerConn) {
+			d.app.explorer.ReloadFolders(sc, folderOf(d.dbName, extensionFolders...))
+		},
 	})
 	return d
 }

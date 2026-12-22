@@ -105,10 +105,12 @@ func (a *App) drillIntoRow(db *DetailBrowser, row int) bool {
 // cell against the child's label (a generic folder lists its children by
 // label, and Group by Schema's schema rows name their groups). In a
 // Property/Value record only a childFolderRows row qualifies; any other names
-// a field, never a child. nil when the row describes no child.
+// a field, never a child. nil when the row describes no child, and on a
+// schema's tab, which has no folder in the tree under it to drill through
+// (gossms).
 func (db *DetailBrowser) drillMatch(row int) func(*explorerNode) bool {
 	parent := db.currentNode
-	if parent == nil || parent.Retired() {
+	if parent == nil || parent.Retired() || isSchemaDetailFolder(parent) {
 		return nil
 	}
 	cells := db.grid.Row(row)

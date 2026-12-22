@@ -115,6 +115,10 @@ func (db *DetailBrowser) fetch(fetchCtx context.Context, app *App, sc *dbconn.Se
 	}
 	var load func(ctx context.Context) *detailResult
 	switch {
+	case db.embedded && isSchemaDetailFolder(node):
+		// Before Group by Schema: a schema's Tables tab is one schema's.
+		snap := node.snapshot()
+		load = func(ctx context.Context) *detailResult { return schemaFolderContents(ctx, sc, snap) }
 	case app.groupBySchema && groupedFolderTypes[node.data.Type]:
 		snap := node.snapshot()
 		load = func(ctx context.Context) *detailResult { return groupedFolderDetails(ctx, sc, snap) }

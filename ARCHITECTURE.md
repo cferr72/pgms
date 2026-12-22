@@ -214,6 +214,7 @@ pgms/
 │       ├── detail_browser_replication.go # Details of the replication family (P14.3): a replication slot's, publication's and subscription's row and record
 │       ├── detail_browser_rows.go # what it shows of each object: nodeDetail (a folder-list row, extra record rows) built by the tree loaders from their listing, detailColumns per folder
 │       ├── detail_browser_runs.go # its fetch lifecycle: detailRuns (latest-only, pending per node), fetch dispatch, panicRepair, the cache write, a filled view's stages (postPartial, cacheOnly) and a database record's (postUsage)
+│       ├── detail_browser_schema.go # the composite Schema Details: name, OID, owner, system flag and comment above Tables, Views, Procedures, Functions (its database's folders narrowed to the schema) and Privileges (Schema.Privileges) tabs, and which writes stale them
 │       ├── detail_browser_sort.go # its rows in the grid's native view (DataGrid.SetView: header/menu sort, RowKey across a Refresh), the per-node order and rowObject mapping
 │       ├── detail_browser_table_summary.go # what the composite Table Details shows above its folder tabs: owner, column count, partitioning, estimated live and dead rows, sizes, last vacuum and analyze
 │       ├── detail_browser_tabs.go # a composite object view's folder tabs (gossms 8953d7ef): the node's folders as a controls.TabGroup under the splitter, sharing the one embedded browser that lists the active tab (setFolderTabs, detailTabsRect, layoutDetailTabs)

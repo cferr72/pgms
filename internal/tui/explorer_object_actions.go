@@ -252,7 +252,23 @@ func (a *App) runDeletes(sc *db.ServerConn, objs []nodeData, ops []*objectOp, ca
 		// listing them is worse than the failure. A cancelled one does too: the
 		// cancel can reach the server after the interrupted drop committed.
 		if done > 0 || err == nil || cancelled {
-			a.detailBrowser.batchInvalidations(a, after)
+			a.detailBrowser.batchInvalidations(a, func() {
+				after()
+				if (cascade || objs[0].Type == NodeExtension) && objs[0].DBName != "" {
+					dbName := objs[0].DBName
+					if objs[0].Type == NodeExtension {
+						a.explorer.ReloadFolders(sc, folderOf(dbName, extensionFolders...))
+					} else {
+						a.explorer.ReloadFolders(sc, func(n nodeData) bool {
+							return n.DBName == dbName && groupedFolderTypes[n.Type]
+						})
+					}
+					a.detailBrowser.InvalidateWhere(a, func(n *explorerNode) bool {
+						return resolveConn(n) == sc && n.data.DBName == dbName &&
+							(isSchemaDetailFolder(n) || n.data.Type == NodeSchemaGroup || groupedFolderTypes[n.data.Type])
+					})
+				}
+			})
 		}
 	})
 }

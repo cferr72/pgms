@@ -174,6 +174,7 @@ var nodeKinds = [nodeTypeCount]nodeKind{
 	NodeRoleMemberOf:        {kindLeaf, "Role Membership", '🎭', '♟'},
 	NodeRolePrivileges:      {kindLeaf, "Role Privileges", '🎭', '♟'},
 	NodeRoleOwnership:       {kindLeaf, "Role Ownership", '🎭', '♟'},
+	NodeSchemaPrivileges:    {kindLeaf, "Schema Privileges", '🧩', '▧'},
 	NodeLoading:             {kindPlaceholder, "Loading", '⏳', '…'},
 	NodeError:               {kindPlaceholder, "Error", '⚠', '✗'},
 }

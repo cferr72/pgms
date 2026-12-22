@@ -101,6 +101,7 @@ type PropDialog struct {
 	// the object it edits, or the folder listing it. A saved change stales that
 	// node's cached view (staleDetails). Nil when the pane showed nothing.
 	detailNode *explorerNode
+	detailTarget *explorerNode
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -162,6 +163,7 @@ func (d *PropDialog) show(sc *db.ServerConn, database, title, headerLeft, header
 	d.database = database
 	d.onSaved = nil
 	d.detailNode = nil
+	d.detailTarget = nil
 	if d.app.detailBrowser != nil {
 		d.detailNode = d.app.detailBrowser.currentNode
 	}

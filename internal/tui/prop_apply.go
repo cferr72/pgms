@@ -307,8 +307,23 @@ func (d *PropDialog) staleDetails() {
 	if node == nil {
 		return
 	}
+	sc := resolveConn(node)
+	var targetKey, listingKey nodeKey
+	target := d.detailTarget
+	if target != nil {
+		targetKey = target.data.key()
+		listingKey = schemaDetailTreeFolder(target.Parent.data).key()
+	}
 	d.app.detailBrowser.InvalidateWhere(d.app, func(n *explorerNode) bool {
-		return n == node || (node.Parent != nil && n == node.Parent) || n.Parent == node
+		// Schema Properties can also open from a row in the Schemas list.
+		// The row's Privileges tab is cached under the schema, not the list.
+		return n == node || (node.Parent != nil && n == node.Parent) || n.Parent == node ||
+			n.data.Type == NodeSchemaPrivileges && isSchemaDetailFolder(n) && n.Parent.Parent == node ||
+			resolveConn(n) == sc && (schemaDetailDependsOn(n, node.data) ||
+				target != nil && (n.data.key() == targetKey || n.data.key() == listingKey ||
+					n.data.Type == NodeSchemaGroup && n.data.GroupOf == listingKey.Type &&
+						n.data.DBName == targetKey.DBName && n.data.Schema == targetKey.Schema ||
+					schemaDetailDependsOn(n, target.data)))
 	})
 }
 
