@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/radix29/pgmo"
 )
@@ -76,6 +77,12 @@ func TestParseList(t *testing.T) {
 	k := a.Kinds()
 	if k[0] != (KindCount{"TABLE", 2}) || k[1] != (KindCount{"TABLE DATA", 2}) || len(k) != 9 {
 		t.Errorf("kinds %v", k)
+	}
+	// No entry is lost after a long line, nor to Windows line endings.
+	long := strings.Repeat("x", 2<<20)
+	a, err = parseList(strings.ReplaceAll(listing+"4000; 1259 1 TABLE public "+long+" radu\n4001; 1259 2 TABLE public t radu\n", "\n", "\r\n"))
+	if err != nil || len(a.Entries) != 13 || a.Entries[12].Rest != "public t radu" {
+		t.Errorf("after a long line: %d entries, %v", len(a.Entries), err)
 	}
 	if _, err := parseList("pg_restore: nothing\n"); err == nil {
 		t.Error("no format: no error")
@@ -282,6 +289,43 @@ func TestRestore(t *testing.T) {
 			!strings.Contains(err.Error(), tc.err) {
 			t.Errorf("%+v: %v", tc.o, err)
 		}
+	}
+}
+
+// A stderr line longer than any buffer (a failed statement printed whole)
+// is read past: the run ends, and says what failed before and after it.
+func TestRestoreLongLine(t *testing.T) {
+	dir := t.TempDir()
+	path := fakeTool(t, dir, PgRestore, "18.7")
+	script := `#!/bin/sh
+case "$1" in --version) echo 'pg_restore (PostgreSQL) 18.7'; exit 0;; esac
+exec >&2
+echo 'pg_restore: error: could not execute query: ERROR:  relation "t" already exists'
+printf 'Command was: '
+head -c 2097152 /dev/zero | tr '\0' x
+echo
+echo 'pg_restore: creating TABLE "public.u"'
+echo 'pg_restore: error: could not execute query: ERROR:  relation "u" already exists'
+echo 'pg_restore: warning: errors ignored on restore: 2'
+exit 1
+`
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(dir, "a.dump")
+	os.WriteFile(archive, []byte("PGDMP"), 0o600)
+	c := &Client{Tool: PgRestore, Path: path, Major: 18, Minor: 7}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var lines []string
+	_, err := c.Restore(ctx, pgmo.ConnectionOptions{Service: "x"}, 180000, "t",
+		RestoreOptions{Path: archive, Progress: func(l string) { lines = append(lines, l) }})
+	if err == nil || err.Error() != `pg_restore 18.7: 2 error(s) ignored on restore, the rest restored; the first: `+
+		`could not execute query: ERROR:  relation "t" already exists` {
+		t.Errorf("err %v", err)
+	}
+	if !slices.Contains(lines, `creating TABLE "public.u"`) {
+		t.Errorf("progress %.200q", lines)
 	}
 }
 

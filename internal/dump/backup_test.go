@@ -1,12 +1,16 @@
 package dump
 
 import (
+	"bufio"
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/radix29/pgmo"
 )
@@ -168,6 +172,38 @@ func TestReadVerbose(t *testing.T) {
 	m = readVerbose(strings.NewReader("pg_dump: a\npg_dump: b\npg_dump: c\npg_dump: d\n"), PgDump, nil, &warnings)
 	if got := m.failure(); got != "b c d" {
 		t.Errorf("tail %q", got)
+	}
+}
+
+// A line is cut to max bytes at a whole character, never its ending counted,
+// and the next line starts where it should.
+func TestReadLine(t *testing.T) {
+	long := strings.Repeat("x", 9000)
+	in := "abcd\r\n\nabcde\nabc\u00e9f\n" + long + "\nend"
+	br := bufio.NewReader(strings.NewReader(in))
+	for i, want := range []string{"abcd", "", "abcd\u2026", "abc\u2026", "xxxx\u2026", "end"} {
+		if got, err := readLine(br, 4); got != want || err != nil {
+			t.Errorf("line %d: %q, %v, want %q", i, got, err, want)
+		}
+	}
+	if got, err := readLine(br, 4); got != "" || err != io.EOF {
+		t.Errorf("at the end: %q, %v", got, err)
+	}
+}
+
+// A read error is reported, and a restore whose messages were cut short is
+// never one that only met benign errors.
+func TestReadVerboseReadError(t *testing.T) {
+	in := "pg_restore: error: could not execute query: ERROR:  unrecognized configuration parameter \"transaction_timeout\"\n" +
+		"pg_restore: warning: errors ignored on restore: 1\n" +
+		"pg_restore: creating TABLE \"public.t\"\n"
+	var warnings []string
+	m := readVerbose(io.MultiReader(strings.NewReader(in), iotest.ErrReader(errors.New("boom"))), PgRestore, nil, &warnings)
+	if m.onlyBenign() {
+		t.Error("only benign errors, of messages not read to the end")
+	}
+	if got := m.failure(); !strings.Contains(got, "creating TABLE") || !strings.HasSuffix(got, "could not be read to the end: boom)") {
+		t.Errorf("failure %q", got)
 	}
 }
 

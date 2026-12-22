@@ -1,7 +1,6 @@
 package dump
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -185,10 +184,8 @@ func (c *Client) List(ctx context.Context, path string) (*Archive, error) {
 func parseList(out string) (*Archive, error) {
 	a := &Archive{}
 	format := ""
-	sc := bufio.NewScanner(strings.NewReader(out))
-	sc.Buffer(make([]byte, 64*1024), 1024*1024)
-	for sc.Scan() {
-		line := sc.Text()
+	for line := range strings.Lines(out) {
+		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 		if h, ok := strings.CutPrefix(line, ";"); ok {
 			h = strings.TrimSpace(h)
 			if t, ok := strings.CutPrefix(h, "Archive created at "); ok {
@@ -426,16 +423,9 @@ func (c *Client) Restore(ctx context.Context, co pgmo.ConnectionOptions, server 
 		return nil, err
 	}
 	defer cleanup()
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("%s: %w", c, err)
-	}
 	res := &RestoreResult{}
-	msgs := readVerbose(stderr, PgRestore, o.Progress, &res.Warnings)
-	if err := cmd.Wait(); err != nil {
+	msgs, err := c.runVerbose(cmd, o.Progress, &res.Warnings)
+	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}

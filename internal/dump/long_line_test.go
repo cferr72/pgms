@@ -2,7 +2,6 @@ package dump
 
 import (
 	"io"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -22,14 +21,5 @@ func TestReadVerboseReadsPastALongLine(t *testing.T) {
 	}
 	if len(lines) != 3 || lines[1] != `creating TABLE "public.t"` || m.ignored != 1 || len(warnings) != 1 {
 		t.Errorf("lines %q, %d ignored, warnings %q", lines, m.ignored, warnings)
-	}
-}
-
-func TestEachLine(t *testing.T) {
-	long := strings.Repeat("y", maxLine)
-	var got []string
-	eachLine(strings.NewReader("a\r\n\n"+long+"\n"+long+"zz\nlast"), func(l string) { got = append(got, l) })
-	if want := []string{"a", "", long, long, "last"}; !slices.Equal(got, want) {
-		t.Errorf("%d lines, want %d", len(got), len(want))
 	}
 }

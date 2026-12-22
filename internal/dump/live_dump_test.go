@@ -212,6 +212,12 @@ func TestLiveRestore(t *testing.T) {
 		CREATE VIEW app.v AS SELECT p.name FROM app.parent p JOIN app.child c ON c.parent_id = p.id;`); err != nil {
 		t.Fatal(err)
 	}
+	// A statement of one 2 MiB line, which pg_restore prints whole when it
+	// fails (the restore over existing objects below).
+	if _, err := srv.DatabaseQuerier(src).Exec(ctx, "CREATE FUNCTION app.long() RETURNS text LANGUAGE sql AS $$SELECT '"+
+		strings.Repeat("x", 2<<20)+"'$$"); err != nil {
+		t.Fatal(err)
+	}
 	count := func(dbName string) int {
 		t.Helper()
 		var n int
