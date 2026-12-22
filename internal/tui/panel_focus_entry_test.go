@@ -43,22 +43,22 @@ func TestTabFromExplorerEntersPanelByDirection(t *testing.T) {
 				plan := mustParsePlan(t, comparePlanJSON("orders_date", 10, 1))
 				p := NewPlanComparePanel(a, "Compare", plan, plan)
 				a.panels.AddPanel(p)
-				first = func() bool { return !p.focusOps }
-				last = func() bool { return p.focusOps }
+				first = func() bool { return !p.regions.Selected() }
+				last = func() bool { return p.regions.Selected() }
 				stops = 2
 			case "top-queries":
 				f, _ := tqFake(t, 160004, true)
 				p := hostedTopQueries(t, f)
 				a = p.app
-				first = func() bool { return p.focus == tqFocusReport }
-				last = func() bool { return p.focus == tqFocusDetails }
+				first = func() bool { return p.regions.Selected() == tqFocusReport }
+				last = func() bool { return p.regions.Selected() == tqFocusDetails }
 				stops = 2
 			case "replication":
 				d := rdTestDashboard(t, rdTestSnapshot(), 120, 60)
 				a = d.app
 				a.panels.AddPanel(d)
-				first = func() bool { return d.focus == rdSenders }
-				last = func() bool { return d.focus == rdSubscriptions }
+				first = func() bool { return d.regions.Selected() == rdSenders }
+				last = func() bool { return d.regions.Selected() == rdSubscriptions }
 				stops = int(rdSectionCount)
 			}
 			a.menuBar = controls.NewMenuBar()

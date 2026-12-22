@@ -103,8 +103,8 @@ func logCells(cols []logColumn, r logRow) []string {
 func (lv *LogViewer) applyFilter() {
 	lv.filterShown()
 	cols := lv.columns()
-	lv.grid.SetData(logHeaders(cols, false), lv.gridRows(cols))
-	lv.detail.Scroll = 0
+	lv.Grid.SetData(logHeaders(cols, false), lv.gridRows(cols))
+	lv.Details.Scroll = 0
 	lv.setStatus(lv.summary())
 }
 
@@ -114,20 +114,20 @@ func (lv *LogViewer) applyFilter() {
 // back on the newest.
 func (lv *LogViewer) refreshShown(keep bool) {
 	var was *pgmo.LogEntry
-	if r, ok := lv.selectedLogRow(); ok && lv.grid.SelectedRow() > 0 && keep {
+	if r, ok := lv.selectedLogRow(); ok && lv.Grid.SelectedRow() > 0 && keep {
 		was = r.entry
 	}
 	lv.filterShown()
 	cols := lv.columns()
-	redrawGrid(lv.grid, logHeaders(cols, false), lv.gridRows(cols))
+	redrawGrid(lv.Grid, logHeaders(cols, false), lv.gridRows(cols))
 	row := 0
 	if was != nil {
 		row = max(slices.IndexFunc(lv.shown, func(r logRow) bool { return r.entry == was }), 0)
 	}
-	if row != lv.grid.SelectedRow() || row == 0 {
-		lv.detail.Scroll = 0
+	if row != lv.Grid.SelectedRow() || row == 0 {
+		lv.Details.Scroll = 0
 	}
-	lv.grid.SetSelectedRow(row)
+	lv.Grid.SetSelectedRow(row)
 	lv.setStatus(lv.summary())
 }
 
@@ -135,7 +135,7 @@ func (lv *LogViewer) refreshShown(keep bool) {
 // the severity, SQLSTATE, the messages, statement, role, database,
 // application and process. Empty shows everything.
 func (lv *LogViewer) filterShown() {
-	lv.invalidateDetailCache()
+	lv.Details.Invalidate()
 	needle := strings.ToLower(strings.TrimSpace(lv.filter.Value()))
 	lv.shown = lv.shown[:0]
 	for _, r := range lv.entries {
@@ -151,11 +151,6 @@ func (lv *LogViewer) gridRows(cols []logColumn) [][]string {
 		rows = append(rows, logCells(cols, r))
 	}
 	return rows
-}
-
-// invalidateDetailCache forces the next detailLines call to re-wrap.
-func (lv *LogViewer) invalidateDetailCache() {
-	lv.detailCacheEntry, lv.detailCache = nil, nil
 }
 
 // summary is the status line under the grid: how much is shown, of which
@@ -203,7 +198,7 @@ func (lv *LogViewer) followSuffix() string {
 
 // setStatus writes the panel's one-line state into the grid's status bar,
 // beside the rows it describes.
-func (lv *LogViewer) setStatus(s string) { lv.grid.SetStatus(s) }
+func (lv *LogViewer) setStatus(s string) { lv.Grid.SetStatus(s) }
 
 // logEntryMatches reports whether needle (already lowercased) appears in one
 // of the entry's texts.
@@ -247,7 +242,7 @@ func splitLogLines(s string) []string {
 
 // selectedLogRow is the row the grid's cursor is on, and whether there is one.
 func (lv *LogViewer) selectedLogRow() (logRow, bool) {
-	row := lv.grid.SelectedRow()
+	row := lv.Grid.SelectedRow()
 	if row < 0 || row >= len(lv.shown) {
 		return logRow{}, false
 	}

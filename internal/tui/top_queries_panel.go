@@ -11,6 +11,7 @@ import (
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/format"
 	"github.com/radix29/tuikit/charts"
+	"github.com/radix29/tuikit/containers"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/layout"
@@ -24,8 +25,8 @@ import (
 // statement's every counter where gossms had its plans (pg_stat_statements
 // keeps none). Show Plan EXPLAINs the normalised text (generic on 16+). This
 // file is state, construction, layout and drawing; see
-// top_queries_panel_toolbar.go, _load.go (the read and the details pane),
-// _actions.go (Show Plan, Open, Reset) and _input.go.
+// top_queries_panel_toolbar.go, _choices.go (the selectors), _load.go (the read
+// and the details pane), _actions.go (Show Plan, Open, Reset) and _input.go.
 
 // tqReadTimeout bounds one read or one EXPLAIN. pg_stat_statements rereads
 // its query-text file on every call, which on a server keeping many long
@@ -129,15 +130,15 @@ type TopQueriesPanel struct {
 	detailSplit *layout.Splitter
 
 	// sel is the selector row, acts the action row; each collapses what does
-	// not fit behind its own More.
-	sel  controls.ToolRow
-	acts controls.ToolRow
+	// not fit behind its own More. choices are sel's selectors.
+	sel     controls.ToolRow
+	acts    controls.ToolRow
+	choices tqChoices
 
-	selRect   core.Rect
-	actRect   core.Rect
-	chartRect core.Rect
-
-	focus tqFocus
+	// regions composes the tool rows, the chart and the grids around the
+	// splitters; chartRegion is the chart's slot.
+	regions     *containers.ReportRegions[tqFocus]
+	chartRegion *containers.ReportNode
 
 	// busy latches both toolbars while a read or a reset is out, released by
 	// the callback the goroutine posts (hence safegoRepair).
@@ -149,24 +150,7 @@ type TopQueriesPanel struct {
 
 	// barBuf is the chart's bar slice, reused across draws.
 	barBuf []charts.Bar
-
-	dragZone core.Gesture[tqDragZone]
 }
-
-// tqDragZone names the sub-region that owns the in-progress mouse gesture
-// (gossms's qsDragZone).
-type tqDragZone int
-
-const (
-	tqZoneChartSplit tqDragZone = iota
-	tqZoneDetailSplit
-	tqZoneGrid
-	tqZoneDetails
-	tqZoneToolbar
-	// tqZoneUnclaimed is a press no sub-region wanted; it still owns the
-	// gesture, so the repeats while the button is held land nowhere.
-	tqZoneUnclaimed
-)
 
 // NewTopQueriesPanel creates the panel reading through dbName, listing every
 // database's statements when allDBs. Nothing is read until Load runs.
@@ -193,6 +177,7 @@ func NewTopQueriesPanel(app *App, sc *db.ServerConn, dbName string, allDBs bool)
 	p.grid.OnSelectRow = func(int) { p.showDetails() }
 	p.grid.OnShowValue = p.showValue
 	p.buildTools()
+	p.initRegions()
 	return p
 }
 
@@ -228,19 +213,32 @@ func (p *TopQueriesPanel) order() tqOrder { return tqOrders[p.orderIdx] }
 // Title returns the panel's tab title (Panel interface).
 func (p *TopQueriesPanel) Title() string { return "Top Queries — " + p.dbName }
 
-// SetActive marks this panel focused (Activatable interface).
+// SetActive marks this panel focused (Activatable interface). Leaving it
+// retires the choices of a menu still open over it.
 func (p *TopQueriesPanel) SetActive(v bool) {
+	if p.active && !v {
+		p.choices.invalidate()
+	}
 	p.active = v
-	p.applyFocus()
-	p.chartSplit.Focus(v)
-	p.detailSplit.Focus(v)
+	p.regions.Focus(v)
 }
 
-// applyFocus keeps both grids' focus flags in step so only one draws a
-// cursor.
-func (p *TopQueriesPanel) applyFocus() {
-	p.grid.Focus(p.active && p.focus == tqFocusReport)
-	p.details.Focus(p.active && p.focus == tqFocusDetails)
+// initRegions composes the panel (gossms's QueryStorePanel.initRegions).
+func (p *TopQueriesPanel) initRegions() {
+	report, details := &containers.ReportNode{Child: p.grid}, &containers.ReportNode{Child: p.details}
+	p.chartRegion = &containers.ReportNode{Paint: func(s tcell.Screen, _ core.Rect) { p.drawChart(s) }}
+	busy := func() bool { return p.busy }
+	p.regions = containers.NewReportRegions(&containers.ReportNode{
+		Rows: 1, First: &containers.ReportNode{Tools: &p.sel, Menu: p.app.contextMenu, Disabled: busy},
+		Second: &containers.ReportNode{
+			Rows: 1, First: &containers.ReportNode{Tools: &p.acts, Menu: p.app.contextMenu, Disabled: busy},
+			Second: &containers.ReportNode{Splitter: p.chartSplit, First: p.chartRegion,
+				Second: &containers.ReportNode{Splitter: p.detailSplit, First: report, Second: details}},
+		},
+	}, containers.ReportStop[tqFocus]{ID: tqFocusReport, Node: report},
+		containers.ReportStop[tqFocus]{ID: tqFocusDetails, Node: details})
+	p.regions.BeforeKey = p.handleReportKey
+	p.regions.Wrap = p.app.explorerHidden
 }
 
 // Close cancels any read or EXPLAIN still out (layout.Disposable); the
@@ -249,6 +247,7 @@ func (p *TopQueriesPanel) Close() {
 	if p.stopSampler != nil {
 		p.stopSampler()
 	}
+	p.choices = tqChoices{}
 	p.read.Cancel()
 	p.plan.Cancel()
 }
@@ -256,35 +255,8 @@ func (p *TopQueriesPanel) Close() {
 // SetBounds positions the panel: the two toolbar rows, then the chart and
 // the two grids either side of the splitters.
 func (p *TopQueriesPanel) SetBounds(x, y, w, h int) {
-	p.rect = core.Rect{X: x, Y: y, W: w, H: h}
-	p.selRect, p.actRect = core.Rect{}, core.Rect{}
-	if h >= 1 {
-		p.selRect = core.Rect{X: x, Y: y, W: w, H: 1}
-	}
-	if h >= 2 {
-		p.actRect = core.Rect{X: x, Y: y + 1, W: w, H: 1}
-	}
-	p.layoutToolRows()
-	p.chartSplit.SetBounds(x, y+2, w, h-2)
-	p.layoutChildren()
-}
-
-// layoutToolRows places both toolbar rows, collapsing what does not fit
-// into each row's More.
-func (p *TopQueriesPanel) layoutToolRows() {
-	p.sel.Layout(p.selRect, "")
-	p.acts.Layout(p.actRect, "")
-}
-
-// layoutChildren gives the chart and the grids their shares of the area
-// below the toolbars, on every resize and splitter drag.
-func (p *TopQueriesPanel) layoutChildren() {
-	p.chartRect = p.chartSplit.FirstRect()
-	lower := p.chartSplit.SecondRect()
-	p.detailSplit.SetBounds(lower.X, lower.Y, lower.W, lower.H)
-	g, d := p.detailSplit.FirstRect(), p.detailSplit.SecondRect()
-	p.grid.SetBounds(g.X, g.Y, g.W, g.H)
-	p.details.SetBounds(d.X, d.Y, d.W, d.H)
+	p.regions.SetBounds(x, y, w, h)
+	p.rect = p.regions.Bounds()
 }
 
 // Draw renders the panel (Panel interface).
@@ -295,65 +267,43 @@ func (p *TopQueriesPanel) Draw(s tcell.Screen) {
 
 // DrawContent is Draw without the overlays (layout.LayeredPanel).
 func (p *TopQueriesPanel) DrawContent(s tcell.Screen) {
-	// Every selector is labelled with what it points at, so the rows are laid
-	// out again before each draw (gossms's QueryStorePanel.Draw).
+	// Every selector is labelled with what it points at, so the labels are
+	// refreshed before each draw, which lays the rows out again (gossms's
+	// QueryStorePanel.DrawContent).
 	p.refreshToolLabels()
-	p.layoutToolRows()
-	p.sel.Draw(s, p.selRect, nil, p.busy)
-	p.acts.Draw(s, p.actRect, nil, p.busy)
-	p.drawChart(s)
-	p.chartSplit.Draw(s)
-	p.detailSplit.Draw(s)
-	p.grid.Draw(s)
-	p.details.Draw(s)
+	p.regions.DrawContent(s)
 }
 
 // DrawOverlay draws the grids' popups, last, over both grids: a cell menu or
 // value popup is drawn outside the grid's own rect.
-func (p *TopQueriesPanel) DrawOverlay(s tcell.Screen) {
-	p.grid.DrawOverlay(s)
-	p.details.DrawOverlay(s)
-}
+func (p *TopQueriesPanel) DrawOverlay(s tcell.Screen) { p.regions.DrawOverlay(s) }
 
-// drawChart plots the ranking, tallest first as read. Bars beyond the
-// pane's height are dropped by BarChart itself.
+// drawChart plots the ranking, tallest first as read, or the selected
+// statement's history in its place. Bars beyond the pane's height are dropped
+// by BarChart itself; with nothing to plot the panel says so instead of
+// drawing an empty axis, which reads as "it did nothing".
 func (p *TopQueriesPanel) drawChart(s tcell.Screen) {
-	r := p.chartRect
-	if r.W <= 0 || r.H <= 0 {
-		return
-	}
-	pal := theme.Active()
-	core.FillRect(s, r, ' ', theme.StylePanel())
+	panel := charts.Panel{Clear: true}
 	if p.seriesMode {
-		p.drawSeriesChart(s, r)
-		return
+		panel.Title = "Statement history"
+		if p.series.queryID != 0 {
+			panel.Title = fmt.Sprintf("Query %d — %s, per interval", p.series.queryID, lowerFirst(p.order().unit))
+		}
+		if p.series.empty() {
+			panel.Message = p.series.note
+		} else {
+			panel.Plot = p.series.chart().DrawHit
+		}
+	} else {
+		panel.Title = "Top statements by " + lowerFirst(p.order().label) + " — " + p.order().unit
+		p.barBuf = tqBars(p.barBuf, p.rows, p.order(), theme.Active().ChartCyan)
+		if len(p.barBuf) == 0 {
+			panel.Message = "Nothing to plot"
+		} else {
+			panel.Content = (charts.BarChart{Bars: p.barBuf, ShowValues: true}).Draw
+		}
 	}
-	p.barBuf = tqBars(p.barBuf, p.rows, p.order(), pal.ChartCyan)
-	if len(p.barBuf) == 0 {
-		core.DrawTextClipped(s, r.X+1, r.Y, r.W-2, theme.StylePanel().Foreground(pal.TextDim),
-			"Nothing to plot")
-		return
-	}
-	core.DrawTextClipped(s, r.X+1, r.Y, r.W-2, theme.StyleChartAxis(),
-		"Top statements by "+lowerFirst(p.order().label)+" — "+p.order().unit)
-	charts.BarChart{Bars: p.barBuf, ShowValues: true}.Draw(s, core.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 1})
-}
-
-// drawSeriesChart plots the selected statement's history in place of the
-// ranking's bars; a statement with nothing to plot draws its note instead
-// of an empty axis, which reads as "it did nothing".
-func (p *TopQueriesPanel) drawSeriesChart(s tcell.Screen, r core.Rect) {
-	pal := theme.Active()
-	title := "Statement history"
-	if p.series.queryID != 0 {
-		title = fmt.Sprintf("Query %d — %s, per interval", p.series.queryID, lowerFirst(p.order().unit))
-	}
-	core.DrawTextClipped(s, r.X+1, r.Y, r.W-2, theme.StyleChartAxis(), title)
-	if p.series.empty() {
-		core.DrawTextClipped(s, r.X+1, r.Y+1, r.W-2, theme.StylePanel().Foreground(pal.TextDim), p.series.note)
-		return
-	}
-	p.series.chart().Draw(s, core.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 1})
+	panel.Draw(s, p.chartRegion.Bounds())
 }
 
 // refreshSeries rebuilds the history chart for the selected statement, when
@@ -367,7 +317,7 @@ func (p *TopQueriesPanel) refreshSeries() {
 		p.series = tqSeries{note: "Select a statement in the ranking below to plot its history"}
 		return
 	}
-	p.series = p.hist.series(st, p.order(), tqWindows[p.windowIdx].back, theme.Active().ChartCyan)
+	p.series = p.hist.series(st, p.order(), tqWindows[p.windowIdx].back)
 }
 
 // tqBarLabelWidth caps a bar's label: its rank and the statement's start.

@@ -12,6 +12,7 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/topology"
+	"github.com/radix29/tuikit/containers"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/layout"
@@ -40,16 +41,6 @@ type topologyDisplayRow struct {
 	detailLines         []string
 }
 
-// topologyZone is what a mouse press landed on.
-type topologyZone int
-
-const (
-	topologyChromeZone topologyZone = iota
-	topologyGridZone
-	topologyTreeZone
-	topologyGraphZone
-)
-
 // topologyReading is one collection pass's outcome, as receive takes it.
 type topologyReading struct {
 	snapshot topology.Snapshot
@@ -77,9 +68,10 @@ type TopologyDashboard struct {
 	graphDetail                                                         core.Rect
 	graphCanvas                                                         core.Rect
 	graphViewport                                                       core.Viewport
-	// dragZone is what claimed the current gesture's press; deferred a pass
-	// that finished during a gesture or under a popup (receive).
-	dragZone         core.Gesture[topologyZone]
+	// panes routes focus, keys and mouse to the view on screen
+	// (topology_panes.go); deferred is a pass that finished during a gesture
+	// or under a popup (receive).
+	panes            containers.Panes[topologyZone]
 	deferred         *topologyReading
 	detailCollapsed  bool
 	maximized        bool
@@ -141,6 +133,7 @@ func NewTopologyDashboard(app *App) *TopologyDashboard {
 			d.refreshTopologyTree()
 		}
 	}
+	d.bindPanes()
 	d.refreshRegistrations(nil)
 	d.newRegistrations = 0
 	d.showSelectionRows()
@@ -405,7 +398,7 @@ func (d *TopologyDashboard) receive(r topologyReading) {
 	if d.closed.Load() || !d.app.panelHosted(d) {
 		return
 	}
-	if _, held := d.dragZone.Owner(); held || d.OverlayActive() {
+	if d.panes.Held() || d.OverlayActive() {
 		d.deferred = &r
 		return
 	}
@@ -994,10 +987,18 @@ func (d *TopologyDashboard) selectedDetail() topologyDisplayRow {
 	return topologyDisplayRow{}
 }
 
-func (d *TopologyDashboard) Title() string  { return "Replication Topology" }
-func (d *TopologyDashboard) SetActive(bool) {}
+func (d *TopologyDashboard) Title() string { return "Replication Topology" }
+
+// SetActive marks this panel focused (Activatable interface): its title and
+// the view on screen light up.
+func (d *TopologyDashboard) SetActive(v bool) { d.panes.Focus(v) }
+
+// CancelMouseDrag implements core.DragCanceller.
+func (d *TopologyDashboard) CancelMouseDrag() { d.panes.CancelMouseDrag() }
+
 func (d *TopologyDashboard) SetBounds(x, y, w, h int) {
 	d.bounds = core.Rect{X: x, Y: y, W: w, H: h}
+	d.panes.SetBounds(x, y, w, h)
 	header := 4
 	if d.modeSelect {
 		d.grid.SetBounds(x, y+2, w, max(1, h-2))
@@ -1030,6 +1031,7 @@ func (d *TopologyDashboard) DrawContent(s tcell.Screen) {
 	if d.bounds.W <= 0 || d.bounds.H <= 0 {
 		return
 	}
+	d.panes.Sync() // a view switched since the last event takes the focus
 	core.FillRect(s, d.bounds, ' ', theme.StylePanel())
 	var title, help string
 	if d.modeSelect {
@@ -1054,7 +1056,7 @@ func (d *TopologyDashboard) DrawContent(s tcell.Screen) {
 			help = "Filter: " + d.filterText + "_  Enter apply · Esc cancel"
 		}
 	}
-	core.DrawTextClipped(s, d.bounds.X+1, d.bounds.Y, max(0, d.bounds.W-2), theme.StyleTitleActive(), title)
+	layout.DrawTitleBar(s, d.bounds, title, d.panes.Focused(), "")
 	if d.modeSelect {
 		core.DrawTextClipped(s, d.bounds.X+1, d.bounds.Y+1, max(0, d.bounds.W-2), theme.StyleStatusBar(), help)
 		d.grid.Draw(s)
@@ -1089,11 +1091,12 @@ func (d *TopologyDashboard) DrawContent(s tcell.Screen) {
 		status += fmt.Sprintf(" · offset %d,%d", d.graphViewport.X, d.graphViewport.Y)
 		core.DrawTextClipped(s, d.bounds.X+1, d.bounds.Y+3, d.bounds.W-2, theme.StyleTitleActive(), status)
 	}
-	if d.view != 0 {
+	switch d.shownZone() {
+	case topologyGridZone:
 		d.grid.Draw(s)
-	} else if d.useTreeFallback() {
+	case topologyTreeZone:
 		d.tree.Draw(s)
-	} else {
+	default:
 		d.drawTopologyGraph(s)
 	}
 	core.DrawBox(s, d.graphDetail, theme.StylePanel())
@@ -1145,25 +1148,23 @@ func (d *TopologyDashboard) drawTopologyDetails(s tcell.Screen, rect core.Rect) 
 	}
 }
 
-// gridShown reports whether the grid is on screen, rather than the graph or
-// its tree.
-func (d *TopologyDashboard) gridShown() bool { return d.modeSelect || d.view != 0 }
-
 // DrawOverlay draws the grid's hover preview of a clipped value, and a popup
 // were one open (layout.LayeredPanel).
-func (d *TopologyDashboard) DrawOverlay(s tcell.Screen) {
-	if d.gridShown() {
-		d.grid.DrawOverlay(s)
-	}
-}
+func (d *TopologyDashboard) DrawOverlay(s tcell.Screen) { d.panes.DrawOverlay(s) }
 
 // OverlayActive implements layout.OverlayPanel.
-func (d *TopologyDashboard) OverlayActive() bool { return d.gridShown() && d.grid.OverlayActive() }
+func (d *TopologyDashboard) OverlayActive() bool { return d.panes.OverlayActive() }
+
+// FocusedClipboardTarget implements core.ClipboardHost: the grid while it is
+// on screen; the graph and the tree have nothing to copy.
+func (d *TopologyDashboard) FocusedClipboardTarget() core.ClipboardTarget {
+	return d.panes.FocusedClipboardTarget()
+}
 
 func (d *TopologyDashboard) HandleKey(ev *tcell.EventKey) bool {
 	// An open grid popup takes every key.
 	if d.OverlayActive() {
-		return d.routed(d.grid.HandleKey(ev))
+		return d.routed(d.panes.HandleKey(ev))
 	}
 	if d.filterEditing {
 		switch ev.Key() {
@@ -1217,7 +1218,7 @@ func (d *TopologyDashboard) HandleKey(ev *tcell.EventKey) bool {
 			d.beginCollection()
 			return true
 		}
-		return d.grid.HandleKey(ev)
+		return d.panes.HandleKey(ev)
 	}
 	if ev.Modifiers()&tcell.ModCtrl != 0 {
 		switch ev.Key() {
@@ -1293,60 +1294,21 @@ func (d *TopologyDashboard) HandleKey(ev *tcell.EventKey) bool {
 			return true
 		}
 	}
-	if d.view != 0 {
-		return d.grid.HandleKey(ev)
-	}
-	if d.useTreeFallback() {
-		return d.tree.HandleKey(ev)
-	}
-	return d.handleGraphKey(ev)
+	return d.panes.HandleKey(ev)
 }
 
 // HandleMouse routes a press to what is under it; the rest of the gesture
-// follows the press (dragZone), so a drag that wanders neither presses a
-// counter or tab it crosses nor starts a selection in the grid (gossms
-// 91a6135).
+// follows the press (Panes), so a drag that wanders neither presses a counter
+// or tab it crosses nor starts a selection in the grid (gossms 91a6135).
 func (d *TopologyDashboard) HandleMouse(ev *tcell.EventMouse) bool {
-	if ev.Buttons() == tcell.ButtonNone {
-		// The release ends the gesture wherever the pointer is, so every
-		// child sees it, before a waiting sample replaces the rows.
-		d.grid.HandleMouse(ev)
-		d.tree.HandleMouse(ev)
-		released := d.graphViewport.Release()
-		d.dragZone.Release()
-		return d.routed(released)
+	if handled, done := d.panes.Intercept(ev); done {
+		return d.routed(handled)
 	}
-	if d.OverlayActive() {
-		return d.routed(d.grid.HandleMouse(ev))
-	}
-	if zone, held := d.dragZone.Owner(); held {
-		switch zone {
-		case topologyGridZone:
-			return d.grid.HandleMouse(ev)
-		case topologyTreeZone:
-			return d.tree.HandleMouse(ev)
-		case topologyGraphZone:
-			d.graphViewport.HandleScrollbars(ev, false)
-		}
+	if !d.modeSelect && d.pressChrome(ev) {
+		d.panes.Claim(ev)
 		return true
 	}
-	x, y := ev.Position()
-	if d.gridShown() && d.grid.Bounds().Contains(x, y) {
-		d.dragZone.Arm(ev, topologyGridZone)
-		return d.grid.HandleMouse(ev)
-	}
-	if !d.modeSelect && d.view == 0 && d.graphCanvas.Contains(x, y) {
-		if d.useTreeFallback() {
-			d.dragZone.Arm(ev, topologyTreeZone)
-			return d.tree.HandleMouse(ev)
-		}
-		d.dragZone.Arm(ev, topologyGraphZone)
-		return d.pressGraph(ev)
-	}
-	if d.bounds.Contains(x, y) {
-		d.dragZone.Arm(ev, topologyChromeZone)
-	}
-	return !d.modeSelect && d.pressChrome(ev)
+	return d.panes.Dispatch(ev)
 }
 
 // pressChrome handles a press on the summary's counters or the view tabs.

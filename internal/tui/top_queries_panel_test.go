@@ -12,7 +12,9 @@ import (
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/format"
 	"github.com/radix29/pgms/internal/query"
+	"github.com/radix29/tuikit/charts"
 	"github.com/radix29/tuikit/core"
+	"github.com/radix29/tuikit/theme"
 )
 
 // tqSetupTypes are pgmo's pg_stat_statements setup read's column types.
@@ -298,5 +300,119 @@ func TestTopQueriesQueryShowValueOpensSQLPanel(t *testing.T) {
 		qp.conn != nil || qp.Dirty() || qp.Title() != "Query 42.sql" {
 		t.Errorf("panel text %q, lang %v, conn %v, dirty %v, title %q",
 			qp.editor.Text(), qp.lang, qp.conn, qp.Dirty(), qp.Title())
+	}
+}
+
+// The selectors' menus act on values while the panel is active and idle: a
+// menu left open across a blur or a close chooses nothing.
+func TestTopQueriesChoices(t *testing.T) {
+	f, _ := tqFake(t, 160004, true)
+	p := hostedTopQueries(t, f)
+	a := p.app
+	p.SetActive(true)
+	pick := func(cell int, label string) func() {
+		t.Helper()
+		p.refreshToolLabels()
+		p.sel.RunCell(cell)
+		it := openMenuItem(t, a, label)
+		a.contextMenu.Hide()
+		return it.Action
+	}
+	for _, c := range []struct {
+		cell        int
+		item, label string
+	}{
+		{tqToolOrder, "Mean time", "Order: Mean time ▾"},
+		{tqToolWindow, "15 m", "Window: 15 m ▾"},
+		{tqToolDatabase, "All databases", "Database: All ▾"},
+		{tqToolTop, "100", "Top: 100 ▾"},
+		{tqToolStatements, "Top level", "Statements: Top level ▾"},
+	} {
+		pick(c.cell, c.item)()
+		if !p.busy {
+			t.Errorf("choosing %q read nothing", c.item)
+		}
+		drainUntil(t, a, func() bool { return !p.busy }, "the read")
+		p.refreshToolLabels()
+		if got := p.sel.Cells[c.cell].Label; got != c.label {
+			t.Errorf("the selector reads %q, want %q", got, c.label)
+		}
+	}
+	if p.order().order != pgmo.StatementsByMeanTime || tqWindows[p.windowIdx].back != 15*time.Minute ||
+		!p.allDBs || tqTopCounts[p.topIdx] != 100 || !p.topLevel {
+		t.Errorf("order %q window %d all %v top %d level %v", p.order().label, p.windowIdx, p.allDBs, p.topIdx, p.topLevel)
+	}
+
+	stale := pick(tqToolOrder, "Calls")
+	p.SetActive(false)
+	p.SetActive(true)
+	if stale(); p.busy || p.order().order != pgmo.StatementsByMeanTime {
+		t.Error("a menu item outlived the panel's focus")
+	}
+	busy := pick(tqToolOrder, "Calls")
+	p.busy = true
+	if busy(); p.order().order != pgmo.StatementsByMeanTime {
+		t.Error("a menu item chose while a read was out")
+	}
+	p.busy = false
+	closed := pick(tqToolOrder, "Calls")
+	p.Close()
+	if closed(); p.busy || p.order().order != pgmo.StatementsByMeanTime {
+		t.Error("a menu item outlived the panel")
+	}
+}
+
+// The chart is one charts.Panel (gossms 2f6a416): its heading stays when there
+// is nothing to plot, switching modes leaves nothing behind, a theme change
+// recolours the plotted history, and nothing is drawn outside its slot.
+func TestTopQueriesChartPanel(t *testing.T) {
+	saved := *theme.Active()
+	defer theme.SetPalette(saved)
+	f, _ := tqFake(t, 160004, true)
+	p := hostedTopQueries(t, f)
+	b := core.NewBuffer(160, 40)
+	r := p.chartRegion.Bounds()
+	draw := func() string {
+		b.Fill('!', theme.StylePanel())
+		p.drawChart(b)
+		for y := range 40 {
+			for x := range 160 {
+				if cell, _, _ := b.Get(x, y); !r.Contains(x, y) && cell != "!" {
+					t.Fatalf("the chart drew outside its slot at %d,%d", x, y)
+				}
+			}
+		}
+		return strings.Join(b.Rows(), "\n")
+	}
+	if text := draw(); !strings.Contains(b.Row(r.Y), "Top statements by total time — ms") || !strings.Contains(text, "SELECT a FROM t") {
+		t.Errorf("the ranking's chart:\n%s", text)
+	}
+	p.seriesMode = true
+	p.series = tqSeries{queryID: 42, interval: time.Minute, newest: time.Now(),
+		series: []charts.Series{{Label: "Total time", Short: "1", Values: []float64{1, 5, 3}}}}
+	for _, palette := range []theme.Palette{theme.Light, theme.MCRetro} {
+		theme.SetPalette(palette)
+		text := draw()
+		if !strings.Contains(b.Row(r.Y), "Query 42 — ms, per interval") || strings.Contains(text, "SELECT a FROM t") {
+			t.Fatalf("the history's chart:\n%s", text)
+		}
+		coloured := false
+		for y := r.Y; y < r.Bottom(); y++ {
+			for x := r.X; x < r.Right(); x++ {
+				cell, st, _ := b.Get(x, y)
+				coloured = coloured || strings.TrimSpace(cell) != "" && st.GetForeground() == palette.ChartCyan
+			}
+		}
+		if !coloured {
+			t.Error("the history kept the previous palette's colour")
+		}
+	}
+	p.series = tqSeries{note: "Not enough readings yet"}
+	if draw(); !strings.Contains(b.Row(r.Y), "Statement history") || !strings.Contains(b.Row(r.Y+1), "Not enough readings yet") {
+		t.Errorf("an empty history: %q / %q", b.Row(r.Y), b.Row(r.Y+1))
+	}
+	p.seriesMode, p.rows = false, nil
+	if draw(); !strings.Contains(b.Row(r.Y), "Top statements by") || !strings.Contains(b.Row(r.Y+1), "Nothing to plot") {
+		t.Errorf("an empty ranking: %q / %q", b.Row(r.Y), b.Row(r.Y+1))
 	}
 }

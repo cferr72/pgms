@@ -445,6 +445,7 @@ func TestTopologyViewportMouseKeyboardAndResize(t *testing.T) {
 	d.modeSelect = false
 	d.semanticView = "overview" // the graph; the default view this narrow is the tree
 	d.bounds = core.Rect{X: 0, Y: 0, W: 24, H: 16}
+	d.panes.SetBounds(0, 0, 24, 16)
 	d.graphCanvas = core.Rect{X: 0, Y: 4, W: 20, H: 9}
 	d.graphViewport = core.Viewport{View: d.graphCanvas, ContentW: 60, ContentH: 80, BarsInside: true}
 	d.graphLayout = &topologyGraphLayout{tiles: []topologyGraphTile{{item: &topologyTreeItem{key: "server:selected", row: topologyDisplayRow{node: &topology.Node{ID: "selected"}}}, rect: core.Rect{X: 0, Y: 0, W: 20, H: 5}}}, byKey: map[string]int{"server:selected": 0}}

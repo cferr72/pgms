@@ -1137,7 +1137,7 @@ statement. What differs is PostgreSQL's:
 
 ## Server Log viewer: gossms's Log File Viewer over the log directory's files (2026-12-11)
 
-P11.6. gossms's `LogViewer` ported (its `viewerPanel` shell, toolbar row
+P11.6. gossms's `LogViewer` ported (its viewer shell, since W34 tuikit's `GridDetailView`, toolbar row
 with More, Filter field, merge checklist, details pane, Export, the busy
 latch and `latest` reads, the gesture routing), over pgmo's server log
 (P6.4: `ServerLog`, `LogFiles`, `LogFile.Read`, `LogParser`,

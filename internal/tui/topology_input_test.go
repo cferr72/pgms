@@ -132,6 +132,72 @@ func TestTopologyDragStaysWhereItBegan(t *testing.T) {
 	}
 }
 
+// Only the view on screen has the keyboard and the mouse; the views share one
+// rect, so a hidden one answering would take the press.
+func TestTopologyRoutesToTheViewOnScreen(t *testing.T) {
+	d := topologyGridPanel(t, 8)
+	d.SetActive(true)
+	r := d.grid.Bounds()
+	for _, c := range []struct {
+		view  int
+		sem   string
+		width int
+		want  topologyZone
+	}{{1, "", 100, topologyGridZone}, {0, "", 60, topologyTreeZone}, {0, "overview", 100, topologyGraphZone}, {2, "overview", 100, topologyGridZone}} {
+		d.semanticView = c.sem
+		d.setView(c.view)
+		d.SetBounds(0, 0, c.width, 30)
+		d.Draw(core.NewBuffer(100, 30))
+		if d.panes.Selected() != c.want {
+			t.Fatalf("view %d %q: stop %d, want %d", c.view, c.sem, d.panes.Selected(), c.want)
+		}
+		if g, tr := d.grid.Focused(), d.tree.Focused(); g != (c.want == topologyGridZone) || tr != (c.want == topologyTreeZone) {
+			t.Errorf("view %d %q: grid focused %v, tree %v", c.view, c.sem, g, tr)
+		}
+		row := d.grid.SelectedRow()
+		topologyMouse(d, r.X+5, r.Y+6, tcell.Button1)
+		topologyMouse(d, r.X+5, r.Y+6, tcell.ButtonNone)
+		if moved := d.grid.SelectedRow() != row; moved && c.want != topologyGridZone {
+			t.Errorf("view %d %q: a press reached the hidden grid", c.view, c.sem)
+		}
+	}
+}
+
+// A press selects the graph card under it once: dragging on over another card
+// selects nothing, and a resize ends the gesture until the release.
+func TestTopologyGraphPressSelectsOnce(t *testing.T) {
+	d := topologyGridPanel(t, 6)
+	d.setView(0)
+	d.semanticView = "overview"
+	d.SetBounds(0, 0, 120, 40)
+	at := func(i int) (int, int) {
+		tile := d.graphLayout.tiles[i].rect
+		return d.graphViewport.ToScreen(tile.X+2, tile.Y+1)
+	}
+	if len(d.graphLayout.tiles) < 2 {
+		t.Fatal("fixture: under two cards")
+	}
+	keys := []string{d.graphLayout.tiles[0].item.key, d.graphLayout.tiles[1].item.key}
+	x0, y0 := at(0)
+	x1, y1 := at(1)
+	topologyMouse(d, x0, y0, tcell.Button1)
+	topologyMouse(d, x1, y1, tcell.Button1)
+	if d.graphSelected != keys[0] {
+		t.Fatalf("selected %q after a drag off card %q", d.graphSelected, keys[0])
+	}
+	d.SetBounds(0, 0, 110, 40)
+	x1, y1 = at(1)
+	topologyMouse(d, x1, y1, tcell.Button1)
+	if d.graphSelected != keys[0] {
+		t.Fatal("the held press landed on the resized graph")
+	}
+	topologyMouse(d, x1, y1, tcell.ButtonNone)
+	topologyMouse(d, x1, y1, tcell.Button1)
+	if d.graphSelected != keys[1] {
+		t.Fatalf("a fresh press selected %q, want %q", d.graphSelected, keys[1])
+	}
+}
+
 // The narrow tree gets its release, so its next press is a fresh one.
 func TestTopologyNarrowTreeGetsItsRelease(t *testing.T) {
 	d := topologyGridPanel(t, 8)
@@ -173,10 +239,96 @@ func TestTopologySpaceNeedsAVisibleRow(t *testing.T) {
 func TestRDEnterNeedsAVisibleRow(t *testing.T) {
 	d := rdTestDashboard(t, rdTestSnapshot(), 120, 40)
 	d.SetBounds(0, 0, 120, 6)
-	if len(d.shownSections()) != 0 {
-		t.Fatal("fixture: a grid still fits")
+	for _, sec := range d.sections {
+		if rdGridHasDataSpace(sec.node.Bounds()) {
+			t.Fatal("fixture: a grid still fits")
+		}
 	}
 	if d.HandleKey(key(tcell.KeyEnter)) || d.FocusedClipboardTarget() != nil {
 		t.Error("a hidden grid took Enter or the clipboard")
+	}
+}
+
+// A press that switched the view is spent: held on over the new view it selects
+// nothing.
+func TestTopologyTabPressDoesNotReachTheNewView(t *testing.T) {
+	d := topologyGridPanel(t, 8)
+	d.setView(2)
+	tabs := d.topologyTabs()
+	x := -1
+	for i := range 100 {
+		if tabs.TabAt(i, d.bounds.Y+1) == 1 {
+			x = i
+			break
+		}
+	}
+	topologyMouse(d, x, d.bounds.Y+1, tcell.Button1)
+	if d.view != 1 {
+		t.Fatalf("fixture: the tab press left view %d", d.view)
+	}
+	row, r := d.grid.SelectedRow(), d.grid.Bounds()
+	topologyMouse(d, r.X+5, r.Y+6, tcell.Button1)
+	if d.grid.SelectedRow() != row {
+		t.Error("the tab's held press selected a row")
+	}
+	topologyMouse(d, r.X+5, r.Y+6, tcell.ButtonNone)
+	topologyMouse(d, r.X+5, r.Y+6, tcell.Button1)
+	if d.grid.SelectedRow() == row {
+		t.Error("a fresh press selected nothing")
+	}
+}
+
+// A resize under a held press ends the gesture until the release.
+func TestTopologyResizeRetiresAHeldPress(t *testing.T) {
+	d := topologyGridPanel(t, 80)
+	r := d.grid.Bounds()
+	topologyMouse(d, r.X+5, r.Y+3, tcell.Button1)
+	d.SetBounds(0, 0, 90, 30)
+	frame := func() string {
+		b := core.NewBuffer(100, 30)
+		d.Draw(b)
+		return strings.Join(b.Rows(), "\n")
+	}
+	before := frame()
+	topologyMouse(d, r.X+5, r.Y+8, tcell.Button1)
+	topologyMouse(d, r.X+5, r.Y+8, tcell.WheelDown)
+	if !d.panes.Held() || frame() != before {
+		t.Error("held input reached the grid after the resize")
+	}
+	topologyMouse(d, -1, -1, tcell.ButtonNone)
+	topologyMouse(d, r.X+5, r.Y+8, tcell.WheelDown)
+	if frame() == before {
+		t.Error("the first wheel after the release did nothing")
+	}
+}
+
+// The Replication Dashboard: a reading that lands during a held press or an
+// open popup waits for it.
+func TestRDReadingWaitsForInput(t *testing.T) {
+	d := rdTestDashboard(t, rdTestSnapshot(), 120, 40)
+	d.app.panels.AddPanel(d)
+	d.SetActive(true)
+	mouse := func(x, y int, b tcell.ButtonMask) { d.HandleMouse(tcell.NewEventMouse(x, y, b, 0)) }
+	next := rdTestSnapshot()
+	next.slots = next.slots[:1]
+	g := d.sections[rdSlots].grid
+	r := g.Bounds()
+	mouse(r.X+2, r.Y+2, tcell.Button1)
+	d.apply(next, nil)
+	if len(d.snap.slots) != 3 || d.deferred == nil {
+		t.Fatal("a reading replaced the rows under a held press")
+	}
+	mouse(-1, -1, tcell.ButtonNone)
+	if len(d.snap.slots) != 1 || d.deferred != nil {
+		t.Fatal("the reading was not installed on the release")
+	}
+	g.ShowText("Slot", "popup")
+	d.apply(rdTestSnapshot(), nil)
+	if len(d.snap.slots) != 1 {
+		t.Fatal("a reading replaced the rows under a popup")
+	}
+	d.HandleKey(key(tcell.KeyEscape))
+	if len(d.snap.slots) != 3 {
+		t.Fatal("the reading was not installed once the popup closed")
 	}
 }

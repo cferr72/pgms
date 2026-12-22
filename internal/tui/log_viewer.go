@@ -5,7 +5,7 @@ import (
 
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgms/internal/db"
-	"github.com/radix29/tuikit/core"
+	"github.com/radix29/tuikit/containers"
 	"github.com/radix29/tuikit/layout"
 	"github.com/radix29/tuikit/widgets"
 )
@@ -14,10 +14,10 @@ import (
 // (log_viewer*.go at 1613e24866d7) ported over pgmo's server log (P6.4) —
 // one panel per connection showing one file of the log directory, or several
 // merged into one time-sorted grid, and following the current file as the
-// collector writes it. This file holds state, construction and layout; see
-// log_viewer_toolbar.go, _load.go (the read, follow and rotate), _rows.go
-// (grid rows), _files.go (file selection and export), _draw.go and
-// _input.go.
+// collector writes it. Its shell is tuikit's GridDetailView (viewer_panel.go).
+// This file holds state and construction; see log_viewer_toolbar.go, _load.go
+// (the read, follow and rotate), _rows.go (grid rows), _files.go (file
+// selection and export), _draw.go and _input.go.
 //
 // gossms's families (SQL Server, Agent, Database Mail) are the log's file
 // formats here: the collector writes the same entries once per format in
@@ -100,7 +100,7 @@ type logTail struct {
 // Reads run on the Object Explorer connection's pool, each a one-shot query
 // bounded by logReadTimeout, as gossms's on its host connection.
 type LogViewer struct {
-	viewerPanel
+	*containers.GridDetailView
 
 	app  *App
 	conn *db.ServerConn
@@ -116,8 +116,9 @@ type LogViewer struct {
 	// resolves.
 	sel []string
 
-	// pending is the file checklist's working copy, applied as a set.
-	pending []string
+	// filesChecklist is the Select Files... menu: its ticks are a draft, read as
+	// a set (showLogFileChecklist).
+	filesChecklist containers.ChecklistSelector[string]
 
 	// readErrs are the selected files the last read could not fetch; clips
 	// the ones read from past their start.
@@ -144,55 +145,48 @@ type LogViewer struct {
 
 	filter *widgets.InputField
 
-	// filterFocused sends keys to the filter field instead of the grid. Tab
-	// toggles it, a click in either claims it.
-	filterFocused bool
-
-	// toolsEnd is the column just past the last laid-out cell, where the
-	// filter field starts.
-	toolsEnd int
-
-	// detailCache is the last detailLines result, valid for the entry and
-	// width it was built at.
-	detailCache      []string
-	detailCacheEntry *pgmo.LogEntry
-	detailCacheWidth int
-
 	// read guards the in-flight read or follow step: a superseded result
 	// applies only if still the most recent, and Close cancels it.
 	read latest
 	busy bool
 
-	dragZone core.Gesture[logDragZone]
+	// held is a mouse button down on the panel; deferred is a follow step that
+	// landed during that gesture or under the grid's popup (receiveFollow).
+	held     bool
+	deferred *logFollow
 }
-
-// logDragZone names the LogViewer sub-region that owns the in-progress mouse
-// gesture; see QueryPanel.dragZone.
-type logDragZone int
-
-const (
-	lZoneSplitter logDragZone = iota
-	lZoneGrid
-	lZoneFilter
-	lZoneToolbar
-	// lZoneUnclaimed is a press no sub-region wanted. It still owns the
-	// gesture, so tcell's repeats while the button is held are swallowed.
-	lZoneUnclaimed
-)
 
 // NewLogViewer creates the panel for one server connection, pointed at the
 // current file of the preferred format. Nothing is read until Load runs.
 func NewLogViewer(app *App, sc *db.ServerConn) *LogViewer {
 	lv := new(LogViewer{
-		viewerPanel: newViewerPanel(app, "─── Selected entry ─── "+layout.ResizeHint, 0.6),
-		app:         app,
-		conn:        sc,
-		filter:      widgets.NewInputField(logFilterLabel, logFilterWidth, false),
+		GridDetailView: newViewerPanel(app, "─── Selected entry ─── "+layout.ResizeHint, 0.6),
+		app:            app,
+		conn:           sc,
+		filter:         widgets.NewInputField(logFilterLabel, logFilterWidth, false),
 	})
+	lv.Field = lv.filter
+	// Unlike gossms's, the filter keeps its room: a file name fills the File
+	// selector, and the buttons going behind More costs less than the filter
+	// going altogether.
+	lv.ReserveField = true
+	lv.ToolsDisabled = func() bool { return !lv.toolsEnabled() }
+	lv.OnFieldMenu = func(field *widgets.InputField, x, y int) { lv.app.showClipboardMenu(field, x, y) }
+	lv.Details.Empty = "No entry selected"
+	lv.Details.Key = func() any {
+		if row, ok := lv.selectedLogRow(); ok {
+			return row.entry
+		}
+		return nil
+	}
+	lv.Details.Lines = func(width int) []string {
+		row, _ := lv.selectedLogRow()
+		return lv.detailLines(row, width)
+	}
 	// The last column (Message, or Statement / Internal query when shown)
 	// takes whatever the others leave.
-	lv.grid.SetFillLastColumn(true)
-	lv.grid.OnShowValue = lv.showValue
+	lv.Grid.SetFillLastColumn(true)
+	lv.Grid.OnShowValue = lv.showValue
 	lv.buildTools()
 	return lv
 }
@@ -200,55 +194,22 @@ func NewLogViewer(app *App, sc *db.ServerConn) *LogViewer {
 // Title returns the panel's tab title (Panel interface).
 func (lv *LogViewer) Title() string { return "Server Log — " + lv.conn.Address() }
 
-// SetActive marks this panel focused (Activatable interface).
+// SetActive marks this panel focused (Activatable interface). Losing the focus
+// ends the gesture, whose release may go elsewhere.
 func (lv *LogViewer) SetActive(v bool) {
-	lv.active = v
-	lv.grid.Focus(v && !lv.filterFocused)
-	lv.filter.Focus(v && lv.filterFocused)
-	lv.splitter.Focus(v)
+	lv.Focus(v)
+	if !v {
+		lv.held = false
+		lv.flushFollow()
+	}
 }
 
-// Close cancels any in-flight read and stops Follow. Called from
-// App.closePanelAt; the connection belongs to App.
+// Close cancels any in-flight read, rejects its queued result and stops
+// Follow. Called from App.closePanelAt; the connection belongs to App.
 func (lv *LogViewer) Close() {
 	lv.closed = true
 	lv.followGen++
-	lv.read.Cancel()
+	lv.deferred = nil
+	lv.CancelMouseDrag()
+	lv.read.Abandon()
 }
-
-// SetBounds positions the panel: toolbar row, then grid and details pane
-// either side of the splitter.
-func (lv *LogViewer) SetBounds(x, y, w, h int) {
-	lv.setShellBounds(x, y, w, h)
-	lv.layoutTools()
-}
-
-// layoutTools places the toolbar cells, collapsing what does not fit into the
-// "More ▾" menu, then the filter field in what is left. Unlike gossms's, the
-// field's width is reserved while the row is at least twice as wide: a file
-// name fills the File selector, and the buttons going behind More costs less
-// than the filter going altogether.
-func (lv *LogViewer) layoutTools() {
-	// The field's width excludes its label and brackets, so the fit test adds
-	// them back (widgets.InputField.Draw).
-	need := core.DisplayWidth(logFilterLabel) + 1 + logFilterWidth + 2
-	cells := lv.toolRect
-	if cells.W >= 2*need {
-		cells.W -= need + 1 // Layout's end is a column past its rect's last cell
-	}
-	x := lv.tools.Layout(cells, "")
-	lv.toolsEnd = x
-	if lv.toolRect.W > 0 && x+need <= lv.toolRect.Right() {
-		lv.filter.SetBounds(x, lv.toolRect.Y)
-		return
-	}
-	lv.filter.SetBounds(-1, -1)
-	// A field parked off-screen must not keep focus: HandleKey routes on
-	// filterFocused alone.
-	if lv.filterFocused {
-		lv.setFilterFocused(false)
-	}
-}
-
-// filterVisible reports whether the filter field found room on the toolbar.
-func (lv *LogViewer) filterVisible() bool { return lv.filter.Bounds().X >= 0 }

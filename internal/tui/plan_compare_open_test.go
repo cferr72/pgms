@@ -202,7 +202,7 @@ func TestCompareEnterOpensThePlanAtTheNode(t *testing.T) {
 		p.SetBounds(0, 0, 160, 40)
 		p.stepStatement(pcPickA, 1)
 		p.stepStatement(pcPickB, 1)
-		p.setFocus(true)
+		p.regions.Select(true)
 		row := -1
 		for i, d := range p.diffs {
 			if d.Node().NodeType == "Seq Scan" {

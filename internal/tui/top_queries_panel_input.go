@@ -3,197 +3,47 @@ package tui
 import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/db"
-	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/layout"
 )
 
 // top_queries_panel_input.go is the Top Queries panel's keyboard and mouse
-// handling (gossms's query_store_panel_input.go, ARCHITECTURE.md § The
-// mouseDragging idiom), and how the app opens the panel.
+// handling, routed by its ReportRegions (gossms's query_store_panel_input.go),
+// and how the app opens the panel.
 
-// HandleKey routes a key to the focused grid after the panel's own
-// bindings, returning false for what it did not act on so App's own
-// bindings (Tab out, Escape, the menus) still work.
-func (p *TopQueriesPanel) HandleKey(ev *tcell.EventKey) bool {
-	if g := p.overlayGrid(); g != nil {
-		return g.HandleKey(ev)
-	}
-	// F5 through the Refresh cell's gate: a key must not do what a dimmed
-	// button refuses.
+// HandleKey offers an open popup the key, then F5, the splitters, the focused
+// grid and Tab, returning false for what none acted on so App's own bindings
+// (Tab out, Escape, the menus) still work.
+func (p *TopQueriesPanel) HandleKey(ev *tcell.EventKey) bool { return p.regions.HandleKey(ev) }
+
+// handleReportKey is the panel's own key, F5, through the Refresh cell's
+// gate: a key must not do what a dimmed button refuses.
+func (p *TopQueriesPanel) handleReportKey(ev *tcell.EventKey) bool {
 	if ev.Key() == tcell.KeyF5 {
 		p.sel.RunCell(tqToolRefresh)
 		return true
 	}
-	if dir := core.TabDirection(ev); dir != 0 {
-		return p.tab(dir < 0)
-	}
-	if p.chartSplit.HandleKey(ev) || p.detailSplit.HandleKey(ev) {
-		p.layoutChildren()
-		return true
-	}
-	return p.focusedGrid().HandleKey(ev)
-}
-
-// overlayGrid is the grid with a value popup or cell menu open, nil when
-// neither has.
-func (p *TopQueriesPanel) overlayGrid() *controls.DataGrid {
-	switch {
-	case p.grid.OverlayActive():
-		return p.grid
-	case p.details.OverlayActive():
-		return p.details
-	}
-	return nil
-}
-
-// OverlayActive implements layout.OverlayPanel.
-func (p *TopQueriesPanel) OverlayActive() bool { return p.overlayGrid() != nil }
-
-// focusedGrid is the grid the keyboard is on.
-func (p *TopQueriesPanel) focusedGrid() *controls.DataGrid {
-	if p.focus == tqFocusDetails {
-		return p.details
-	}
-	return p.grid
-}
-
-// setFocus moves the keyboard between the two grids.
-func (p *TopQueriesPanel) setFocus(f tqFocus) {
-	p.focus = f
-	p.applyFocus()
-}
-
-// tab steps Tab (the ranking -> the details) or Shift+Tab (back) and is
-// false past either end, so App moves focus to Object Explorer; it re-enters
-// through FocusEntry. With Explorer hidden the step wraps instead.
-func (p *TopQueriesPanel) tab(reverse bool) bool {
-	switch {
-	case !reverse && p.focus == tqFocusReport:
-		p.setFocus(tqFocusDetails)
-	case reverse && p.focus == tqFocusDetails:
-		p.setFocus(tqFocusReport)
-	case p.app.explorerHidden():
-		p.FocusEntry(reverse)
-	default:
-		return false
-	}
-	return true
-}
-
-// FocusEntry implements core.FocusEntrant: Tab from Object Explorer enters
-// the ranking, Shift+Tab the details (gossms 2b5ebf9).
-func (p *TopQueriesPanel) FocusEntry(reverse bool) {
-	if reverse {
-		p.setFocus(tqFocusDetails)
-	} else {
-		p.setFocus(tqFocusReport)
-	}
-}
-
-// HandleMouse routes a mouse event to the sub-region that owns it: a press
-// claims the gesture until its release (dragZone), and a release reaches
-// every latch-bearing child wherever the pointer ended.
-func (p *TopQueriesPanel) HandleMouse(ev *tcell.EventMouse) bool {
-	if g := p.overlayGrid(); g != nil {
-		return g.HandleMouse(ev)
-	}
-	mx, my := ev.Position()
-	if ev.Buttons() == tcell.ButtonNone {
-		handled := false
-		if p.chartSplit.HandleMouse(ev) || p.detailSplit.HandleMouse(ev) {
-			p.layoutChildren()
-			handled = true
-		}
-		if p.grid.HandleMouse(ev) {
-			handled = true
-		}
-		if p.details.HandleMouse(ev) {
-			handled = true
-		}
-		p.dragZone.Release()
-		return handled
-	}
-	if p.dragZone.Route(ev, p.routeDrag) {
-		return true
-	}
-	if mx < p.rect.X || mx >= p.rect.X+p.rect.W {
-		return false
-	}
-	if p.chartSplit.HandleMouse(ev) {
-		p.layoutChildren()
-		p.dragZone.Arm(ev, tqZoneChartSplit)
-		return true
-	}
-	if p.detailSplit.HandleMouse(ev) {
-		p.layoutChildren()
-		p.dragZone.Arm(ev, tqZoneDetailSplit)
-		return true
-	}
-	if ev.Buttons() == tcell.Button1 && p.handleToolbarPress(mx, my) {
-		p.dragZone.Arm(ev, tqZoneToolbar)
-		return true
-	}
-	if ev.Buttons() == tcell.Button1 || ev.Buttons() == tcell.Button2 {
-		if p.details.HandleMouse(ev) {
-			p.dragZone.Arm(ev, tqZoneDetails)
-			p.setFocus(tqFocusDetails)
-			return true
-		}
-		if p.grid.HandleMouse(ev) {
-			p.dragZone.Arm(ev, tqZoneGrid)
-			p.setFocus(tqFocusReport)
-			return true
-		}
-		p.dragZone.Arm(ev, tqZoneUnclaimed)
-		return false
-	}
-	if p.details.HandleMouse(ev) {
-		return true
-	}
-	return p.grid.HandleMouse(ev)
-}
-
-// handleToolbarPress runs the toolbar cell under the pointer through its
-// row's gate, reporting whether the press was on a toolbar row.
-func (p *TopQueriesPanel) handleToolbarPress(mx, my int) bool {
-	for _, t := range []struct {
-		r   core.Rect
-		row *controls.ToolRow
-	}{{p.selRect, &p.sel}, {p.actRect, &p.acts}} {
-		if t.row.Press(t.r, mx, my, p.app.contextMenu, p.rect) {
-			return true
-		}
-	}
 	return false
 }
 
-// routeDrag delivers a held-button event to the sub-region that armed the
-// gesture; the toolbar and an unclaimed press swallow it.
-func (p *TopQueriesPanel) routeDrag(ev *tcell.EventMouse, zone tqDragZone) {
-	switch zone {
-	case tqZoneChartSplit:
-		if p.chartSplit.HandleMouse(ev) {
-			p.layoutChildren()
-		}
-	case tqZoneDetailSplit:
-		if p.detailSplit.HandleMouse(ev) {
-			p.layoutChildren()
-		}
-	case tqZoneGrid:
-		p.grid.HandleMouse(ev)
-	case tqZoneDetails:
-		p.details.HandleMouse(ev)
-	}
-}
+// OverlayActive implements layout.OverlayPanel.
+func (p *TopQueriesPanel) OverlayActive() bool { return p.regions.OverlayActive() }
 
-// FocusedClipboardTarget implements core.ClipboardHost: the focused grid
-// while it holds a selection, else nothing (as Object Explorer Details).
+// FocusEntry implements core.FocusEntrant: Tab from Object Explorer enters
+// the ranking, Shift+Tab the details (gossms 2b5ebf9).
+func (p *TopQueriesPanel) FocusEntry(reverse bool) { p.regions.FocusEntry(reverse) }
+
+// CancelMouseDrag implements core.DragCanceller.
+func (p *TopQueriesPanel) CancelMouseDrag() { p.regions.CancelMouseDrag() }
+
+// HandleMouse routes by region: a press claims the gesture until its
+// release, which reaches every grid and splitter wherever the pointer ended.
+func (p *TopQueriesPanel) HandleMouse(ev *tcell.EventMouse) bool { return p.regions.HandleMouse(ev) }
+
+// FocusedClipboardTarget implements core.ClipboardHost: the grid with the
+// keyboard.
 func (p *TopQueriesPanel) FocusedClipboardTarget() core.ClipboardTarget {
-	if g := p.focusedGrid(); g.HasSelection() {
-		return g
-	}
-	return nil
+	return p.regions.FocusedClipboardTarget()
 }
 
 // showTopQueries runs Tools > Top Queries: on the selected node's database,

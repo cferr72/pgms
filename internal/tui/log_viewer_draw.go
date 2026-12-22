@@ -7,7 +7,6 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgmo"
 	"github.com/radix29/tuikit/core"
-	"github.com/radix29/tuikit/theme"
 )
 
 // log_viewer_draw.go renders the Server Log panel: the toolbar row, the
@@ -21,42 +20,9 @@ func (lv *LogViewer) Draw(s tcell.Screen) {
 
 func (lv *LogViewer) DrawContent(s tcell.Screen) {
 	// The selectors are labelled with what they point at, so labels change
-	// without a resize; relaying out here is a few width measurements.
+	// without a resize; the composition lays the row out again as it draws.
 	lv.refreshToolLabels()
-	lv.layoutTools()
-	lv.drawToolbar(s)
-	lv.grid.Draw(s)
-	lv.splitter.Draw(s)
-	lv.drawDetails(s)
-}
-
-func (lv *LogViewer) DrawOverlay(s tcell.Screen) {
-	// Last, over everything else: the grid's cell menu and Show Value popup
-	// are drawn outside the grid's own rect.
-	lv.grid.DrawOverlay(s)
-}
-
-// drawToolbar paints the toolbar row (selectors and buttons), then the filter
-// field.
-func (lv *LogViewer) drawToolbar(s tcell.Screen) {
-	if lv.toolRect.H != 1 {
-		return
-	}
-	lv.tools.Draw(s, lv.toolRect, nil, !lv.toolsEnabled())
-	if lv.filterVisible() {
-		lv.filter.Draw(s)
-	}
-}
-
-// drawDetails paints the selected entry in full below the splitter.
-func (lv *LogViewer) drawDetails(s tcell.Screen) {
-	r := lv.detailRect
-	row, ok := lv.selectedLogRow()
-	if !ok {
-		lv.detail.DrawEmpty(s, r, theme.StyleDefault(), "No entry selected")
-		return
-	}
-	lv.detail.Draw(s, r, theme.StyleDefault(), lv.detailLines(row, r.W-2), nil)
+	lv.GridDetailView.DrawContent(s)
 }
 
 // logDetailLabelW is the width of the details pane's labels.
@@ -64,9 +30,8 @@ const logDetailLabelW = 10
 
 // detailLines renders one entry into the details pane's lines, wrapped to w:
 // when, what and who on a line each, then every text the entry carries under
-// its own heading, as the log wrote it. Separate from drawDetails so scroll
-// bounds use the same text that is drawn. Cached per (entry, width); callers
-// treat the slice as read-only.
+// its own heading, as the log wrote it. InfoPane caches the result per entry and
+// width and scrolls by the lines it draws.
 func (lv *LogViewer) detailLines(row logRow, w int) []string {
 	// Three columns, not one: the body is indented by two, so a narrower pane
 	// leaves WrapText a width <= 0, which returns the paragraph unwrapped.
@@ -74,9 +39,6 @@ func (lv *LogViewer) detailLines(row logRow, w int) []string {
 		return nil
 	}
 	e := row.entry
-	if e == lv.detailCacheEntry && w == lv.detailCacheWidth {
-		return lv.detailCache
-	}
 	var lines []string
 	field := func(label, v string) {
 		if v != "" {
@@ -117,7 +79,6 @@ func (lv *LogViewer) detailLines(row logRow, w int) []string {
 	text("Statement", e.Statement, e.StatementPosition)
 	text("Internal query", e.InternalQuery, e.InternalQueryPosition)
 	text("Location", e.Location, 0)
-	lv.detailCacheEntry, lv.detailCacheWidth, lv.detailCache = e, w, lines
 	return lines
 }
 

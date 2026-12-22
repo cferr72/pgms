@@ -141,8 +141,8 @@ func TestOpenMoreUpdatesRotateRefusal(t *testing.T) {
 	for w := 30; w <= 160 && !folded; w++ {
 		lv.SetBounds(0, 0, w, 40)
 		lv.refreshToolLabels()
-		lv.layoutTools()
-		folded = lv.tools.Cells[logToolRotate].Rect.IsZero() && !lv.tools.More.Rect.IsZero()
+		lv.LayoutTools()
+		folded = lv.Tools.Cells[logToolRotate].Rect.IsZero() && !lv.Tools.More.Rect.IsZero()
 	}
 	if !folded {
 		t.Fatal("no width folds Rotate into a visible More")
@@ -158,7 +158,7 @@ func TestOpenMoreUpdatesRotateRefusal(t *testing.T) {
 	}
 
 	lv.busy = true
-	lv.tools.OverflowMenu(a.contextMenu, lv.rect)
+	lv.Tools.OverflowMenu(a.contextMenu, lv.Bounds())
 	if row := rotateRow(); strings.Contains(row, "pg_rotate_logfile") {
 		t.Fatalf("while busy Rotate reads %q, want no right named", row)
 	}

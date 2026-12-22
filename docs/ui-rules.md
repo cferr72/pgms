@@ -201,11 +201,44 @@ Added as code lands. Expected first entries:
   `d969391`): their groups are declared through `containers.ChartSections`.
   Metric order, scales and sample times live in `internal/tui/dashboard`;
   never compute section offsets, panel rects or plot hits there.
-- **A panel routing its own mouse keeps a gesture where it began** (gossms
-  `91a6135`, `3ae4024`): one `core.Gesture` owner, chrome included, every
-  child sent the release, and an asynchronous reading held until the gesture
-  and any grid popup end (`ReplicationDashboard.apply`,
-  `TopologyDashboard.receive`). Tests: `topology_input_test.go`.
+- **A multi-grid panel is a `containers.ReportRegions`** (gossms's Plan
+  Compare, Query Store and AG dashboard; here Plan Compare, Top Queries and
+  Replication Dashboard, `initRegions`). The regions own placement, focus,
+  Tab, popups, the gesture, releases and the clipboard target; the panel adds
+  its own keys through `BeforeKey` and `Wrap = app.explorerHidden`. Do not
+  add a zone enum, a focus field or a grid lookup beside it: ask
+  `regions.Selected()`. A section too short for a data row is hidden by its
+  `TitleMinRows`. `FocusedClipboardTarget` answers with the regions' grid:
+  App swallows Ctrl+C, so a nil there leaves the key dead. Tests:
+  `panel_regions_test.go`.
+- **The Server Log viewer is a `containers.GridDetailView`** (gossms
+  `46da152`, `newViewerPanel`): it owns the toolbar, grid, details pane,
+  splitter and filter field, their focus, Tab and Shift+Tab, gestures and
+  releases, and resets the details scroll on a selection; the panel adds its
+  keys around it. Setters are silent: a programmatic row change resets
+  `Details.Scroll` itself. `ReserveField` keeps the filter while buttons fold
+  into More. Tests: `log_viewer_panel_test.go`.
+- **A multi-choice menu is a `containers.ChecklistSelector`** (gossms
+  `4152edc`; Select Files...): `ChecklistStaged` ticks a draft seeded on each
+  showing, and only its last entry commits. It opens at `ToolRow.MenuAnchor`
+  through its own `Show`, the one exception to `ShowMenu`.
+- **A panel whose views share one rect is a `containers.Panes`**
+  (Topology, `topology_panes.go`): each view is a stop whose `Bounds` is
+  empty while hidden, which keeps it out of the focus and the hit test but
+  not out of the releases. Chrome goes between `Intercept` and `Dispatch`,
+  and a press it consumed is `Claim`ed, or its held repeats press the view it
+  just opened. Tests: `topology_input_test.go`.
+- **An asynchronous reading waits for the gesture and any popup to end**
+  (gossms `91a6135`, `3ae4024`): `ReplicationDashboard.apply` asks
+  `regions.InteractionBusy()`, `TopologyDashboard.receive` `panes.Held()` and
+  `OverlayActive()`, `LogViewer.receiveFollow` its `held` flag and
+  `OverlayActive()`; the event that ends them installs it. A grid's new rows
+  end a splitter drag and close its cell menu and Show Value.
+- **A toolbar selector is a `containers.ChoiceSelector`** (gossms
+  `20534d0`; `top_queries_panel_choices.go`, Activity Monitor's rates): bound
+  to a value, not an index, rebuilt with `Button` before each draw, and
+  invalidated when the panel is left or closed so an open menu chooses
+  nothing after it.
 - **Grids sort natively** (tuikit `SetView`/`SetSortedView`, gossms
   `e87fac0`, `538d479`). The grid owns the header toggle, the cell menu's
   Sort items (before the host's `OnMenuItems`) and the permutation; the

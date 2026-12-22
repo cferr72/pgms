@@ -4,9 +4,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgmo"
 	"github.com/radix29/tuikit/charts"
+	"github.com/radix29/tuikit/theme"
 )
 
 // top_queries_history.go is the Top Queries panel's interval view: what
@@ -270,6 +270,10 @@ func (d tqSeries) empty() bool { return len(d.series) == 0 }
 
 // chart is the plot for this data.
 func (d tqSeries) chart() charts.HistoryChart {
+	// The colour follows the live palette without rebuilding (gossms 2f6a416).
+	for i := range d.series {
+		d.series[i].Color = theme.Active().ChartCyan
+	}
 	label := ""
 	if !d.newest.IsZero() {
 		label = d.newest.Format("01-02 15:04")
@@ -286,7 +290,7 @@ const tqSeriesBuckets = 60
 // value is o's of the counters it gathered — so a mean is the buckets'
 // total over its calls, not a sum of means. Pure memory: the readings were
 // taken while the panel was open.
-func (h *tqHistory) series(st *pgmo.StatementStats, o tqOrder, back time.Duration, color tcell.Color) tqSeries {
+func (h *tqHistory) series(st *pgmo.StatementStats, o tqOrder, back time.Duration) tqSeries {
 	out := tqSeries{queryID: st.QueryID}
 	k, ok := tqKeyOf(st)
 	cur := h.latest()
@@ -330,7 +334,7 @@ func (h *tqHistory) series(st *pgmo.StatementStats, o tqOrder, back time.Duratio
 	for i, c := range buckets {
 		vals[i] = o.value(c.stats(st))
 	}
-	out.series = []charts.Series{{Label: o.label, Short: "1", Color: color, Values: vals}}
+	out.series = []charts.Series{{Label: o.label, Short: "1", Values: vals}}
 	out.interval, out.newest = width, cur.at
 	return out
 }

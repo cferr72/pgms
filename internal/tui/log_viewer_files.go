@@ -9,6 +9,7 @@ import (
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/maintenance"
+	"github.com/radix29/tuikit/containers"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/layout"
 )
@@ -83,12 +84,7 @@ func (lv *LogViewer) showLogFileMenu() {
 	}
 	items = append(items,
 		controls.MenuItem{Divider: true},
-		controls.MenuItem{Label: "Select Files...", Action: func() {
-			// Seeded here, not in logFileChecklist, which every tick's refresh
-			// re-enters: seeding there would undo the tick that called it.
-			lv.pending = slices.Clone(lv.sel)
-			lv.showLogFileChecklist()
-		}})
+		controls.MenuItem{Label: "Select Files...", Action: lv.showLogFileChecklist})
 	lv.popMenu(logToolFile, items)
 }
 
@@ -107,59 +103,66 @@ func (lv *LogViewer) logFileLabel(f *pgmo.LogFile) string {
 
 // showLogFileChecklist pops the multi-file picker: one tickable row per file
 // of the format, then Select All / Clear, then the entry that reads the
-// ticked set. Toggles edit pending, so dismissing the menu leaves the grid
+// ticked set. Toggles edit a draft, so dismissing the menu leaves the grid
 // describing the files it actually holds.
 func (lv *LogViewer) showLogFileChecklist() {
-	lv.popMenu(logToolFile, lv.logFileChecklist())
-	lv.app.contextMenu.SetRefresh(lv.logFileChecklist)
+	lv.filesChecklist.SetConfig(containers.ChecklistConfig[string]{
+		Values:        lv.checklistFiles,
+		Label:         lv.checklistFileLabel,
+		Mode:          containers.ChecklistStaged,
+		Seed:          func() []string { return lv.sel },
+		Commit:        lv.ShowFiles,
+		CommitLabel:   checklistApplyLabel,
+		CommitEnabled: func(names []string) bool { return len(names) > 0 },
+		CommitReason:  func([]string) string { return "tick at least one file" },
+		Extra: func() []controls.MenuItem {
+			return []controls.MenuItem{
+				{Divider: true},
+				{Label: "Select All", KeepOpen: true, Action: func() { lv.filesChecklist.SetDraft(lv.checklistFiles()) }},
+				{Label: "Clear", KeepOpen: true, Action: lv.filesChecklist.ClearDraft},
+				{Divider: true},
+			}
+		},
+		Empty: func() []controls.MenuItem {
+			return []controls.MenuItem{{Label: "(log list not loaded — Refresh)", Action: lv.Refresh}}
+		},
+	})
+	x, y := lv.Tools.MenuAnchor(logToolFile, lv.Bounds())
+	if err := lv.filesChecklist.Show(lv.app.contextMenu, x, y); err != nil {
+		lv.app.setStatus(err.Error())
+	}
 }
 
-// logFileChecklist builds showLogFileChecklist's rows from pending, as each
-// tick's refresh rebuilds them.
-func (lv *LogViewer) logFileChecklist() []controls.MenuItem {
+// checklistFiles are the names of the listed files of the format on screen.
+func (lv *LogViewer) checklistFiles() []string {
 	files := lv.formatFiles()
-	if len(files) == 0 {
-		return []controls.MenuItem{{Label: "(log list not loaded — Refresh)", Action: lv.Refresh}}
-	}
-	all := make([]string, 0, len(files))
+	names := make([]string, 0, len(files))
 	for _, f := range files {
-		all = append(all, f.Name)
+		names = append(names, f.Name)
 	}
-	items := controls.CheckItems(files,
-		func(f *pgmo.LogFile) bool { return slices.Contains(lv.pending, f.Name) },
-		lv.logFileLabel,
-		func(f *pgmo.LogFile) {
-			if j := slices.Index(lv.pending, f.Name); j >= 0 {
-				lv.pending = slices.Delete(lv.pending, j, j+1)
-			} else {
-				lv.pending = append(lv.pending, f.Name)
-			}
-		})
-	return append(items,
-		controls.MenuItem{Divider: true},
-		controls.MenuItem{Label: "Select All", KeepOpen: true, Action: func() { lv.pending = all }},
-		controls.MenuItem{Label: "Clear", KeepOpen: true, Action: func() { lv.pending = nil }},
-		controls.MenuItem{Divider: true},
-		controls.MenuItem{
-			Label:   lv.checklistApplyLabel(),
-			Enabled: func() bool { return len(lv.pending) > 0 },
-			Note:    "tick at least one file",
-			Action:  func() { lv.ShowFiles(lv.pending) },
-		})
+	return names
+}
+
+// checklistFileLabel labels a file by name, as the file selector does.
+func (lv *LogViewer) checklistFileLabel(name string) string {
+	if f := logFileNamed(lv.files, name); f != nil {
+		return lv.logFileLabel(f)
+	}
+	return name
 }
 
 // checklistApplyLabel names what the checklist's last entry will read, so the
 // count is visible before the menu closes.
-func (lv *LogViewer) checklistApplyLabel() string {
-	if len(lv.pending) == 1 {
-		return "Read " + lv.pending[0]
+func checklistApplyLabel(names []string) string {
+	if len(names) == 1 {
+		return "Read " + names[0]
 	}
-	return fmt.Sprintf("Read %d files", len(lv.pending))
+	return fmt.Sprintf("Read %d files", len(names))
 }
 
 // popMenu shows items as tool i's menu (ToolRow.ShowMenu).
 func (lv *LogViewer) popMenu(i int, items []controls.MenuItem) {
-	lv.tools.ShowMenu(lv.app.contextMenu, i, lv.rect, items)
+	lv.Tools.ShowMenu(lv.app.contextMenu, i, lv.Bounds(), items)
 }
 
 // export writes the entries currently shown (the filtered set, not the whole
