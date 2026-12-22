@@ -179,12 +179,11 @@ pgms/
 │       ├── app_panel_close.go # closing a panel (Disposable, memory reclaim), Ctrl+W and requestQuit with their open-transaction and unsaved-text prompts
 │       ├── app_query_actions.go # query panels from the App: New Query, connectForQueryPanel/dialQueryPanel (own RoleQuery connection + session), File > Save/Save As (writeQueryFile, the file's own encoding and line ends), the Query menu, toolbar buttons, confirmOpenTransaction
 │       ├── app_saves.go     # config.json saves off the UI goroutine (saveConfig, one job at a time) and FlushSaves after the loop
-│       ├── backup_common.go # what the Backup, Restore and Globals dialogs share: form rows (server, path and buttons, two fields on a line), the wrapped status line, the progress view's wording, the throttle on a client tool's progress lines, recording a backup that succeeded in the local history and the folder a generated destination goes in
+│       ├── backup_common.go # what the Backup, Restore and Globals dialogs share: form rows (server, path and buttons, two fields on a line), the status line and progress view's wording, the throttle on a client tool's progress lines, recording a backup that succeeded in the local history and the folder a generated destination goes in
 │       ├── backup_history_dialog.go # Backup History (P13.6): the backups pgMS ran, from the local history — a database's View Backup History (Restore... opens Restore Database on one) and the Restore dialog's History (every cluster's archives; Restore... fills the form)
 │       ├── backup_dialog.go # Back Up Database... (a database, the Databases folder): gossms's form over the local pg_dump — database, format, jobs, contents, compression, destination, schema/table patterns; the client found async
-│       ├── backup_dialog_actions.go # the Backup dialog's Browse, Validate (the pg_dump command line), Start (destination check, overwrite prompt) and the run as a Background Task
-│       ├── backup_dialog_draw.go # the Backup dialog's form with its status line, and progress view
-│       ├── backup_dialog_input.go # the Backup dialog's keys and mouse: the form's (FormDialog), the progress view's buttons
+│       ├── backup_dialog_actions.go # the Backup dialog's Browse, Validate (the pg_dump command line), Start (destination check, overwrite prompt), the run as a Background Task and its progress view
+│       ├── backup_dialog_input.go # the Backup dialog's keys and mouse: FormDialog's, then the format's rules
 │       ├── cell_value.go    # Show Value by column type OID: json/jsonb pretty-printed and xml in a highlighted value panel, a bytea picture in a PicturePanel, text sniffed by shape; setLanguage (format.Language → highlighter)
 │       ├── clipboard.go     # Copy/Cut/Paste/Select All over the active target (dialog field or panel host), the text-field right-click menu
 │       ├── completion_candidates.go # IntelliSense's popup rows: relations, schemas, routines, types, columns, references (pgsql.QuoteIdent on every insert), nameMatch, sortItems, softenExactMatches
@@ -219,7 +218,7 @@ pgms/
 │       ├── detail_browser_table_summary.go # what the composite Table Details shows above its folder tabs: owner, column count, partitioning, estimated live and dead rows, sizes, last vacuum and analyze
 │       ├── detail_browser_tabs.go # a composite object view's folder tabs (gossms 8953d7ef): the node's folders as a controls.TabGroup under the splitter, sharing the one embedded browser that lists the active tab (setFolderTabs, detailTabsRect, layoutDetailTabs)
 │       ├── detail_browser_view_summary.go # what the composite View Details shows above its folder tabs: a view's or materialized view's CREATE statement alone (pgmo ScriptViewDefinition)
-│       ├── dialog_common.go # what dialogs share: the focusable alias, a progress view's Hide/Cancel/Close buttons
+│       ├── dialog_common.go # the focusable alias
 │       ├── dialog_stack.go  # Dialog: alias of tuikit's dialogs.Dialog, the shape App.modals holds
 │       ├── emergency_save.go # unsaved query text to config.RecoveredDir on a UI-goroutine panic (EmergencySave) or SIGHUP/SIGTERM (SaveOnSignal)
 │       ├── explorer_drag.go # the node drag toward a query editor: isDraggableNode, explorerDragText (D14 quoting, schema objects qualified), dropExplorerNode (inserts at the drop point in the query editor), the ghost
@@ -307,9 +306,9 @@ pgms/
 │       ├── topology_tree.go # Builds a cycle-safe display hierarchy from discovered relationships without changing discovery or correlation
 │       ├── replication_props.go # read-only Publication Properties (General, Tables, Filter Rows, Published Tables) and Subscription Properties (General, Tables with sync state), W11
 │       ├── restore_dialog.go # Restore Database... (a database, the Databases folder): gossms's dialog over the local pg_restore — archive file, target database, --create/--clean/--if-exists, single transaction, jobs, no-owner/no-privileges; the client found async, the rules that grey what pg_restore refuses
-│       ├── restore_dialog_actions.go # the Restore dialog's Browse (a folder's toc.dat), History (the local backup history), Validate (the pg_restore command line), Analyze (pg_restore --list), Start (planRestore: the archive and the server's databases checked, an existing target typed-confirmed, a missing one created) and the run as a Background Task with a percentage over the archive's entries
-│       ├── restore_dialog_draw.go # the Restore dialog's form with its status line, Backup Information view (header, entries by kind) and progress view
-│       ├── restore_dialog_input.go # the Restore dialog's keys and mouse: the form's (FormDialog), the other views' buttons
+│       ├── restore_dialog_actions.go # the Restore dialog's Browse (a folder's toc.dat), History (the local backup history), Validate (the pg_restore command line), Analyze (pg_restore --list), Start (planRestore: the archive and the server's databases checked, an existing target typed-confirmed, a missing one created) and the run as a Background Task with a percentage over the archive's entries, and its progress view
+│       ├── restore_dialog_draw.go # the Restore dialog's Draw and Backup Information view (header, entries by kind)
+│       ├── restore_dialog_input.go # the Restore dialog's keys and mouse: FormDialog's, the inspect view's buttons
 │       ├── role_membership.go # Role Properties' Member Of and Members pages: a toggle grid of Granted/Admin (+ Inherit/Set on 16+) per other role, one GRANT or REVOKE per change
 │       ├── role_props.go    # Role Properties: General (attributes, connection limit, password and its expiry), the membership pages, Parameters, Comment
 │       ├── routine_props.go # Function and Procedure Properties: General (owner; a procedure's SECURITY DEFINER), a function's Options (ALTER FUNCTION's attributes), Parameters (SET clauses), Definition (read-only), Privileges (EXECUTE), Comment; the overload found by argument types (routineKey)

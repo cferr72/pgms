@@ -69,18 +69,22 @@ Added as code lands.
   `dialogs.FieldRing`. Tests: `profile_dialog_test.go`,
   `filter_dialog_test.go`, `options_dialog_test.go`.
 - **Back Up, Restore and Back Up Globals are `propsheet.FormDialog`s whose
-  other views replace the form in place** (gossms `daa66e5`, `ff03fe5`).
+  other views replace the form in place** (gossms `daa66e5`, `ff03fe5`, `6b9d703`).
   Rows come from `backup_common.go` (`serverRow`, `pathRow`, `besideRow`,
-  `fieldRows`); the status is drawn by `drawFormStatus` in the `FooterRows`
-  reserved for it. The form's rows and `FooterRows` fill an 80×24 terminal
+  `fieldRows`); the status is `FormDialog.StatusFrame` (`formStatus`), wrapped into
+  the `StatusRows` reserved for it. The form's rows and `StatusRows` fill an 80×24 terminal
   exactly: a new row must take one from the status or a blank. Choices are
   `BindDropDown` values: read `format()`/`contents()`, never a row index.
-  Leaving the form goes through `CancelMouseDrag`, `Form.Focus(false)` and a
-  new `ButtonGroup` (Restore's `setMode`), and a release still reaches
-  `FormDialog.HandleMouse`, so the press that started the run cannot press a
-  button of the next view. A progress view calls `syncProgressButtons`
-  before each draw, key and mouse event: Cancel is gone once the task is
-  done. Tests: `backup_forms_test.go`, `dialog_common_test.go`.
+  A progress view is `ShowTaskProgress(dialogs.NewTaskProgress(…))`, called
+  while the dialog is visible: FormDialog then owns its drawing, keys, mouse
+  and Hide/Cancel/Close, retires the press that started the run, answers no
+  clipboard target, and gives the form's footer back on `Hide`. The dialog
+  supplies the header and `taskProgressMessage`, whose `done` closure reads
+  the run's own result, not a dialog field a later showing resets. Input
+  handlers pass everything to FormDialog, so the rules applied after it
+  (`syncForm`, `applyRules`) return at once outside the form's mode.
+  Restore's inspect view is still its own: `setMode` retires the form's input
+  and a release still reaches `FormDialog.HandleMouse`. Tests: `backup_forms_test.go`, `dialog_common_test.go`.
 - **Properties selection, filtering and action feedback are tuikit's**
   (gossms `e1cd025`, `8ed17f1`). A selected-record readout is
   `StaticBlock.BindGrid`; a filtered list is a `FilterGrid` over pointers or
@@ -284,6 +288,18 @@ Added as code lands.
   Explorer's Shift+F10, Menu key and Ctrl+Space in `ObjectExplorer.HandleKey`
   (`hoverFirstItem`, the tree's opener being shared with the right-click).
   A new keyboard opener follows suit.
+- **A palette role is drawn through its helper, on the thing it names**
+  (gossms `da2c5ca`): Classic and Norton split roles the other themes draw
+  alike, so a mistake shows only there. A right-click menu calls
+  `ContextMenu.MarkContext()` after `Show`; drop-downs, choice lists and a
+  panel editor's own clipboard menu stay unmarked, so the dialog and log
+  filter callers of `showClipboardMenu` mark it themselves. A form inside a
+  panel calls `SetPane(true)`; the bar between two panes of one document
+  `SetInner(true)`; a hand-drawn scrollbar uses `StyleScrollThumb`, a view
+  with no panel ground `StyleContent`, a heading of our own
+  `StyleTitleWeight`. `StyleActiveBorder` is a window frame's: a selected
+  tile takes only its foreground. Iterate all six palettes in a style test.
+  Tests: `theme_roles_test.go`, `TestPlanDrawsInTheHostRoles`.
 - **Midnight Commander's look in Details is the palette's, never a theme
   name check** (gossms `8032d32`, `a894673`). `GridShowParentRow` draws
   `/..` for a grid with `OnParentClick` (Details' top grid only: a

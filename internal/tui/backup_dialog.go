@@ -89,15 +89,6 @@ type BackupDialog struct {
 
 	// now stamps the generated destination; nil is time.Now.
 	now func() time.Time
-
-	// task is the running (or finished) backup the progress view renders,
-	// its display strings frozen at start; taskResult is its result once it
-	// succeeded.
-	task       *Task
-	taskDB     string
-	taskFormat string
-	taskDest   string
-	taskResult *dump.DumpResult
 }
 
 // BackupDialog modes: the option form, then the progress view once the
@@ -173,14 +164,14 @@ func backupLabel(s string) string {
 func NewBackupDialog(app *App) *BackupDialog {
 	d := &BackupDialog{app: app, findPgDump: findPgDump, runDump: runDump}
 	d.FormDialog = propsheet.NewFormDialog("Back Up Database", backupDialogW, backupDialogH, propsheet.NewForm(), nil)
-	d.FooterRows = backupStatusRows
+	d.StatusRows = backupStatusRows
+	d.StatusFrame = func() widgets.StateFrame { return formStatus(d.status, d.statusErr) }
 	d.OnCancel = d.Hide
 	d.setFormButtons()
 	return d
 }
 
-// setFormButtons puts the form's buttons in the footer, in place of a
-// progress view's. Start Backup is Enter's from a field.
+// setFormButtons puts the form's buttons in the footer. Start Backup is Enter's from a field.
 func (d *BackupDialog) setFormButtons() {
 	group := widgets.NewButtonGroup([]widgets.ButtonAction{
 		{ID: "start", Label: "Start Backup", Run: d.startBackup},
@@ -211,7 +202,6 @@ func (d *BackupDialog) show(sc *db.ServerConn, dbName string) {
 	d.sc = sc
 	d.mode = backupModeForm
 	d.setFormButtons()
-	d.task, d.taskResult = nil, nil
 	d.pgDump, d.toolErr = nil, nil
 	d.confirmedDest = ""
 	d.SetTitle("Back Up Database")
@@ -469,24 +459,6 @@ func runDump(ctx context.Context, c *dump.Client, sc *db.ServerConn, dbName stri
 		return nil, err
 	}
 	return c.Dump(ctx, co, sc.Server.Version(), dbName, o)
-}
-
-// FocusClipboardTargetAt implements core.ClipboardFocuser: a right-click on
-// one of the form's text fields focuses it. The progress view has none.
-func (d *BackupDialog) FocusClipboardTargetAt(x, y int) bool {
-	if d.mode != backupModeForm {
-		return false
-	}
-	return d.FormDialog.FocusClipboardTargetAt(x, y)
-}
-
-// FocusedClipboardTarget implements core.ClipboardHost: the focused text
-// field of the form; nil in the progress view.
-func (d *BackupDialog) FocusedClipboardTarget() core.ClipboardTarget {
-	if d.mode != backupModeForm {
-		return nil
-	}
-	return d.FormDialog.FocusedClipboardTarget()
 }
 
 // backupRepair finishes a task whose run panicked (safegoRepair): only

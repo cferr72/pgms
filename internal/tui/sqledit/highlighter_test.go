@@ -382,3 +382,102 @@ func TestSQLHighlighterStylesPerKind(t *testing.T) {
 		}
 	}
 }
+
+// runStyleAt is the style of the run covering rune col of line, under hl, and
+// whether any run covers it.
+func runStyleAt(hl editor.Highlighter, line string, col int) (tcell.Style, bool) {
+	for _, r := range hl(docOf(runesOf(line)), 0) {
+		if col >= r.Start && col < r.Start+r.Len {
+			return r.Style, true
+		}
+	}
+	return tcell.StyleDefault, false
+}
+
+// Classic colours punctuation and the logical operator words, PostgreSQL's own
+// among them, as operators in regular weight. Default, whose EditorOperator is
+// Text, colours no punctuation and keeps those words bold keywords.
+func TestSQLHighlighterOperatorRole(t *testing.T) {
+	const line = "SELECT f(a) FROM t NATURAL JOIN u WHERE a = 1 AND b ILIKE c::text OR d ISNULL;"
+	classic, def := Highlighter(&theme.Classic), Highlighter(&theme.Default)
+	op := theme.On(theme.Classic.EditorBg, theme.Classic.EditorOperator)
+	for _, w := range []string{"(", "=", "::", ";"} {
+		if got, ok := runStyleAt(classic, line, strings.Index(line, w)); !ok || got != op {
+			t.Errorf("Classic %q: style = %v (run %v), want the operator's", w, got, ok)
+		}
+		if st, ok := runStyleAt(def, line, strings.Index(line, w)); ok {
+			t.Errorf("Default colours %q (%v), want plain text as before", w, st)
+		}
+	}
+	kw := theme.On(theme.Default.EditorBg, theme.Default.EditorKeyword).Bold(true)
+	for _, w := range []string{"NATURAL", "JOIN", "AND", "ILIKE", "OR", "ISNULL"} {
+		col := strings.Index(line, " "+w) + 1
+		if got, _ := runStyleAt(classic, line, col); got != op {
+			t.Errorf("Classic %s: style = %v, want the operator's", w, got)
+		}
+		if got, _ := runStyleAt(def, line, col); got != kw {
+			t.Errorf("Default %s: style = %v, want the bold keyword's as before", w, got)
+		}
+	}
+	if got, _ := runStyleAt(classic, line, 0); got != theme.On(theme.Classic.EditorBg, theme.Classic.EditorKeyword) {
+		t.Errorf("Classic SELECT: style = %v, want the keyword's in regular weight", got)
+	}
+}
+
+// An aggregate or window function takes EditorSystemFunction; a keyword that
+// is also a function (coalesce) stays a keyword. An unset role falls back to
+// the keyword's colour.
+func TestSQLHighlighterSystemFunctionRole(t *testing.T) {
+	const line = "SELECT count(*), row_number() OVER (), coalesce(a, 1)"
+	unset := theme.Classic
+	unset.EditorSystemFunction = tcell.ColorDefault
+	for _, tc := range []struct {
+		name string
+		p    *theme.Palette
+		fn   tcell.Color
+		bold bool
+	}{
+		{"Classic", &theme.Classic, theme.Classic.EditorSystemFunction, false},
+		{"Default", &theme.Default, theme.Default.EditorKeyword, true},
+		{"unset", &unset, theme.Classic.EditorKeyword, false},
+	} {
+		hl := Highlighter(tc.p)
+		for _, w := range []string{"count", "row_number"} {
+			if got, _ := runStyleAt(hl, line, strings.Index(line, w)); got != theme.On(tc.p.EditorBg, tc.fn).Bold(tc.bold) {
+				t.Errorf("%s %s: style = %v, want %v bold %v", tc.name, w, got, tc.fn, tc.bold)
+			}
+		}
+		if got, _ := runStyleAt(hl, line, strings.Index(line, "coalesce")); got.GetForeground() != tc.p.EditorKeyword {
+			t.Errorf("%s coalesce: style = %v, want the keyword's", tc.name, got)
+		}
+	}
+}
+
+// Classic colours the schema, the dot and the name of a pg_catalog or
+// information_schema object, whatever the name is otherwise, quoted included;
+// never a user schema's, nor a schema's name standing alone.
+func TestSQLHighlighterSystemObjects(t *testing.T) {
+	const line = `SELECT pg_catalog.count(*), a::PG_CATALOG."char" FROM information_schema.tables, app.orders, pg_catalog WHERE a = pg_catalog`
+	classic, def := Highlighter(&theme.Classic), Highlighter(&theme.Default)
+	sys := theme.On(theme.Classic.EditorBg, theme.Classic.EditorSystemObject)
+	for _, w := range []string{"pg_catalog.", ".count", "count", "PG_CATALOG", `."char"`, `"char"`, "information_schema", ".tables", "tables"} {
+		if got, ok := runStyleAt(classic, line, strings.Index(line, w)); !ok || got != sys {
+			t.Errorf("Classic %q: style = %v (run %v), want the system object's", w, got, ok)
+		}
+	}
+	for _, col := range []int{strings.Index(line, "(*"), strings.Index(line, "app"), strings.Index(line, ".orders"),
+		strings.Index(line, "orders"), strings.Index(line, "pg_catalog WHERE"), strings.LastIndex(line, "pg_catalog")} {
+		if got, _ := runStyleAt(classic, line, col); got == sys {
+			t.Errorf("Classic colours %q as a system object", line[col:])
+		}
+	}
+	kw := theme.On(theme.Default.EditorBg, theme.Default.EditorKeyword).Bold(true)
+	if got, _ := runStyleAt(def, line, strings.Index(line, "count")); got != kw {
+		t.Errorf("Default count: style = %v, want the bold keyword's as before", got)
+	}
+	for _, w := range []string{"pg_catalog.", ".count", `"char"`, "information_schema"} {
+		if st, ok := runStyleAt(def, line, strings.Index(line, w)); ok {
+			t.Errorf("Default colours %q (%v), want plain text as before", w, st)
+		}
+	}
+}

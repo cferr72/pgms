@@ -103,8 +103,7 @@ func (v *PlanView) drawGraphCanvas(s tcell.Screen) {
 		v.drawTile(edges, t, pal)
 	}
 	sbStyle := tcell.StyleDefault.Background(pal.PanelBg).Foreground(pal.Border)
-	sbThumb := tcell.StyleDefault.Background(pal.BorderActive).Foreground(pal.BorderActive)
-	vp.DrawScrollbars(s, sbStyle, sbThumb)
+	vp.DrawScrollbars(s, sbStyle, theme.StyleScrollThumb())
 }
 
 // drawTile renders one node's card. s clips to the canvas (drawGraphCanvas),
@@ -125,7 +124,8 @@ func (v *PlanView) drawTile(s tcell.Screen, t tile, pal *theme.Palette) {
 	textStyle := tcell.StyleDefault.Background(pal.PanelBg).Foreground(pal.Text)
 	switch {
 	case selected:
-		borderStyle = theme.StyleActiveBorder()
+		// The active frame's line on the canvas ground, not the window frame's.
+		borderStyle = borderStyle.Foreground(theme.StyleActiveBorder().GetForeground())
 	case costAtLeast(share, expensiveCostThreshold):
 		borderStyle = tcell.StyleDefault.Background(pal.PanelBg).Foreground(pal.Error)
 	case len(t.node.Warnings) > 0:

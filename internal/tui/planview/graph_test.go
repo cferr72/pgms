@@ -655,3 +655,65 @@ func TestScrollbarTracksBesideBordersAreShaded(t *testing.T) {
 		t.Errorf("tree vertical track = %q, want ░", got)
 	}
 }
+
+// Classic gives scrollbar thumbs, window frames, panel forms and right-click
+// menus colours of their own: the plan's thumbs take the thumb's, a selected
+// tile's border the active line on the canvas ground, Node Properties the
+// panel form's, and the view's own operator menu the context menu's.
+func TestPlanDrawsInTheHostRoles(t *testing.T) {
+	saved := *theme.Active()
+	defer theme.SetPalette(saved)
+	theme.SetPalette(theme.Classic)
+	thumbs := func(s *tuikittest.Screen, r core.Rect) int {
+		n := 0
+		for y := r.Y; y < r.Bottom(); y++ {
+			for x := r.X; x < r.Right(); x++ {
+				if s.StyleAt(x, y) == theme.StyleScrollThumb() {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	for _, tab := range []Tab{TabPlan, TabTree} {
+		v := New()
+		v.SetBounds(0, 0, 40, 9)
+		v.SetPlan(loadTestPlan(t))
+		v.setActiveTab(tab)
+		s := tuikittest.NewScreen(40, 9)
+		v.Draw(s)
+		if thumbs(s, v.operators.surfaceRect) == 0 {
+			t.Errorf("tab %v: no thumb in the scrollbar role", tab)
+		}
+	}
+
+	v := newGraphTabView(t)
+	s := tuikittest.NewScreen(160, 40)
+	v.Draw(s)
+	x, y, ok := s.Find("╔")
+	if !ok {
+		t.Fatal("no selected tile")
+	}
+	if got, want := s.StyleAt(x, y), theme.On(theme.Classic.PanelBg, theme.StyleActiveBorder().GetForeground()); got != want {
+		t.Errorf("selected border = %v, want %v", got, want)
+	}
+	v.OnCopyRequest = func(string) {}
+	v.openOperatorMenu(2, 2)
+	menu := tuikittest.NewScreen(160, 40)
+	v.menu.DrawOverlay(menu)
+	if x, y, ok = menu.Find("┌"); !ok {
+		t.Fatal("no operator menu")
+	}
+	if got := menu.StyleAt(x, y); got != theme.StyleContextMenuBorder() {
+		t.Errorf("operator menu frame = %v, want %v", got, theme.StyleContextMenuBorder())
+	}
+
+	theme.SetPalette(theme.Norton)
+	v = newGraphTabView(t)
+	v.Draw(s)
+	d := v.operators.details.Bounds()
+	if got := s.StyleAt(d.X, d.Y); got.GetBackground() != theme.StylePropertyPane().GetBackground() ||
+		theme.StylePropertyPane().GetBackground() == theme.StyleDialog().GetBackground() {
+		t.Errorf("Node Properties ground = %v, want the panel form's %v", got, theme.StylePropertyPane())
+	}
+}

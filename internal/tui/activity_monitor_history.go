@@ -9,6 +9,7 @@ import (
 	"github.com/radix29/pgms/internal/activity"
 	"github.com/radix29/pgms/internal/tui/dashboard"
 	"github.com/radix29/tuikit/charts"
+	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/theme"
 )
 
@@ -27,7 +28,7 @@ func chartColors() (cyan, green, yellow, blue, red, purple, neutral tcell.Color)
 // tell them apart.
 func waitColors() []tcell.Color {
 	cyan, green, yellow, blue, red, purple, neutral := chartColors()
-	grid := theme.Active().ChartGrid
+	other := otherWaitColor(green, neutral)
 	return []tcell.Color{
 		green,   // CPU
 		purple,  // LWLock
@@ -37,9 +38,29 @@ func waitColors() []tcell.Color {
 		cyan,    // BufferPin
 		neutral, // Client
 		neutral, // Timeout
-		grid,    // Extension
-		grid,    // Other
+		other,   // Extension
+		other,   // Other
 	}
+}
+
+// otherWaitColor is the grid colour, unless the palette's grid is as green as
+// the CPU series (Classic's Activity Monitor grid), where it falls back to the
+// neutral half-blended into the plot.
+func otherWaitColor(green, neutral tcell.Color) tcell.Color {
+	p := theme.Active()
+	gr, gg, gb := p.ChartGrid.RGB()
+	cr, cg, cb := green.RGB()
+	if d := max(abs32(gr-cr), abs32(gg-cg), abs32(gb-cb)); d < 64 {
+		return core.BlendColor(neutral, p.ChartPlotBg, 1, 2)
+	}
+	return p.ChartGrid
+}
+
+func abs32(v int32) int32 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // waitShorts are the categories' labels under a Sample column, which has

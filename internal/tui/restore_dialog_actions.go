@@ -15,6 +15,7 @@ import (
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/dump"
+	"github.com/radix29/tuikit/dialogs"
 )
 
 // browseFile opens the file dialog on this machine's filesystem —
@@ -338,10 +339,8 @@ func (d *RestoreDialog) beginRestore(p restorePlan) {
 	// Parented on the connection, so a disconnect cancels it.
 	task, ctx := a.tasks.Start(sc.Server.Context(), "Restore "+p.target)
 	task.Progress, task.Message = -1, "Starting "+c.String()+"..."
-	d.task, d.taskResult = task, nil
-	d.taskTarget, d.taskSource = p.target, p.source
-	d.setMode(restoreModeProgress)
-	d.SetTitle("Restore Database - Progress")
+	var result *dump.RestoreResult // read and set on the UI goroutine
+	d.showProgress(task, p.target, p.source, func() string { return restoreDoneMessage(result) })
 
 	a.safegoRepair("the restore", a.backupRepair(task), func() {
 		var res *dump.RestoreResult
@@ -371,9 +370,7 @@ func (d *RestoreDialog) beginRestore(p restorePlan) {
 			prog.stop()
 		}
 		a.postAndWake(func() {
-			if d.task == task && err == nil {
-				d.taskResult = res
-			}
+			result = res
 			if p.createFirst || p.o.Create {
 				// A database created, kept even when the restore then failed.
 				a.explorer.ReloadFolders(sc, folderOf("", NodeDatabases, NodeTemplateDatabases))
@@ -383,12 +380,24 @@ func (d *RestoreDialog) beginRestore(p restorePlan) {
 	})
 }
 
-// restoreDoneMessage is the progress view's success line, with
+// showProgress replaces the form or the inspect view with task's progress
+// view until the dialog is hidden; done words its success.
+func (d *RestoreDialog) showProgress(task *Task, target, source string, done func() string) {
+	d.abandonLoads() // an Analyze still reading has no view to come back to
+	d.mode = restoreModeProgress
+	d.SetTitle("Restore Database - Progress")
+	d.ShowTaskProgress(dialogs.NewTaskProgress(task, dialogs.TaskProgressView{
+		Header:  []string{"Database : " + target, "Source   : " + source},
+		Message: taskProgressMessage("Restore", done),
+	}, restoreCancelLabel))
+}
+
+// restoreDoneMessage is a finished restore's success message, with
 // pg_restore's warnings when it gave any.
-func (d *RestoreDialog) restoreDoneMessage(t *Task) string {
+func restoreDoneMessage(r *dump.RestoreResult) string {
 	msg := "Restore completed successfully."
-	if r := d.taskResult; r != nil && t == d.task && len(r.Warnings) > 0 {
-		msg += fmt.Sprintf(" %d warning(s): %s", len(r.Warnings), strings.Join(r.Warnings, " "))
+	if r != nil {
+		msg += warningsNote(r.Warnings)
 	}
 	return msg
 }

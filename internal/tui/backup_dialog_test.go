@@ -15,6 +15,7 @@ import (
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/dump"
+	"github.com/radix29/tuikit/theme"
 )
 
 // Back Up Database (P13.3, gossms backup_dialog.go over pg_dump): the menu
@@ -188,16 +189,16 @@ func TestBackupStartRunsATask(t *testing.T) {
 	d.contentsChoice.Select(dump.ContentsSchema)
 	d.fExTables.SetValue("*.log_*, audit.big")
 	d.startBackup()
-	if d.mode != backupModeProgress || d.task == nil {
+	if d.mode != backupModeProgress || lastTask(a) == nil {
 		t.Fatalf("not in progress: %q", d.status)
 	}
-	drainUntil(t, a, func() bool { return d.task.Done }, "the backup")
+	drainUntil(t, a, func() bool { return lastTaskDone(a) }, "the backup")
 	if len(*runs) != 1 {
 		t.Fatalf("%d runs", len(*runs))
 	}
 	o := (*runs)[0]
 	if o.Format != dump.FormatDirectory || o.Jobs != 4 || o.Contents != dump.ContentsSchema ||
-		!slices.Equal(o.ExcludeTables, []string{"*.log_*", "audit.big"}) || o.Path != d.taskDest {
+		!slices.Equal(o.ExcludeTables, []string{"*.log_*", "audit.big"}) || o.Path != d.fDest.Value() {
 		t.Errorf("options %+v", o)
 	}
 	// The run is in the local history (P13.6), saved.
@@ -211,14 +212,14 @@ func TestBackupStartRunsATask(t *testing.T) {
 		r.Server == "" || r.Started.IsZero() || r.Finished.Before(r.Started) {
 		t.Errorf("history record %+v", r)
 	}
-	msg, isErr := taskProgressMessage("Backup", d.backupDoneMessage)(d.task)
-	if isErr || msg != "Backup completed successfully: 2.0 KB written. 1 warning(s): circular foreign keys" {
+	msg, style := progressMessage(t, d)
+	if style != theme.StyleDialog() || msg != "Backup completed successfully: 2.0 KB written. 1 warning(s): circular foreign keys" {
 		t.Errorf("done message %q", msg)
 	}
-	d.HandleKey(key(tcell.KeyEnter))
 	if got := d.ButtonGroup().Labels(); !slices.Equal(got, []string{"Close"}) {
 		t.Errorf("buttons %v", got)
 	}
+	d.HandleKey(key(tcell.KeyEnter))
 	if d.Visible() {
 		t.Error("Close left the dialog open")
 	}
@@ -232,8 +233,8 @@ func TestBackupFailureAndCancel(t *testing.T) {
 		return nil, errors.New("pg_dump 99.1: no matching schemas were found")
 	}
 	d.startBackup()
-	drainUntil(t, a, func() bool { return d.task.Done }, "the failed backup")
-	if msg, isErr := taskProgressMessage("Backup", d.backupDoneMessage)(d.task); !isErr ||
+	drainUntil(t, a, func() bool { return lastTaskDone(a) }, "the failed backup")
+	if msg, style := progressMessage(t, d); style != theme.StyleDialogError() ||
 		msg != "Failed: pg_dump 99.1: no matching schemas were found" {
 		t.Errorf("message %q", msg)
 	}
@@ -253,8 +254,8 @@ func TestBackupFailureAndCancel(t *testing.T) {
 	}
 	d.HandleKey(key(tcell.KeyRight))
 	d.HandleKey(key(tcell.KeyEnter))
-	drainUntil(t, a, func() bool { return d.task.Done }, "the cancelled backup")
-	if !d.task.Cancelled {
+	drainUntil(t, a, func() bool { return lastTaskDone(a) }, "the cancelled backup")
+	if !lastTask(a).Cancelled {
 		t.Error("not cancelled")
 	}
 	if got := config.Backups().All(); len(got) != 0 {
@@ -317,7 +318,7 @@ func TestBackupDestinationChecks(t *testing.T) {
 	if d.mode != backupModeProgress {
 		t.Errorf("a confirmed file was asked about again: %q", d.status)
 	}
-	drainUntil(t, a, func() bool { return d.task.Done }, "the backup")
+	drainUntil(t, a, func() bool { return lastTaskDone(a) }, "the backup")
 }
 
 // With no usable pg_dump the status says why, and Start says it again

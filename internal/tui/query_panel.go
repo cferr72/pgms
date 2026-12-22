@@ -230,6 +230,9 @@ func NewQueryPanel(app *App, title string) *QueryPanel {
 		splitter: layout.NewStackSplitter("─── Results ─── " + layout.ResizeHint),
 	}
 	results.SetStatusStyle(p.resultsStatusStyle)
+	// The document's own bar, not the gap between tool windows
+	// (theme.StyleInnerSplitter).
+	p.splitter.SetInner(true)
 	p.frame = layout.NewTitleFrame(queryPanelBody{p})
 	p.buildSessionTools()
 	p.editor.SetIndentWidth(app.cfg.IndentWidth)

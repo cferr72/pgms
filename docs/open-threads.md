@@ -219,6 +219,9 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   (P8.5c), the Settings folder and each setting (P8.5d), Rename / Move to
   Schema / Delete (P8.7a), a folder's New <object>... (P8.7b): New Query (P9)
   and Script As (P10) join in gossms's positions.
+- **The database the selection is in is not bold** (gossms `da2c5ca`,
+  `ObjectExplorer.selectedDB` and `TreeNode.Bold`): only the active query
+  tab's database is marked. Found in W44; no step names it.
 
 ## P8.3 Group by Schema: what waits for later phases
 

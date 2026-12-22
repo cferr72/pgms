@@ -155,4 +155,5 @@ func (a *App) showPlanContextMenu(x, y int, p layout.Panel, items ...controls.Me
 		a.compareWithItem(from, true),
 	)
 	a.contextMenu.Show(x, y, items)
+	a.contextMenu.MarkContext()
 }

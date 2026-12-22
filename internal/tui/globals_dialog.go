@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -66,11 +65,6 @@ type GlobalsDialog struct {
 
 	// now stamps the generated destination; nil is time.Now.
 	now func() time.Time
-
-	task         *Task
-	taskContents string
-	taskDest     string
-	taskResult   *dump.DumpResult
 }
 
 // The dialog's geometry.
@@ -104,7 +98,8 @@ const globalsSuperuserNote = "Only a superuser can read role passwords: they are
 func NewGlobalsDialog(app *App) *GlobalsDialog {
 	d := &GlobalsDialog{app: app, findPgDumpAll: findPgDumpAll, runGlobals: runGlobals}
 	d.FormDialog = propsheet.NewFormDialog("Back Up Globals", globalsDialogW, globalsDialogH, propsheet.NewForm(), nil)
-	d.FooterRows = backupStatusRows
+	d.StatusRows = backupStatusRows
+	d.StatusFrame = func() widgets.StateFrame { return formStatus(d.status, d.statusErr) }
 	d.OnCancel = d.Hide
 	d.setFormButtons()
 	return d
@@ -159,7 +154,6 @@ func (d *GlobalsDialog) show(sc *db.ServerConn) {
 	d.sc = sc
 	d.mode = backupModeForm
 	d.setFormButtons()
-	d.task, d.taskResult = nil, nil
 	d.pgDumpAll, d.toolErr = nil, nil
 	d.confirmedDest = ""
 	d.SetTitle("Back Up Globals")
@@ -249,6 +243,9 @@ func (d *GlobalsDialog) autoDest() string {
 // applyRules greys the passwords box for tablespaces alone, which have
 // none, and for a role that cannot read them.
 func (d *GlobalsDialog) applyRules() {
+	if d.mode != backupModeForm {
+		return
+	}
 	if d.mustOmitPasswords {
 		d.cbNoPasswd.SetChecked(true)
 	}
@@ -368,15 +365,10 @@ func (d *GlobalsDialog) runBackup(o dump.GlobalsOptions) {
 	}
 	task, ctx := a.tasks.Start(sc.Server.Context(), "Backup globals of "+sc.Address())
 	task.Progress, task.Message = -1, "Starting "+c.String()+"..."
-	d.task, d.taskResult = task, nil
-	d.taskContents = globalsLabel(o.Globals)
-	d.taskDest = o.Path
 	d.lastDir = filepath.Dir(o.Path)
-	d.mode = backupModeProgress
-	d.CancelMouseDrag()
-	d.Form.Focus(false)
-	d.SetButtonGroup(progressButtonGroup(task, backupCancelLabel, d.Hide))
-	d.SetTitle("Back Up Globals - Progress")
+	var result *dump.DumpResult // read and set on the UI goroutine
+	d.showProgress(task, sc.Address(), globalsLabel(o.Globals), o.Path,
+		func() string { return dumpDoneMessage(result) })
 
 	entry := config.BackupRecord{Server: sc.ClusterKey(), ServerLabel: sc.Address(), User: sc.User(),
 		Kind: config.BackupKindGlobals, Format: dump.FormatPlain.String(),
@@ -393,108 +385,39 @@ func (d *GlobalsDialog) runBackup(o dump.GlobalsOptions) {
 			a.recordBackup(entry)
 		}
 		a.postAndWake(func() {
-			if d.task == task && err == nil {
-				d.taskResult = res
-			}
+			result = res
 			a.tasks.Finish(task, err)
 		})
 	})
 }
 
-// doneMessage is the progress view's success line: the size written, and
-// pg_dumpall's warnings when it gave any.
-func (d *GlobalsDialog) doneMessage(t *Task) string {
-	msg := "Backup completed successfully."
-	if r := d.taskResult; r != nil && t == d.task {
-		msg = fmt.Sprintf("Backup completed successfully: %s written.", core.FormatBytes(r.Bytes))
-		if n := len(r.Warnings); n > 0 {
-			msg += fmt.Sprintf(" %d warning(s): %s", n, strings.Join(r.Warnings, " "))
-		}
-	}
-	return msg
+// showProgress is Back Up Database's.
+func (d *GlobalsDialog) showProgress(task *Task, server, contents, dest string, done func() string) {
+	d.mode = backupModeProgress
+	d.SetTitle("Back Up Globals - Progress")
+	d.ShowTaskProgress(dialogs.NewTaskProgress(task, dialogs.TaskProgressView{
+		Header:  []string{"Server   : " + server, "Contents : " + contents, "Target   : " + dest},
+		Message: taskProgressMessage("Backup", done),
+	}, backupCancelLabel))
 }
 
-// Draw renders whichever mode the dialog is in.
-func (d *GlobalsDialog) Draw(s tcell.Screen) {
-	if !d.Visible() {
-		return
-	}
-	if d.mode == backupModeProgress {
-		d.DrawBase(s)
-		d.drawProgress(s)
-		return
-	}
-	d.DrawContent(s)
-	drawFormStatus(s, d.FormDialog, d.status, d.statusErr)
-	d.DrawOverlay(s)
-}
-
-// drawProgress renders the progress view from the running or finished task.
-func (d *GlobalsDialog) drawProgress(s tcell.Screen) {
-	dialogs.DrawTaskProgress(s, d.InnerRect(), d.ButtonRowY()-1, d.task, dialogs.TaskProgressView{
-		Header: []string{
-			"Server   : " + d.sc.Address(),
-			"Contents : " + d.taskContents,
-			"Target   : " + d.taskDest,
-		},
-		Message: taskProgressMessage("Backup", d.doneMessage),
-	})
-	if d.task == nil {
-		return
-	}
-	d.DrawSeparator(s)
-	syncProgressButtons(&d.ModalDialog, d.task, backupCancelLabel, d.Hide)
-	d.DrawButtonGroup(s)
-}
-
-// HandleKey routes keyboard events: the form's to FormDialog, with applyRules
-// after each (tablespaces alone have no passwords); the progress view's to its buttons, which swallow
-// every key: one falling through would edit a form the user cannot see.
+// HandleKey routes keyboard events through FormDialog, the progress view's
+// included, with applyRules after each: tablespaces alone have no passwords.
 func (d *GlobalsDialog) HandleKey(ev *tcell.EventKey) bool {
 	if !d.Visible() {
 		return false
-	}
-	if d.mode == backupModeProgress {
-		syncProgressButtons(&d.ModalDialog, d.task, backupCancelLabel, d.Hide)
-		return d.ButtonGroup().HandleKey(ev)
 	}
 	handled := d.FormDialog.HandleKey(ev)
 	d.applyRules()
 	return handled
 }
 
-// HandleMouse routes mouse events as HandleKey does keys. A release in the
-// progress view still reaches the form, which may hold the press that
-// started the run.
+// HandleMouse routes mouse events as HandleKey does keys.
 func (d *GlobalsDialog) HandleMouse(ev *tcell.EventMouse) bool {
 	if !d.Visible() {
 		return false
 	}
-	if d.mode == backupModeForm {
-		handled := d.FormDialog.HandleMouse(ev)
-		d.applyRules()
-		return handled
-	}
-	if ev.Buttons() == tcell.ButtonNone {
-		d.FormDialog.HandleMouse(ev)
-	}
-	if !d.ConsumeOutsideClick(ev) {
-		syncProgressButtons(&d.ModalDialog, d.task, backupCancelLabel, d.Hide)
-		d.HandleButtonGroupMouse(ev)
-	}
-	return true
-}
-
-// FocusClipboardTargetAt implements core.ClipboardFocuser for the form.
-func (d *GlobalsDialog) FocusClipboardTargetAt(x, y int) bool {
-	return d.mode == backupModeForm && d.FormDialog.FocusClipboardTargetAt(x, y)
-}
-
-// FocusedClipboardTarget implements core.ClipboardHost: the form's focused
-// text field; nil in the progress view.
-func (d *GlobalsDialog) FocusedClipboardTarget() core.ClipboardTarget {
-	if d.mode != backupModeForm {
-		return nil
-	}
-	return d.FormDialog.FocusedClipboardTarget()
+	handled := d.FormDialog.HandleMouse(ev)
+	d.applyRules()
+	return handled
 }

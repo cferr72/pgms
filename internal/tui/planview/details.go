@@ -75,6 +75,7 @@ func (v *PlanView) rebuildDetails() {
 	v.operators.details = propsheet.NewForm(rows...)
 	v.operators.details.SetAutoLabelWidth(true)
 	v.operators.details.SetFrameRight(true)
+	v.operators.details.SetPane(true)
 	v.operators.layoutDetails()
 }
 

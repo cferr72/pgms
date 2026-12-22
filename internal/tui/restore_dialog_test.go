@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgmo"
@@ -15,6 +16,7 @@ import (
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/dump"
+	"github.com/radix29/tuikit/theme"
 )
 
 // Restore Database (P13.4, gossms restore_dialog.go over pg_restore): the
@@ -319,7 +321,7 @@ func TestRestoreStartIntoAnExistingDatabase(t *testing.T) {
 	if d.mode != restoreModeProgress {
 		t.Fatalf("not in progress: %q", d.status)
 	}
-	drainUntil(t, a, func() bool { return d.task.Done }, "the restore")
+	drainUntil(t, a, func() bool { return lastTaskDone(a) }, "the restore")
 	if len(fx.runs) != 1 || len(fx.created) != 0 {
 		t.Fatalf("runs %+v, created %v", fx.runs, fx.created)
 	}
@@ -329,11 +331,11 @@ func TestRestoreStartIntoAnExistingDatabase(t *testing.T) {
 	}
 	// Two of the archive's four entries: the first line posts at once (25%),
 	// the second is held back by the throttle.
-	if d.task.Err != nil || d.task.Progress != 25 && d.task.Progress != 50 {
-		t.Errorf("task %+v", d.task)
+	if lastTask(a).Err != nil || lastTask(a).Progress != 25 && lastTask(a).Progress != 50 {
+		t.Errorf("task %+v", lastTask(a))
 	}
-	msg, isErr := taskProgressMessage("Restore", d.restoreDoneMessage)(d.task)
-	if isErr || msg != "Restore completed successfully. 1 warning(s): a warning" {
+	msg, style := progressMessage(t, d)
+	if style != theme.StyleDialog() || msg != "Restore completed successfully. 1 warning(s): a warning" {
 		t.Errorf("done message %q", msg)
 	}
 	d.HandleKey(key(tcell.KeyEnter))
@@ -366,7 +368,7 @@ func TestRestoreCreatesAMissingTarget(t *testing.T) {
 		t.Fatalf("No: mode %d, created %v", d.mode, fx.created)
 	}
 	answer(tcell.KeyEnter) // Yes
-	drainUntil(t, a, func() bool { return d.task != nil && d.task.Done }, "the restore")
+	drainUntil(t, a, func() bool { return lastTaskDone(a) }, "the restore")
 	if !slices.Equal(fx.created, []string{"fresh"}) || len(fx.runs) != 1 || fx.runs[0].connect != "fresh" {
 		t.Errorf("created %v, runs %+v", fx.created, fx.runs)
 	}
@@ -379,9 +381,9 @@ func TestRestoreCreatesAMissingTarget(t *testing.T) {
 	d.startRestore()
 	drainUntil(t, a, func() bool { return a.confirmDialog().Visible() }, "the create prompt")
 	a.confirmDialog().HandleKey(tcell.NewEventKey(tcell.KeyEnter, "", tcell.ModNone))
-	drainUntil(t, a, func() bool { return d.task != nil && d.task.Done }, "the restore")
-	if d.task.Err == nil || len(fx.runs) != 0 {
-		t.Errorf("err %v, runs %d", d.task.Err, len(fx.runs))
+	drainUntil(t, a, func() bool { return lastTaskDone(a) }, "the restore")
+	if lastTask(a).Err == nil || len(fx.runs) != 0 {
+		t.Errorf("err %v, runs %d", lastTask(a).Err, len(fx.runs))
 	}
 }
 
@@ -396,9 +398,9 @@ func TestRestoreCreateAndRefusals(t *testing.T) {
 	d.cbCreate.SetChecked(true)
 	d.syncForm()
 	d.startRestore()
-	drainUntil(t, a, func() bool { return d.task != nil && d.task.Done }, "the restore")
-	if len(fx.runs) != 1 || fx.runs[0].connect != "postgres" || !fx.runs[0].o.Create || d.taskTarget != "gone" {
-		t.Errorf("runs %+v, target %q", fx.runs, d.taskTarget)
+	drainUntil(t, a, func() bool { return lastTaskDone(a) }, "the restore")
+	if len(fx.runs) != 1 || fx.runs[0].connect != "postgres" || !fx.runs[0].o.Create || lastTask(a).Label != "Restore gone" {
+		t.Errorf("runs %+v, task %q", fx.runs, lastTask(a).Label)
 	}
 
 	fx = newRestoreFixture(t, pgmo.PostgreSQL18, "app")
@@ -429,8 +431,8 @@ func TestRestoreFailureAndCancel(t *testing.T) {
 		return nil, errors.New("pg_restore 18.7: 2 error(s) ignored on restore, the rest restored; the first: x")
 	}
 	d.startRestore()
-	drainUntil(t, a, func() bool { return d.task != nil && d.task.Done }, "the failed restore")
-	if msg, isErr := taskProgressMessage("Restore", d.restoreDoneMessage)(d.task); !isErr ||
+	drainUntil(t, a, func() bool { return lastTaskDone(a) }, "the failed restore")
+	if msg, style := progressMessage(t, d); style != theme.StyleDialogError() ||
 		!strings.HasPrefix(msg, "Failed: pg_restore 18.7: 2 error(s) ignored") {
 		t.Errorf("message %q", msg)
 	}
@@ -449,15 +451,47 @@ func TestRestoreFailureAndCancel(t *testing.T) {
 		return nil, ctx.Err()
 	}
 	d.startRestore()
-	drainUntil(t, a, func() bool { return d.task != nil }, "the restore's start")
+	drainUntil(t, a, func() bool { return lastTask(a) != nil }, "the restore's start")
 	<-started
 	if got := d.ButtonGroup().Labels(); !slices.Equal(got, []string{"Hide", "Cancel Restore"}) {
 		t.Errorf("buttons %v", got)
 	}
 	d.HandleKey(key(tcell.KeyRight))
 	d.HandleKey(key(tcell.KeyEnter))
-	drainUntil(t, a, func() bool { return d.task.Done }, "the cancelled restore")
-	if !d.task.Cancelled {
+	drainUntil(t, a, func() bool { return lastTaskDone(a) }, "the cancelled restore")
+	if !lastTask(a).Cancelled {
 		t.Error("not cancelled")
 	}
+}
+
+// An Analyze still reading when the restore starts is abandoned: its result
+// neither replaces the progress view nor changes the form behind it.
+func TestRestoreProgressSurvivesQueuedAnalyze(t *testing.T) {
+	fx := newRestoreFixture(t, pgmo.PostgreSQL18, "app")
+	d, a := fx.d, fx.a
+	stopped := make(chan struct{})
+	d.listArchive = func(ctx context.Context, _ *dump.Client, path string) (*dump.Archive, error) {
+		<-ctx.Done()
+		close(stopped)
+		return &dump.Archive{Path: path, Database: "late"}, nil
+	}
+	d.analyze()
+	task, _ := a.tasks.Start(t.Context(), "Restore app")
+	d.showProgress(task, "app", fx.archive, nil)
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the restore's start left Analyze reading")
+	}
+	for deadline := time.Now().Add(5 * time.Second); !a.hasPending(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("Analyze posted no result")
+		}
+	}
+	a.drainPending()
+	wantOnScreen(t, showOn(d, 80, 24), "Restore Database - Progress", "[ Cancel Restore ]")
+	if d.archive != nil {
+		t.Error("the abandoned Analyze set the archive")
+	}
+	task.Cancel()
 }

@@ -42,7 +42,9 @@ func (p *QueryPanel) drawBody(s tcell.Screen) {
 	p.splitter.Focus(p.resultsHasFocus())
 	p.splitter.Draw(s)
 	p.updateResultsStatus()
+	// Per draw: the palette can change at run time.
 	p.results.SetTrailingSeparator(theme.Active().ShowGridTrailingSeparator)
+	p.messages.SetGutterVisible(!theme.Active().HideOutputLineNumbers)
 	p.tabs.DrawContent(s)
 }
 

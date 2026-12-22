@@ -11,7 +11,7 @@ import (
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/dump"
-	"github.com/radix29/tuikit/core"
+	"github.com/radix29/tuikit/dialogs"
 )
 
 // backupValidPrefix opens Validate's status line, the pg_dump command a
@@ -141,16 +141,10 @@ func (d *BackupDialog) runBackup(o dump.DumpOptions) {
 	// Parented on the connection, so a disconnect cancels it.
 	task, ctx := a.tasks.Start(sc.Server.Context(), "Backup "+dbName)
 	task.Progress, task.Message = -1, "Starting "+c.String()+"..."
-	d.task, d.taskResult = task, nil
-	d.taskDB = dbName
-	d.taskFormat = backupFormatLabel(o.Format)
-	d.taskDest = o.Path
 	d.lastDir = filepath.Dir(o.Path)
-	d.mode = backupModeProgress
-	d.CancelMouseDrag()
-	d.Form.Focus(false)
-	d.SetButtonGroup(progressButtonGroup(task, backupCancelLabel, d.Hide))
-	d.SetTitle("Back Up Database - Progress")
+	var result *dump.DumpResult // read and set on the UI goroutine
+	d.showProgress(task, dbName, backupFormatLabel(o.Format), o.Path,
+		func() string { return dumpDoneMessage(result) })
 
 	entry := config.BackupRecord{Server: sc.ClusterKey(), ServerLabel: sc.Address(), Database: dbName,
 		User: sc.User(), Kind: config.BackupKindDatabase, Format: o.Format.String(),
@@ -176,23 +170,19 @@ func (d *BackupDialog) runBackup(o dump.DumpOptions) {
 			a.recordBackup(entry)
 		}
 		a.postAndWake(func() {
-			if d.task == task && err == nil {
-				d.taskResult = res
-			}
+			result = res
 			a.tasks.Finish(task, err)
 		})
 	})
 }
 
-// backupDoneMessage is the progress view's success line: the size written
-// and where, and pg_dump's warnings when it gave any.
-func (d *BackupDialog) backupDoneMessage(t *Task) string {
-	msg := "Backup completed successfully."
-	if r := d.taskResult; r != nil && t == d.task {
-		msg = fmt.Sprintf("Backup completed successfully: %s written.", core.FormatBytes(r.Bytes))
-		if n := len(r.Warnings); n > 0 {
-			msg += fmt.Sprintf(" %d warning(s): %s", n, strings.Join(r.Warnings, " "))
-		}
-	}
-	return msg
+// showProgress replaces the form with task's progress view until the dialog
+// is hidden; done words its success.
+func (d *BackupDialog) showProgress(task *Task, dbName, format, dest string, done func() string) {
+	d.mode = backupModeProgress
+	d.SetTitle("Back Up Database - Progress")
+	d.ShowTaskProgress(dialogs.NewTaskProgress(task, dialogs.TaskProgressView{
+		Header:  []string{"Database : " + dbName, "Format   : " + format, "Target   : " + dest},
+		Message: taskProgressMessage("Backup", done),
+	}, backupCancelLabel))
 }

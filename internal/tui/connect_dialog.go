@@ -912,6 +912,7 @@ func (d *ConnectDialog) showConnStrMenu(x, y int) {
 		{Label: "Select All", Shortcut: "Ctrl+A", Action: a.selectAllInTarget,
 			Enabled: func() bool { return ed.Text() != "" }},
 	})
+	a.contextMenu.MarkContext()
 }
 
 // port reads the Port field: 0 when empty (the service, PGPORT or 5432

@@ -77,14 +77,6 @@ type RestoreDialog struct {
 	listArchive    func(ctx context.Context, c *dump.Client, path string) (*dump.Archive, error)
 	runRestore     func(ctx context.Context, c *dump.Client, sc *db.ServerConn, dbName string, o dump.RestoreOptions) (*dump.RestoreResult, error)
 	createDatabase func(ctx context.Context, sc *db.ServerConn, name string) error
-
-	// task is the running (or finished) restore the progress view renders,
-	// its display strings frozen at start; taskResult is its result once it
-	// succeeded.
-	task       *Task
-	taskTarget string
-	taskSource string
-	taskResult *dump.RestoreResult
 }
 
 // RestoreDialog modes: the option form, the archive view Analyze switches
@@ -110,16 +102,18 @@ func NewRestoreDialog(app *App) *RestoreDialog {
 	d := &RestoreDialog{app: app, findPgRestore: findPgRestore, listArchive: listArchive,
 		runRestore: runRestore, createDatabase: createRestoreDatabase}
 	d.FormDialog = propsheet.NewFormDialog("Restore Database", restoreDialogW, restoreDialogH, propsheet.NewForm(), nil)
-	d.FooterRows = restoreStatusRows
+	d.StatusRows = restoreStatusRows
+	d.StatusFrame = func() widgets.StateFrame { return formStatus(d.status, d.statusErr) }
 	d.OnCancel = d.Hide
 	d.setMode(restoreModeForm)
 	return d
 }
 
-// setMode switches the view and its buttons. Leaving the form retires its
-// held press and blurs it; coming back gives the focus to where it was, the
-// field or the button row. Enter from a field presses Analyze, as in gossms;
-// Escape in the inspect view goes back to the form.
+// setMode switches between the form and the inspect view, with their buttons
+// (the progress view is showProgress's). Leaving the form retires its held
+// press and blurs it; coming back gives the focus to where it was, the field
+// or the button row. Enter from a field presses Analyze, as in gossms; Escape
+// in the inspect view goes back to the form.
 func (d *RestoreDialog) setMode(mode int) {
 	d.mode = mode
 	if mode != restoreModeForm {
@@ -128,8 +122,6 @@ func (d *RestoreDialog) setMode(mode int) {
 	}
 	var group *widgets.ButtonGroup
 	switch mode {
-	case restoreModeProgress:
-		group = progressButtonGroup(d.task, restoreCancelLabel, d.Hide)
 	case restoreModeInspect:
 		group = widgets.NewButtonGroup([]widgets.ButtonAction{
 			{ID: "restore", Label: "Restore", Run: d.startRestore},
@@ -171,7 +163,6 @@ func (a *App) showRestoreDialog(sc *db.ServerConn, dbName string) {
 func (d *RestoreDialog) show(sc *db.ServerConn, dbName string) {
 	d.sc = sc
 	d.setMode(restoreModeForm)
-	d.task, d.taskResult = nil, nil
 	d.pgRestore, d.toolErr = nil, nil
 	d.archive = nil
 	d.abandonLoads()

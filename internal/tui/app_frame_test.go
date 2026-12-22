@@ -118,7 +118,7 @@ func TestWorkspaceFrameTracksLayoutAndFocus(t *testing.T) {
 			}
 		}
 	}
-	for _, palette := range []theme.Palette{theme.Default, theme.Light, theme.MC, theme.MCRetro} {
+	for _, palette := range []theme.Palette{theme.Default, theme.Light, theme.MC, theme.MCRetro, theme.Classic, theme.Norton} {
 		theme.SetPalette(palette)
 		for _, size := range []core.Rect{{W: 100, H: 30}, {W: 60, H: 18}, {W: 20, H: 5}} {
 			s.SetSize(size.W, size.H)
