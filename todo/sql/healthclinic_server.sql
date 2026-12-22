@@ -1,0 +1,28 @@
+-- Optional server-scope Object Explorer examples. Use only in a disposable
+-- PostgreSQL cluster. No settings, SSL, credentials or WAL retention are
+-- changed by executing this file. Run healthclinic_security.sql for roles.
+-- The tablespace and physical-slot examples are for self-managed PostgreSQL;
+-- do not run them on Azure Database for PostgreSQL.
+--
+-- Databases / Tablespaces: edit the path to an existing, empty directory
+-- owned by the PostgreSQL service account, then run each command on its own.
+-- CREATE TABLESPACE healthclinic_demo_space LOCATION 'C:/pg-lab/healthclinic-demo-space';
+-- CREATE DATABASE healthclinic_space_demo TABLESPACE healthclinic_demo_space;
+-- DROP DATABASE healthclinic_space_demo;
+-- DROP TABLESPACE healthclinic_demo_space;
+--
+-- Replication / Slots: a temporary slot needs a primary with wal_level =
+-- replica or logical. The slot is removed on disconnect; keep the creating
+-- session open only while inspecting the slot, then terminate that session.
+-- SELECT * FROM pg_catalog.pg_create_physical_replication_slot('healthclinic_demo_slot', false, true);
+--
+-- pg_cron / Jobs: only in the database where pg_cron 1.4+ is already
+-- installed and configured. To add a disabled, harmless sample, run:
+-- BEGIN;
+-- SELECT cron.alter_job(
+--     cron.schedule('healthclinic_demo', '0 0 1 1 *', 'SELECT 1'), active := false);
+-- COMMIT;
+-- SELECT cron.unschedule('healthclinic_demo');
+--
+-- SQL Server Database Mail, server audits / Extended Events, Resource
+-- Governor, and server credentials do not have corresponding pgMS folders.
