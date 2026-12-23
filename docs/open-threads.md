@@ -549,7 +549,8 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   opens a new connection; New Query on another database's node opens a tab
   there.
 - **The connection bar names the server as connected through**: a service
-  connection reads "service pg18", not the host it resolved to.
+  connection reads "service pg18", not the host it resolved to. A name over
+  20 columns is cut, its port kept (`headerServerName`).
 
 ## P9.5 results: what they leave out
 
