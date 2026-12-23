@@ -35,7 +35,6 @@ func topologyChoicePanel(t *testing.T, names ...string) *TopologyDashboard {
 	d := NewTopologyDashboard(a)
 	t.Cleanup(d.Close)
 	a.panels.SetActiveIndex(a.panels.AddPanel(d))
-	d.semanticView, d.semanticOrientation = "overview", "auto"
 	d.SetBounds(0, 0, 100, 30)
 	d.grid.SetSelectedRow(0)
 	d.toggleSelectedRow()
@@ -164,6 +163,8 @@ func TestTopologyPanicLeavesTheDashboardUsable(t *testing.T) {
 // above the help line.
 func TestTopologyCollapsedDetailsDrawNoBox(t *testing.T) {
 	d := topologyGridPanel(t, 3)
+	d.detailCollapsed = false
+	d.SetBounds(0, 0, 100, 30)
 	row := func(y int) string {
 		c := core.NewBuffer(100, 30)
 		d.Draw(c)

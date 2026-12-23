@@ -60,8 +60,6 @@ type TopologyDashboard struct {
 	monitorAll                                                          bool
 	newRegistrations                                                    int
 	grid                                                                *controls.DataGrid
-	tree                                                                *controls.TreeView
-	graphRoots                                                          []*topologyTreeItem
 	graphLayout                                                         *topologyGraphLayout
 	graphSelected                                                       string
 	semanticView, semanticOrientation, semanticActual, semanticSelected string
@@ -81,10 +79,6 @@ type TopologyDashboard struct {
 	diagnosticFilter string
 	detailOffset     int
 	detailKey        string
-	treeItems        map[int]*topologyTreeItem
-	treeRows         map[int]topologyDisplayRow
-	treeExpanded     map[string]bool
-	selectedTree     string
 	bounds           core.Rect
 	modeSelect       bool
 	filterEditing    bool
@@ -105,36 +99,13 @@ type TopologyDashboard struct {
 
 func NewTopologyDashboard(app *App) *TopologyDashboard {
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &TopologyDashboard{app: app, collector: newTopologyCollector(app), ctx: ctx, cancel: cancel, modeSelect: true, knownLabels: make(map[string]string), selectedKeys: make(map[string]bool), treeExpanded: make(map[string]bool)}
+	d := &TopologyDashboard{app: app, collector: newTopologyCollector(app), ctx: ctx, cancel: cancel, modeSelect: true, detailCollapsed: true,
+		semanticView: "overview", semanticOrientation: "auto", knownLabels: make(map[string]string), selectedKeys: make(map[string]bool)}
 	d.grid = controls.NewDataGrid()
 	d.grid.SetFrameEdges(true, true)
 	d.grid.SetAutoAlign(listAutoAlign)
 	d.grid.SetCellTooltips(true)
 	d.grid.SetStatusStyle(theme.StyleGridStatus)
-	d.tree = controls.NewTreeView()
-	d.tree.SetConnectedBranches(true)
-	d.tree.SetInsetScrollbar(true)
-	d.tree.SetTitle("Replication hierarchy")
-	d.tree.OnSelect = func(id int) {
-		if item := d.treeItems[id]; item != nil {
-			d.selectedTree = item.key
-			if d.semanticView == "" {
-				d.graphSelected = item.key
-			}
-		}
-	}
-	d.tree.OnExpand = func(id int) {
-		if item := d.treeItems[id]; item != nil {
-			d.treeExpanded[item.key] = true
-			d.refreshTopologyTree()
-		}
-	}
-	d.tree.OnCollapse = func(id int) {
-		if item := d.treeItems[id]; item != nil {
-			d.treeExpanded[item.key] = false
-			d.refreshTopologyTree()
-		}
-	}
 	d.bindPanes()
 	d.refreshRegistrations(nil)
 	d.newRegistrations = 0
@@ -572,75 +543,9 @@ func (d *TopologyDashboard) refreshTopologyRows() {
 		status = "Collection failed: " + firstErrorLine(d.err.Error())
 	}
 	d.grid.SetStatus(status)
-	d.refreshTopologyTree()
-}
-
-func (d *TopologyDashboard) refreshTopologyTree() {
-	if d.tree == nil || !d.hasSnapshot {
-		return
+	if d.hasSnapshot {
+		d.rebuildTopologyGraph()
 	}
-	if selected := d.tree.SelectedNode(); selected != nil {
-		if item := d.treeItems[selected.ID]; item != nil {
-			d.selectedTree = item.key
-		}
-	}
-	roots := buildTopologyTree(d.snapshot, d.knownLabels, d.filterText, d.treeExpanded)
-	d.graphRoots = roots
-	nodes := make([]controls.TreeNode, 0, len(d.snapshot.Nodes)+len(d.snapshot.Relationships))
-	d.treeItems = make(map[int]*topologyTreeItem)
-	d.treeRows = make(map[int]topologyDisplayRow)
-	selectedID := 0
-	var flatten func(*topologyTreeItem, int, int)
-	flatten = func(item *topologyTreeItem, parentID, depth int) {
-		id := len(nodes) + 1
-		if item.row.node != nil {
-			item.row.userName = d.registeredUser(item.row.node.ID)
-		}
-		nodes = append(nodes, controls.TreeNode{ID: id, Parent: parentID, Depth: depth,
-			Label: item.label, Expanded: item.expanded, Loaded: true, HasKids: len(item.children) > 0, Tag: item.key})
-		d.treeItems[id] = item
-		d.treeRows[id] = item.row
-		if item.key == d.selectedTree {
-			selectedID = id
-		}
-		if item.expanded {
-			for _, child := range item.children {
-				flatten(child, id, depth+1)
-			}
-		}
-	}
-	for _, root := range roots {
-		flatten(root, 0, 0)
-	}
-	if selectedID == 0 {
-		d.selectedTree = ""
-	}
-	d.tree.SetNodes(nodes)
-	if d.graphSelected == "" && len(roots) > 0 {
-		d.graphSelected = firstTopologyGraphKey(roots)
-	}
-	d.rebuildTopologyGraph()
-	if selectedID != 0 {
-		d.tree.SelectID(selectedID)
-	} else if selected := d.tree.SelectedNode(); selected != nil {
-		if row, ok := d.treeRows[selected.ID]; ok {
-			d.selectedTree = topologyDisplayRowKey(row)
-		}
-	}
-	if d.filterText != "" {
-		d.tree.SetTitle(fmt.Sprintf("Replication hierarchy · %d matching rows", len(nodes)))
-	} else {
-		d.tree.SetTitle("Replication hierarchy")
-	}
-}
-
-func (d *TopologyDashboard) registeredUser(id string) string {
-	for _, registration := range d.registrations {
-		if registration.id == id && registration.conn != nil {
-			return strings.TrimSpace(registration.conn.Opts.User)
-		}
-	}
-	return ""
 }
 
 func topologyRowMatchesFilter(row topologyDisplayRow, filter string) bool {
@@ -1002,15 +907,8 @@ func enabledLabel(enabled bool) string {
 
 func (d *TopologyDashboard) selectedDetail() topologyDisplayRow {
 	if !d.modeSelect && d.view == 0 {
-		if !d.useTreeFallback() {
-			if tile := d.graphTileByKey(d.graphSelected); tile != nil {
-				return tile.item.row
-			}
-		}
-		if selected := d.tree.SelectedNode(); selected != nil {
-			if row, ok := d.treeRows[selected.ID]; ok {
-				return row
-			}
+		if tile := d.graphTileByKey(d.graphSelected); tile != nil {
+			return tile.item.row
 		}
 		return topologyDisplayRow{}
 	}
@@ -1050,16 +948,12 @@ func (d *TopologyDashboard) SetBounds(x, y, w, h int) {
 	previousCanvas := d.graphCanvas
 	d.graphCanvas = core.Rect{X: x, Y: y + header, W: w, H: canvasH}
 	d.graphDetail = core.Rect{X: x, Y: y + header + canvasH + 1, W: w, H: detailH}
-	d.tree.SetBounds(d.graphCanvas.X, d.graphCanvas.Y, d.graphCanvas.W, d.graphCanvas.H)
 	d.grid.SetBounds(d.graphCanvas.X, d.graphCanvas.Y, d.graphCanvas.W, d.graphCanvas.H)
-	if d.semanticView == "" || d.graphLayout == nil || previousCanvas != d.graphCanvas {
+	if d.graphLayout == nil || previousCanvas != d.graphCanvas {
 		d.rebuildTopologyGraph()
 	}
 }
 
-func (d *TopologyDashboard) useTreeFallback() bool {
-	return d.semanticView == "" && d.graphCanvas.W > 0 && d.graphCanvas.W < 70
-}
 func (d *TopologyDashboard) Draw(s tcell.Screen) { d.DrawContent(s); d.DrawOverlay(s) }
 func (d *TopologyDashboard) DrawContent(s tcell.Screen) {
 	if d.bounds.W <= 0 || d.bounds.H <= 0 {
@@ -1079,11 +973,8 @@ func (d *TopologyDashboard) DrawContent(s tcell.Screen) {
 		} else if d.err != nil {
 			title += "  ·  COLLECTION FAILED: " + firstErrorLine(d.err.Error())
 		}
-		help = "Ctrl+W close · ↑↓ select · PgUp/Dn/Home/End · wheel/bar drag · ←→ expand · M max · [ ] details · F5 · S subset · V view"
-		if d.useTreeFallback() {
-			help = "Narrow tree · ↑↓ move · ←→ expand · V switch · W warnings · E errors · Ctrl+W close"
-		}
-		if d.semanticView != "" && d.view == 0 {
+		help = "Ctrl+W close · ↑↓ select · PgUp/Dn/Home/End · wheel/bar drag · M max · [ ] details · F5 · S subset · V view"
+		if d.view == 0 {
 			help = "O Overview · P Physical · L Logical · F Focus · H orientation · A auto · Tab select · D details · arrows scroll · F5 refresh · V ledger · Ctrl+W close"
 		}
 		if d.filterEditing {
@@ -1099,7 +990,7 @@ func (d *TopologyDashboard) DrawContent(s tcell.Screen) {
 	tabs := d.topologyTabs()
 	tabs.Draw(s)
 	core.DrawTextClipped(s, d.bounds.X+1, d.bounds.Y+2, max(0, d.bounds.W-2), theme.StyleMenuDim(), d.topologySummary())
-	if d.semanticView != "" && d.view == 0 {
+	if d.view == 0 {
 		status := strings.ToUpper(d.semanticView)
 		if d.graphLayout != nil {
 			if d.graphLayout.simplified {
@@ -1128,8 +1019,6 @@ func (d *TopologyDashboard) DrawContent(s tcell.Screen) {
 	switch d.shownZone() {
 	case topologyGridZone:
 		d.grid.Draw(s)
-	case topologyTreeZone:
-		d.tree.Draw(s)
 	default:
 		d.drawTopologyGraph(s)
 	}
@@ -1156,7 +1045,7 @@ func (d *TopologyDashboard) drawTopologyDetails(s tcell.Screen, rect core.Rect) 
 			}
 		} else {
 			lines = topologyDetailLines(d.selectedDetail())
-			if d.semanticView != "" && d.view == 0 {
+			if d.view == 0 {
 				lines = d.semanticDetails(lines)
 			}
 		}
@@ -1192,7 +1081,7 @@ func (d *TopologyDashboard) DrawOverlay(s tcell.Screen) { d.panes.DrawOverlay(s)
 func (d *TopologyDashboard) OverlayActive() bool { return d.panes.OverlayActive() }
 
 // FocusedClipboardTarget implements core.ClipboardHost: the grid while it is
-// on screen; the graph and the tree have nothing to copy.
+// on screen; the graph has nothing to copy.
 func (d *TopologyDashboard) FocusedClipboardTarget() core.ClipboardTarget {
 	return d.panes.FocusedClipboardTarget()
 }
@@ -1270,7 +1159,7 @@ func (d *TopologyDashboard) HandleKey(ev *tcell.EventKey) bool {
 		d.beginCollection()
 		return true
 	}
-	if d.semanticView != "" && d.handleSemanticKey(ev) {
+	if d.handleSemanticKey(ev) {
 		return true
 	}
 	if ev.Key() == tcell.KeyRune {
@@ -1391,7 +1280,7 @@ func (d *TopologyDashboard) pressGraph(ev *tcell.EventMouse) bool {
 	for _, tile := range d.graphLayout.tiles {
 		if tile.rect.Contains(cx, cy) {
 			d.graphSelected = tile.item.key
-			if d.semanticView != "" && tile.item.row.node != nil {
+			if tile.item.row.node != nil {
 				d.semanticSelected = tile.item.row.node.ID
 				if d.semanticView == "focus" {
 					d.rebuildTopologyGraph()
@@ -1425,11 +1314,7 @@ func (a *App) showTopologyDashboard() {
 	}
 	idx := a.panels.FindIndex(func(p layout.Panel) bool { _, ok := p.(*TopologyDashboard); return ok })
 	if idx < 0 {
-		dashboard := NewTopologyDashboard(a)
-		dashboard.semanticView = "overview"
-		dashboard.semanticOrientation = "auto"
-		dashboard.detailCollapsed = true
-		idx = a.panels.AddPanel(dashboard)
+		idx = a.panels.AddPanel(NewTopologyDashboard(a))
 	}
 	a.panels.SetActiveIndex(idx)
 	a.focusPanels()

@@ -274,7 +274,9 @@ func semanticRoles(row topologyDisplayRow, relay bool) []string {
 	return roles
 }
 
-func (d *TopologyDashboard) rebuildSemanticGraph() {
+// rebuildTopologyGraph lays out the view chosen: overview, physical, logical
+// or focus.
+func (d *TopologyDashboard) rebuildTopologyGraph() {
 	rows := topologyDisplayRows(d.snapshot, d.knownLabels)
 	items := map[string]*topologyTreeItem{}
 	ids := []string{}
@@ -317,7 +319,7 @@ func (d *TopologyDashboard) rebuildSemanticGraph() {
 				visit(root.children)
 			}
 		}
-		visit(d.graphRoots)
+		visit(buildTopologyTree(d.snapshot, d.knownLabels, d.filterText))
 		subset := []string{}
 		for _, id := range ids {
 			if included[id] {
@@ -493,7 +495,7 @@ func (d *TopologyDashboard) rebuildSemanticGraph() {
 	}
 	for _, link := range links {
 		a, b := byID[link.from], byID[link.to]
-		edge := topologyGraphEdge{parent: a, child: b, item: &topologyTreeItem{row: link.row}, semantic: true}
+		edge := topologyGraphEdge{parent: a, child: b, item: &topologyTreeItem{row: link.row}}
 		layout.edges = append(layout.edges, edge)
 	}
 	semanticRoutes(layout, links, d.semanticView == "physical", vertical)

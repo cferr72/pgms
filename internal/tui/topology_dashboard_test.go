@@ -138,7 +138,7 @@ func TestTopologyDashboardFilterKeyboardWorkflow(t *testing.T) {
 }
 
 func TestTopologyDashboardSwitchesBetweenTopologyAndObservations(t *testing.T) {
-	a := newFrameApp(100, 28)
+	a := newFrameApp(180, 28)
 	d := NewTopologyDashboard(a)
 	defer d.Close()
 	d.snapshot = topology.Snapshot{Nodes: []topology.Node{
@@ -153,7 +153,7 @@ func TestTopologyDashboardSwitchesBetweenTopologyAndObservations(t *testing.T) {
 	if got := d.topologyTabs().Labels; !slices.Equal(got, []string{"Topology", "Observations", "Diagnostics"}) {
 		t.Fatalf("visible tabs=%v", got)
 	}
-	d.SetBounds(0, 0, 100, 28)
+	d.SetBounds(0, 0, 180, 28)
 	d.Draw(screenOf(a))
 	header := screenText(screenOf(a), 28)
 	if strings.Contains(header, "Tree") || strings.Contains(header, "Q close") || !strings.Contains(header, "Ctrl+W close") {
@@ -300,7 +300,7 @@ func TestUnresolvedSubscriptionGraphPointsFromUnknownPublisherToSubscriber(t *te
 	if strings.Contains(rows[1].label, "Subscriber →") {
 		t.Fatalf("subscription implies reverse replication direction: %q", rows[1].label)
 	}
-	roots := buildTopologyTree(snapshot, nil, "", nil)
+	roots := buildTopologyTree(snapshot, nil, "")
 	if len(roots) != 1 || roots[0].label != "Subscriber" || len(roots[0].children) != 1 || roots[0].children[0].row.node != nil {
 		t.Fatalf("unresolved publisher projection=%+v; want unknown publisher → subscriber", roots)
 	}
@@ -308,11 +308,8 @@ func TestUnresolvedSubscriptionGraphPointsFromUnknownPublisherToSubscriber(t *te
 	if linkRow.node.Role != topology.RolePrimary || linkRow.logicalRole != "subscriber" {
 		t.Fatalf("subscriber roles not kept distinct: physical=%s logical=%q", linkRow.node.Role, linkRow.logicalRole)
 	}
-	if got := topologyCardRole(roots[0]); got != "P: primary · L: subscriber" {
+	if got := semanticRoles(linkRow, false); !slices.Equal(got, []string{"LOGICAL SUBSCRIBER"}) {
 		t.Fatalf("subscriber card roles=%q", got)
-	}
-	if got := topologyCardRole(roots[0].children[0]); got != "PUBLISHER UNKNOWN" {
-		t.Fatalf("unknown publisher card role=%q", got)
 	}
 	detail := strings.Join(topologyDetailLines(rows[1]), "\n")
 	for _, want := range []string{"Direction · Publisher unknown → Subscriber", "Logical roles · publisher unknown · subscriber observed", "Subscription · orders_sub · enabled"} {
@@ -483,7 +480,6 @@ func TestTopologyViewportMouseKeyboardAndResize(t *testing.T) {
 	d := NewTopologyDashboard(a)
 	defer d.Close()
 	d.modeSelect = false
-	d.semanticView = "overview" // the graph; the default view this narrow is the tree
 	d.bounds = core.Rect{X: 0, Y: 0, W: 24, H: 16}
 	d.panes.SetBounds(0, 0, 24, 16)
 	d.graphCanvas = core.Rect{X: 0, Y: 4, W: 20, H: 9}
@@ -546,8 +542,12 @@ func TestTopologyViewportKeyboardPagesAndTerminalResize(t *testing.T) {
 	}
 	d.snapshot = topology.Snapshot{Nodes: nodes, Relationships: links}
 	d.hasSnapshot = true
+	d.semanticView, d.semanticOrientation = "physical", "vertical"
 	d.refreshTopologyRows()
 	d.SetBounds(0, 0, 80, 16)
+	if d.graphViewport.MaxY() == 0 {
+		t.Fatal("fixture: nothing to scroll")
+	}
 	d.graphViewport.ScrollTo(d.graphViewport.MaxX(), d.graphViewport.MaxY())
 	for _, key := range []tcell.Key{tcell.KeyPgDn, tcell.KeyEnd} {
 		if !d.handleGraphKey(tcell.NewEventKey(key, "", tcell.ModNone)) {
@@ -612,9 +612,11 @@ func TestTopologyDashboardRepeatedOpenCloseKeepsCallerConnection(t *testing.T) {
 	}
 }
 
-func TestTopologyDashboardRendersNarrowTerminalAndSupportsTreeNavigation(t *testing.T) {
-	a := newFrameApp(20, 5)
+// A terminal far narrower than a card still draws the graph, and Tab selects.
+func TestTopologyDashboardRendersNarrowTerminalAndSelects(t *testing.T) {
+	a := newFrameApp(20, 12)
 	d := NewTopologyDashboard(a)
+	defer d.Close()
 	d.snapshot = topology.Snapshot{Nodes: []topology.Node{
 		{ID: "long", Label: "A very long registered database name", Role: topology.RolePrimary, Open: true},
 		{ID: "offline", Label: "offline", Role: topology.RoleUnknown, Open: false},
@@ -622,14 +624,17 @@ func TestTopologyDashboardRendersNarrowTerminalAndSupportsTreeNavigation(t *test
 	d.hasSnapshot = true
 	d.modeSelect = false
 	d.refreshTopologyRows()
-	d.SetBounds(0, 0, 20, 5)
+	d.SetBounds(0, 0, 20, 12)
 	d.Draw(screenOf(a))
-	if selected := d.tree.SelectedNode(); selected == nil || selected.Tag != "server:long" {
-		t.Fatalf("initial selected tree node=%+v, want long root", selected)
+	if d.shownZone() != topologyGraphZone || !strings.Contains(screenOf(a).Snapshot(), "┌") && !strings.Contains(screenOf(a).Snapshot(), "╔") {
+		t.Fatalf("no card on a narrow terminal:\n%s", screenOf(a).Snapshot())
 	}
-	d.HandleKey(tcell.NewEventKey(tcell.KeyDown, "", tcell.ModNone))
-	if selected := d.tree.SelectedNode(); selected == nil || selected.Tag != "server:offline" {
-		t.Fatalf("selected tree node after Down=%+v, want offline root", selected)
+	if got := d.selectedDetail().node; got == nil || got.ID != "long" {
+		t.Fatalf("initial selection=%+v, want long", got)
+	}
+	d.HandleKey(tcell.NewEventKey(tcell.KeyTab, "", tcell.ModNone))
+	if got := d.selectedDetail().node; got == nil || got.ID != "offline" {
+		t.Fatalf("selection after Tab=%+v, want offline", got)
 	}
 	d.Draw(screenOf(a))
 }
@@ -671,7 +676,7 @@ func TestTopologyTreeBuildsNestedPhysicalLogicalAndCycleSafeHierarchy(t *testing
 			{ID: "p-amb", FromID: "primary", ToID: "unknown:ambiguous", Kind: topology.Logical, Confidence: topology.Confirmed, State: topology.LinkUnresolved, Candidates: []string{"sub", "island"}},
 		},
 	}
-	roots := buildTopologyTree(snapshot, map[string]string{"primary": "Playground Primary"}, "", nil)
+	roots := buildTopologyTree(snapshot, map[string]string{"primary": "Playground Primary"}, "")
 	if len(roots) != 2 || roots[0].label != "Playground Primary" || roots[1].label != "isolated" {
 		t.Fatalf("roots=%+v; want registered-name primary plus disconnected component", roots)
 	}
@@ -709,12 +714,11 @@ func TestTopologyTreeIgnoresStaleReverseEdgesAndKeepsCurrentPrimaryRoot(t *testi
 			StaleAt: time.Date(2026, 12, 19, 12, 0, 0, 0, time.Local),
 			Sender:  &topology.SenderObservation{ObserverID: "ha3"}},
 	}}
-	d := &TopologyDashboard{snapshot: snapshot, graphCanvas: core.Rect{W: 160, H: 40}, knownLabels: map[string]string{}}
-	d.graphRoots = buildTopologyTree(snapshot, nil, "", nil)
-	if len(d.graphRoots) != 1 || d.graphRoots[0].row.node.ID != "ha2" {
-		t.Fatalf("graph root=%v, want current primary ha2", topologyTreeRootIDs(d.graphRoots))
+	roots := buildTopologyTree(snapshot, nil, "")
+	if len(roots) != 1 || roots[0].row.node.ID != "ha2" {
+		t.Fatalf("tree root=%v, want current primary ha2", topologyTreeRootIDs(roots))
 	}
-	d.rebuildTopologyGraph()
+	d := topologyGraphFixture(snapshot.Nodes, snapshot.Relationships)
 	if len(d.graphLayout.edges) != 2 {
 		t.Fatalf("graph edges=%d, want only two current sender edges: %+v", len(d.graphLayout.edges), d.graphLayout.edges)
 	}
@@ -742,7 +746,7 @@ func TestTopologyTreeIgnoresStaleReverseEdgesAndKeepsCurrentPrimaryRoot(t *testi
 			find(item.children)
 		}
 	}
-	find(d.graphRoots)
+	find(roots)
 	if staleItem == nil || !strings.Contains(staleItem.label, "STALE") || !strings.Contains(strings.Join(staleItem.row.detailLines, "\n"), "Stale since") {
 		t.Fatalf("historical relationship is not separately dated and marked stale: %+v", staleItem)
 	}
@@ -758,49 +762,35 @@ func topologyTreeRootIDs(roots []*topologyTreeItem) []string {
 	return ids
 }
 
-func TestTopologyTreeAndGraphPreserveBidirectionalLogicalEdges(t *testing.T) {
+func TestTopologyGraphPreservesBidirectionalLogicalEdges(t *testing.T) {
 	snapshot := topology.Snapshot{Nodes: []topology.Node{{ID: "east", Label: "east", Role: topology.RolePrimary}, {ID: "west", Label: "west", Role: topology.RolePrimary}}, Relationships: []topology.Relationship{
 		{ID: "east-west", FromID: "east", ToID: "west", Kind: topology.Logical, Confidence: topology.Inferred, State: topology.LinkCurrent},
 		{ID: "west-east", FromID: "west", ToID: "east", Kind: topology.Logical, Confidence: topology.Inferred, State: topology.LinkCurrent},
 	}}
-	d := &TopologyDashboard{snapshot: snapshot, graphCanvas: core.Rect{W: 160, H: 40}, knownLabels: map[string]string{}}
-	d.graphRoots = buildTopologyTree(snapshot, nil, "", nil)
+	d := topologyGraphFixture(snapshot.Nodes, snapshot.Relationships)
+	d.semanticView = "logical"
+	d.graphCanvas = core.Rect{W: 160, H: 40}
 	d.rebuildTopologyGraph()
 	if len(d.graphLayout.tiles) != 2 || len(d.graphLayout.edges) != 2 {
 		t.Fatalf("bidirectional graph has %d tiles and %d directed edges, want 2 each", len(d.graphLayout.tiles), len(d.graphLayout.edges))
 	}
-	seen := map[string]bool{}
-	offsets := map[string]int{}
+	ends := map[topologyPoint]rune{}
 	for _, edge := range d.graphLayout.edges {
-		id := edge.item.row.relationship.ID
-		seen[id] = true
-		offsets[id] = edge.routeOffset
+		if len(edge.path) < 2 {
+			t.Fatalf("%s has no route", edge.item.row.relationship.ID)
+		}
+		ends[edge.path[len(edge.path)-1]] = 0
 	}
-	if !seen["east-west"] || !seen["west-east"] {
-		t.Fatalf("bidirectional relationships collapsed: %v", seen)
+	if len(ends) != 2 {
+		t.Fatalf("reciprocal edges end on one cell: %v", ends)
 	}
-	if offsets["east-west"] == offsets["west-east"] || offsets["east-west"] == 0 || offsets["west-east"] == 0 {
-		t.Fatalf("reciprocal edges share an overlapping route: %v", offsets)
-	}
-	a := newFrameApp(160, 40)
-	screen := screenOf(a)
-	pal := theme.Active()
-	for _, edge := range d.graphLayout.edges {
-		d.drawTopologyEdgeStage(screen, edge, pal, false)
-	}
-	for _, edge := range d.graphLayout.edges {
-		d.drawTopologyEdgeStage(screen, edge, pal, true)
-	}
-	for _, tile := range d.graphLayout.tiles {
-		d.drawTopologyTile(screen, tile, pal)
-	}
-	var rows []string
-	for y := d.graphCanvas.Y; y < d.graphCanvas.Bottom(); y++ {
-		rows = append(rows, screen.Row(y))
-	}
-	joined := strings.Join(rows, "\n")
-	if !strings.Contains(joined, "◀") || !strings.Contains(joined, "▶") {
-		t.Fatalf("reciprocal graph routes do not show both arrows: %q", joined)
+	screen := screenOf(newFrameApp(160, 40))
+	d.drawTopologyGraph(screen)
+	for p := range ends {
+		x, y := d.graphViewport.ToScreen(p.x, p.y)
+		if ch := screen.RuneAt(x, y); !strings.ContainsRune("▶◀▲▼", ch) {
+			t.Errorf("no arrowhead at %v: %q", p, ch)
+		}
 	}
 }
 
@@ -826,12 +816,11 @@ func TestTopologyGraphRecalculatesAcrossRepeatedPrimaryTransitions(t *testing.T)
 		if i > 0 {
 			current = topology.MarkUnobservedAsStale(previous, current)
 		}
-		d := &TopologyDashboard{snapshot: current, graphCanvas: core.Rect{W: 160, H: 40}, knownLabels: map[string]string{}}
-		d.graphRoots = buildTopologyTree(current, nil, "", nil)
-		d.rebuildTopologyGraph()
-		if len(d.graphRoots) == 0 || d.graphRoots[0].row.node == nil || d.graphRoots[0].row.node.ID != primary {
-			t.Fatalf("transition %d root=%v, want current primary %s", i, topologyTreeRootIDs(d.graphRoots), primary)
+		roots := buildTopologyTree(current, nil, "")
+		if len(roots) == 0 || roots[0].row.node == nil || roots[0].row.node.ID != primary {
+			t.Fatalf("transition %d root=%v, want current primary %s", i, topologyTreeRootIDs(roots), primary)
 		}
+		d := topologyGraphFixture(current.Nodes, current.Relationships)
 		if len(d.graphLayout.edges) != 1 || d.graphLayout.edges[0].item.row.relationship.FromID != primary {
 			t.Fatalf("transition %d graph edges=%+v, want only %s → %s", i, d.graphLayout.edges, primary, standby)
 		}
@@ -850,20 +839,20 @@ func TestTopologyGraphRecalculatesAcrossRepeatedPrimaryTransitions(t *testing.T)
 
 func TestTopologyGraphDrawsReverseArrowTowardRelationshipTarget(t *testing.T) {
 	a := newFrameApp(80, 24)
-	d := &TopologyDashboard{graphCanvas: core.Rect{W: 80, H: 10}}
+	d := &TopologyDashboard{semanticView: "overview", graphCanvas: core.Rect{W: 80, H: 10}}
 	edge := topologyGraphEdge{
-		parent: core.Rect{X: 50, Y: 0, W: 25, H: topologyCardHeight},
-		child:  core.Rect{X: 0, Y: 0, W: 25, H: topologyCardHeight},
-		item:   &topologyTreeItem{row: topologyDisplayRow{relationship: &topology.Relationship{Kind: topology.Logical, Confidence: topology.Inferred, State: topology.LinkCurrent}}},
+		path: []topologyPoint{{50, 2}, {25, 2}},
+		item: &topologyTreeItem{row: topologyDisplayRow{relationship: &topology.Relationship{Kind: topology.Logical, Confidence: topology.Inferred, State: topology.LinkCurrent}}},
 	}
-	d.drawTopologyEdge(screenOf(a), edge, theme.Active())
+	d.drawSemanticEdge(screenOf(a), edge, theme.Active(), false)
+	d.drawSemanticEdge(screenOf(a), edge, theme.Active(), true)
 	row := screenOf(a).Row(2)
 	if !strings.Contains(row, "◀") || strings.Contains(row, "▶") {
 		t.Fatalf("reverse relationship arrow=%q, want left-pointing target arrow", row)
 	}
 }
 
-func TestTopologyTreeFilterKeepsExpandedAncestorsAndRegisteredLabels(t *testing.T) {
+func TestTopologyTreeFilterKeepsAncestorsAndRegisteredLabels(t *testing.T) {
 	snapshot := topology.Snapshot{
 		Nodes: []topology.Node{{ID: "p", Label: "primary", Role: topology.RolePrimary}, {ID: "a", Label: "async", Role: topology.RoleStandby}, {ID: "c", Label: "cascade", Role: topology.RoleStandby}},
 		Relationships: []topology.Relationship{
@@ -871,16 +860,16 @@ func TestTopologyTreeFilterKeepsExpandedAncestorsAndRegisteredLabels(t *testing.
 			{ID: "a-c", FromID: "a", ToID: "c", Kind: topology.Physical, Confidence: topology.Inferred, State: topology.LinkCurrent},
 		},
 	}
-	roots := buildTopologyTree(snapshot, map[string]string{"p": "Object Explorer Primary"}, "server:cascade", map[string]bool{"server:p": false})
-	if len(roots) != 1 || !roots[0].expanded || len(roots[0].children) != 1 || !roots[0].children[0].expanded || len(roots[0].children[0].children) != 1 {
-		t.Fatalf("filter lost an ancestor or failed to open its path: %+v", roots)
+	roots := buildTopologyTree(snapshot, map[string]string{"p": "Object Explorer Primary"}, "server:cascade")
+	if len(roots) != 1 || len(roots[0].children) != 1 || len(roots[0].children[0].children) != 1 {
+		t.Fatalf("filter lost an ancestor: %+v", roots)
 	}
 	if roots[0].label != "Object Explorer Primary" {
 		t.Fatalf("registered Object Explorer name not used: %q", roots[0].label)
 	}
 }
 
-func TestTopologyDashboardTreeExpandCollapseAndDetailFields(t *testing.T) {
+func TestTopologyDashboardDetailFields(t *testing.T) {
 	a := newFrameApp(120, 32)
 	d := NewTopologyDashboard(a)
 	defer d.Close()
@@ -891,24 +880,11 @@ func TestTopologyDashboardTreeExpandCollapseAndDetailFields(t *testing.T) {
 	}
 	d.hasSnapshot, d.modeSelect = true, false
 	d.refreshTopologyRows()
-	d.SetBounds(0, 0, 60, 32)
-	if !d.useTreeFallback() {
-		t.Fatal("narrow topology panel did not choose the hierarchy tree fallback")
-	}
-	if got := len(d.treeRows); got != 2 {
-		t.Fatalf("expanded visible tree rows=%d, want root and child", got)
-	}
-	d.HandleKey(tcell.NewEventKey(tcell.KeyLeft, "", tcell.ModNone))
-	if got := len(d.treeRows); got != 1 {
-		t.Fatalf("collapsed visible tree rows=%d, want root only", got)
-	}
-	d.HandleKey(tcell.NewEventKey(tcell.KeyRight, "", tcell.ModNone))
-	if got := len(d.treeRows); got != 2 {
-		t.Fatalf("re-expanded visible tree rows=%d, want root and child", got)
-	}
-	d.HandleKey(tcell.NewEventKey(tcell.KeyDown, "", tcell.ModNone))
+	d.SetBounds(0, 0, 120, 32)
+	d.HandleKey(tcell.NewEventKey(tcell.KeyRune, "p", tcell.ModNone))
+	d.HandleKey(tcell.NewEventKey(tcell.KeyTab, "", tcell.ModNone))
 	d.Draw(screenOf(a))
-	lines := topologyDetailLines(d.selectedDetail())
+	lines := d.semanticDetails(topologyDetailLines(d.selectedDetail()))
 	joined := strings.Join(lines, "\n")
 	if !strings.Contains(joined, "Registration · Standby") || !strings.Contains(joined, "Direction · Primary → Standby") || !strings.Contains(joined, "Evidence · inferred_match") {
 		t.Fatalf("selected server/edge details=%q", joined)
@@ -1087,9 +1063,6 @@ func TestTopologyDashboardLivePlaygroundCapture(t *testing.T) {
 		}
 	})
 	d := NewTopologyDashboard(a)
-	d.semanticView = "overview"
-	d.semanticOrientation = "auto"
-	d.detailCollapsed = true
 	idx := a.panels.AddPanel(d)
 	a.panels.SetActiveIndex(idx)
 	for i := range d.registrations {
@@ -1178,9 +1151,10 @@ func TestTopologyDashboardLivePlaygroundCapture(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(captureDir, "live-dashboard.txt"), []byte(screenOf(a).Snapshot()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for id, row := range d.treeRows {
-		if row.node != nil && row.node.Label == "Playground Cascade" {
-			d.tree.SelectID(id)
+	for _, node := range snapshot.Nodes {
+		if node.Label == "Playground Cascade" {
+			d.semanticView, d.semanticSelected = "physical", node.ID
+			d.rebuildTopologyGraph()
 			break
 		}
 	}

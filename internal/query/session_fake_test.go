@@ -15,7 +15,7 @@ import (
 
 // fakeBackend is an in-memory PostgreSQL peer for what a live server cannot
 // be made to do on cue: it answers each statement of the extended protocol
-// with rows one-column rows, or, for the settings read, with settingsErr. It
+// with rows one-column rows, a NOTIFY with a notification after its tag, or, for the settings read, with settingsErr. It
 // keeps a transaction status the way the server does.
 type fakeBackend struct {
 	rows        int
@@ -46,11 +46,13 @@ func fakeSession(t *testing.T, b *fakeBackend) *Session {
 		defer close(done)
 		b.serve(server)
 	}()
+	s := &Session{database: "d"}
+	cfg.OnNotification = func(_ *pgconn.PgConn, n *pgconn.Notification) { s.onNotification(n) }
 	conn, err := pgx.ConnectConfig(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Session{conn: conn, database: "d"}
+	s.conn = conn
 	t.Cleanup(func() {
 		s.Close()
 		_ = server.Close()
@@ -115,6 +117,9 @@ func (b *fakeBackend) serve(raw net.Conn) {
 			case sql == "BEGIN":
 				b.tx = 'T'
 				be.Send(&pgproto3.CommandComplete{CommandTag: []byte("BEGIN")})
+			case strings.HasPrefix(sql, "NOTIFY c"):
+				be.Send(&pgproto3.CommandComplete{CommandTag: []byte("NOTIFY")})
+				be.Send(&pgproto3.NotificationResponse{PID: 7, Channel: "c"})
 			default:
 				for range b.rows {
 					be.Send(&pgproto3.DataRow{Values: [][]byte{[]byte("x")}})
@@ -193,4 +198,21 @@ func messageText(res *Result) string {
 		b.WriteString(m.Text + "\n")
 	}
 	return b.String()
+}
+
+// A notification shows after the tag of the statement it was read with; one
+// read between runs leads the next run, and each shows once.
+func TestNotificationsJoinMessages(t *testing.T) {
+	const note = "Asynchronous notification \"c\" received from server process with PID 7.\n"
+	s := fakeSession(t, &fakeBackend{settingsErr: &pgproto3.ErrorResponse{Severity: "ERROR", Code: "XX000"}})
+	if got, want := messageText(s.Execute(t.Context(), "NOTIFY c; SELECT 1")), "NOTIFY\n"+note+"SELECT\n"; got != want {
+		t.Errorf("run:\n%swant:\n%s", got, want)
+	}
+	s.onNotification(&pgconn.Notification{PID: 7, Channel: "c"})
+	if got, want := messageText(s.Execute(t.Context(), "SELECT 1")), note+"SELECT\n"; got != want {
+		t.Errorf("after an idle one:\n%swant:\n%s", got, want)
+	}
+	if got := messageText(s.Execute(t.Context(), "SELECT 1")); got != "SELECT\n" {
+		t.Errorf("shown again:\n%s", got)
+	}
 }

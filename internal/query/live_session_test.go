@@ -5,6 +5,8 @@ package query
 import (
 	"context"
 	"flag"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -231,4 +233,29 @@ func TestLiveRefusals(t *testing.T) {
 	if res.Tx != TxIdle || res.SessionLost {
 		t.Fatalf("tx %v lost %v", res.Tx, res.SessionLost)
 	}
+}
+
+// TestLiveNotifications checks LISTEN/NOTIFY reaches Messages: after the
+// NOTIFY's own tag, after COMMIT inside a block, and with the next run when
+// another session sent it while this one was idle.
+func TestLiveNotifications(t *testing.T) {
+	s, other := liveSession(t), liveSession(t)
+	ctx := context.Background()
+	note := func(from *Session, payload string) string {
+		return fmt.Sprintf("Asynchronous notification \"pgms_test_w66\" with payload \"%s\" received from server process with PID %d.", payload, from.PID())
+	}
+	check := func(script string, want ...string) {
+		t.Helper()
+		if got := texts(s.Execute(ctx, script)); !slices.Equal(got, want) {
+			t.Errorf("%s:\n got %q\nwant %q", script, got, want)
+		}
+	}
+	check("LISTEN pgms_test_w66; NOTIFY pgms_test_w66, 'x'", "LISTEN", "NOTIFY", note(s, "x"))
+	check("BEGIN; NOTIFY pgms_test_w66, 'y'; SELECT 1; COMMIT", "BEGIN", "NOTIFY", "SELECT 1", "COMMIT", note(s, "y"))
+	if res := other.Execute(ctx, "NOTIFY pgms_test_w66, 'z'"); res.HasErrors() {
+		t.Fatal(texts(res))
+	}
+	time.Sleep(500 * time.Millisecond) // for the server to send it
+	check("SELECT 1", "SELECT 1", note(other, "z"))
+	check("SELECT 1", "SELECT 1")
 }

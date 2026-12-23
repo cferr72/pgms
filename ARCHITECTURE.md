@@ -299,12 +299,12 @@ pgms/
 │       ├── replication_dashboard.go # Replication Dashboard (P14.3, gossms's Always On dashboard): state, the refresh loop and its reads, rows applied in place, Show Dashboard's entry point
 │       ├── replication_dashboard_draw.go # its regions (containers.ReportRegions: header, three section grids sized to their rows, hint), drawing, keys and the Enter drill between senders, slots and subscriptions
 │       ├── replication_dashboard_rows.go # its grid rows and derived figures (lag, retained WAL, issues), the role summary: pure functions of one reading
-│       ├── topology_dashboard.go # Replication Topology panel: explicit registered-connection subset, bounded background collection, hierarchical and diagnostic views, provenance details, stale-label retention and cancellation on close
+│       ├── topology_dashboard.go # Replication Topology panel: explicit registered-connection subset, bounded background collection, graph, observation and diagnostic views, provenance details, stale-label retention and cancellation on close
 │       ├── topology_diagnostics.go # Severity, evidence and DBA investigation for unresolved observations, operational warnings and collection errors
-│       ├── topology_graph.go # Default replication topology canvas: layered server cards, typed directed links, inferred-link styling, navigation and responsive viewport
-│       ├── topology_panes.go # its three views (grid, narrow tree, graph canvas) as the stops of one containers.Panes, only the one on screen having bounds
-│       ├── topology_semantic.go # Semantic topology views, compact physical components, orientation selection and orthogonal routing
-│       ├── topology_tree.go # Builds a cycle-safe display hierarchy from discovered relationships without changing discovery or correlation
+│       ├── topology_graph.go # the topology canvas: server cards, link badges and styles, the summary line, scrolling, and the layered placement of larger logical graphs
+│       ├── topology_panes.go # its two views (grid, graph canvas) as the stops of one containers.Panes, only the one on screen having bounds
+│       ├── topology_semantic.go # the graph's views (overview, physical, logical, focus), compact physical components, orientation selection and orthogonal routing
+│       ├── topology_tree.go # a cycle-safe hierarchy of the discovered relationships, which the graph's filter walks so that a match keeps its upstream servers
 │       ├── replication_props.go # read-only Publication Properties (General, Tables, Filter Rows, Published Tables) and Subscription Properties (General, Tables with sync state), W11
 │       ├── restore_dialog.go # Restore Database... (a database, the Databases folder): gossms's dialog over the local pg_restore — archive file, target database, --create/--clean/--if-exists, single transaction, jobs, no-owner/no-privileges; the client found async, the rules that grey what pg_restore refuses
 │       ├── restore_dialog_actions.go # the Restore dialog's Browse (a folder's toc.dat), History (the local backup history), Validate (the pg_restore command line), Analyze (pg_restore --list), Start (planRestore: the archive and the server's databases checked, an existing target typed-confirmed, a missing one created) and the run as a Background Task with a percentage over the archive's entries, and its progress view

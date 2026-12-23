@@ -1020,8 +1020,8 @@ and nothing carries across calls.
 Server errors are `SQL_ERROR` (exit 5) with their SQLSTATE, severity, script
 line, detail and context; `42501` (insufficient privilege) is
 `PERMISSION_DENIED` (exit 9). A connection lost mid-run is
-`CONNECTION_FAILED`. Notices (`RAISE NOTICE`) and each statement's command
-tag are `messages`.
+`CONNECTION_FAILED`. Notices (`RAISE NOTICE`), `LISTEN` notifications and each
+statement's command tag are `messages`.
 
 ### Transactions
 

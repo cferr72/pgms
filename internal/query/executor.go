@@ -197,6 +197,7 @@ func (s *Session) execute(ctx context.Context, script string, sink RowSink, opts
 		} else {
 			out = s.runStatement(r, st)
 		}
+		s.flushNotified()
 		if out == stmtDone {
 			continue
 		}
@@ -218,6 +219,7 @@ func (s *Session) execute(ctx context.Context, script string, sink RowSink, opts
 	// Read back on every run but a failed transaction's: a script's own
 	// SET changes them as the toolbar does.
 	res.Settings, res.SettingsRead = s.readSettings()
+	s.flushNotified()
 	res.SessionLost = s.lost.Load()
 	// After the read, not before: inside a transaction block a read that
 	// fails (the script's own statement_timeout, a cancel landing late) fails

@@ -76,7 +76,7 @@ func scopedDashboard(n int, shape string) *TopologyDashboard {
 
 func TestScopedDenseRoutingPreservesEvidence(t *testing.T) {
 	d := scopedDashboard(50, "dense")
-	d.rebuildSemanticGraph()
+	d.rebuildTopologyGraph()
 	l := d.graphLayout
 	if !l.simplified || len(l.edges) != len(d.snapshot.Relationships) {
 		t.Fatal("expected simplified routing with every relationship retained")
@@ -119,7 +119,7 @@ func TestScopedDenseRoutingPreservesEvidence(t *testing.T) {
 	if len(seen) != len(ledger) || drawn == 0 {
 		t.Fatal("missing relationship evidence or all drawing lost")
 	}
-	d.rebuildSemanticGraph()
+	d.rebuildTopologyGraph()
 	for i, edge := range d.graphLayout.edges {
 		if !reflect.DeepEqual(edge.path, l.edges[i].path) {
 			t.Fatalf("non-deterministic route %d", i)
@@ -129,7 +129,7 @@ func TestScopedDenseRoutingPreservesEvidence(t *testing.T) {
 
 func TestScopedRoutingKeepsNormalAppearance(t *testing.T) {
 	d := scopedDashboard(20, "sparse")
-	d.rebuildSemanticGraph()
+	d.rebuildTopologyGraph()
 	if d.graphLayout.simplified {
 		t.Fatal("normal physical tree should retain detailed routing")
 	}
@@ -152,7 +152,7 @@ func TestScopedLayoutMeasurements(t *testing.T) {
 				var before, after, retained runtime.MemStats
 				runtime.ReadMemStats(&before)
 				start := time.Now()
-				d.rebuildSemanticGraph()
+				d.rebuildTopologyGraph()
 				elapsed := time.Since(start)
 				runtime.ReadMemStats(&after)
 				runtime.GC()
@@ -160,7 +160,7 @@ func TestScopedLayoutMeasurements(t *testing.T) {
 				cumulative := after.TotalAlloc - before.TotalAlloc
 				retainedDelta := int64(retained.HeapAlloc) - int64(before.HeapAlloc)
 				for range 2 {
-					d.rebuildSemanticGraph()
+					d.rebuildTopologyGraph()
 					runtime.GC()
 					runtime.ReadMemStats(&retained)
 					retainedDelta = max(retainedDelta, int64(retained.HeapAlloc)-int64(before.HeapAlloc))
@@ -187,7 +187,7 @@ func TestScopedLayoutMeasurements(t *testing.T) {
 						}
 					}
 				}()
-				d.rebuildSemanticGraph()
+				d.rebuildTopologyGraph()
 				close(done)
 				<-stopped
 				var end runtime.MemStats
@@ -223,7 +223,6 @@ func TestScopedSimplifiedStatusAndLedger(t *testing.T) {
 	d.snapshot, _, _ = auditGraph(50, "dense")
 	d.hasSnapshot, d.modeSelect = true, false
 	d.semanticView = "logical"
-	d.detailCollapsed = true
 	d.SetBounds(0, 0, 100, 28)
 	d.refreshTopologyRows()
 	d.Draw(screenOf(a))

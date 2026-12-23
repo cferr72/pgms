@@ -58,7 +58,7 @@ func (rs ResultSet) Len() int { return len(rs.Rows) }
 func (rs ResultSet) Row(i int) []string { return rs.Rows[i] }
 
 // Message is one entry of the Messages pane: a statement's command tag, a
-// notice, an error, or pgMS's own note. Text may span lines (an error's
+// notice, a notification, an error, or pgMS's own note. Text may span lines (an error's
 // DETAIL, HINT, CONTEXT).
 type Message struct {
 	Text    string
@@ -82,8 +82,8 @@ type Message struct {
 // Severity is the server's severity of an error or notice, untranslated
 // (ERROR, FATAL, PANIC, WARNING, NOTICE, INFO, LOG, DEBUG) whatever the
 // session's lc_messages, so it can be matched; "ERROR" for an error that is
-// not the server's (a lost connection), "" for a command tag or pgMS's own
-// note.
+// not the server's (a lost connection), "" for a command tag, a notification or
+// pgMS's own note.
 func (m Message) Severity() string {
 	switch {
 	case m.Err != nil:

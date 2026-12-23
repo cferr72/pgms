@@ -65,12 +65,12 @@ func TestTopologySemanticScenarios(t *testing.T) {
 				for _, mode := range []string{"overview", "physical", "logical", "focus"} {
 					for _, orientation := range []string{"vertical", "horizontal", "auto"} {
 						d := &TopologyDashboard{snapshot: snapshot, semanticView: mode, semanticOrientation: orientation, graphCanvas: core.Rect{W: size[0], H: size[1] - 4}}
-						d.rebuildSemanticGraph()
+						d.rebuildTopologyGraph()
 						layout := d.graphLayout
 						if layout.simplified {
 							t.Fatal("approved fixture unexpectedly uses simplified routing")
 						}
-						d.rebuildSemanticGraph()
+						d.rebuildTopologyGraph()
 						if !reflect.DeepEqual(layout, d.graphLayout) {
 							t.Fatalf("%s %s %v unstable layout", mode, orientation, size)
 						}
@@ -123,7 +123,7 @@ func BenchmarkTopologySemanticPhysical(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for range b.N {
-				d.rebuildSemanticGraph()
+				d.rebuildTopologyGraph()
 			}
 		})
 	}
@@ -157,9 +157,6 @@ func TestTopologySemanticKeyboard(t *testing.T) {
 	d.snapshot = semanticFixture(t)["enterprise"]
 	d.hasSnapshot = true
 	d.modeSelect = false
-	d.semanticView = "overview"
-	d.semanticOrientation = "auto"
-	d.detailCollapsed = true
 	d.SetBounds(0, 0, 160, 50)
 	d.refreshTopologyRows()
 	runeKey := func(ch string) {
@@ -215,7 +212,7 @@ func TestTopologySemanticEnterpriseGeometry(t *testing.T) {
 		for _, mode := range []string{"physical", "logical"} {
 			for _, orientation := range []string{"vertical", "horizontal"} {
 				d := &TopologyDashboard{snapshot: snapshot, semanticView: mode, semanticOrientation: orientation, graphCanvas: core.Rect{W: size[0], H: size[1] - 4}}
-				d.rebuildSemanticGraph()
+				d.rebuildTopologyGraph()
 				layout := d.graphLayout
 				shared, missing, intrusions := 0, 0, 0
 				routed := map[topologyPoint]bool{}

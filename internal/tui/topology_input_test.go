@@ -139,26 +139,23 @@ func TestTopologyRoutesToTheViewOnScreen(t *testing.T) {
 	d.SetActive(true)
 	r := d.grid.Bounds()
 	for _, c := range []struct {
-		view  int
-		sem   string
-		width int
-		want  topologyZone
-	}{{1, "", 100, topologyGridZone}, {0, "", 60, topologyTreeZone}, {0, "overview", 100, topologyGraphZone}, {2, "overview", 100, topologyGridZone}} {
-		d.semanticView = c.sem
+		view, width int
+		want        topologyZone
+	}{{1, 100, topologyGridZone}, {0, 60, topologyGraphZone}, {0, 100, topologyGraphZone}, {2, 100, topologyGridZone}} {
 		d.setView(c.view)
 		d.SetBounds(0, 0, c.width, 30)
 		d.Draw(core.NewBuffer(100, 30))
 		if d.panes.Selected() != c.want {
-			t.Fatalf("view %d %q: stop %d, want %d", c.view, c.sem, d.panes.Selected(), c.want)
+			t.Fatalf("view %d: stop %d, want %d", c.view, d.panes.Selected(), c.want)
 		}
-		if g, tr := d.grid.Focused(), d.tree.Focused(); g != (c.want == topologyGridZone) || tr != (c.want == topologyTreeZone) {
-			t.Errorf("view %d %q: grid focused %v, tree %v", c.view, c.sem, g, tr)
+		if g := d.grid.Focused(); g != (c.want == topologyGridZone) {
+			t.Errorf("view %d: grid focused %v", c.view, g)
 		}
 		row := d.grid.SelectedRow()
 		topologyMouse(d, r.X+5, r.Y+6, tcell.Button1)
 		topologyMouse(d, r.X+5, r.Y+6, tcell.ButtonNone)
 		if moved := d.grid.SelectedRow() != row; moved && c.want != topologyGridZone {
-			t.Errorf("view %d %q: a press reached the hidden grid", c.view, c.sem)
+			t.Errorf("view %d: a press reached the hidden grid", c.view)
 		}
 	}
 }
@@ -168,7 +165,6 @@ func TestTopologyRoutesToTheViewOnScreen(t *testing.T) {
 func TestTopologyGraphPressSelectsOnce(t *testing.T) {
 	d := topologyGridPanel(t, 6)
 	d.setView(0)
-	d.semanticView = "overview"
 	d.SetBounds(0, 0, 120, 40)
 	at := func(i int) (int, int) {
 		tile := d.graphLayout.tiles[i].rect
@@ -195,26 +191,6 @@ func TestTopologyGraphPressSelectsOnce(t *testing.T) {
 	topologyMouse(d, x1, y1, tcell.Button1)
 	if d.graphSelected != keys[1] {
 		t.Fatalf("a fresh press selected %q, want %q", d.graphSelected, keys[1])
-	}
-}
-
-// The narrow tree gets its release, so its next press is a fresh one.
-func TestTopologyNarrowTreeGetsItsRelease(t *testing.T) {
-	d := topologyGridPanel(t, 8)
-	d.setView(0)
-	d.semanticView = ""
-	d.SetBounds(0, 0, 60, 30)
-	if !d.useTreeFallback() {
-		t.Fatal("fixture: no tree at this width")
-	}
-	click := func(row int) int {
-		r := d.tree.Bounds()
-		topologyMouse(d, r.X+10, r.Y+1+row, tcell.Button1)
-		topologyMouse(d, r.X+10, r.Y+1+row, tcell.ButtonNone)
-		return d.tree.SelectedNode().ID
-	}
-	if a, b := click(1), click(4); a == b {
-		t.Errorf("two clicks on different rows both selected node %d", a)
 	}
 }
 

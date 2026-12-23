@@ -182,3 +182,15 @@ func TestResultSetNulls(t *testing.T) {
 		t.Error("totals wrong")
 	}
 }
+
+// The wording is psql's, payload unescaped.
+func TestNotificationText(t *testing.T) {
+	for payload, want := range map[string]string{
+		"":     "Asynchronous notification \"C d\" received from server process with PID 7.",
+		"a\nb": "Asynchronous notification \"C d\" with payload \"a\nb\" received from server process with PID 7.",
+	} {
+		if got := notificationText(&pgconn.Notification{PID: 7, Channel: "C d", Payload: payload}); got != want {
+			t.Errorf("%q: %q, want %q", payload, got, want)
+		}
+	}
+}
