@@ -2240,7 +2240,8 @@ the author's call there).
   becomes spaces on load, paste, Replace and completion.
 - **COPY … FROM STDIN's rows are data too** (pgms-only), up to `\.`, as psql
   reads them; also after `\copy`. `TabData` keeps its own line states: a lone
-  quote in a row opens no literal.
+  quote in a row opens no literal. A meta-command's line ends it, a quote it
+  left open included (`\echo don't`), and a statement `\g` or `\gset` sends.
 - **A routine's body keeps its tabs**, code or not: it is a string the server
   stores as written, and in PL/Python a tab is syntax.
 - **An editor without SQL keeps every tab**: JSON, XML, comments, a new

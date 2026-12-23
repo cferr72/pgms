@@ -50,7 +50,7 @@ type tabStatesKey struct{}
 type tabState struct {
 	script sqltext.State
 	copy   copyStep
-	meta   bool // in a psql meta-command, which its line ends
+	meta   bool // after a psql meta-command's backslash, up to the end of the line
 }
 
 // tabLineEnd is editor.LineStateAt's step.
@@ -62,13 +62,13 @@ func tabLineEnd(line []rune, s tabState) tabState {
 		return s
 	}
 	s = s.scan(line, nil)
-	s.script = s.script.NextLine()
 	switch {
-	case s.copy == copyEnded, s.meta && s.copy == copyStdin: // \copy has no ';'
+	case s.copy == copyEnded, s.meta && s.copy == copyStdin: // \copy has no ';', \g is one
 		return tabState{copy: copyRows}
-	case s.meta && s.script.Mode == sqltext.ModeNormal:
+	case s.meta: // its line ends a quote or comment left open too: \echo don't
 		return tabState{}
 	}
+	s.script = s.script.NextLine()
 	return s
 }
 
@@ -84,6 +84,9 @@ func (s tabState) scan(line []rune, emit func(sqltext.Token)) tabState {
 		i = t.End
 		if emit != nil {
 			emit(t)
+		}
+		if t.Kind == sqltext.KindPunct && line[t.Start] == '\\' && t.End < len(line) && line[t.End] == ';' {
+			continue // psql's \; is a ';' that does not send the statement yet
 		}
 		if t.Kind != sqltext.KindComment {
 			s.next(t.Kind, line[t.Start:t.End])
@@ -102,7 +105,10 @@ func (s *tabState) next(kind sqltext.Kind, text []rune) {
 		} else {
 			s.copy = copyStart
 		}
-	case s.copy == copyStart && !s.meta && kind == sqltext.KindPunct && text[0] == '\\':
+	case !s.meta && kind == sqltext.KindPunct && text[0] == '\\':
+		// SQL has no backslash of its own, so one in a statement is psql's too:
+		// \g, \gset. The next line starts a statement, or is read as if it did:
+		// no line inside one starts with COPY.
 		s.meta = true
 	case s.copy == copyStart && word("COPY"):
 		s.copy = copyWord
