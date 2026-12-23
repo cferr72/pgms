@@ -74,7 +74,7 @@ func mostTime(nodes []*Node) (*Node, float64) {
 // TimeShare returns the node's own time as a fraction of the time every
 // node of the statement took, and false on a plan not timed.
 func (s *Statement) TimeShare(n *Node) (float64, bool) {
-	if !s.Root.Timed() {
+	if s.Root == nil || !s.Root.Timed() {
 		return 0, false
 	}
 	var total time.Duration

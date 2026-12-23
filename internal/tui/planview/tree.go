@@ -200,7 +200,7 @@ func (v *PlanView) tileRowsText(n *explain.Node) string {
 
 func (v *PlanView) drawTreeTab(s tcell.Screen) {
 	if st := v.currentStatement(); st == nil || st.Root == nil {
-		v.drawMessage(s, "No plan tree for this statement")
+		v.drawMessage(s, v.noTreeMessage())
 		return
 	}
 	v.drawTreePane(s)

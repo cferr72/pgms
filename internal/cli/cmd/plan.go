@@ -336,13 +336,17 @@ func nodeWarnings(st *explain.Statement) int {
 
 func statementsSet(plan *explain.Plan) output.Set {
 	set := output.Set{Name: "statements", Columns: []output.Column{
-		{Name: "n", Type: "int4"}, {Name: "leader"}, {Name: "cost", Type: "float8"}, {Name: "est_rows", Type: "float8"},
+		{Name: "n", Type: "int4"}, {Name: "leader"}, {Name: "cost", Type: "float8"},
+		{Name: "est_rows", Type: "float8", Nullable: true},
 		{Name: "actual_rows", Type: "int8", Nullable: true}, {Name: "planning_ms", Type: "float8", Nullable: true},
 		{Name: "execution_ms", Type: "float8", Nullable: true}, {Name: "warnings", Type: "int4"}, {Name: "text"},
 	}}
 	for i, st := range plan.Statements {
-		var actual, planning, execution *string
-		if st.Root.Analyzed {
+		var estimated, actual, planning, execution *string
+		if st.Root != nil {
+			estimated = floatCell(st.Root.PlanRows)
+		}
+		if st.Root != nil && st.Root.Analyzed {
 			actual = int64Cell(st.Root.ActualRowsTotal())
 		}
 		if _, ok := st.Properties.Get("Planning Time"); ok {
@@ -351,13 +355,14 @@ func statementsSet(plan *explain.Plan) output.Set {
 		if _, ok := st.Properties.Get("Execution Time"); ok {
 			execution = msCell(st.ExecutionTime)
 		}
-		leader := sqltext.FirstKeyword(st.QueryText)
+		// A utility statement a rule adds has no text of its own.
+		leader := sqltext.FirstKeyword(st.Title())
 		if leader == "(" {
 			leader = "SELECT"
 		}
 		set.Rows = append(set.Rows, []*string{
-			ptr(strconv.Itoa(i + 1)), ptr(leader), floatCell(st.TotalCost()), floatCell(st.Root.PlanRows),
-			actual, planning, execution, ptr(strconv.Itoa(nodeWarnings(st))), ptr(statementText(st.QueryText)),
+			ptr(strconv.Itoa(i + 1)), ptr(leader), floatCell(st.TotalCost()), estimated,
+			actual, planning, execution, ptr(strconv.Itoa(nodeWarnings(st))), ptr(statementText(st.Title())),
 		})
 	}
 	set.TotalRowCount = len(set.Rows)

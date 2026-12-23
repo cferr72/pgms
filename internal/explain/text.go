@@ -43,6 +43,14 @@ func (s *Statement) Text() string {
 	if v, ok := props.Get("Query Text"); ok {
 		w.line(0, "Query Text: "+valueText(v))
 	}
+	// The text of a utility statement's entry (ExplainOneUtility); it has
+	// none for a CREATE … AS of a relation that exists.
+	switch s.Utility {
+	case "Notify":
+		w.line(0, "NOTIFY")
+	case "Utility Statement":
+		w.line(0, "Utility statements have no plan structure")
+	}
 	if s.Root != nil {
 		w.verbose = isVerbose(s.Root)
 		w.node(s.Root, 0)

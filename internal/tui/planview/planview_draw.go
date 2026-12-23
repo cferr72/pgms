@@ -84,6 +84,14 @@ func (v *PlanView) OverlayActive() bool {
 	return v.menu.OverlayActive() || v.tabs.OverlayActive()
 }
 
+// noTreeMessage says why the current statement has no tree to draw.
+func (v *PlanView) noTreeMessage() string {
+	if st := v.currentStatement(); st != nil && st.Utility != "" {
+		return st.Utility + ": a utility statement, which has no plan"
+	}
+	return "No plan tree for this statement"
+}
+
 // drawMessage fills the content area with one line of placeholder or error text.
 func (v *PlanView) drawMessage(s tcell.Screen, msg string) {
 	var pane core.LinePane
@@ -117,7 +125,7 @@ func (v *PlanView) drawStatementBar(s tcell.Screen) {
 
 	stmt := v.plan.Statements[v.stmtIdx]
 	text := fmt.Sprintf("Statement %d/%d  %.0f%%  %s", v.stmtIdx+1, len(v.plan.Statements),
-		v.statementCostPct(v.stmtIdx), textutil.Collapse(stmt.QueryText))
+		v.statementCostPct(v.stmtIdx), textutil.Collapse(stmt.Title()))
 	if w := v.stmtRect.Right() - x; w > 0 {
 		core.DrawTextClipped(s, x, v.stmtRect.Y, w, st, text)
 	}

@@ -191,13 +191,21 @@ func mergePlans(plans []planDoc) []byte {
 		}
 		for _, e := range entries {
 			e = bytes.TrimSpace(e)
-			if len(e) < 2 || e[0] != '{' {
+			// A string is a utility statement's entry ("Notify"), kept as
+			// it is: it takes no "Query Text".
+			utility := len(e) > 0 && e[0] == '"'
+			if !utility && (len(e) < 2 || e[0] != '{') {
 				continue
 			}
 			if n > 0 {
 				b.WriteString(",")
 			}
 			n++
+			if utility {
+				b.WriteString("\n  ")
+				b.Write(e)
+				continue
+			}
 			b.WriteString("\n  {\n    \"Query Text\": ")
 			b.Write(jsonString(p.text))
 			if rest := bytes.TrimSpace(e[1:]); len(rest) > 0 && rest[0] != '}' {

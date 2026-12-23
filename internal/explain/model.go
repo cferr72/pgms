@@ -19,20 +19,29 @@ type Plan struct {
 // actually did.
 func (p *Plan) HasActual() bool {
 	for _, st := range p.Statements {
-		if st.Root.Analyzed {
+		if st.Root != nil && st.Root.Analyzed {
 			return true
 		}
 	}
 	return false
 }
 
-// Statement is one statement's plan. The embedded QueryPlan holds what
-// EXPLAIN reports about the statement as a whole: planning and execution
-// time, triggers, settings, auto_explain's QueryText, and every key in
-// Properties.
+// Statement is one statement's plan; a utility statement's (Utility) has no
+// Root. The embedded QueryPlan holds what EXPLAIN reports about the statement
+// as a whole: planning and execution time, triggers, settings, auto_explain's
+// QueryText, and every key in Properties.
 type Statement struct {
 	*pgmo.QueryPlan
 	Root *Node
+}
+
+// Title is the statement in a list: its text (QueryText), else a utility
+// statement's name; "" when the document holds neither.
+func (s *Statement) Title() string {
+	if s.QueryText != "" {
+		return s.QueryText
+	}
+	return s.Utility
 }
 
 // Nodes returns every node of the statement in preorder, which is the order

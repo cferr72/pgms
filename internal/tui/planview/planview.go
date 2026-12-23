@@ -2,6 +2,7 @@ package planview
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/radix29/gokit/format"
@@ -203,6 +204,11 @@ func (v *PlanView) installPlan(p *explain.Plan) {
 	v.plan = p
 	v.err = nil
 	v.stmtIdx = 0
+	// Open on a statement with a tree: a rule's NOTIFY comes before the
+	// UPDATE it was added to.
+	if p != nil {
+		v.stmtIdx = max(slices.IndexFunc(p.Statements, func(st *explain.Statement) bool { return st.Root != nil }), 0)
+	}
 	v.tabs.SetActiveIndex(int(TabPlan))
 	v.tabs.FocusContent(true)
 	jsonText, planText := "", ""

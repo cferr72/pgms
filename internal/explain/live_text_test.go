@@ -75,6 +75,9 @@ var liveTextCases = []liveTextCase{
 	  UNION ALL SELECT * FROM tt_cust TABLESAMPLE system (50)`, 0},
 	{"subplans", "", "ANALYZE", `SELECT c.id, (SELECT max(amount) FROM tt_ord o WHERE o.cust = c.id) FROM tt_cust c
 	  WHERE c.region = (SELECT min(region) FROM tt_cust) AND EXISTS (SELECT 1 FROM tt_ord o2 WHERE o2.cust = c.id AND o2.amount > 990)`, 0},
+	{"rule notify", "CREATE RULE r AS ON UPDATE TO tt_noidx DO ALSO NOTIFY pgms_w76", "", `UPDATE tt_noidx SET id = 1`, 0},
+	{"create as existing", "", "", `CREATE TABLE IF NOT EXISTS tt_noidx AS SELECT 1`, 0},
+	{"utility", "CREATE MATERIALIZED VIEW tt_mv AS SELECT 1", "", `REFRESH MATERIALIZED VIEW tt_mv`, 0},
 }
 
 // TestLiveTextMatchesFormatText explains each case in FORMAT TEXT and FORMAT

@@ -128,6 +128,27 @@ func TestPlanEstimatedSummary(t *testing.T) {
 	}
 }
 
+// A utility statement a rule adds is a row without a plan's figures.
+func TestPlanUtilityStatement(t *testing.T) {
+	h := newQueryHarness(t)
+	h.sess.plan = []byte(
+		`["Notify", {"Query Text": "UPDATE t SET a = 1", "Plan": {"Node Type": "ModifyTable", "Operation": "Update", "Total Cost": 2.5, "Plan Rows": 3}}]`)
+	r := h.run(t, "", "plan", "estimated", "-p", "dev", "--sql", "UPDATE t SET a = 1", "-o", "json")
+	if r.exit != 0 {
+		t.Fatalf("exit %d\n%s", r.exit, r.stdout)
+	}
+	set := resultSet(envelope(t, r.stdout), "statements")
+	rows := set["rows"].([]any)
+	if len(rows) != 2 {
+		t.Fatalf("rows %v", rows)
+	}
+	utility, update := rows[0].([]any), rows[1].([]any)
+	if utility[column(set, "leader")] != "NOTIFY" || utility[column(set, "est_rows")] != nil ||
+		update[column(set, "leader")] != "UPDATE" || update[column(set, "est_rows")] == nil {
+		t.Errorf("rows %v", rows)
+	}
+}
+
 func TestPlanFormats(t *testing.T) {
 	doc := readPlan(t, "pg18_estimated.json")
 	h := newQueryHarness(t)

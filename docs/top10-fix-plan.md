@@ -20,7 +20,7 @@ hold it.
 | W73 | pgms | Tabs in COPY rows become spaces after `\gset` | **done** |
 | W74 | pgms | `.jsonl` import mishandles a domain over `json`/`jsonb` | **done** |
 | W75 | pgmo | Generated scripts silently lose column and table properties | **done** |
-| W76 | pgmo, pgms | A plan with a NOTIFY or other utility entry is refused whole | reproduced |
+| W76 | pgmo, pgms | A plan with a NOTIFY or other utility entry is refused whole | **done** |
 | W77 | pgms | Menus are gated on the old owner and grants after Apply | read |
 | W78 | pgmo, pgms | A partition's own MAINTAIN grant is ignored (17+) | read |
 | W79 | tuikit | A row-cursor `DataGrid` loses its column scroll on refresh | reproduced |
@@ -58,14 +58,13 @@ pg15–pg18 with two entries left in `fidelityGaps`: operator classes and typed
 tables, new object families. What stays lost is in pgmo's `OPEN-THREADS.md`
 § Scripter fidelity.
 
-### W76 [pgmo, pgms] Utility entries in EXPLAIN JSON
-- **Cause:** a rule adding a NOTIFY makes the server write the bare string
-  `"Notify"` (confirmed on pg15 and pg18); `ParseExplainJSON`
-  (`explain_plan.go`) refuses it, and the real plan is lost with it.
-- **Fix:** pgmo returns a `QueryPlan` with a nil `Plan` and the utility's name.
-  pgms's `explain.newStatement` guards the nil. Check every other `.Plan` reader
-  (comparison, Top Queries, the command line).
-- **Test:** `[{plan},"Notify"]` and `["CREATE TABLE AS"]`; drive both.
+### Done: W76 [pgmo, pgms] Utility entries in EXPLAIN JSON
+Uncommitted. pgmo's `QueryPlan` has the entry's name in `Utility` and a nil
+`Plan`; pgms shows it as a statement without a tree, opens on the first that
+has one (the NOTIFY comes before its UPDATE), and writes the text format's
+line for it. The query window dropped these entries (`mergePlans`), so its
+plan was not lost but `["CREATE TABLE AS"]` alone was refused: both are kept
+now.
 
 ### W77 [pgms] Stale owner and grants in the tree
 - **Cause:** the Schema, Sequence, Table, View, Materialized View, Function,
@@ -106,9 +105,8 @@ tables, new object families. What stays lost is in pgmo's `OPEN-THREADS.md`
 
 1. W80 — one line.
 2. The W72 and W74 notes in `docs/cli.md`.
-3. W76
-4. W79 — announce first.
-5. W77, then W78
+3. W79 — announce first.
+4. W77, then W78
 
 ## Closing each step
 
