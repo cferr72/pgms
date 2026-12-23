@@ -18,8 +18,7 @@
 //
 //   - highlighter.go — Highlighter, BodyHighlighter, LineState and the keyword
 //     test
-//   - body.go        — which dollar quotes are a routine's body, and the line
-//     state that lexes inside them
+//   - body.go        — the line state that lexes inside a routine's body
 //   - keywords.go    — the keyword, type and aggregate names it colours, and
 //     PL/pgSQL's keywords
 //   - editor.go      — Configure, CompletionTrigger, IndentRule,

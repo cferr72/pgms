@@ -18,6 +18,8 @@
 //     splitter, and the psql ';' rule it shares with StatementAt
 //   - statement.go — StatementAt, the editor's Ctrl+Enter statement bounds,
 //     and ClickedStatementAt, a mouse pick's
+//   - body.go      — BodyHead and BodyAt: which dollar quotes are a routine's
+//     body, and in which language
 //   - head.go      — FirstKeyword, HasWord and ObjectType: what statement a
 //     text is
 //   - fold.go      — UpperASCII, LowerASCII and EqualFoldASCII, the ASCII-only

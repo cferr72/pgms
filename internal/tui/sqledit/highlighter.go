@@ -29,7 +29,7 @@ import (
 // a second time, and the returned Highlighter holds no state.
 func Highlighter(p *theme.Palette) editor.Highlighter {
 	return func(doc *editor.Document, idx int) []editor.ColorRun {
-		return highlightLine(p, doc, idx, langSQL)
+		return highlightLine(p, doc, idx, sqltext.LangSQL)
 	}
 }
 
@@ -39,8 +39,8 @@ func Highlighter(p *theme.Palette) editor.Highlighter {
 // it. A body in neither sql nor plpgsql is plain text.
 func BodyHighlighter(p *theme.Palette, language func() string) editor.Highlighter {
 	return func(doc *editor.Document, idx int) []editor.ColorRun {
-		lang := languageOf([]rune(language()))
-		if lang == langOther {
+		lang := sqltext.LanguageOf([]rune(language()))
+		if lang == sqltext.LangOther {
 			return nil
 		}
 		return highlightLine(p, doc, idx, lang)
@@ -49,7 +49,7 @@ func BodyHighlighter(p *theme.Palette, language func() string) editor.Highlighte
 
 // highlightLine colours line idx of doc, whose text outside any dollar quote
 // is in lang.
-func highlightLine(p *theme.Palette, doc *editor.Document, idx int, lang bodyLang) []editor.ColorRun {
+func highlightLine(p *theme.Palette, doc *editor.Document, idx int, lang sqltext.BodyLang) []editor.ColorRun {
 	// Built per call, not once: p is the live palette, so a theme switch
 	// recolours an open editor.
 	kwStyle := theme.On(p.EditorBg, p.EditorKeyword).Bold(!p.EditorKeywordPlain)
@@ -69,8 +69,8 @@ func highlightLine(p *theme.Palette, doc *editor.Document, idx int, lang bodyLan
 	// sysPart walks pg_catalog "." pg_class: 1 after a system schema
 	// directly followed by '.', 2 after that dot.
 	sysPart := 0
-	stateAt(doc, idx).scan(line, func(t sqltext.Token, in bodyLang) {
-		if in == langSQL {
+	stateAt(doc, idx).scan(line, func(t sqltext.Token, in sqltext.BodyLang) {
+		if in == sqltext.LangSQL {
 			in = lang // the text's own, or a body in SQL inside it
 		}
 		wasSysPart := sysPart
@@ -108,7 +108,7 @@ func highlightLine(p *theme.Palette, doc *editor.Document, idx int, lang bodyLan
 				}
 			case foldedIn(word, sqlSystemFunctions):
 				runs = append(runs, editor.ColorRun{Start: t.Start, Len: t.End - t.Start, Style: fnStyle})
-			case isSQLKeyword(word), in == langPLpgSQL && foldedIn(word, plpgsqlKeywords):
+			case isSQLKeyword(word), in == sqltext.LangPLpgSQL && foldedIn(word, plpgsqlKeywords):
 				runs = append(runs, editor.ColorRun{Start: t.Start, Len: t.End - t.Start, Style: kwStyle})
 			}
 		}

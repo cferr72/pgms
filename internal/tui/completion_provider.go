@@ -21,7 +21,9 @@ import (
 // argument starts and procedures after CALL (completion_arguments.go), the
 // columns a "*" or an INSERT's list stands for (completion_expand.go), a
 // qualifier's members after a dot, types after "::", keywords for the rest
-// (completion_keywords.go).
+// (completion_keywords.go). A routine's body between its dollar quotes completes
+// as its own language, PL/pgSQL's statements read as the SQL they run
+// (completion_plpgsql.go).
 //
 // A lexical approximation over sqlparse, not a parser: anything genuinely
 // ambiguous offers nothing rather than guessing. Adapted from gossms's
@@ -45,7 +47,11 @@ type sqlCompletion struct {
 	// of the database's pool's: a query tab's own session's (P9.8). nil or
 	// an empty answer falls back to the catalog's.
 	path func() []string
-	buf  []rune
+	// language, when set, names the language the whole text is a routine's body
+	// in, the CREATE around it left out (New Function's editor). nil for a
+	// script.
+	language func() string
+	buf      []rune
 	// spans finds the cursor's statement without lexing the script from
 	// the top on every keystroke (W14). Live across calls, never reset.
 	spans sqlparse.SpanCache
@@ -91,6 +97,10 @@ type completionPosition struct {
 	star *sqlparse.Star
 	// inQuote reports the cursor inside a quoted name: its '"' was typed.
 	inQuote bool
+	// pl is what a PL/pgSQL body's statement takes here, nil in SQL; plBlock is
+	// what that statement is inside of.
+	pl      *sqlparse.PLReading
+	plBlock sqlparse.PLBlock
 	// replaceAfter extends the replaced span over a quoted name's rest
 	// through its closing quote.
 	replaceAfter int
@@ -178,13 +188,17 @@ func (c *sqlCompletion) positionAt(req editor.CompletionRequest) (*completionPos
 	buf := c.buf
 	upTo := sqlparse.OffsetForCursor(req.Lines, req.Row, req.Col)
 	rev := sqlparse.TextRevision{Doc: req.Text.Doc, Version: req.Text.Version, DirtyFrom: req.Text.DirtyFrom}
-	start, end := c.spans.Span(req.Lines, buf, upTo, rev)
+	start, end, body, ok := c.statementAt(req.Lines, upTo, rev)
+	if !ok {
+		return nil, false
+	}
 	pre := sqlparse.Tokenize(buf, start, upTo)
 	pos := &completionPosition{buf: buf, upTo: upTo}
 	forward := upTo
 	switch pre.State {
 	case sqltext.ModeNormal:
-		if upTo < len(buf) && sqltext.IsWordContinue(buf[upTo]) {
+		// Bounded by end: a body's closing "$$" continues no word.
+		if upTo < end && sqltext.IsWordContinue(buf[upTo]) {
 			return nil, false
 		}
 	case sqltext.ModeQuotedIdent:
@@ -211,6 +225,17 @@ func (c *sqlCompletion) positionAt(req editor.CompletionRequest) (*completionPos
 	}
 	// Statements with no ';' between them are lexed as one.
 	whole := sqlparse.NarrowToDMLStatement(slices.Concat(pre.Tokens, sqlparse.Tokenize(buf, forward, end).Tokens), upTo)
+	if body != nil {
+		r := body.Read(buf, whole, pos.cur.ReplaceFrom)
+		pos.pl, pos.plBlock = &r, body.Block
+		if r.AfterRange {
+			pos.cur.MemberAccess = false
+		}
+		if r.Tokens == nil {
+			return pos, true
+		}
+		whole = r.Tokens
+	}
 	split := slices.IndexFunc(whole, func(t sqlparse.Token) bool { return t.Start >= forward })
 	if split < 0 {
 		split = len(whole)
@@ -228,9 +253,49 @@ func (c *sqlCompletion) positionAt(req editor.CompletionRequest) (*completionPos
 	return pos, true
 }
 
-// candidates picks the answer for pos. Keyword-only positions need no
-// inventory; every other waits on it.
+// statementAt is the bounds in c.buf of the statement at upTo: the script's, or
+// the one inside the routine's body upTo is in, with body set in a PL/pgSQL one.
+// ok is false in a language completion does not read.
+func (c *sqlCompletion) statementAt(lines [][]rune, upTo int, rev sqlparse.TextRevision) (start, end int, body *sqlparse.PLStatement, ok bool) {
+	buf, lang := c.buf, sqltext.LangSQL
+	if c.language != nil {
+		lang = sqltext.LanguageOf([]rune(c.language()))
+	}
+	if lang == sqltext.LangSQL {
+		start, end = c.spans.Span(lines, buf, upTo, rev)
+		if c.language != nil {
+			return start, end, nil, true
+		}
+		from, to, in, inBody := sqltext.BodyAt(buf, start, end, upTo)
+		if !inBody {
+			return start, end, nil, true
+		}
+		if in == sqltext.LangSQL {
+			start, end = sqltext.StatementSpan(buf[from:to], upTo-from)
+			return from + start, from + end, nil, true
+		}
+		start, end, lang = from, to, in
+	} else {
+		start, end = 0, len(buf)
+	}
+	if lang != sqltext.LangPLpgSQL {
+		return 0, 0, nil, false
+	}
+	s := sqlparse.PLStatementAt(buf, start, end, upTo)
+	return s.Start, s.End, &s, true
+}
+
+// candidates picks the answer for pos.
 func (c *sqlCompletion) candidates(pos *completionPosition, inv *completionInventory) []editor.CompletionItem {
+	if pos.pl != nil {
+		return c.plpgsqlItems(pos, inv)
+	}
+	return c.sqlItems(pos, inv)
+}
+
+// sqlItems is candidates in SQL. Keyword-only positions need no inventory;
+// every other waits on it.
+func (c *sqlCompletion) sqlItems(pos *completionPosition, inv *completionInventory) []editor.CompletionItem {
 	cur := pos.cur
 	if pos.star != nil && !pos.star.Item {
 		return nil // count(*|)
@@ -247,10 +312,7 @@ func (c *sqlCompletion) candidates(pos *completionPosition, inv *completionInven
 		return c.keywordItems(statementKeywords, cur.Prefix, false)
 	}
 	if !inv.ready() {
-		if inv.err != nil {
-			return nil
-		}
-		return []editor.CompletionItem{loadingCompletionItem}
+		return c.loadingItems(inv)
 	}
 	path := c.searchPath(inv)
 	if pos.star != nil {
@@ -266,6 +328,14 @@ func (c *sqlCompletion) candidates(pos *completionPosition, inv *completionInven
 		}
 	}
 	return c.nameItems(pos, inv, path)
+}
+
+// loadingItems stands in for names while inv is not ready.
+func (c *sqlCompletion) loadingItems(inv *completionInventory) []editor.CompletionItem {
+	if inv.err != nil {
+		return nil
+	}
+	return []editor.CompletionItem{loadingCompletionItem}
 }
 
 // nameItems is candidates by the clause the cursor is in.

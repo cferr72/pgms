@@ -37,6 +37,7 @@
 //   - query.go — Query, FromRef, SelectItem, CTE, Scope (ScopeAt)
 //   - call.go — Call (CallAt): the call an argument starts in
 //   - statement.go — NarrowToDMLStatement: statements with no ';' between them
+//   - plpgsql.go — PLStatementAt, PLStatement.Read: a PL/pgSQL body's statement as SQL
 //   - star.go — Star (StarAt), MergedJoin: the "*" at the cursor, what a USING merges
 //   - span_cache.go — SpanCache, TextRevision: StatementSpan resumed per keystroke
 package sqlparse

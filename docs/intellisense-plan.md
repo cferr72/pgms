@@ -1,6 +1,6 @@
 # IntelliSense and syntax coloring plan
 
-Status: proposed 2026-12-23; S1 to S4 done. It answers gossms's
+Status: proposed 2026-12-23; S1 to S5 done. It answers gossms's
 `docs/intellisense-plan.md` (uncommitted there on 2026-12-23; its W1 is in the
 working tree) for PostgreSQL. What completion does today is in
 [decisions.md](decisions.md) § Highlighting and § Completion.
@@ -36,17 +36,11 @@ The gaps were reproduced against the provider (its test fixture, cursor at
   columns" first (`completion_expand.go`, `sqlparse/star.go`, pgmo
   `CatalogColumn.Identity` and `.Generated`); `decisions.md` § Completion has
   the rules.
-- **S5. Completion inside routine bodies.** The largest gap: in a query tab
-  nothing is offered between the `$$` of a `CREATE FUNCTION`, `CREATE
-  PROCEDURE` or `DO`, though the body has been coloured as code since
-  2026-12-23. The New Function/Procedure body editor does complete.
-  - Reuse `sqledit/body.go`'s recognition; move it where `sqlparse` can use it
-    rather than writing a second one. `sqltext.Next`, the executor and
-    Ctrl+Enter keep the body as one token.
-  - Complete `sql` and `plpgsql` bodies only; other languages offer nothing.
-  - In PL/pgSQL a statement also starts after `BEGIN`, `THEN`, `ELSE` and
-    `LOOP`; offer its own statement words there (`IF`, `RAISE`, `PERFORM`,
-    `RETURN QUERY`).
+- **S5. Completion inside routine bodies. Done 2026-12-23.** The `$$` body of a
+  `CREATE FUNCTION`, `CREATE PROCEDURE` or `DO` completes in its own language,
+  `sql` or `plpgsql`; so does New Function/Procedure's editor
+  (`sqltext/body.go`, `sqlparse/plpgsql.go`, `completion_plpgsql.go`);
+  `decisions.md` § Completion has the rules.
 - **S6. PL/pgSQL names** (needs S5). The routine's parameters, the `DECLARE`d
   names above the cursor, `FOR` loop variables, `FOUND`, `SQLSTATE` and
   `SQLERRM` (exception handlers only), and in a trigger function `NEW`, `OLD`
@@ -81,8 +75,8 @@ The gaps were reproduced against the provider (its test fixture, cursor at
 ## Smaller, as they come up
 
 - `old.`/`new.` after `RETURNING` offer nothing. pg18 only: pg15 refuses them.
-- A body whose `LANGUAGE` follows it is coloured, and in S5 completed, as
-  PL/pgSQL. Both need one look ahead to the statement's end.
+- A body whose `LANGUAGE` follows it is coloured as PL/pgSQL; completion looks
+  ahead to the statement's end.
 - The query tab's own temporary tables: they need its session, not the pool.
 
 ## Not planned

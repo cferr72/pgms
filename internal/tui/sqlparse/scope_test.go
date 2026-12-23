@@ -2,6 +2,7 @@ package sqlparse
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -379,7 +380,9 @@ func FuzzScope(f *testing.F) {
 		"SELECT * FROM a, ROWS FROM (f(1), g(", "SELECT * FROM (a JOIN (b JOIN c USING (", "DELETE FROM t USING a, b JOIN c USING (id",
 		"SELECT * FROM a JOIN b JOIN (c CROSS JOIN d ON ", "SELECT * FROM a JOIN b ON ((", "SELECT * FROM a JOIN b ON x[1], c JOIN d ON e",
 		"CALL s.p(a => 1, ", "SELECT f(VARIADIC b := ARRAY[1, 2], ", "=>", "WITH a AS (SELECT f(), g(",
-		"SELECT a.b.*", "SELECT DISTINCT ON (a) *", "SELECT ) *", "SELECT * FROM (a NATURAL JOIN b JOIN c USING (", "RETURNING x, *"} {
+		"SELECT a.b.*", "SELECT DISTINCT ON (a) *", "SELECT ) *", "SELECT * FROM (a NATURAL JOIN b JOIN c USING (", "RETURNING x, *",
+		"DO $$ DECLARE a int := 1; c CURSOR FOR SELECT 1; BEGIN <<l>> FOR i IN 1..2 LOOP a[i] := f(", "DO $$ BEGIN IF a THEN SELECT 1 INTO STRICT a, b.c FROM t; ELSE RAISE NOTICE 'x', 1 USING hint = ",
+		"BEGIN CASE a WHEN CASE b WHEN 1 THEN 2 END THEN RETURN QUERY EXECUTE a; END CASE; EXCEPTION WHEN x THEN OPEN c FOR "} {
 		f.Add(s, 3)
 	}
 	f.Fuzz(func(t *testing.T, s string, at int) {
@@ -389,6 +392,22 @@ func FuzzScope(f *testing.F) {
 		}
 		upTo := min(max(at, 0), len(buf))
 		start, end := sqltext.StatementSpan(buf, upTo)
+		if from, to, _, ok := sqltext.BodyAt(buf, start, end, upTo); ok && (from > upTo || to < upTo || from < start || to > end) {
+			t.Fatalf("body [%d,%d) of %q does not hold %d", from, to, s, upTo)
+		}
+		// The text as a body's.
+		pl := PLStatementAt(buf, 0, len(buf), upTo)
+		if pl.Start > upTo || pl.End < upTo {
+			t.Fatalf("statement [%d,%d) of %q does not hold %d", pl.Start, pl.End, s, upTo)
+		}
+		if sc := Tokenize(buf, pl.Start, upTo); sc.State == sqltext.ModeNormal {
+			whole := append(slices.Clone(sc.Tokens), Tokenize(buf, upTo, pl.End).Tokens...)
+			r := pl.Read(buf, whole, CursorAt(buf, sc, upTo).ReplaceFrom)
+			if !slices.IsSortedFunc(r.Tokens, func(a, b Token) int { return a.Start - b.Start }) {
+				t.Fatalf("%q at %d: tokens out of order", s, upTo)
+			}
+			ScopeAt(r.Tokens, upTo)
+		}
 		prefix := Tokenize(buf, start, upTo)
 		CursorAt(buf, prefix, upTo)
 		if prefix.State == sqltext.ModeNormal {

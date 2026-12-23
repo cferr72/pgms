@@ -576,11 +576,12 @@ lexes.
   `pg_catalog.x`/`information_schema.x`. A role equal to `Text` emits no run,
   so the themes without them colour what they did.
 - **A routine's body is coloured as code** (the author, 2026-12-23;
-  until then it was one string run). `sqledit/body.go` tells a body — the
+  until then it was one string run). `sqltext.BodyHead` tells a body — the
   dollar quote after `AS` in CREATE FUNCTION/PROCEDURE, or a DO's — from a
   string, and lexes inside it with a second `sqltext.State` the line cache
-  carries. `sqltext.Next` is unchanged: to the executor, Ctrl+Enter, the
-  formatter and completion a body is still one token. Any other dollar quote,
+  carries. `sqltext.Next` is unchanged: to the executor, Ctrl+Enter and the
+  formatter a body is still one token. What a body is lives in
+  `sqltext/body.go` since completion reads it too. Any other dollar quote,
   one inside a body included, stays a string.
 - **PL/pgSQL's own keywords** (LOOP, RAISE, PERFORM) colour only in a
   `plpgsql` body; they are the keyword strings in the server's
@@ -676,6 +677,17 @@ inventory) over one pgmo read, `Database.Catalog`.
   `NarrowToDMLStatement`; the author, 2026-12-23, reversing the first choice).
   PostgreSQL refuses two statements with no `;` between, but a script being
   written has them, and `SELECT *|` in one wrote out the other's columns.
+- **A routine's body completes in its own language** (2026-12-23,
+  `sqltext.BodyAt`, `sqlparse/plpgsql.go`, `completion_plpgsql.go`; rules
+  checked on pg15 and pg18): `sql` and `plpgsql`, nothing in any other. Unlike
+  the colouring it reads a LANGUAGE after the body too. A PL/pgSQL statement is
+  turned into the SQL the server runs for it (`IF a > |` is `SELECT a > |`, a
+  FOR's query stands alone, an INTO's targets go) and completes as any other, so
+  the scope parser knows nothing of PL/pgSQL. A statement starts after `;`,
+  `BEGIN`, `THEN`, `ELSE`, `LOOP` and a label, not after the THEN or ELSE of a
+  CASE expression or a MERGE; its first words are the block's (`END IF` only
+  directly in an IF). A declaration offers types. A position that takes one of
+  the body's own names (an INTO target, a loop variable) offers nothing.
 - **Keywords are positional and short**: a statement's first word, what
   follows a FROM item, an expression's operators (only once a prefix is
   typed); not the server's whole list. Functions in FROM are the

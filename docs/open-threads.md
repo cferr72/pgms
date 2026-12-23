@@ -526,15 +526,19 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   bumps the version twice (typing over a selection) costs one cold scan.
 - **Ctrl+R reloads in the query panel only** (P9.4); a dialog opened after
   a change reloads on its own.
-- **Not resolved**: a PL/pgSQL body's own variables and its `DECLARE`d
-  names (the body is completed as SQL); `U&"…"` names (escapes undecoded);
+- **Not resolved**: a PL/pgSQL body's own variables, parameters and `DECLARE`d
+  names (S6); `U&"…"` names (escapes undecoded);
   a parenthesised join's alias; columns added by a recursive CTE's
   `SEARCH`/`CYCLE`; temporary
   tables (another session's schema; the query panel's own temp schema
   could be read with its session).
-- **Not offered**: `CALL`'s procedures inside a PL/pgSQL body, and a call's
-  parameters after a word the tokenizer leaves an identifier (`PERFORM f(|`,
-  `RETURN f(|`), both S5; DDL-specific lists
+- **In a routine's body**: a `BEGIN ATOMIC` one is read as part of its CREATE;
+  a single-quoted one, and a dollar quote inside a body (`EXECUTE $q$ … $q$`),
+  offer nothing. In PL/pgSQL a `RAISE … USING`'s
+  options, `GET DIAGNOSTICS`' items, condition names but `OTHERS`, and
+  `t%ROWTYPE` are not offered. A PL/pgSQL statement is found by lexing the body
+  from its start: 0.22 ms per keystroke 500 statements in, 2.2 ms 5000 in.
+- **Not offered**: DDL-specific lists
   (`ALTER TABLE t ALTER COLUMN |`, `DROP FUNCTION |`, `CREATE INDEX … ON
   t (|`); option words inside `WITH (…)`; sequences as FROM items.
 - **`*` is not written out** (`completion_expand.go`) over a `NATURAL` join, a

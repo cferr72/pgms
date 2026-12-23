@@ -192,6 +192,8 @@ var helpLines = []string{
 	"  * or o.*    Ctrl+Space right after it writes its columns out",
 	"  INSERT INTO t (  Ctrl+Space offers all columns first, but for the",
 	"              identity and generated ones",
+	"  $$ ... $$   The body of a function, procedure or DO completes too, in",
+	"              SQL or PL/pgSQL as its LANGUAGE says",
 	"  f( / CALL p( The parameters still to give come first, as name =>",
 	"  Up/Down, PgUp/PgDn  Move the selection",
 	"  Escape      Dismiss",
