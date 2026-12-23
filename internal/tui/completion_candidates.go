@@ -15,7 +15,7 @@ import (
 // relations, schemas, routines, types, columns, references. Every inserted
 // name goes through pgsql.QuoteIdent, so a name that needs quotes ("Order
 // Lines", a mixed-case or keyword name) is inserted quoted and one that does
-// not bare. A typed prefix matches case-insensitively anywhere in a name: at
+// not bare, unless the user typed the '"' (finishItems). A typed prefix matches case-insensitively anywhere in a name: at
 // its start a full match, elsewhere a Partial one, sorted after.
 
 // nameMatch reports whether name holds the typed prefix (lower-cased in pl),
@@ -154,9 +154,10 @@ func (c *sqlCompletion) schemaItems(inv *completionInventory, prefix string) []e
 // routineItems is the functions, aggregates and window functions matching
 // prefix: in schema, or (schema "") those a bare name finds through path,
 // one row per name whatever its overloads. A call inserts "name()" with the
-// cursor inside, or the bare name when next is already a '('.
-func (c *sqlCompletion) routineItems(inv *completionInventory, path []string, schema, prefix string, next rune) []editor.CompletionItem {
-	return c.routineItemsWhere(inv, path, schema, prefix, next, func(r *pgmo.CatalogRoutine) bool {
+// cursor inside, or the bare name when next is already a '('; quoted is a name
+// after a typed '"'.
+func (c *sqlCompletion) routineItems(inv *completionInventory, path []string, schema, prefix string, next rune, quoted bool) []editor.CompletionItem {
+	return c.routineItemsWhere(inv, path, schema, prefix, next, quoted, func(r *pgmo.CatalogRoutine) bool {
 		return r.Kind != "procedure" && !internalResult[r.Returns]
 	})
 }
@@ -164,7 +165,7 @@ func (c *sqlCompletion) routineItems(inv *completionInventory, path []string, sc
 // sourceRoutineItems is the functions a FROM item can call usefully: those
 // returning a set or a row (a scalar is legal there, but no one's intent).
 func (c *sqlCompletion) sourceRoutineItems(inv *completionInventory, path []string, schema, prefix string) []editor.CompletionItem {
-	return c.routineItemsWhere(inv, path, schema, prefix, 0, func(r *pgmo.CatalogRoutine) bool {
+	return c.routineItemsWhere(inv, path, schema, prefix, 0, false, func(r *pgmo.CatalogRoutine) bool {
 		return r.Kind == "function" && (r.ReturnsSet || len(r.Columns) > 0) && !internalResult[r.Returns]
 	})
 }
@@ -179,7 +180,7 @@ var internalResult = map[string]bool{
 
 // routineItemsWhere is routineItems over the routines keep accepts: one row
 // per name, the first overload keep accepts deciding its detail.
-func (c *sqlCompletion) routineItemsWhere(inv *completionInventory, path []string, schema, prefix string, next rune, keep func(*pgmo.CatalogRoutine) bool) []editor.CompletionItem {
+func (c *sqlCompletion) routineItemsWhere(inv *completionInventory, path []string, schema, prefix string, next rune, quoted bool, keep func(*pgmo.CatalogRoutine) bool) []editor.CompletionItem {
 	pl := strings.ToLower(prefix)
 	var items []editor.CompletionItem
 	add := func(name string, overloads []*pgmo.CatalogRoutine) {
@@ -194,7 +195,7 @@ func (c *sqlCompletion) routineItemsWhere(inv *completionInventory, path []strin
 		}
 		it := editor.CompletionItem{Text: routineCallName(r), Label: name, Detail: routineDetail(r),
 			Icon: c.icon(NodeFunction), Partial: partial}
-		if next != '(' && !sqlValueFunctions[r.Name] {
+		if next != '(' && (quoted || !sqlValueFunctions[r.Name]) {
 			it.Text += "()"
 			it.CursorOffset = -1
 		}
@@ -231,7 +232,8 @@ func routineCallName(r *pgmo.CatalogRoutine) string {
 
 // sqlValueFunctions are the SQL-standard functions called without
 // parentheses: "current_user()" is a syntax error (checked on pg15 and
-// pg18). current_schema takes either form; the bare one is the usual.
+// pg18). current_schema takes either form; the bare one is the usual. Quoted,
+// each is an ordinary function that needs them: "current_user" is a column.
 var sqlValueFunctions = map[string]bool{
 	"current_user": true, "session_user": true, "system_user": true, "current_role": true,
 	"user": true, "current_catalog": true, "current_schema": true,
@@ -249,8 +251,9 @@ func routineDetail(r *pgmo.CatalogRoutine) string {
 }
 
 // typeItems is the types a cast or column definition can name: those a bare
-// name finds through path, or schema's after "schema.".
-func (c *sqlCompletion) typeItems(inv *completionInventory, path []string, schema []string, prefix string) []editor.CompletionItem {
+// name finds through path, or schema's after "schema.". After a typed '"'
+// (quoted) the grammar's own spellings are left out: "integer" is no type.
+func (c *sqlCompletion) typeItems(inv *completionInventory, path []string, schema []string, prefix string, quoted bool) []editor.CompletionItem {
 	pl := strings.ToLower(prefix)
 	var items []editor.CompletionItem
 	seen := map[string]bool{}
@@ -274,6 +277,9 @@ func (c *sqlCompletion) typeItems(inv *completionInventory, path []string, schem
 	// catalog's internal names (integer for int4, varchar for character
 	// varying …): what people type.
 	for _, name := range sqlTypeNames {
+		if quoted {
+			break
+		}
 		if ok, partial := nameMatch(name, pl); ok && !seen[name] {
 			items = append(items, editor.CompletionItem{Text: name, Label: name, Detail: "type",
 				Icon: c.icon(NodeDataType), Partial: partial})

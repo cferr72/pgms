@@ -288,11 +288,10 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   Wrap (gossms's `toggleWordWrap` sets it on the editor too); it is
   highlighted since P9.2, as are the Properties Definition pages and the
   New View/Routine query editors.
-- **A dollar-quoted body is coloured as one string** (P9.2,
-  `docs/decisions.md` § Highlighting): a function's code in the object
-  view and Definition pages reads in the string colour. Colouring an
-  `sql`/`plpgsql` body as code needs the lexer to lex inside the quote
-  with a nested state the line cache carries; not attempted.
+- **A body whose LANGUAGE follows it is coloured as PL/pgSQL**
+  (`docs/decisions.md` § Highlighting): the line states only look back, so a
+  typed `AS $$ … $$ LANGUAGE plpython3u` reads as SQL. A single-quoted body
+  (`AS 'SELECT 1'`) stays a string.
 - **No "Used by"** (gossms `a2567d8`, `97294eb`: a folder under each table,
   view, function and procedure listing its dependents, each with its
   definition). pgmo has the read (`Database.Dependents`), but it takes an OID

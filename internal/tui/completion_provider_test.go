@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
@@ -121,11 +122,7 @@ func complete(t *testing.T, text string) ([]editor.CompletionItem, int) {
 	if !ok {
 		return nil, -1
 	}
-	items := c.candidates(pos, testInventory())
-	for i := range items {
-		items[i].ReplaceAfter += pos.replaceAfter
-	}
-	softenExactMatches(items, pos)
+	items := finishItems(c.candidates(pos, testInventory()), pos)
 	return items, pos.cur.ReplaceFrom - len([]rune(before[:strings.LastIndexByte(before, '\n')+1]))
 }
 
@@ -350,7 +347,7 @@ func TestCompletionQuotedName(t *testing.T) {
 		t.Errorf("Order Lines = %+v in %q", it, itemRows(items))
 	}
 	items, _ = complete(t, `SELECT * FROM "Ord|er Lines" x`)
-	if it, ok := hasLabel(items, "Order Lines"); !ok || it.ReplaceAfter != 9 || !it.Soft {
+	if it, ok := hasLabel(items, "Order Lines"); !ok || it.ReplaceAfter != 9 || it.Soft {
 		t.Errorf("closed quote: %+v", it)
 	}
 }
@@ -408,5 +405,95 @@ func TestCompletionBuiltinStaysAheadOfUserFunctions(t *testing.T) {
 		if got := itemRows(items); !slices.Equal(got, []string{"sum|aggregate", "SUM_all|integer", "checksum|text"}) || items[0].Text != tc.want {
 			t.Errorf("%q: %q, first inserts %q; want sum first, inserting %q", tc.typed, got, items[0].Text, tc.want)
 		}
+	}
+}
+
+// completionEditor is an editor holding text, the cursor at '|', completing
+// from testInventory.
+func completionEditor(t *testing.T, text string) *editor.Editor {
+	t.Helper()
+	before, after, _ := strings.Cut(text, "|")
+	a, _ := newStatusTestApp(t, 180, 40)
+	qp := NewQueryPanel(a, "Query")
+	c := &sqlCompletion{app: a}
+	qp.editor.SetCompletionProvider(func(req editor.CompletionRequest) ([]editor.CompletionItem, int) {
+		pos, ok := c.positionAt(req)
+		if !ok {
+			return nil, req.Col
+		}
+		return finishItems(c.candidates(pos, testInventory()), pos), pos.cur.ReplaceFrom - strings.LastIndexByte(before, '\n') - 1
+	})
+	qp.editor.SetText(before + after)
+	row, col := strings.Count(before, "\n"), len(before)-strings.LastIndexByte(before, '\n')-1
+	qp.editor.SelectRange(row, col, row, col)
+	qp.editor.ClearSelection()
+	return qp.editor
+}
+
+// A typed '"' is kept: the committed name is quoted even when it needs no
+// quotes. Without one, only a name that needs quotes gets them (gossms 61ed123).
+func TestCompletionKeepsTypedQuote(t *testing.T) {
+	for _, tt := range []struct{ sql, want string }{
+		{`SELECT * FROM "orders|`, `SELECT * FROM "orders"|`},
+		{`SELECT * FROM "orders|"`, `SELECT * FROM "orders"|`},
+		{`SELECT * FROM "orders|"`, `SELECT * FROM "orders"|`},
+		{`SELECT * FROM "lea|`, `SELECT * FROM "sales"."leads"|`},
+		{`SELECT * FROM "lea|"`, `SELECT * FROM "sales"."leads"|`},
+		{`SELECT * FROM sales."lea|`, `SELECT * FROM sales."leads"|`},
+		{`SELECT * FROM sales."leads|" l`, `SELECT * FROM sales."leads"| l`},
+		{`SELECT * FROM "sales".lea|`, `SELECT * FROM "sales".leads|`},
+		{`SELECT * FROM "sal|`, `SELECT * FROM "sales"|`},
+		{`SELECT "cust|" FROM orders`, `SELECT "customer"| FROM orders`},
+		{`SELECT o."cust|" FROM orders o`, `SELECT o."customer"| FROM orders o`},
+		{`SELECT "cou|`, `SELECT "count"(|)`},
+		{`SELECT "cou|"(*) FROM orders`, `SELECT "count"|(*) FROM orders`},
+		// Quoted, a value function takes parentheses and a grammar type is none.
+		{`SELECT "current_u|`, `SELECT "current_user"(|)`},
+		{`SELECT x::"int|`, `SELECT x::"int4"|`},
+		// No keyword inside quotes.
+		{`"sel|`, `"sel|`},
+		{`SELECT * FROM orders "wh|`, `SELECT * FROM orders "wh|`},
+		// The next '"' opens another name: it does not close this one.
+		{`SELECT "cust| FROM "orders"`, `SELECT "customer"| FROM "orders"`},
+		{"SELECT * FROM \"orders|\nWHERE \"id\" = 1", "SELECT * FROM \"orders\"|\nWHERE \"id\" = 1"},
+		{"SELECT * FROM \"orders|\nJOIN x ON \" y\" = 1", "SELECT * FROM \"orders\"|\nJOIN x ON \" y\" = 1"},
+		{`SELECT * FROM orders|`, `SELECT * FROM orders|`},
+		{`SELECT * FROM lea|`, `SELECT * FROM sales.leads|`},
+		{`SELECT * FROM lin|`, `SELECT * FROM "Order Lines"|`},
+	} {
+		t.Run(tt.sql, func(t *testing.T) {
+			ed := completionEditor(t, tt.sql)
+			ed.HandleKey(tcell.NewEventKey(tcell.KeyRune, " ", tcell.ModCtrl))
+			if ed.OverlayActive() { // a single match commits at once
+				ed.HandleKey(tcell.NewEventKey(tcell.KeyEnter, "", tcell.ModNone))
+			}
+			before, after, _ := strings.Cut(tt.want, "|")
+			wantRow, wantCol := strings.Count(before, "\n"), len(before)-strings.LastIndexByte(before, '\n')-1
+			if row, col := ed.CursorPos(); ed.Text() != before+after || row != wantRow || col != wantCol {
+				t.Fatalf("completion = %q at %d:%d, want %q", ed.Text(), row, col, tt.want)
+			}
+		})
+	}
+}
+
+// Typed key by key (no Ctrl+Space), Enter before an existing '"' commits
+// rather than splitting the name with a newline.
+func TestCompletionEnterInsideClosedQuoteCommits(t *testing.T) {
+	ed := completionEditor(t, `SELECT * FROM sales."|"`)
+	for _, r := range "leads" {
+		ed.HandleKey(tcell.NewEventKey(tcell.KeyRune, string(r), tcell.ModNone))
+	}
+	ed.HandleKey(tcell.NewEventKey(tcell.KeyEnter, "", tcell.ModNone))
+	if got, want := ed.Text(), `SELECT * FROM sales."leads"`; got != want {
+		t.Fatalf("Text() = %q, want %q", got, want)
+	}
+}
+
+// "integer" names no type (checked on pg15 and pg18): the grammar's spellings
+// are offered bare only, the catalog's names in quotes too.
+func TestCompletionQuotedTypeIsACatalogName(t *testing.T) {
+	items, _ := complete(t, `SELECT x::"int|`)
+	if got := itemRows(items); !slices.Equal(got, []string{"int4|type"}) || items[0].Text != `"int4"` {
+		t.Errorf(`::"int = %+v`, items)
 	}
 }

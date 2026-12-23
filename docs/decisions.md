@@ -558,7 +558,7 @@ and IntelliSense all walk text with it.
   server: `a<NBSP>b` is one name (live), and only `' ' \t \r \n \f \v` are
   white space.
 
-## Highlighting: the server's words, dollar quotes as strings (2026-12-08)
+## Highlighting: the server's words, routine bodies as code (2026-12-08, 2026-12-23)
 
 P9.2's `internal/tui/sqledit` is goSSMS's, colouring what `sqltext.Next`
 lexes.
@@ -575,10 +575,19 @@ lexes.
   operators and the operator words, the aggregate and window functions, and
   `pg_catalog.x`/`information_schema.x`. A role equal to `Text` emits no run,
   so the themes without them colour what they did.
-- **A dollar-quoted body is one string run** (`docs/ui-rules.md` §
-  pgMS-specific): the highlighter agrees with what the executor and
-  Ctrl+Enter treat as code. A `plpgsql` body therefore reads in the
-  string colour (`docs/open-threads.md`).
+- **A routine's body is coloured as code** (the author, 2026-12-23;
+  until then it was one string run). `sqledit/body.go` tells a body — the
+  dollar quote after `AS` in CREATE FUNCTION/PROCEDURE, or a DO's — from a
+  string, and lexes inside it with a second `sqltext.State` the line cache
+  carries. `sqltext.Next` is unchanged: to the executor, Ctrl+Enter, the
+  formatter and completion a body is still one token. Any other dollar quote,
+  one inside a body included, stays a string.
+- **PL/pgSQL's own keywords** (LOOP, RAISE, PERFORM) colour only in a
+  `plpgsql` body; they are the keyword strings in the server's
+  `plpgsql.so`, as no catalog lists them.
+- **The body's language is a LANGUAGE clause before it**, as
+  `pg_get_functiondef` writes; with none it is taken for `plpgsql`. A body in
+  another language stays a string (`docs/open-threads.md` for one after it).
 - **`"` is the only sigil that opens completion**: `#` and `@` are
   operators in PostgreSQL, and `$` starts a parameter, not a name.
 
@@ -606,6 +615,15 @@ inventory) over one pgmo read, `Database.Catalog`.
   `pgsql.QuoteIdent`; keyword-named built-ins (`left`, `substring`,
   `current_user`) are written bare, and the SQL value functions without
   parentheses (`current_user()` is a syntax error on pg15 and pg18).
+- **Completion quotes a name when it needs it or the user typed `"`** (gossms
+  `61ed123`, its `[`). After an open `"` every part the commit inserts is
+  quoted (`"lea` gives `"sales"."leads"`, `quoteNameParts`); parts already
+  typed are left as they are. Inside a closed `"…"` no candidate is Soft:
+  Enter would split the name. pgms-only, as a quoted word is always a name:
+  no keyword or grammar-spelled type (`"integer"` does not exist) is offered
+  there, and `"current_user"()` takes its parentheses. A later `"` closes the
+  name only on the cursor's line and with no word touching it (`closesName`);
+  otherwise it opens the next name, and a commit must not eat what is between.
 - **A CTE hides a relation of the same name**, as the server resolves it;
   a CTE body resolves against every visible CTE, itself included (WITH
   RECURSIVE), with a depth cap ending a self-reference.

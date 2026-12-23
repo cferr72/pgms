@@ -216,3 +216,26 @@ var sqlOperatorWords = map[string]bool{
 // systemSchemas are the schemas whose objects colour as system objects:
 // pg_catalog.pg_class, information_schema.tables.
 var systemSchemas = map[string]bool{"PG_CATALOG": true, "INFORMATION_SCHEMA": true}
+
+// plpgsqlKeywords are PL/pgSQL's keywords, reserved and unreserved, not
+// already in sqlKeywords. They colour only in a PL/pgSQL body: LOOP, QUERY and
+// MESSAGE are ordinary names to SQL. No catalog lists them; they are the
+// keyword strings in the server's own plpgsql.so, 15 to 18 merged
+// (PG_ROUTINE_OID is 16's).
+var plpgsqlKeywords = map[string]bool{
+	"ALIAS": true, "ASSERT": true, "COLUMN_NAME": true, "CONSTANT": true,
+	"CONSTRAINT_NAME": true, "DATATYPE": true, "DEBUG": true, "DETAIL": true,
+	"DIAGNOSTICS": true, "DUMP": true, "ELSEIF": true, "ELSIF": true,
+	"ERRCODE": true, "EXCEPTION": true, "EXIT": true, "FOREACH": true,
+	"GET": true, "HINT": true, "INFO": true, "LOG": true, "LOOP": true,
+	"MESSAGE": true, "MESSAGE_TEXT": true, "NOTICE": true, "OPEN": true,
+	"PERFORM": true, "PG_CONTEXT": true, "PG_DATATYPE_NAME": true,
+	"PG_EXCEPTION_CONTEXT": true, "PG_EXCEPTION_DETAIL": true,
+	"PG_EXCEPTION_HINT": true, "PG_ROUTINE_OID": true,
+	"PRINT_STRICT_PARAMS": true, "QUERY": true, "RAISE": true,
+	"RETURNED_SQLSTATE": true, "REVERSE": true, "ROWTYPE": true,
+	"ROW_COUNT": true, "SCHEMA_NAME": true, "SLICE": true, "SQLSTATE": true,
+	"STACKED": true, "TABLE_NAME": true, "USE_COLUMN": true,
+	"USE_VARIABLE": true, "VARIABLE_CONFLICT": true, "WARNING": true,
+	"WHILE": true,
+}

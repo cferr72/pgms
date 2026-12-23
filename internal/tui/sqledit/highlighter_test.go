@@ -95,10 +95,10 @@ func TestSQLHighlighterRecognizesKeywordGroups(t *testing.T) {
 	}
 }
 
-// A dollar-quoted body is one string run, delimiters included: the keywords
-// and ';' inside it are not code (docs/ui-rules.md § pgMS-specific). Across
-// lines every body line is one run, and only the matching tag closes it.
-func TestSQLHighlighterDollarQuotedBodyIsOneString(t *testing.T) {
+// A dollar quote that is no routine's body is one string run, delimiters
+// included: the keywords and ';' inside it are not code. Across lines every
+// line is one run, and only the matching tag closes it.
+func TestSQLHighlighterDollarQuoteIsOneString(t *testing.T) {
 	if got, want := highlightWords(t, "SELECT $$ SELECT 1; $$ AS x"), []string{"SELECT", "$$ SELECT 1; $$", "AS"}; !slices.Equal(got, want) {
 		t.Errorf("one line: runs = %q, want %q", got, want)
 	}
@@ -107,13 +107,13 @@ func TestSQLHighlighterDollarQuotedBodyIsOneString(t *testing.T) {
 	}
 
 	lines := runesOf(
-		"CREATE FUNCTION f() RETURNS int AS $fn$",
+		"COMMENT ON FUNCTION f() IS $fn$",
 		"BEGIN",
 		"  RETURN (SELECT $$x$$); -- not a comment",
-		"END $fn$ LANGUAGE plpgsql;",
+		"END $fn$, LANGUAGE;",
 		"SELECT 2",
 	)
-	if got, want := highlightLineWords(t, lines, 0), []string{"CREATE", "FUNCTION", "RETURNS", "int", "AS", "$fn$"}; !slices.Equal(got, want) {
+	if got, want := highlightLineWords(t, lines, 0), []string{"COMMENT", "ON", "FUNCTION", "IS", "$fn$"}; !slices.Equal(got, want) {
 		t.Errorf("line 0: runs = %q, want %q", got, want)
 	}
 	for _, idx := range []int{1, 2} {
@@ -309,6 +309,11 @@ func TestSQLHighlighterCacheMatchesFullReplay(t *testing.T) {
 // its stack buffer, so a keyword that outgrew it would silently stop being
 // coloured. Every key must also be upper-case, the form it is looked up in.
 func TestSQLKeywordsFitTheFoldBuffer(t *testing.T) {
+	for kw := range plpgsqlKeywords {
+		if len(kw) > maxSQLKeywordLen || kw != strings.ToUpper(kw) || sqlKeywords[kw] {
+			t.Errorf("PL/pgSQL keyword %q: want at most %d bytes, upper-case, not in sqlKeywords", kw, maxSQLKeywordLen)
+		}
+	}
 	for kw := range sqlKeywords {
 		if len(kw) > maxSQLKeywordLen {
 			t.Errorf("keyword %q is %d bytes, over maxSQLKeywordLen (%d)", kw, len(kw), maxSQLKeywordLen)

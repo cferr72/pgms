@@ -1,8 +1,11 @@
 package tui
 
 import (
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/radix29/pgmo/pgsql"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/sqltext"
 	"github.com/radix29/pgms/internal/tui/sqlparse"
@@ -79,6 +82,8 @@ type completionPosition struct {
 	// next is the first character after the cursor (and after a quoted
 	// name's closing quote), 0 at the end.
 	next rune
+	// inQuote reports the cursor inside a quoted name: its '"' was typed.
+	inQuote bool
 	// replaceAfter extends the replaced span over a quoted name's rest
 	// through its closing quote.
 	replaceAfter int
@@ -99,12 +104,63 @@ func (c *sqlCompletion) provide(req editor.CompletionRequest) ([]editor.Completi
 	}
 	replaceCol := pos.cur.ReplaceFrom - sqlparse.OffsetForCursor(req.Lines, req.Row, 0)
 	inv := c.app.completionInventoryFor(sc, database, c.since, c.ed)
-	items := c.candidates(pos, inv)
+	return finishItems(c.candidates(pos, inv), pos), replaceCol
+}
+
+// finishItems fits the candidates to the span they replace. After a typed '"'
+// every part of an inserted name is quoted, needed or not, and no keyword is
+// offered: "where" is a name (gossms 61ed123, whose '[' this is).
+func finishItems(items []editor.CompletionItem, pos *completionPosition) []editor.CompletionItem {
+	if pos.inQuote {
+		items = slices.DeleteFunc(items, func(it editor.CompletionItem) bool { return it.Detail == detailKeyword })
+		for i := range items {
+			items[i].Text = quoteNameParts(items[i].Text)
+		}
+	}
 	for i := range items {
 		items[i].ReplaceAfter += pos.replaceAfter
 	}
-	softenExactMatches(items, pos)
-	return items, replaceCol
+	// Inside a closed quote ("orders|") a commit still moves the cursor past the
+	// '"', and Enter as a newline would split the name: nothing is Soft.
+	if pos.replaceAfter == 0 {
+		softenExactMatches(items, pos)
+	}
+	return items
+}
+
+// quoteNameParts quotes each bare part of the dotted name text starts with
+// (sales.fn() gives "sales"."fn"()), leaving quoted parts and whatever follows
+// the name alone.
+func quoteNameParts(text string) string {
+	buf := []rune(text)
+	var out strings.Builder
+	at := 0
+	for {
+		tok, _ := sqltext.Next(buf, at, len(buf), sqltext.State{})
+		if tok.Start != at || tok.Kind != sqltext.KindWord && tok.Kind != sqltext.KindQuotedIdent {
+			break
+		}
+		part := string(buf[at:tok.End])
+		if tok.Kind == sqltext.KindWord {
+			part = pgsql.QuoteIdentAlways(part)
+		}
+		out.WriteString(part)
+		at = tok.End
+		if at == len(buf) || buf[at] != '.' {
+			break
+		}
+		out.WriteRune('.')
+		at++
+	}
+	return out.String() + string(buf[at:])
+}
+
+// closesName reports whether the quoted token [start, end) around a cursor at
+// upTo is the name being typed, closed further on, rather than one left open
+// that ran into the next name's opening '"' (SELECT "na| FROM "Order Lines"):
+// a closing quote is on the cursor's line and no word touches it.
+func closesName(buf []rune, upTo, end int) bool {
+	return !slices.Contains(buf[upTo:end], '\n') && (end == len(buf) || !sqltext.IsWordContinue(buf[end]))
 }
 
 // positionAt lexes the cursor's statement and finds the replaced span; false
@@ -125,9 +181,10 @@ func (c *sqlCompletion) positionAt(req editor.CompletionRequest) (*completionPos
 			return nil, false
 		}
 	case sqltext.ModeQuotedIdent:
+		pos.inQuote = true
 		quoted, after := sqltext.Next(buf, pre.QuoteStart, len(buf), sqltext.State{})
 		forward = quoted.End
-		if after.Mode == sqltext.ModeNormal && forward <= end {
+		if after.Mode == sqltext.ModeNormal && forward <= end && closesName(buf, upTo, forward) {
 			pos.replaceAfter = forward - upTo
 		} else {
 			forward = upTo
@@ -178,7 +235,7 @@ func (c *sqlCompletion) candidates(pos *completionPosition, inv *completionInven
 	path := c.searchPath(inv)
 	switch {
 	case cur.AfterCast:
-		return c.typeItems(inv, path, nil, cur.Prefix)
+		return c.typeItems(inv, path, nil, cur.Prefix, pos.inQuote)
 	case cur.MemberAccess:
 		if len(cur.Chain) == 0 {
 			return nil
@@ -201,7 +258,7 @@ func (c *sqlCompletion) candidates(pos *completionPosition, inv *completionInven
 		items = append(items, c.columnItems(refs, cur.Prefix, len(refs) > 1)...)
 		items = append(items, c.refItems(refs, cur.Prefix)...)
 		if cur.Prefix != "" {
-			routines = c.routineItems(inv, path, "", cur.Prefix, pos.next)
+			routines = c.routineItems(inv, path, "", cur.Prefix, pos.next, pos.inQuote)
 			items = append(items, c.schemaItems(inv, cur.Prefix)...)
 		}
 		items = sortItems(items, routines...)
@@ -241,7 +298,7 @@ func (c *sqlCompletion) memberItems(pos *completionPosition, inv *completionInve
 		if table {
 			routines = c.sourceRoutineItems(inv, path, q, prefix)
 		} else if prefix != "" {
-			routines = c.routineItems(inv, path, q, prefix, pos.next)
+			routines = c.routineItems(inv, path, q, prefix, pos.next, pos.inQuote)
 		}
 		return sortItems(c.schemaRelationItems(inv, q, prefix), routines...)
 	case 2:
