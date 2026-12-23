@@ -652,11 +652,30 @@ inventory) over one pgmo read, `Database.Catalog`.
   not; `VARIADIC` is inserted with its name, last only. Aggregates refuse named
   arguments. A name after `FUNCTION`, `INTO`, an alias and the like is no call.
   A parameter typed in full is Soft: it may be a column.
+- **Ctrl+Space right after `*` or `o.*` writes the columns out**
+  (2026-12-23, `completion_expand.go`, `sqlparse/star.go`; rules checked on
+  pg15 and pg18), only as a whole item of a select or RETURNING list. All of
+  them or nothing: a name nothing finds, a `NATURAL` join, a parenthesised
+  join's alias, a column the server names its own way (`sum(x) OVER w`), a
+  function whose columns its arguments decide and a name that would be
+  ambiguous each end it. Several relations qualify every column; `o.*` repeats
+  the qualifier as typed. A `USING` list's columns come once, first and bare;
+  MERGE's `RETURNING *` (17+) has the source ahead of the target. The row is
+  Soft: Enter after a `*` typed with the popup open is still a line break.
+- **An INSERT's empty column list offers "all columns" first** (2026-12-23),
+  without generated columns and identities, `BY DEFAULT` ones too: their
+  default is the point. Tables only: a view's column does not say that the one
+  under it is generated.
+- **A statement's target is a table even when a CTE has its name**
+  (2026-12-23, `FromRef.IsTarget`; pg15 and pg18).
 - **`CALL` offers procedures on the path, and schemas** (2026-12-23); after
   `CALL s.`, that schema's.
-- **Statements end at `;` only** (`sqltext.StatementSpan`, psql's rule):
-  goSSMS's verb-based narrowing for statements stacked without one is not
-  ported — PostgreSQL reads them as one statement too.
+- **Statements end at `;` only** (`sqltext.StatementSpan`, psql's rule) for
+  running, selecting and colouring; **completion also splits them at the next
+  statement's verb** (`sqlparse/statement.go`, gossms's
+  `NarrowToDMLStatement`; the author, 2026-12-23, reversing the first choice).
+  PostgreSQL refuses two statements with no `;` between, but a script being
+  written has them, and `SELECT *|` in one wrote out the other's columns.
 - **Keywords are positional and short**: a statement's first word, what
   follows a FROM item, an expression's operators (only once a prefix is
   typed); not the server's whole list. Functions in FROM are the

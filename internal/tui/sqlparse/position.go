@@ -41,7 +41,8 @@ type JoinSides struct {
 // usingSpan is a join's USING list.
 type usingSpan struct {
 	span
-	sides JoinSides
+	sides  JoinSides
+	merged MergedJoin
 }
 
 // onClause is a join's ON, known by its offset.

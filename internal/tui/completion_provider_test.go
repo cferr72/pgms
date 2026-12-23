@@ -226,9 +226,9 @@ func TestCompletionColumns(t *testing.T) {
 	if got := itemRows(items); !slices.Contains(got, "customer|text") {
 		t.Errorf("correlated o. = %q", got)
 	}
-	// An INSERT's column list: the target's columns only.
+	// An INSERT's column list: the target's columns only, all of them first.
 	items, _ = complete(t, "INSERT INTO app.items (|) SELECT * FROM orders")
-	if got := itemRows(items); !slices.Equal(got, []string{"id|integer, not null", "order_id|integer", "sku|text"}) {
+	if got := itemRows(items); !slices.Equal(got, []string{"all columns|3 columns", "id|integer, not null", "order_id|integer", "sku|text"}) {
 		t.Errorf("insert columns = %q", got)
 	}
 	// A mixed-case column inserts quoted.

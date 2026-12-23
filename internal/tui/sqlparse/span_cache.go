@@ -27,8 +27,8 @@ type TextRevision struct {
 
 // SpanCache is sqltext.StatementSpan with its pass made incremental: the
 // PostgreSQL counterpart of gossms's PrefixCache (sqlparse/prefix_cache.go at
-// 1613e24866d7), without its "GO" boundaries and DML statement starts, which
-// PostgreSQL has no use for (statements stacked with no ';' are one).
+// 1613e24866d7), without its "GO" boundaries, which PostgreSQL does not have, and its
+// DML statement starts, which NarrowToDMLStatement finds in the span's tokens.
 //
 // StatementSpan lexes the script from the top on every keystroke to find the
 // ';' before the cursor: 0.46 ms on a 1000-statement script, 2.4 ms on 5000,

@@ -2,7 +2,9 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 
+	"github.com/radix29/pgmo"
 	"github.com/radix29/pgms/internal/tui/sqlparse"
 )
 
@@ -65,17 +67,21 @@ func (r resolver) sharedColumns(sides *sqlparse.JoinSides) []completionColumn {
 	return cols
 }
 
+// unreadColumns is the columns of what cannot be resolved.
+func unreadColumns() []completionColumn { return []completionColumn{{unread: true}} }
+
 // refColumns is the columns ref offers, renamed by its alias list.
 func (r resolver) refColumns(ref sqlparse.FromRef, depth int) []completionColumn {
 	if depth >= maxRelationDepth {
-		return nil
+		return unreadColumns()
 	}
 	var cols []completionColumn
 	switch {
 	case ref.Derived != nil:
 		cols = r.queryColumns(ref.Derived, r.ctes, depth+1)
 	case ref.Call:
-		if routines := r.inv.routine(r.path, ref.Schema, ref.Name); len(routines) > 0 {
+		routines := r.inv.routine(r.path, ref.Schema, ref.Name)
+		if len(routines) > 0 {
 			if rc := routines[0].Columns; len(rc) > 0 {
 				cols = make([]completionColumn, len(rc))
 				for i, col := range rc {
@@ -86,11 +92,20 @@ func (r resolver) refColumns(ref sqlparse.FromRef, depth int) []completionColumn
 				// (set below) or the function.
 				cols = []completionColumn{{name: ref.Name, typ: routines[0].Returns}}
 			}
+			if len(cols) > 0 {
+				cols[0].unread = polymorphicRow[routines[0].Returns] || !sameColumns(routines)
+			}
+		}
+		if len(cols) == 0 && (len(routines) == 0 || len(ref.ColumnAliases) == 0) {
+			cols = unreadColumns() // ROWS FROM, no function found, a record of no declared columns
 		}
 		if ref.Alias != "" && len(cols) == 1 && len(ref.ColumnAliases) == 0 && cols[0].name == ref.Name {
 			cols[0].name = ref.Alias
 		}
-	case ref.Schema == "":
+		if ref.Ordinality {
+			cols = append(cols, completionColumn{name: "ordinality", typ: "bigint", notNull: true})
+		}
+	case ref.Schema == "" && !ref.IsTarget:
 		if cte, ok := r.cte(ref.Name); ok {
 			// The body resolves against every visible CTE, itself included (WITH
 			// RECURSIVE); maxRelationDepth ends a self-reference.
@@ -101,9 +116,24 @@ func (r resolver) refColumns(ref sqlparse.FromRef, depth int) []completionColumn
 	default:
 		if rel := r.inv.relation(r.path, ref.Schema, ref.Name); rel != nil {
 			cols = catalogColumns(rel.Columns)
+		} else {
+			cols = unreadColumns()
 		}
 	}
 	return renameColumns(cols, ref.ColumnAliases)
+}
+
+// polymorphicRow are the result types that are a row of columns when the
+// call's argument is one: jsonb_populate_record(NULL::orders, …).
+var polymorphicRow = map[string]bool{"anyelement": true, "anynonarray": true, "anycompatible": true, "anycompatiblenonarray": true}
+
+// sameColumns reports whether every overload yields columns of the same names,
+// so that whichever the server picks they are known.
+func sameColumns(routines []*pgmo.CatalogRoutine) bool {
+	return !slices.ContainsFunc(routines[1:], func(o *pgmo.CatalogRoutine) bool {
+		return (o.Returns == "record") != (routines[0].Returns == "record") ||
+			!slices.EqualFunc(o.Columns, routines[0].Columns, func(a, b pgmo.CatalogColumn) bool { return a.Name == b.Name })
+	})
 }
 
 // cte finds the visible CTE called name, innermost first.
@@ -124,7 +154,9 @@ func (r resolver) cteColumns(cte sqlparse.CTE, depth int) []completionColumn {
 	}
 	if len(cte.Columns) > 0 && len(cols) < len(cte.Columns) {
 		// The list names columns the body's shape could not be read for.
-		cols = append(cols, make([]completionColumn, len(cte.Columns)-len(cols))...)
+		for len(cols) < len(cte.Columns) {
+			cols = append(cols, completionColumn{unread: true})
+		}
 	}
 	return renameColumns(cols, cte.Columns)
 }
@@ -134,7 +166,7 @@ func (r resolver) cteColumns(cte sqlparse.CTE, depth int) []completionColumn {
 // reference it comes from, a VALUES list's column1, column2 ….
 func (r resolver) queryColumns(q *sqlparse.Query, ctes []sqlparse.CTE, depth int) []completionColumn {
 	if depth >= maxRelationDepth || q == nil {
-		return nil
+		return unreadColumns()
 	}
 	if q.Values {
 		cols := make([]completionColumn, q.ValuesWidth)
@@ -152,18 +184,18 @@ func (r resolver) queryColumns(q *sqlparse.Query, ctes []sqlparse.CTE, depth int
 	for _, it := range q.Select {
 		switch {
 		case it.Star && len(it.StarQual) == 0:
-			for _, ref := range refs {
-				cols = append(cols, ref.cols...)
+			for _, col := range starColumns(q, refs) {
+				cols = append(cols, col.completionColumn)
 			}
 		case it.Star:
-			q := it.StarQual[len(it.StarQual)-1]
-			for _, ref := range refs {
-				if ref.name == q {
-					cols = append(cols, ref.cols...)
-				}
+			i := slices.IndexFunc(refs, func(ref resolvedRef) bool { return ref.name == it.StarQual[len(it.StarQual)-1] })
+			if i < 0 { // a correlated parent's, or a composite column
+				cols = append(cols, unreadColumns()...)
+				continue
 			}
+			cols = append(cols, refs[i].cols...)
 		default:
-			col := completionColumn{name: it.OutputName()}
+			col := completionColumn{name: it.OutputName(), guess: it.Guess}
 			if it.Name != "" {
 				col.typ = columnType(refs, it.Qualifier, it.Name)
 			}
@@ -198,7 +230,7 @@ func renameColumns(cols []completionColumn, names []string) []completionColumn {
 	out := append([]completionColumn{}, cols...)
 	for i, n := range names {
 		if i < len(out) {
-			out[i].name = n
+			out[i].name, out[i].guess = n, false
 		} else {
 			out = append(out, completionColumn{name: n})
 		}
@@ -212,7 +244,7 @@ func (r resolver) schemaOf(ref sqlparse.FromRef) string {
 	if ref.Schema != "" {
 		return ref.Schema
 	}
-	if _, ok := r.cte(ref.Name); ok || ref.Derived != nil {
+	if _, ok := r.cte(ref.Name); ok && !ref.IsTarget || ref.Derived != nil {
 		return ""
 	}
 	if rel := r.inv.relation(r.path, "", ref.Name); rel != nil {

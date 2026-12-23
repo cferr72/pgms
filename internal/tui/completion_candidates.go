@@ -304,6 +304,10 @@ var sqlTypeNames = []string{
 type completionColumn struct {
 	name, typ string
 	notNull   bool
+	// guess reports a name the server may not give the column. unread is a
+	// column standing for any number that could not be read; its name is "" or
+	// one an alias's or CTE's list gave it.
+	guess, unread bool
 }
 
 // catalogColumns converts a relation's catalog columns.

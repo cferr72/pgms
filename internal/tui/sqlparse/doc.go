@@ -28,12 +28,15 @@
 //
 // Adapted from gossms internal/tui/sqlparse at 1613e24866d7: the tree, the
 // scope finder and the cursor context carry over; T-SQL's GO batches,
-// temp-table bindings, PIVOT and rowset functions do not, and statements
-// stacked with no ';' are one statement, as PostgreSQL reads them.
+// temp-table bindings, PIVOT and rowset functions do not. Statements stacked
+// with no ';' are told apart by their keywords, for completion only: PostgreSQL
+// reads them as one.
 //
 //   - token.go — Tokenize, Token, FlattenLinesInto, OffsetForCursor
 //   - scope.go — Cursor (CursorAt), Clause (CurrentClause)
 //   - query.go — Query, FromRef, SelectItem, CTE, Scope (ScopeAt)
 //   - call.go — Call (CallAt): the call an argument starts in
+//   - statement.go — NarrowToDMLStatement: statements with no ';' between them
+//   - star.go — Star (StarAt), MergedJoin: the "*" at the cursor, what a USING merges
 //   - span_cache.go — SpanCache, TextRevision: StatementSpan resumed per keystroke
 package sqlparse

@@ -27,6 +27,12 @@ type Query struct {
 	// MERGE's target, or -1.
 	Target int
 	insert bool // an INSERT, whose Target is the relation inserted into
+	// Merge is a MERGE, whose RETURNING * yields the source ahead of the target.
+	Merge bool
+	// StarUnread reports a FROM whose "*" is not its relations' columns in
+	// order: a NATURAL join, a parenthesised one with an alias, a USING list
+	// that could not be read.
+	StarUnread bool
 
 	// Where its names mean something else than From (position.go).
 	insertColumns  span        // an INSERT's "(a, b)" column list
@@ -82,6 +88,8 @@ type SelectItem struct {
 	// expression it would call ?column?.
 	Name  string
 	Alias string // AS alias, or a trailing bare identifier
+	// Guess reports an OutputName the server may not give the column.
+	Guess bool
 }
 
 // OutputName is the name the item's result column is known by: its alias,
@@ -116,6 +124,12 @@ type FromRef struct {
 	// Call is set when the name is followed by an argument list: a function
 	// in FROM, whose columns are its result's.
 	Call bool
+	// Ordinality is a function's WITH ORDINALITY, one more column.
+	Ordinality bool
+
+	// IsTarget marks the relation a statement writes: a table, whatever CTE
+	// has its name.
+	IsTarget bool
 }
 
 // RefName is what the reference is called inside the query: its alias, else
@@ -138,6 +152,8 @@ type Scope struct {
 	// what is out of scope there, plus an ON CONFLICT's "excluded".
 	Refs []FromRef
 
+	// InsertColumns reports the cursor in an INSERT's column list.
+	InsertColumns bool
 	// TargetColumns reports the cursor where only the target's columns
 	// belong: an INSERT's column list, the left of a SET's '='.
 	TargetColumns bool
@@ -168,7 +184,8 @@ func ScopeAt(tokens []Token, upTo int) Scope {
 	before := tokensBefore(tokens, q, upTo)
 	s := Scope{Query: q, CTEs: f.ctes, Clause: CurrentClause(before), Outer: f.outer, Refs: q.refsAt(upTo), Using: q.joinAt(upTo),
 		On: q.onAt(before)}
-	s.TargetColumns = q.insertColumns.contains(upTo) || q.Target >= 0 && assignsTo(before)
+	s.InsertColumns = q.insertColumns.contains(upTo)
+	s.TargetColumns = s.InsertColumns || q.Target >= 0 && assignsTo(before)
 	if s.TargetColumns || s.Using != nil || q.inArgs(upTo) {
 		s.Clause = ClauseColumn
 	}
@@ -378,8 +395,7 @@ func (p *queryParser) parseBranch(source bool) *Query {
 			}
 			p.parseFromRefs(q)
 		case "JOIN":
-			p.i++
-			p.parseJoined(q, takesCondition(p.toks, p.i-1))
+			p.parseJoin(q)
 		case "ON":
 			p.i++
 			inJoin = p.parseJoinOn(q) || inJoin
@@ -409,7 +425,7 @@ func (p *queryParser) parseBranch(source bool) *Query {
 				}
 			case p.i >= 2 && p.toks[p.i-2].Kind == TokenKeyword && p.toks[p.i-2].Text == "MERGE":
 				p.parseTarget(q, true)
-				usingRefs = true
+				usingRefs, q.Merge = true, true
 			}
 		case "TABLE":
 			// "TABLE t" as a query of its own; CREATE TABLE and TRUNCATE TABLE
@@ -467,6 +483,7 @@ func (p *queryParser) parseTarget(q *Query, bareAlias bool) {
 	if bareAlias || p.atKeyword("AS") {
 		ref.Alias = p.parseAlias()
 	}
+	ref.IsTarget = true
 	q.Target = len(q.From)
 	q.From = append(q.From, ref)
 }
@@ -741,10 +758,13 @@ func classifySelectItem(item []Token) (SelectItem, bool) {
 			// follows "::", never one of these; a multi-word type ("x::double
 			// precision") is the exception the alias then wrongly names.
 			if !castTypeTail(item) {
-				it.Alias = last.Text
+				it.Alias, it.Guess = last.Text, guessesName(item, true)
 				item = item[:n-1]
 			}
 		}
+	}
+	if it.Alias == "" {
+		it.Guess = guessesName(item, false)
 	}
 	// What a cast casts names the column: "id::text" is id.
 	for i, t := range item {
@@ -819,6 +839,14 @@ func (p *queryParser) parseFromRefs(q *Query) {
 	p.parseJoined(q, false)
 }
 
+// parseJoin parses what the JOIN at p.i joins.
+func (p *queryParser) parseJoin(q *Query) {
+	conditional, natural := takesCondition(p.toks, p.i)
+	q.StarUnread = q.StarUnread || natural
+	p.i++
+	p.parseJoined(q, conditional)
+}
+
 // parseJoined is parseFromRefs just past a JOIN, which waits for an ON or USING
 // when conditional: the first reference joins the FROM item before it, one
 // after a comma starts another.
@@ -838,18 +866,18 @@ func (p *queryParser) parseJoined(q *Query, conditional bool) {
 }
 
 // takesCondition reports whether the JOIN at toks[i] has an ON or USING: a
-// CROSS or NATURAL one has none.
-func takesCondition(toks []Token, i int) bool {
+// CROSS or natural one has none.
+func takesCondition(toks []Token, i int) (conditional, natural bool) {
 	for i--; i >= 0 && toks[i].Kind == TokenKeyword; i-- {
 		switch toks[i].Text {
 		case "CROSS", "NATURAL":
-			return false
+			return false, toks[i].Text == "NATURAL"
 		case "INNER", "LEFT", "RIGHT", "FULL", "OUTER":
 		default:
-			return true
+			return true, false
 		}
 	}
-	return true
+	return true, false
 }
 
 // closeJoin ends the innermost join still waiting for its condition and
@@ -876,7 +904,13 @@ func (p *queryParser) parseJoinUsing(q *Query) bool {
 	}
 	sides, ok := q.closeJoin()
 	if ok {
-		q.joinUsing = append(q.joinUsing, usingSpan{p.skipParenGroup(), sides})
+		at := p.i
+		names, read := p.parseColumnNameList()
+		q.StarUnread = q.StarUnread || !read
+		p.i = at
+		end := len(q.From)
+		right := end - len(sides.Right)
+		q.joinUsing = append(q.joinUsing, usingSpan{p.skipParenGroup(), sides, MergedJoin{names, right - len(sides.Left), right, end}})
 	}
 	return ok
 }
@@ -948,8 +982,7 @@ func (p *queryParser) parseRef(q *Query) bool {
 		p.parseFromRefs(q)
 		for p.i < len(p.toks) && !p.at(TokenParenClose) {
 			if p.atKeyword("JOIN") {
-				p.i++
-				p.parseJoined(q, takesCondition(p.toks, p.i-1))
+				p.parseJoin(q)
 				continue
 			}
 			if p.atKeyword("ON") {
@@ -972,8 +1005,9 @@ func (p *queryParser) parseRef(q *Query) bool {
 			p.i++
 		}
 		q.itemStart, q.joins = item, joins
-		alias := p.parseAlias()
-		_ = alias // a join's alias hides its refs' names; not tracked
+		if p.parseAlias() != "" {
+			q.StarUnread = true // it hides its refs' names; not tracked
+		}
 		return true
 	}
 	if identFold(t, "rows") && p.i+2 < len(p.toks) && p.toks[p.i+1].Kind == TokenKeyword && p.toks[p.i+1].Text == "FROM" &&
@@ -989,8 +1023,7 @@ func (p *queryParser) parseRef(q *Query) bool {
 		if p.at(TokenParenClose) {
 			p.i++
 		}
-		ref := FromRef{Call: true}
-		p.skipOrdinality()
+		ref := FromRef{Call: true, Ordinality: p.skipOrdinality()}
 		p.parseRefTail(&ref)
 		q.From = append(q.From, ref)
 		return true
@@ -1004,8 +1037,7 @@ func (p *queryParser) parseRef(q *Query) bool {
 	switch {
 	case p.at(TokenParenOpen):
 		p.parseArgs(q)
-		ref.Call = true
-		p.skipOrdinality()
+		ref.Call, ref.Ordinality = true, p.skipOrdinality()
 	case p.at(TokenStar):
 		p.i++
 	}
@@ -1046,10 +1078,12 @@ func (p *queryParser) parenStartsQuery() bool {
 	return j < len(p.toks) && p.toks[j].Kind == TokenKeyword && queryStarters[p.toks[j].Text]
 }
 
-func (p *queryParser) skipOrdinality() {
+func (p *queryParser) skipOrdinality() bool {
 	if p.atKeyword("WITH") && p.i+1 < len(p.toks) && identFold(p.toks[p.i+1], "ordinality") {
 		p.i += 2
+		return true
 	}
+	return false
 }
 
 // parseRefTail consumes an alias and its column list.

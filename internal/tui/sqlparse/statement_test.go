@@ -1,0 +1,47 @@
+package sqlparse
+
+import (
+	"strings"
+	"testing"
+)
+
+// Each '¦' is where a statement starts with no ';' before it.
+func TestDMLStatementStarts(t *testing.T) {
+	for _, text := range []string{
+		"SELECT * FROM a d ¦SELECT * FROM b",
+		"SELECT a, ¦SELECT * FROM b",
+		"SELECT * FROM a WHERE x = 1 ¦INSERT INTO b (x) SELECT 1 ¦SELECT 2",
+		"INSERT INTO b VALUES (1) ¦SELECT 2",
+		"INSERT INTO b (SELECT 1) ¦SELECT 2",
+		"INSERT INTO b WITH x AS (SELECT 1) SELECT * FROM x ¦SELECT 2",
+		"INSERT INTO b VALUES (1) ON CONFLICT (a) DO UPDATE SET a = 1 ¦UPDATE c SET x = 1 ¦DELETE FROM d",
+		"SELECT 1 ¦WITH x AS MATERIALIZED (SELECT 1), y(a) AS (SELECT 2) SELECT * FROM x ¦WITH RECURSIVE z AS (SELECT 1) DELETE FROM z ¦SELECT 1",
+		"SELECT 1 UNION ALL SELECT 2 EXCEPT SELECT 3 INTERSECT DISTINCT SELECT 4 ¦SELECT 5",
+		"SELECT * FROM a FOR UPDATE ¦SELECT 1",
+		"SELECT * FROM a FOR NO KEY UPDATE NOWAIT",
+		"SELECT * FROM f() WITH ORDINALITY AS t(a) ORDER BY 1 FETCH FIRST 1 ROWS WITH TIES",
+		"MERGE INTO a USING b ON a.x = b.x WHEN MATCHED THEN DELETE WHEN NOT MATCHED THEN INSERT VALUES (1) ¦SELECT 1",
+		"SELECT delete FROM t",
+		"SELECT t.select, t.create, a AS select FROM t",
+		"SELECT (SELECT 1), x IN (SELECT 2) FROM t",
+		"SELECT 1 ¦CREATE TABLE t (a int) ¦SELECT 2",
+		"SELECT 1 ¦DROP TABLE t ¦SELECT 2",
+		"CREATE VIEW v AS SELECT 1 ¦SELECT 2",
+		"CREATE VIEW v AS WITH x AS (SELECT 1) SELECT * FROM x ¦SELECT 2",
+		"GRANT SELECT, INSERT, UPDATE ON t TO u",
+		"REVOKE SELECT ON t FROM u",
+		"CREATE POLICY p ON t FOR SELECT TO u",
+		"CREATE TRIGGER g AFTER INSERT OR UPDATE OF a OR DELETE ON t",
+		"CREATE TABLE t (a int REFERENCES b ON DELETE CASCADE ON UPDATE CASCADE)",
+	} {
+		buf := []rune(strings.ReplaceAll(text, "¦", ""))
+		got := string(buf)
+		starts := DMLStatementStarts(Tokenize(buf, 0, len(buf)).Tokens)
+		for i := len(starts) - 1; i >= 0; i-- {
+			got = got[:starts[i]] + "¦" + got[starts[i]:]
+		}
+		if got != text {
+			t.Errorf("got  %s\nwant %s", got, text)
+		}
+	}
+}

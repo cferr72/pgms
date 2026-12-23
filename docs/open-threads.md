@@ -537,6 +537,11 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   `RETURN f(|`), both S5; DDL-specific lists
   (`ALTER TABLE t ALTER COLUMN |`, `DROP FUNCTION |`, `CREATE INDEX … ON
   t (|`); option words inside `WITH (…)`; sequences as FROM items.
+- **`*` is not written out** (`completion_expand.go`) over a `NATURAL` join, a
+  parenthesised join with an alias, `ROWS FROM`, a function returning
+  `anyelement` (`unnest` too), or a derived column named by an expression the
+  parser does not know the name of. A MERGE's `INSERT (` offers no "all
+  columns".
 - **A comma after a join's condition** (`FROM a JOIN b ON …, |`) still offers
   columns, not relations: `sqlparse.CurrentClause` stays in the ON. The item
   itself is read once typed.

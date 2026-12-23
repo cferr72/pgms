@@ -18,7 +18,8 @@ import (
 // through the search_path: relations and CTEs where a relation goes, the
 // columns of the statement's relations where an expression goes, a join's
 // condition after its ON (completion_joins.go), a call's parameters where an
-// argument starts and procedures after CALL (completion_arguments.go), a
+// argument starts and procedures after CALL (completion_arguments.go), the
+// columns a "*" or an INSERT's list stands for (completion_expand.go), a
 // qualifier's members after a dot, types after "::", keywords for the rest
 // (completion_keywords.go).
 //
@@ -86,6 +87,8 @@ type completionPosition struct {
 	// next is the first character after the cursor (and after a quoted
 	// name's closing quote), 0 at the end.
 	next rune
+	// star is the "*" the cursor is right after, nil when none or an operator.
+	star *sqlparse.Star
 	// inQuote reports the cursor inside a quoted name: its '"' was typed.
 	inQuote bool
 	// replaceAfter extends the replaced span over a quoted name's rest
@@ -203,15 +206,24 @@ func (c *sqlCompletion) positionAt(req editor.CompletionRequest) (*completionPos
 	if forward < len(buf) {
 		pos.next = buf[forward]
 	}
-	pos.before = pre.Tokens
-	if n := len(pos.before); n > 0 && pos.before[n-1].Start >= pos.cur.ReplaceFrom {
-		pos.before = pos.before[:n-1]
-	}
 	if forward > end {
 		forward = end
 	}
-	pos.after = sqlparse.Tokenize(buf, forward, end).Tokens
-	whole := append(append([]sqlparse.Token{}, pre.Tokens...), pos.after...)
+	// Statements with no ';' between them are lexed as one.
+	whole := sqlparse.NarrowToDMLStatement(slices.Concat(pre.Tokens, sqlparse.Tokenize(buf, forward, end).Tokens), upTo)
+	split := slices.IndexFunc(whole, func(t sqlparse.Token) bool { return t.Start >= forward })
+	if split < 0 {
+		split = len(whole)
+	}
+	pos.before, pos.after = whole[:split:split], whole[split:]
+	if n := len(pos.before); n > 0 && pos.before[n-1].Start >= pos.cur.ReplaceFrom {
+		pos.before = pos.before[:n-1]
+	}
+	if !pos.inQuote {
+		if pos.star = sqlparse.StarAt(pos.before, pos.after, upTo); pos.star != nil {
+			pos.cur.ReplaceFrom = pos.star.Start
+		}
+	}
 	pos.scope = sqlparse.ScopeAt(whole, upTo)
 	return pos, true
 }
@@ -220,6 +232,9 @@ func (c *sqlCompletion) positionAt(req editor.CompletionRequest) (*completionPos
 // inventory; every other waits on it.
 func (c *sqlCompletion) candidates(pos *completionPosition, inv *completionInventory) []editor.CompletionItem {
 	cur := pos.cur
+	if pos.star != nil && !pos.star.Item {
+		return nil // count(*|)
+	}
 	// Right after a complete relation reference: an alias or a clause
 	// keyword, never another relation.
 	if !cur.MemberAccess && !cur.AfterCast && pos.scope.Clause == sqlparse.ClauseTable && afterReference(pos.before) {
@@ -238,6 +253,9 @@ func (c *sqlCompletion) candidates(pos *completionPosition, inv *completionInven
 		return []editor.CompletionItem{loadingCompletionItem}
 	}
 	path := c.searchPath(inv)
+	if pos.star != nil {
+		return c.starItems(pos, inv, path)
+	}
 	if !cur.MemberAccess && !cur.AfterCast {
 		if call, ok := sqlparse.CallAt(pos.before, pos.after); ok {
 			items, only := c.argumentItems(inv, path, call, cur.Prefix, pos.inQuote)
@@ -269,7 +287,8 @@ func (c *sqlCompletion) nameItems(pos *completionPosition, inv *completionInvent
 			return nil
 		}
 		r := resolver{inv: inv, path: path, ctes: pos.scope.CTEs}
-		return c.columnItems([]resolvedRef{{name: q.From[q.Target].RefName(), cols: r.refColumns(q.From[q.Target], 0)}}, cur.Prefix, false)
+		return append(c.insertListItems(pos, inv, path),
+			c.columnItems([]resolvedRef{{name: q.From[q.Target].RefName(), cols: r.refColumns(q.From[q.Target], 0)}}, cur.Prefix, false)...)
 	case pos.scope.Using != nil:
 		r := resolver{inv: inv, path: path, ctes: pos.scope.CTEs}
 		return sortItems(c.columnItems([]resolvedRef{{cols: r.sharedColumns(pos.scope.Using)}}, cur.Prefix, false))
