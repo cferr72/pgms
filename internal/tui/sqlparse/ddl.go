@@ -132,8 +132,10 @@ type ddlReader struct {
 	i    int
 }
 
-func (r *ddlReader) done() bool    { return r.i >= len(r.toks) }
-func (r *ddlReader) rest() []Token { return r.toks[r.i:] }
+func (r *ddlReader) done() bool { return r.i >= len(r.toks) }
+
+// rest is empty past the end: a name still to be typed may have been passed.
+func (r *ddlReader) rest() []Token { return r.toks[min(r.i, len(r.toks)):] }
 
 // ddlWord is a bare word in lower case, "" for any other token.
 func ddlWord(t Token) string {
