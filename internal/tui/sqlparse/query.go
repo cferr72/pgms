@@ -561,11 +561,11 @@ func (p *queryParser) skipCTEClauses() {
 				return
 			}
 			if t.Kind == TokenKeyword && t.Text == "USING" {
-				p.i += 2 // USING path_col
+				p.i = min(p.i+2, len(p.toks)) // USING path_col
 				break
 			}
 			if t.Kind == TokenKeyword && t.Text == "SET" && p.atSearchSet() {
-				p.i += 2 // SEARCH's SET ord
+				p.i = min(p.i+2, len(p.toks)) // SEARCH's SET ord
 				break
 			}
 			p.i++
