@@ -23,7 +23,7 @@ hold it.
 | W76 | pgmo, pgms | A plan with a NOTIFY or other utility entry is refused whole | **done** |
 | W77 | pgms | Menus are gated on the old owner and grants after Apply | **done** |
 | W78 | pgmo, pgms | A partition's own MAINTAIN grant is ignored (17+) | **done** |
-| W79 | tuikit | A row-cursor `DataGrid` loses its column scroll on refresh | reproduced |
+| W79 | tuikit | A row-cursor `DataGrid` loses its column scroll on refresh | **done** |
 | W80 | pgms | Topology's `S` leaves the server list in the graph's bounds | read |
 
 ## Steps
@@ -84,16 +84,13 @@ Live tests pass on pg15–pg18. Checked in the built TUI on pg18 as a role
 holding MAINTAIN on one of two partitions: the old build greys Vacuum,
 Analyze and Reindex on both, the new one offers them on the granted one alone.
 
-### W79 [tuikit] Column scroll lost on refresh
-- **Cause:** `setSourcePreserving` restores the scroll, then `SetSelectedCell`
-  calls `ensureVisibleCol`. Without a cell cursor `selCol` is 0, so the grid
-  jumps back to the first column (reproduced: 4 became 0).
-- **Fix:** in `setSourcePreserving`, restore the row without `ensureVisibleCol`
-  when `cellCursor` is off.
-- **Impact:** non-breaking; gossms gains the same fix. Announce it before
-  applying, record it in `PLAN.md` § tuikit changes, create no branch.
-- **Test:** `datagrid_preserveview_test.go`, with and without a cell cursor;
-  build and test gossms against it.
+### Done: W79 [tuikit] Column scroll lost on refresh
+Uncommitted, T21 in `PLAN.md` § tuikit changes. `setSourcePreserving` puts the
+column scroll back when the grid has no cell cursor. `propsheet.FilterGrid` had
+the same jump of its own (`Refresh`, `SetItems`): it re-selects by row now.
+Checked in the built TUI on pg18, Server Settings scrolled right: the old build
+goes back to Name on the first key typed in New value, the new one stays.
+gossms was tested against it, not driven.
 
 ### W80 [pgms] Topology server list bounds
 - **Cause:** the `S` key (`topology_input.go`) sets `modeSelect` without
@@ -106,7 +103,6 @@ Analyze and Reindex on both, the new one offers them on the granted one alone.
 
 1. W80 — one line.
 2. The W72 and W74 notes in `docs/cli.md`.
-3. W79 — announce first.
 
 ## Closing each step
 
