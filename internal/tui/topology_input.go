@@ -99,6 +99,7 @@ func (d *TopologyDashboard) HandleKey(ev *tcell.EventKey) bool {
 		d.monitorAll = false
 		d.refreshRegistrations(nil)
 		d.modeSelect = true
+		d.SetBounds(d.bounds.X, d.bounds.Y, d.bounds.W, d.bounds.H) // the list starts higher than the graph
 		d.showSelectionRows()
 		return true
 	}

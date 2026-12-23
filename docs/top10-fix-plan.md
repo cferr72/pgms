@@ -24,7 +24,7 @@ hold it.
 | W77 | pgms | Menus are gated on the old owner and grants after Apply | **done** |
 | W78 | pgmo, pgms | A partition's own MAINTAIN grant is ignored (17+) | **done** |
 | W79 | tuikit | A row-cursor `DataGrid` loses its column scroll on refresh | **done** |
-| W80 | pgms | Topology's `S` leaves the server list in the graph's bounds | read |
+| W80 | pgms | Topology's `S` leaves the server list in the graph's bounds | **done** |
 
 ## Steps
 
@@ -92,17 +92,15 @@ Checked in the built TUI on pg18, Server Settings scrolled right: the old build
 goes back to Name on the first key typed in New value, the new one stays.
 gossms was tested against it, not driven.
 
-### W80 [pgms] Topology server list bounds
-- **Cause:** the `S` key (`topology_input.go`) sets `modeSelect` without
-  `SetBounds`, so the grid stays at `y+4` instead of `y+2`.
-- **Fix:** call `d.SetBounds` with the current bounds after setting it, as `M`,
-  `[` and `]` do.
-- **Test:** the grid's bounds after `S` equal those of a new panel.
+### Done: W80 [pgms] Topology server list bounds
+Uncommitted. The `S` key calls `SetBounds` once `modeSelect` is set, as `M`, `[`
+and `]` do. Checked in the built TUI on pg18: the old build leaves two blank
+rows above the list and ends it short of the panel, the new one draws it as a
+new panel does.
 
 ## Recommended order
 
-1. W80 — one line.
-2. The W72 and W74 notes in `docs/cli.md`.
+1. The W72 and W74 notes in `docs/cli.md`.
 
 ## Closing each step
 

@@ -709,11 +709,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   pgmo evicts it; those idle connections show on Processes with Idle
   Sessions on, as the monitor's own application name.
 
-## Found in W33 (2026-12-22)
-
-- **S in Topology keeps the graph's bounds for the list of servers** until the
-  next resize: two blank rows above it, and fewer rows than fit (seen in W62).
-
 ## P11.5 Top Queries: what it leaves out
 
 - **A window reaches back only as far as the panel has been open**: the

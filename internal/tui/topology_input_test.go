@@ -58,6 +58,30 @@ func TestTopologyPassWaitsForAHeldGesture(t *testing.T) {
 	}
 }
 
+// S gives the server list the bounds it has in a new panel, from either view,
+// with the details open or not (W80).
+func TestTopologySelectionListFillsThePanel(t *testing.T) {
+	fresh := NewTopologyDashboard(newFrameApp(120, 36))
+	t.Cleanup(fresh.Close)
+	fresh.SetBounds(0, 0, 100, 30)
+	want := fresh.grid.Bounds()
+	for _, view := range []topologyView{topologyGraphView, topologyObservationsView} {
+		for _, collapsed := range []bool{true, false} {
+			d := topologyGridPanel(t, 8)
+			d.setView(view)
+			d.detailCollapsed = collapsed
+			d.SetBounds(0, 0, 100, 30)
+			if d.grid.Bounds() == want {
+				t.Fatalf("view %d: the view already has the list's bounds %v", view, want)
+			}
+			d.HandleKey(tcell.NewEventKey(tcell.KeyRune, "s", tcell.ModNone))
+			if got := d.grid.Bounds(); !d.modeSelect || got != want {
+				t.Errorf("view %d, details collapsed %v: S leaves the list at %v, want %v", view, collapsed, got, want)
+			}
+		}
+	}
+}
+
 // The grid's cell menu and Show Value popup are drawn and take the input; a
 // pass finishing meanwhile waits for them.
 func TestTopologyGridPopupIsDrawnAndOwnsInput(t *testing.T) {
