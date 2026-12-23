@@ -7,8 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 
 	"github.com/radix29/gokit/export"
+
+	"github.com/radix29/pgms/internal/cli/output"
 )
 
 // The files data import reads: what data export (or --out-file) writes as
@@ -198,8 +201,11 @@ func (j *jsonlImport) Next() ([]string, []bool, int, error) {
 	if err := json.Unmarshal(b, &obj); err != nil {
 		return nil, nil, 0, fileErrorf(j.line, "not a JSON object: %v", err)
 	}
-	if _, ok := obj["_summary"]; ok {
+	if summary, ok := obj["_summary"]; ok {
 		// The envelope's summary closes the file; nothing after it is rows.
+		if err := summaryError(summary); err != nil {
+			return nil, nil, 0, &importError{line: j.line, err: err}
+		}
 		j.done = true
 		return nil, nil, 0, io.EOF
 	}
@@ -223,6 +229,36 @@ func (j *jsonlImport) Next() ([]string, []bool, int, error) {
 	return cells, isNull, j.line, nil
 }
 
+// summaryError refuses a file whose _summary line says rows are missing: a
+// limit of pgms's stdout dropped them, or the command that wrote it failed.
+func summaryError(raw json.RawMessage) error {
+	var s struct {
+		Status     string `json:"status"`
+		ResultSets []struct {
+			RowCount      int    `json:"rowCount"`
+			TotalRowCount int    `json:"totalRowCount"`
+			Truncated     bool   `json:"truncated"`
+			TruncatedBy   string `json:"truncatedBy"`
+		} `json:"resultSets"`
+	}
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return fmt.Errorf("the _summary line does not read: %w", err)
+	}
+	for _, r := range s.ResultSets {
+		if r.Truncated {
+			return fmt.Errorf("the file holds %d of %d rows, cut by --%s: write it with data export, which has no limits",
+				r.RowCount, r.TotalRowCount, r.TruncatedBy)
+		}
+	}
+	if s.Status != "" && s.Status != string(output.StatusOK) {
+		return fmt.Errorf("the command that wrote the file did not succeed (status %s): its rows may not be all", s.Status)
+	}
+	return nil
+}
+
+// cutCell is the end of a cell --max-col-width cut (output's clip).
+var cutCell = regexp.MustCompile(`…\[\+[0-9,]+ chars\]$`)
+
 // jsonCellText is a jsonl cell as the text COPY takes: null a NULL, a
 // string as it is, a number as written (decimal digits are not rounded
 // through a float), true and false by name. An object or array — how the
@@ -239,6 +275,10 @@ func jsonCellText(raw json.RawMessage, asJSON bool) (text string, null bool, err
 		var s string
 		if err := json.Unmarshal(raw, &s); err != nil {
 			return "", false, err
+		}
+		if m := cutCell.FindString(s); m != "" {
+			return "", false, fmt.Errorf("the text ends in %s, as a cell --max-col-width cut does: write the file with "+
+				"data export, to .csv if the text is really so", m)
 		}
 		return s, false, nil
 	case raw[0] == '{' || raw[0] == '[':

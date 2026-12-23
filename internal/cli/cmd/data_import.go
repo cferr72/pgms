@@ -44,8 +44,8 @@ func dataImportCommand(d Deps) *spec.Command {
 		Summary: "Load a .csv, .tsv or .jsonl file into a table (COPY)",
 		Description: "Streams --in-file into the table through COPY FROM STDIN, the way psql's \\copy loads. The file " +
 			"is what data export writes: .csv or .tsv with a header row (NULL an empty field, the empty string \"\"; " +
-			"a byte order mark is ignored), or pgms's .jsonl (a _resultSet line, one object per row, the _summary " +
-			"line ignored); one result set per file. --in-format names the format for stdin (--in-file -) or another " +
+			"a byte order mark is ignored), or pgms's .jsonl (a _resultSet line, one object per row, a _summary " +
+			"line); one that a limit such as --max-rows cut, or that a failed command wrote, is exit 2; one result set per file. --in-format names the format for stdin (--in-file -) or another " +
 			"extension. File columns are matched to the table's by name, exactly; a name the table lacks is exit 2. " +
 			"The table's columns missing from the file take their defaults; generated columns in the file are skipped " +
 			"with a warning, so an export loads back; an identity column in the file keeps the file's values, GENERATED " +
@@ -447,7 +447,11 @@ func (d Deps) dataImport(ctx context.Context, inv *spec.Invocation) (*output.Res
 
 	read := &importRows{}
 	rows := read.rows(plan, file)
-	warnEmpty := func() {
+	warnFile := func() {
+		if j, ok := file.(*jsonlImport); ok && !j.done {
+			res.Warnings = append(res.Warnings, "The file has no _summary line, which pgms writes last: "+
+				"if pgms wrote it, it was cut short and rows are missing.")
+		}
 		if len(file.Columns()) == 1 && format != importJSONL && read.emptyCells > 0 {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("A one-column %s file writes a NULL as \"\", the same as "+
 				"an empty string: its %d \"\" cells were read as empty strings, none as NULL. Export to .jsonl to keep NULLs.",
@@ -483,7 +487,7 @@ func (d Deps) dataImport(ctx context.Context, inv *spec.Invocation) (*output.Res
 		}
 		sql += "COPY " + s.name() + " (" + strings.Join(quoted, ", ") + ") FROM STDIN;\n"
 		res.Fields = append(res.Fields, output.Field{Key: "sql", Value: sql, Verbatim: true})
-		warnEmpty()
+		warnFile()
 		return res, nil
 	}
 
@@ -514,7 +518,7 @@ func (d Deps) dataImport(ctx context.Context, inv *spec.Invocation) (*output.Res
 	}
 	rowsField.Value = strconv.FormatInt(n, 10)
 	finish()
-	warnEmpty()
+	warnFile()
 	return res, nil
 }
 

@@ -1440,7 +1440,10 @@ a sequence, function or other kind is exit 2 naming its kind, anything else
   refused: export to `.jsonl`. `--in-format` names the format for
   `--in-file -` (stdin, not with `--password-stdin`) or another extension. A
   second result set, a wrong field count or a malformed field is exit 2
-  naming the line. Only a table (partitioned included) is loaded.
+  naming the line, and so is a `.jsonl` with rows or text missing: its
+  `_summary` says a limit cut the rows or the command failed, or a cell ends
+  as `--max-col-width` cuts one. No `_summary` at all is a warning. Only a
+  table (partitioned included) is loaded.
   - **Columns.** Matched by name, exactly; a name the table lacks, or given
     twice, is exit 2. Generated columns in the file are skipped with a
     warning, so an export loads back; columns the file lacks take their

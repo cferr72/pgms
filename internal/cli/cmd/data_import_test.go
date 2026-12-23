@@ -83,6 +83,28 @@ func TestJSONLImport(t *testing.T) {
 	}
 }
 
+// A file pgms wrote with rows or text missing is refused, not loaded in part.
+func TestJSONLImportRefusesACutFile(t *testing.T) {
+	const head = `{"_resultSet":{"columns":[{"name":"t","key":"t"}]}}` + "\n"
+	const row = `{"t":"x"}` + "\n"
+	for text, part := range map[string]string{
+		row + `{"_summary":{"status":"ok","resultSets":[{"rowCount":1,"totalRowCount":9,"truncated":true,"truncatedBy":"max-rows"}]}}`: "line 3: the file holds 1 of 9 rows, cut by --max-rows",
+		row + `{"_summary":{"status":"error","resultSets":[{"rowCount":1,"totalRowCount":1,"truncated":false}]}}`:                      "status error",
+		`{"t":"xxx…[+1,234 chars]"}`: "line 2, column t: the text ends in …[+1,234 chars]",
+		row + `{"_summary":{"status":"ok","resultSets":[{"rowCount":1,"totalRowCount":1,"truncated":false,"truncatedBy":null}]}}`: "",
+		`{"t":"a…[+1 chars] b"}`: "",
+	} {
+		f, err := newJSONLImport(strings.NewReader(head + text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = readRows(f)
+		if part == "" && err != nil || part != "" && (err == nil || !strings.Contains(err.Error(), part)) {
+			t.Errorf("%s: %v, want %q", text, err, part)
+		}
+	}
+}
+
 func TestPlanImport(t *testing.T) {
 	cols := []*pgmo.Column{
 		{Name: "id", Type: "integer", Identity: pgmo.IdentityAlways},
