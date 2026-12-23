@@ -13,7 +13,8 @@ import "math"
 //     an UPDATE's, DELETE's or MERGE's target;
 //   - the left of a SET's '=' and an INSERT's column list take the target's
 //     columns alone;
-//   - a join's USING list takes the names both its sides have.
+//   - a join's USING list takes the names both its sides have;
+//   - a join's ON reads its own two sides, not the FROM items before them.
 
 // span bounds a parenthesised group by the rune offsets of its '(' and ')',
 // or one part of a statement. The zero span holds nothing.
@@ -31,7 +32,8 @@ type argSpan struct {
 	refs int // how many of the query's From items precede the function
 }
 
-// JoinSides is what a join's USING list chooses from.
+// JoinSides is the relations a join joins: what its USING list chooses from
+// and its ON condition relates.
 type JoinSides struct {
 	Left, Right []FromRef
 }
@@ -39,6 +41,12 @@ type JoinSides struct {
 // usingSpan is a join's USING list.
 type usingSpan struct {
 	span
+	sides JoinSides
+}
+
+// onClause is a join's ON, known by its offset.
+type onClause struct {
+	at    int
 	sides JoinSides
 }
 
@@ -79,6 +87,24 @@ func (q *Query) joinAt(off int) *JoinSides {
 	for i := range q.joinUsing {
 		if q.joinUsing[i].contains(off) {
 			return &q.joinUsing[i].sides
+		}
+	}
+	return nil
+}
+
+// onAt is the sides of the join whose ON ends tokens (q's, up to the cursor),
+// parentheses opened after it aside, or nil.
+func (q *Query) onAt(tokens []Token) *JoinSides {
+	n := len(tokens)
+	for n > 0 && tokens[n-1].Kind == TokenParenOpen {
+		n--
+	}
+	if n == 0 {
+		return nil
+	}
+	for i := range q.joinOn {
+		if q.joinOn[i].at == tokens[n-1].Start {
+			return &q.joinOn[i].sides
 		}
 	}
 	return nil

@@ -535,6 +535,9 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **Not offered**: routine signatures/argument hints; DDL-specific lists
   (`ALTER TABLE t ALTER COLUMN |`, `DROP FUNCTION |`, `CREATE INDEX … ON
   t (|`); option words inside `WITH (…)`; sequences as FROM items.
+- **A comma after a join's condition** (`FROM a JOIN b ON …, |`) still offers
+  columns, not relations: `sqlparse.CurrentClause` stays in the ON. The item
+  itself is read once typed.
 
 ## P9.4 query panel: what it leaves out
 

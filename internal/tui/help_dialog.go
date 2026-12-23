@@ -188,6 +188,7 @@ var helpLines = []string{
 	"  Tab/Enter   Accept the selected suggestion (Enter breaks the line instead",
 	"              when nothing is typed yet or the name is already typed in full).",
 	"              A name is quoted when it needs it or you typed the opening \"",
+	"  JOIN ... ON The conditions its foreign keys give come first",
 	"  Up/Down, PgUp/PgDn  Move the selection",
 	"  Escape      Dismiss",
 	"  Ctrl+R      Refresh the cached catalog for this database",

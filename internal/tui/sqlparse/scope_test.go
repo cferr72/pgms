@@ -261,6 +261,72 @@ func TestJoinUsing(t *testing.T) {
 	}
 }
 
+// A join's ON relates its own two sides, found from the cursor right after it.
+func TestJoinOn(t *testing.T) {
+	for _, c := range []struct {
+		text        string
+		left, right []string
+	}{
+		{"SELECT * FROM a JOIN b ON |", []string{"a"}, []string{"b"}},
+		{"SELECT * FROM a JOIN b ON (|", []string{"a"}, []string{"b"}},
+		{"SELECT * FROM a JOIN b ON b|", []string{"a"}, []string{"b"}},
+		{`SELECT * FROM a JOIN b ON "b|`, []string{"a"}, []string{"b"}},
+		{"SELECT * FROM a JOIN b ON | JOIN c ON true WHERE x", []string{"a"}, []string{"b"}},
+		{"SELECT * FROM x, a LEFT JOIN b ON true JOIN c ON |", []string{"a", "b"}, []string{"c"}},
+		{"SELECT * FROM a JOIN b USING (id) JOIN c ON |", []string{"a", "b"}, []string{"c"}},
+		{"SELECT * FROM a CROSS JOIN b NATURAL LEFT JOIN c JOIN d ON |", []string{"a", "b", "c"}, []string{"d"}},
+		{"SELECT * FROM a JOIN b JOIN c ON |", []string{"b"}, []string{"c"}},
+		{"SELECT * FROM a JOIN b JOIN c ON true ON |", []string{"a"}, []string{"b", "c"}},
+		{"SELECT * FROM a JOIN (b JOIN c ON |) ON true", []string{"b"}, []string{"c"}},
+		{"SELECT * FROM a JOIN (b JOIN c ON true) ON |", []string{"a"}, []string{"b", "c"}},
+		{"SELECT * FROM a JOIN b JOIN (c JOIN d ON true) ON true ON |", []string{"a"}, []string{"b", "c", "d"}},
+		{"SELECT * FROM a JOIN b ON a.x = ARRAY[1, 2], c JOIN d ON |", []string{"c"}, []string{"d"}},
+		{"UPDATE t SET x = 1 FROM a JOIN b ON |", []string{"a"}, []string{"b"}},
+	} {
+		_, s := at(t, c.text)
+		if s.On == nil {
+			t.Errorf("%s: no On", c.text)
+			continue
+		}
+		if l, r := refNames(s.On.Left), refNames(s.On.Right); !reflect.DeepEqual(l, c.left) || !reflect.DeepEqual(r, c.right) {
+			t.Errorf("%s: %q and %q, want %q and %q", c.text, l, r, c.left, c.right)
+		}
+	}
+	for _, text := range []string{
+		"SELECT * FROM a JOIN b ON a.x = |",
+		"SELECT * FROM a JOIN b ON true AND |",
+		"SELECT * FROM a JOIN b ON f(|",
+		"SELECT DISTINCT ON (|) x FROM a JOIN b ON true",
+		"INSERT INTO t VALUES (1) ON |",
+		"MERGE INTO t USING s ON |",
+		"CREATE INDEX ON |",
+		"SELECT * FROM a CROSS JOIN b ON |",
+	} {
+		if _, s := at(t, text); s.On != nil {
+			t.Errorf("%s: On = %+v", text, s.On)
+		}
+	}
+}
+
+// A FROM item after a comma past a join's condition is read; a comma that is
+// not the FROM clause's starts none.
+func TestFromItemAfterJoin(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		want []string
+	}{
+		{"SELECT | FROM a JOIN b ON a.x = b.x, c d", []string{"a", "b", "c d"}},
+		{"SELECT | FROM a JOIN b USING (x), c, f() g", []string{"a", "b", "c", "f() g"}},
+		{"SELECT | FROM a JOIN b ON a.x = ARRAY[1, y], c", []string{"a", "b", "c"}},
+		{"SELECT | FROM a JOIN b ON f(a.x, y)", []string{"a", "b"}},
+		{"SELECT | FROM a JOIN b ON true ORDER BY x, y", []string{"a", "b"}},
+	} {
+		if _, s := at(t, c.text); !reflect.DeepEqual(refNames(s.Refs), c.want) {
+			t.Errorf("%s: %q, want %q", c.text, refNames(s.Refs), c.want)
+		}
+	}
+}
+
 func TestOuterRefs(t *testing.T) {
 	const upsert = "INSERT INTO t VALUES (1) ON CONFLICT (a) DO UPDATE SET a = "
 	for _, c := range []struct {
@@ -310,7 +376,8 @@ func TestKeywordsFitCanonicalScratch(t *testing.T) {
 func FuzzScope(f *testing.F) {
 	for _, s := range []string{"SELECT * FROM a WHERE |", "WITH x AS (SELECT", "((((", "INSERT INTO t (", `"a"."`, "SELECT a::",
 		"INSERT INTO t (id, ", "INSERT INTO t ((SELECT 1 UNION SELECT 2) ON CONFLICT (a) DO UPDATE SET (a, b) = (1, 2), c[1] = 2 RETURNING",
-		"SELECT * FROM a, ROWS FROM (f(1), g(", "SELECT * FROM (a JOIN (b JOIN c USING (", "DELETE FROM t USING a, b JOIN c USING (id"} {
+		"SELECT * FROM a, ROWS FROM (f(1), g(", "SELECT * FROM (a JOIN (b JOIN c USING (", "DELETE FROM t USING a, b JOIN c USING (id",
+		"SELECT * FROM a JOIN b JOIN (c CROSS JOIN d ON ", "SELECT * FROM a JOIN b ON ((", "SELECT * FROM a JOIN b ON x[1], c JOIN d ON e"} {
 		f.Add(s, 3)
 	}
 	f.Fuzz(func(t *testing.T, s string, at int) {

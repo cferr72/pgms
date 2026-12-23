@@ -108,6 +108,12 @@ func testInventory() *completionInventory {
 // "label|detail" and the replaced span's start column.
 func complete(t *testing.T, text string) ([]editor.CompletionItem, int) {
 	t.Helper()
+	return completeIn(t, testInventory(), text)
+}
+
+// completeIn is complete against inv.
+func completeIn(t *testing.T, inv *completionInventory, text string) ([]editor.CompletionItem, int) {
+	t.Helper()
 	i := strings.IndexByte(text, '|')
 	before := text[:i]
 	row := strings.Count(before, "\n")
@@ -122,7 +128,7 @@ func complete(t *testing.T, text string) ([]editor.CompletionItem, int) {
 	if !ok {
 		return nil, -1
 	}
-	items := finishItems(c.candidates(pos, testInventory()), pos)
+	items := finishItems(c.candidates(pos, inv), pos)
 	return items, pos.cur.ReplaceFrom - len([]rune(before[:strings.LastIndexByte(before, '\n')+1]))
 }
 

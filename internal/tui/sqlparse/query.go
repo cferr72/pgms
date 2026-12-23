@@ -33,11 +33,13 @@ type Query struct {
 	conflictUpdate span        // from an ON CONFLICT's SET to RETURNING
 	args           []argSpan   // argument lists of the functions in From
 	joinUsing      []usingSpan // its joins' USING lists
+	joinOn         []onClause  // its joins' ONs
 
-	// itemStart and joinStart are parse state: the index in From of the
-	// first ref of the comma-separated FROM item, and of the last join's right
-	// side.
-	itemStart, joinStart int
+	// itemStart and joins are parse state: the index in From of the first ref
+	// of the comma-separated FROM item, and of the right side of each join in
+	// it still waiting for its ON or USING, outermost first.
+	itemStart int
+	joins     []int
 
 	// Subqueries holds parenthesised queries that bind no name into this one
 	// (an EXISTS or IN predicate, a scalar subquery), the query an INSERT
@@ -142,6 +144,9 @@ type Scope struct {
 	// Using is set inside a join's USING list, which takes only the columns
 	// both sides have.
 	Using *JoinSides
+	// On is set where a join's condition starts: right after its ON, or in
+	// parentheses opened there.
+	On *JoinSides
 }
 
 // ScopeAt parses one statement's tokens into a Query tree and returns what is
@@ -161,7 +166,8 @@ func ScopeAt(tokens []Token, upTo int) Scope {
 	}
 	q := f.best
 	before := tokensBefore(tokens, q, upTo)
-	s := Scope{Query: q, CTEs: f.ctes, Clause: CurrentClause(before), Outer: f.outer, Refs: q.refsAt(upTo), Using: q.joinAt(upTo)}
+	s := Scope{Query: q, CTEs: f.ctes, Clause: CurrentClause(before), Outer: f.outer, Refs: q.refsAt(upTo), Using: q.joinAt(upTo),
+		On: q.onAt(before)}
 	s.TargetColumns = q.insertColumns.contains(upTo) || q.Target >= 0 && assignsTo(before)
 	if s.TargetColumns || s.Using != nil || q.inArgs(upTo) {
 		s.Clause = ClauseColumn
@@ -300,6 +306,10 @@ func (p *queryParser) parseBranch(source bool) *Query {
 	}
 	usingRefs := false // in a MERGE or DELETE, the first USING names relations
 	sourced := false   // an INSERT's source query was parsed
+	// inJoin is set from a join's ON or USING to the end of the FROM clause: a
+	// comma there, outside an array's or subscript's brackets, starts the next
+	// FROM item.
+	inJoin, brackets := false, 0
 	for p.i < len(p.toks) {
 		t := p.toks[p.i]
 		if t.Kind == TokenParenClose || (t.Kind == TokenKeyword && setOperators[t.Text]) {
@@ -317,12 +327,25 @@ func (p *queryParser) parseBranch(source bool) *Query {
 			continue
 		}
 		if t.Kind != TokenKeyword {
-			if t.Kind == TokenParenOpen {
+			switch {
+			case t.Kind == TokenParenOpen:
 				p.parseParenGroup(q)
-			} else {
+				continue
+			case t.Kind == TokenComma && inJoin && brackets == 0:
 				p.i++
+				p.parseFromRefs(q)
+				inJoin = false
+				continue
+			case t.Kind == TokenOther && t.Text == "[":
+				brackets++
+			case t.Kind == TokenOther && t.Text == "]":
+				brackets = max(brackets-1, 0)
 			}
+			p.i++
 			continue
+		}
+		if fromEnders[t.Text] {
+			inJoin = false
 		}
 		switch t.Text {
 		case "SELECT":
@@ -353,14 +376,19 @@ func (p *queryParser) parseBranch(source bool) *Query {
 			p.parseFromRefs(q)
 		case "JOIN":
 			p.i++
-			p.parseJoined(q)
+			p.parseJoined(q, takesCondition(p.toks, p.i-1))
+		case "ON":
+			p.i++
+			inJoin = p.parseJoinOn(q) || inJoin
+			brackets = 0
 		case "USING":
 			p.i++
 			if usingRefs {
 				usingRefs = false
 				p.parseFromRefs(q)
 			} else {
-				p.parseJoinUsing(q)
+				inJoin = p.parseJoinUsing(q) || inJoin
+				brackets = 0
 			}
 		case "UPDATE":
 			p.i++
@@ -408,6 +436,12 @@ func (p *queryParser) parseBranch(source bool) *Query {
 		q.End = p.toks[p.i-1].End
 	}
 	return q
+}
+
+// fromEnders are the clause words that end a FROM clause.
+var fromEnders = map[string]bool{
+	"WHERE": true, "GROUP": true, "HAVING": true, "WINDOW": true, "ORDER": true, "LIMIT": true, "OFFSET": true,
+	"FETCH": true, "FOR": true, "SET": true, "RETURNING": true, "SELECT": true,
 }
 
 // parseTarget parses an INSERT's, UPDATE's, DELETE's or MERGE's target:
@@ -778,34 +812,80 @@ func dottedIdents(toks []Token) ([]string, bool) {
 // FROM/JOIN/USING keyword. A JOIN later in the same clause comes back
 // through the branch loop.
 func (p *queryParser) parseFromRefs(q *Query) {
-	q.itemStart = len(q.From)
-	p.parseJoined(q)
+	q.itemStart, q.joins = len(q.From), nil
+	p.parseJoined(q, false)
 }
 
-// parseJoined is parseFromRefs just past a JOIN: the first reference joins the
-// FROM item before it, one after a comma starts another.
-func (p *queryParser) parseJoined(q *Query) {
+// parseJoined is parseFromRefs just past a JOIN, which waits for an ON or USING
+// when conditional: the first reference joins the FROM item before it, one
+// after a comma starts another.
+func (p *queryParser) parseJoined(q *Query, conditional bool) {
 	start := len(q.From)
 	for p.parseRef(q) {
-		q.joinStart = start
+		if conditional && len(q.From) > start {
+			q.joins = append(q.joins, start)
+		}
 		if !p.at(TokenComma) {
 			return
 		}
 		p.i++
-		start = len(q.From)
-		q.itemStart = start
+		start, conditional = len(q.From), false
+		q.itemStart, q.joins = start, nil
 	}
-	q.joinStart = start
 }
 
-// parseJoinUsing parses a join's "(a, b)" just past its USING.
-func (p *queryParser) parseJoinUsing(q *Query) {
-	if !p.at(TokenParenOpen) {
-		return
+// takesCondition reports whether the JOIN at toks[i] has an ON or USING: a
+// CROSS or NATURAL one has none.
+func takesCondition(toks []Token, i int) bool {
+	for i--; i >= 0 && toks[i].Kind == TokenKeyword; i-- {
+		switch toks[i].Text {
+		case "CROSS", "NATURAL":
+			return false
+		case "INNER", "LEFT", "RIGHT", "FULL", "OUTER":
+		default:
+			return true
+		}
 	}
-	item := min(q.itemStart, q.joinStart)
-	sides := JoinSides{Left: q.From[item:q.joinStart:q.joinStart], Right: q.From[q.joinStart:len(q.From):len(q.From)]}
-	q.joinUsing = append(q.joinUsing, usingSpan{p.skipParenGroup(), sides})
+	return true
+}
+
+// closeJoin ends the innermost join still waiting for its condition and
+// returns its sides: in "a JOIN b JOIN c ON … ON …" the first ON is c's, with
+// b alone on its left. ok is false when none waits.
+func (q *Query) closeJoin() (sides JoinSides, ok bool) {
+	n := len(q.joins)
+	if n == 0 {
+		return sides, false
+	}
+	left, right := q.itemStart, q.joins[n-1]
+	if n > 1 {
+		left = q.joins[n-2]
+	}
+	q.joins = q.joins[:n-1]
+	return JoinSides{Left: q.From[left:right:right], Right: q.From[right:len(q.From):len(q.From)]}, true
+}
+
+// parseJoinUsing parses a join's "(a, b)" just past its USING. false is a USING
+// of something else.
+func (p *queryParser) parseJoinUsing(q *Query) bool {
+	if !p.at(TokenParenOpen) {
+		return false
+	}
+	sides, ok := q.closeJoin()
+	if ok {
+		q.joinUsing = append(q.joinUsing, usingSpan{p.skipParenGroup(), sides})
+	}
+	return ok
+}
+
+// parseJoinOn records a join's ON, just past it. false is an ON of something
+// else.
+func (p *queryParser) parseJoinOn(q *Query) bool {
+	sides, ok := q.closeJoin()
+	if ok {
+		q.joinOn = append(q.joinOn, onClause{p.toks[p.i-1].Start, sides})
+	}
+	return ok
 }
 
 // atOnConflict reports an INSERT's ON CONFLICT at p.i.
@@ -861,12 +941,17 @@ func (p *queryParser) parseRef(q *Query) bool {
 			return true
 		}
 		// A parenthesised join: its refs are this query's.
-		item := q.itemStart
+		item, joins := q.itemStart, q.joins
 		p.parseFromRefs(q)
 		for p.i < len(p.toks) && !p.at(TokenParenClose) {
 			if p.atKeyword("JOIN") {
 				p.i++
-				p.parseJoined(q)
+				p.parseJoined(q, takesCondition(p.toks, p.i-1))
+				continue
+			}
+			if p.atKeyword("ON") {
+				p.i++
+				p.parseJoinOn(q)
 				continue
 			}
 			if p.atKeyword("USING") {
@@ -883,7 +968,7 @@ func (p *queryParser) parseRef(q *Query) bool {
 		if p.at(TokenParenClose) {
 			p.i++
 		}
-		q.itemStart = item
+		q.itemStart, q.joins = item, joins
 		alias := p.parseAlias()
 		_ = alias // a join's alias hides its refs' names; not tracked
 		return true

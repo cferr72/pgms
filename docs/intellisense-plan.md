@@ -1,6 +1,6 @@
 # IntelliSense and syntax coloring plan
 
-Status: proposed 2026-12-23; S1 done. It answers gossms's
+Status: proposed 2026-12-23; S1 and S2 done. It answers gossms's
 `docs/intellisense-plan.md` (uncommitted there on 2026-12-23; its W1 is in the
 working tree) for PostgreSQL. What completion does today is in
 [decisions.md](decisions.md) § Highlighting and § Completion.
@@ -24,16 +24,9 @@ The gaps were reproduced against the provider (its test fixture, cursor at
 
 - **S1. Wrong answers. Done 2026-12-23.** `sqlparse/position.go` holds what a
   query's names mean at one offset; `decisions.md` § Completion has the rule.
-- **S2. JOIN conditions from foreign keys.** After `JOIN items i ON`, offer
-  `i.order_id = o.id` first.
-  - pgmo: `Catalog.ForeignKeys`, both relations and the paired columns in key
-    order (`conkey`/`confkey` unnested together). Leave out a partition's
-    inherited copy (`conparentid <> 0`) where its parent's is read, but resolve
-    a join that names the partition itself.
-  - Both directions, composite keys as one `AND` chain, self-joins, several
-    keys between the same tables. Aliases as written, names through
-    `QuoteIdent`, relations resolved through the `search_path`.
-  - A failed read must not cost the rest of the snapshot.
+- **S2. JOIN conditions from foreign keys. Done 2026-12-23.** After `JOIN
+  items i ON`, `i.order_id = o.id` comes first (`completion_joins.go`, pgmo
+  `Catalog.ForeignKeys`); `decisions.md` § Completion has the rules.
 - **S3. `CALL` and named arguments.**
   - `CALL do|` offers `DO NOTHING` and `DOMAIN`; `CALL public.do|` offers
     nothing. Offer procedures.

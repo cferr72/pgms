@@ -633,6 +633,15 @@ inventory) over one pgmo read, `Database.Catalog`.
   RETURNING, a function's arguments in FROM only the items before it. The left
   of a SET's `=`, in UPDATE and MERGE too, takes the target's columns alone;
   a join's USING list, each column both sides have, once.
+- **A join's ON offers its foreign keys' conditions first** (2026-12-23,
+  `completion_joins.go`), right after the ON only (or a parenthesis opened
+  there): past `AND` or `i.` the user is writing their own. The joined relation
+  leads, `i.order_id = o.id`, unless what is typed starts only the other side.
+  A join relates its own two sides: in `a JOIN b JOIN c ON` a is out of reach.
+  A partition has the keys of the tables it is a partition of, on either side
+  (pgmo leaves the server's copies out). A `PERIOD` key's last pair (18) is
+  `&&`: equality would lose the rows it covers. A name both sides share offers
+  nothing. A failed key read is a status line; the snapshot stays.
 - **Statements end at `;` only** (`sqltext.StatementSpan`, psql's rule):
   goSSMS's verb-based narrowing for statements stacked without one is not
   ported — PostgreSQL reads them as one statement too.

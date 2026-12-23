@@ -16,8 +16,8 @@ import (
 // The SQL editor's completion.Provider (P9.3). Resolves the name at the
 // cursor against the database's completionInventory (completion_inventory.go)
 // through the search_path: relations and CTEs where a relation goes, the
-// columns of the statement's relations where an expression goes, a
-// qualifier's members after a dot, types after "::", keywords for the rest
+// columns of the statement's relations where an expression goes, a join's
+// condition after its ON (completion_joins.go), a qualifier's members after a dot, types after "::", keywords for the rest
 // (completion_keywords.go).
 //
 // A lexical approximation over sqlparse, not a parser: anything genuinely
@@ -264,8 +264,11 @@ func (c *sqlCompletion) candidates(pos *completionPosition, inv *completionInven
 			routines = c.routineItems(inv, path, "", cur.Prefix, pos.next, pos.inQuote)
 			items = append(items, c.schemaItems(inv, cur.Prefix)...)
 		}
-		items = sortItems(items, routines...)
-		return append(c.keywordItems(expressionKeywords, cur.Prefix, false), items...)
+		items = append(c.keywordItems(expressionKeywords, cur.Prefix, false), sortItems(items, routines...)...)
+		if pos.scope.On != nil {
+			items = append(c.joinItems(r, pos.scope.On, cur.Prefix), items...)
+		}
+		return items
 	default:
 		if cur.Prefix == "" {
 			return nil
