@@ -100,7 +100,7 @@ git -C gosmo show --stat <sha>
    `go.mod` bump (P15), not a port — but read their commits for behaviour
    changes pgms must follow.
 4. Record the review in [Upstream sync log](#upstream-sync-log), then move the
-   baseline row (here **and** in both `CLAUDE.md` files) to the reviewed commit.
+   baseline row (here **and** in `~/go/pgmo/CLAUDE.md`) to the reviewed commit.
 
 ---
 
