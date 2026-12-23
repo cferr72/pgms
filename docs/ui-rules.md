@@ -367,7 +367,10 @@ Added as code lands.
   or gate changes in place (Activity Monitor Pause ↔ Retry, Server Log
   Rotate) sets a `ToolCell.ID`, so an open More menu acts on the live cell
   and shows its live reason; a key doing a cell's job runs it with `RunID`
-  and shares its gate (`p`, `+`/`-`; `toolbar_menus_test.go`).
+  and shares its gate (`p`, `+`/`-`; `toolbar_menus_test.go`). A cell whose
+  command or target can change without a click (a toggle, an action on the
+  selected row) sets `ToolCell.ID` or `LiveID`, or a stale click or open More
+  item runs the replacement (gossms `5faaeb9`; `TopQueriesPanel.actID`).
 - **A query window's connection belongs to its attempt until delivered**
   (gossms `3dbb39e`, `8a3071a`): `QueryPanel.connectRun` drops a queued
   result once a newer dial or `Close` superseded it, or its context (the

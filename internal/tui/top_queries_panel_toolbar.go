@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"fmt"
+
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
 )
@@ -42,11 +44,36 @@ func (p *TopQueriesPanel) buildTools() {
 		{Label: "Reset All...", Action: func() { p.reset(false) }},
 		{Label: "Plot History", Action: p.toggleSeriesMode},
 	}
+	for _, i := range []int{tqActShowPlan, tqActOpen, tqActReset, tqActPlot} {
+		p.acts.Cells[i].LiveID = func() string { return p.actID(i) }
+	}
 	p.sel.Disabled, p.sel.Status = p.selDisabled, p.setStatus
 	p.acts.Disabled, p.acts.Reason, p.acts.Status = p.actDisabled, p.actReason, p.setStatus
 	// The reasons are whole sentences (gossms's ReasonOnly).
 	p.sel.ReasonOnly, p.acts.ReasonOnly = true, true
 	p.refreshToolLabels()
+}
+
+// actID names action cell i's command and the statement it would act on now
+// (ToolCell.LiveID). A finished read moves the selection without a click, so
+// a cell painted, or a More item opened, for one statement would otherwise act
+// on the next. A query id alone is not unique: the same text run by another
+// role or in another database has its own entry. Reset All acts on no
+// statement, and the selectors' ChoiceSelector retires its own.
+func (p *TopQueriesPanel) actID(i int) string {
+	if i == tqActPlot && p.seriesMode {
+		return "plot:ranking"
+	}
+	st := p.selected()
+	if st == nil {
+		return fmt.Sprintf("act%d:none", i)
+	}
+	id := fmt.Sprintf("act%d:%d:%d:%d", i, st.RoleOID, st.DatabaseOID, st.QueryID)
+	if i == tqActPlot {
+		// The history is kept per tqKey, which tells a nested run apart.
+		id += fmt.Sprintf(":%t", st.TopLevel)
+	}
+	return id
 }
 
 // refreshToolLabels labels each selector with what it points at.

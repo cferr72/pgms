@@ -740,6 +740,10 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   and jsonlog are unaffected.
 - **Follow keeps every entry**: a server logging heavily for hours grows
   the grid without bound until Refresh.
+- **A stale click on Follow can restart it** (read, not reproduced): Follow
+  stops itself on a failed step or a rotated-away file, and the cell has no
+  `ToolCell.LiveID`, so a click on a painted "Follow: On" that lands before
+  the next frame turns it on again. gossms has no Follow.
 - **No severity selector**: the Filter matches text ("ERROR"), not a
   severity and above.
 - **No Object Explorer nodes for log files**, and no footer action.

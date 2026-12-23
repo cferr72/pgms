@@ -27,7 +27,9 @@ const (
 func (lv *LogViewer) buildTools() {
 	lv.Tools.Cells = []controls.ToolCell{
 		{Action: lv.showFormatMenu},
-		{Action: lv.showLogFileMenu},
+		// A read can change the format, and the files listed with it, under a
+		// painted cell or an open More item (ToolCell.LiveID).
+		{LiveID: func() string { return "file:" + lv.formatLabel() }, Action: lv.showLogFileMenu},
 		{Label: "Refresh", Action: lv.Refresh},
 		{Action: func() { lv.setFollow(!lv.follow) }},
 		// The ID lets an open More item name the live refusal (ToolCell.ID).
