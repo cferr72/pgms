@@ -810,7 +810,8 @@ protocol.
 - **Refused before sending**: `COPY … FROM STDIN`/`TO STDOUT` (the copy
   sub-protocol needs a file the editor does not have; psql's `\copy` or
   a server-side file instead) and psql meta-commands (`\d`, `\i`), which
-  are not SQL.
+  are not SQL. One that begins a statement ends with its line, as in psql
+  (W17): the statement after it is its own.
 
 ## Results: the server's text, kinds by OID, psql's text layout (2026-12-10)
 
@@ -835,8 +836,19 @@ P9.5's result rendering.
   context of its own so the cancel is pgmo's cancel request (the session
   survives, 57014 swallowed as asked-for). No cursor and no row-limited
   portal: the statement runs as typed. The script stops there, as
-  goSSMS's does (a cut set means the run was not seen whole); inside a
-  transaction block the cancel fails it, and Messages says so.
+  goSSMS's does (a cut set means the run was not seen whole).
+- **Inside a transaction block the cut is a row-limited portal instead**
+  (W17, 2026-12-23), since any cancel fails the block: `Execute` asks for one
+  row more than the cap and the portal is closed after it, so the
+  transaction goes on. Rejected: a savepoint around the statement, under
+  which a typed statement can fail (`pg_export_snapshot()`). What
+  differs from the cancel: an `INSERT … RETURNING` cut at the cap has done
+  all its work, where a cancelled one is undone; and the server launches no
+  parallel workers. pgconn sends no row limit, so the statement's messages
+  are queued ahead of an empty `ExecParams` (`internal/query/portal.go`).
+- **A user type's name is read on the tab's own session**, after the run
+  (`format_type`): the pool would not see a type the open transaction
+  created. Asked only when a set has a type pgx does not name.
 - **Results To Text is psql's aligned format** (border 1): centred
   headers, numbers right, the last column unpadded, `+` where a cell's
   line break goes on, `(n rows)` — a golden test holds it to psql -X's
@@ -1657,6 +1669,26 @@ P13.4.
   the restore with its first error. The one exception is the
   `transaction_timeout` error of a v17+ client on an older server, listed
   as a warning when it is the only kind.
+
+## Backup and restore switches, and Validate's quoting (2026-12-23)
+
+W17.
+
+- **A plain script's switches are refused for an archive** (`--no-owner`,
+  `--clean`, `--if-exists`, `--create`): pg_dump ignores them there without a
+  word, and pg_restore is where they are chosen. `--no-privileges` and
+  `--exclude-table-data` go with every format.
+- **Contents that hold no tables need the target to have them**: data and
+  post-data are refused with `--create` and for a database that does not
+  exist, rather than failing in one just created. `--clean` is refused with
+  data alone, as the tools do; `--disable-triggers` is for data alone, the
+  one case pg_restore does not ignore it in.
+- **`--role` is folded in the dialog** (typed, as the target is) and exact on
+  the command line, as every name there.
+- **The command line shown is quoted for the platform's shell**: POSIX, or
+  cmd on Windows, whose prompt was used to check it. Not PowerShell: no one
+  quoting serves both once an argument holds a `"`, and cmd's needs no `&`.
+- **The forms lost their blank rows** to keep every row on an 80×24 terminal.
 
 ## Back Up Globals: its own dialog on a server, an SQL script, passwords left out for a role that cannot read them (2026-12-16)
 

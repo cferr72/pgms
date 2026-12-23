@@ -176,6 +176,9 @@ PostgreSQL's rules:
   request is over (at most 5 s), so it cannot hit the tab's next statement:
   never install pgx's own `CancelRequestContextWatcherHandler`, use
   `pgmo.UseCancelRequests`. pgmo `ARCHITECTURE.md` § Cancel.
+- Never cancel a statement of an open transaction for pgMS's own reasons: any
+  cancel fails the block. Max fetch rows cancelled there until W17; it is a
+  row limit now (`execCapped`).
 - After an error inside a transaction the session is in the *failed* state;
   pgMS shows it and does not auto-rollback.
 - pgMS's own reads on a tab's session are statements of the user's
@@ -185,5 +188,6 @@ PostgreSQL's rules:
 - `COPY … FROM STDIN` / `TO STDOUT` in the editor is refused with a message
   before anything is sent (no file mapping: `docs/decisions.md` § Query
   execution); psql meta-commands (`\d`, `\i`) are not SQL and are reported
-  as such.
+  as such. A meta-command ends with its line: code walking statements asks
+  `Splitter.MetaEnd` before `Feed`.
 - The first error stops the script; a statement after it is never sent.

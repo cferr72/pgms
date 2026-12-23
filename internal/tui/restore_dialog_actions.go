@@ -80,6 +80,13 @@ func (d *RestoreDialog) currentOptions() (dump.RestoreOptions, error) {
 		SingleTransaction: d.cbSingleTx.Checked(),
 		NoOwner:           d.cbNoOwner.Checked(),
 		NoPrivileges:      d.cbNoPriv.Checked(),
+		Contents:          d.contents(),
+		DisableTriggers:   d.cbNoTrig.Checked(),
+		NoComments:        d.cbNoComm.Checked(),
+		NoTablespaces:     d.cbNoTblspc.Checked(),
+	}
+	if role := strings.TrimSpace(d.fRole.Value()); role != "" {
+		o.Role = pgsql.FoldIdent(role)
 	}
 	if o.Path == "" {
 		return o, errors.New("select a backup file")
@@ -187,7 +194,8 @@ type restorePlan struct {
 	// create it (no --create, and missing); release closes pgMS's own idle
 	// connections to it before pg_restore drops it (--create --clean).
 	exists, createFirst, release bool
-	// entries is the archive's entry count, what the progress counts to.
+	// entries is the archive's entry count, what the progress counts to; 0 for
+	// a part of it, whose count the archive's list does not tell.
 	entries int
 	source  string
 }
@@ -198,7 +206,10 @@ type restorePlan struct {
 // connection is on, which pg_restore cannot drop; target is the form's,
 // unused with --create.
 func planRestore(o dump.RestoreOptions, a *dump.Archive, names []string, current, target string) (restorePlan, error) {
-	p := restorePlan{o: o, entries: len(a.Entries), source: a.Path}
+	p := restorePlan{o: o, source: a.Path}
+	if o.Contents == dump.ContentsAll {
+		p.entries = len(a.Entries)
+	}
 	if o.Jobs > 1 && a.Format == dump.FormatTar {
 		return p, errors.New("parallel jobs need the custom or directory format; this is a tar archive")
 	}
@@ -206,6 +217,9 @@ func planRestore(o dump.RestoreOptions, a *dump.Archive, names []string, current
 		p.target, p.connect = target, target
 		p.exists = slices.Contains(names, target)
 		p.createFirst = !p.exists
+		if p.createFirst && o.Contents.NeedsTables() {
+			return p, fmt.Errorf("database %q does not exist: these contents are restored into tables that are there already", target)
+		}
 		return p, nil
 	}
 	p.target = a.Database
@@ -302,6 +316,8 @@ func (d *RestoreDialog) confirmRestore(p restorePlan) {
 			msg += "It is dropped and created anew from the backup."
 		case p.o.Clean:
 			msg += "The backup's objects are dropped in it and recreated."
+		case p.o.Contents.NeedsTables():
+			msg += "The backup's " + strings.ToLower(backupContentsLabel(p.o.Contents)) + " is added to its tables."
 		default:
 			msg += "The backup's objects are added to it; one it already has fails (no --clean)."
 		}

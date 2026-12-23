@@ -49,6 +49,12 @@ type BackupDialog struct {
 	fExSchemas *widgets.InputField
 	fTables    *widgets.InputField
 	fExTables  *widgets.InputField
+	fExData    *widgets.InputField
+	cbNoOwner  *widgets.CheckBox
+	cbNoPriv   *widgets.CheckBox
+	cbCreate   *widgets.CheckBox
+	cbClean    *widgets.CheckBox
+	cbIfExists *widgets.CheckBox
 
 	databaseChoice *widgets.DropDownBinding[string]
 	formatChoice   *widgets.DropDownBinding[dump.Format]
@@ -114,8 +120,9 @@ const backupPatternNote = `Comma-separated pg_dump patterns: * and ? match, "Quo
 
 // The dropdowns' choices, in the order listed.
 var (
-	backupFormats      = []dump.Format{dump.FormatCustom, dump.FormatDirectory, dump.FormatTar, dump.FormatPlain}
-	backupContents     = []dump.Contents{dump.ContentsAll, dump.ContentsSchema, dump.ContentsData}
+	backupFormats  = []dump.Format{dump.FormatCustom, dump.FormatDirectory, dump.FormatTar, dump.FormatPlain}
+	backupContents = []dump.Contents{dump.ContentsAll, dump.ContentsSchema, dump.ContentsData,
+		dump.ContentsPreData, dump.ContentsPostData}
 	backupCompressions = []string{dump.CompressDefault, dump.CompressNone, dump.CompressGzip,
 		dump.CompressLZ4, dump.CompressZstd}
 )
@@ -139,6 +146,10 @@ func backupContentsLabel(c dump.Contents) string {
 		return "Schema only"
 	case dump.ContentsData:
 		return "Data only"
+	case dump.ContentsPreData:
+		return "Pre-data section"
+	case dump.ContentsPostData:
+		return "Post-data section"
 	default:
 		return "Schema and data"
 	}
@@ -231,6 +242,12 @@ func (d *BackupDialog) show(sc *db.ServerConn, dbName string) {
 	d.fExSchemas = pattern("Exclude schemas:")
 	d.fTables = pattern("Include tables:")
 	d.fExTables = pattern("Exclude tables:")
+	d.fExData = pattern("Exclude data of:")
+	d.cbNoOwner = widgets.NewCheckBox("No owner (--no-owner)")
+	d.cbNoPriv = widgets.NewCheckBox("No privileges (--no-privileges)")
+	d.cbCreate = widgets.NewCheckBox("Create (--create)")
+	d.cbClean = widgets.NewCheckBox("Clean (--clean)")
+	d.cbIfExists = widgets.NewCheckBox("If exists (--if-exists)")
 
 	d.prevDB, d.prevFormat, d.prevCompress = d.ddDatabase.Value(), d.format(), d.compression()
 	d.lastAutoDest = d.autoDest()
@@ -248,17 +265,16 @@ func (d *BackupDialog) setFormRows() {
 	rows := []propsheet.Row{
 		serverRow(d.sc),
 		propsheet.NewFieldRow(d.ddDatabase),
-		propsheet.Note(""),
 		besideRow(d.ddFormat, 2, d.fJobs),
 		propsheet.NewFieldRow(d.ddContents),
 		propsheet.NewFieldRow(d.ddCompress),
-		propsheet.Note(""),
 		propsheet.Note("Destination (on this machine):"),
 		pathRow(d.fDest, d.btnBrowse),
-		propsheet.Note(""),
 	}
-	rows = append(rows, fieldRows(d.fSchemas, d.fExSchemas, d.fTables, d.fExTables)...)
-	d.Form.SetRows(append(rows, propsheet.Note(backupPatternNote))...)
+	rows = append(rows, fieldRows(d.fSchemas, d.fExSchemas, d.fTables, d.fExTables, d.fExData)...)
+	d.Form.SetRows(append(rows, propsheet.Note(backupPatternNote),
+		besideRow(d.cbNoOwner, 2, d.cbNoPriv),
+		besideRow(d.cbCreate, 2, d.cbClean, d.cbIfExists))...)
 }
 
 // format, contents and compression are the choices made.
@@ -339,7 +355,9 @@ func (d *BackupDialog) autoDest() string {
 
 // applyFormatRules greys what the format cannot take: Jobs outside the
 // directory format (pg_dump runs in parallel there alone), Compression for
-// tar (never compressed; the selection falls back to Default).
+// tar (never compressed; the selection falls back to Default), and what only a
+// plain script holds: an archive's ownership, drops and CREATE DATABASE are
+// chosen when it is restored. --clean needs definitions, --if-exists --clean.
 func (d *BackupDialog) applyFormatRules() {
 	format := d.format()
 	d.fJobs.SetEnabled(format == dump.FormatDirectory)
@@ -348,6 +366,11 @@ func (d *BackupDialog) applyFormatRules() {
 		d.compressChoice.Select(dump.CompressDefault)
 	}
 	d.ddCompress.SetEnabled(!tar)
+	plain := format == dump.FormatPlain
+	allowTick(d.cbNoOwner, plain)
+	allowTick(d.cbCreate, plain)
+	allowTick(d.cbClean, plain && d.contents() != dump.ContentsData)
+	allowTick(d.cbIfExists, d.cbClean.Checked())
 }
 
 // syncForm follows every input: the format's rules, then the destination

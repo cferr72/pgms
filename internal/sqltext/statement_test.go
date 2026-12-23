@@ -109,7 +109,7 @@ func TestClickedStatementAt(t *testing.T) {
 // line comment.
 func TestStatementAtSelectsWhatSplitStatementsRuns(t *testing.T) {
 	text := "select 1; select 2;\n-- c\ncreate function f() returns int language sql begin atomic select 1; end;\n" +
-		"do $$ begin perform 1; end $$; select (1;\n2);"
+		"do $$ begin perform 1; end $$; \\echo it's; (\nselect (1;\n2);"
 	for i := range text {
 		got := statementAt(text[:i] + "|" + text[i:])
 		if got == "" {
@@ -136,6 +136,12 @@ func TestStatementSpan(t *testing.T) {
 	} {
 		if s, e := StatementSpan(buf, c.at); s != c.start || e != c.end {
 			t.Errorf("StatementSpan(%d) = %d, %d, want %d, %d", c.at, s, e, c.start, c.end)
+		}
+	}
+	meta := []rune("\\d it's;\nSELECT 1; \\x")
+	for _, c := range []struct{ at, start, end int }{{0, 0, 8}, {8, 0, 8}, {9, 9, 17}, {len(meta), 18, len(meta)}} {
+		if s, e := StatementSpan(meta, c.at); s != c.start || e != c.end {
+			t.Errorf("meta-command: StatementSpan(%d) = %d, %d, want %d, %d", c.at, s, e, c.start, c.end)
 		}
 	}
 	if s, e := StatementSpan([]rune("SELECT ';' -- ;\n"), 3); s != 0 || e != 16 {

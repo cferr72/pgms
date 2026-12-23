@@ -56,6 +56,13 @@ func (d *BackupDialog) currentOptions() (dump.DumpOptions, error) {
 		ExcludeSchemas: dump.SplitPatterns(d.fExSchemas.Value()),
 		Tables:         dump.SplitPatterns(d.fTables.Value()),
 		ExcludeTables:  dump.SplitPatterns(d.fExTables.Value()),
+
+		ExcludeTableData: dump.SplitPatterns(d.fExData.Value()),
+		NoOwner:          d.cbNoOwner.Checked(),
+		NoPrivileges:     d.cbNoPriv.Checked(),
+		Create:           d.cbCreate.Checked(),
+		Clean:            d.cbClean.Checked(),
+		IfExists:         d.cbIfExists.Checked(),
 	}
 	if o.Format == dump.FormatDirectory {
 		jobs := strings.TrimSpace(d.fJobs.Value())

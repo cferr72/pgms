@@ -33,7 +33,8 @@ type TextRevision struct {
 // StatementSpan lexes the script from the top on every keystroke to find the
 // ';' before the cursor: 0.46 ms on a 1000-statement script, 2.4 ms on 5000,
 // on the UI goroutine, per keystroke while the popup is open. This keeps
-// every statement start (the offset just past a statement-ending ';') the
+// every statement start (the offset just past a statement-ending ';', or past
+// a psql meta-command's line) the
 // previous passes crossed and restarts from the last one at or before both
 // the cursor and the edit, making the pass O(statement) for ordinary typing.
 // Sound because:
@@ -42,7 +43,8 @@ type TextRevision struct {
 //     the splitter has just reset (splitter.feed zeroes itself on the ';'
 //     it reports), so resuming needs no saved state.
 //   - A start before the edit keeps its offset and its meaning: lexing runs
-//     left to right and the ';' takes no lookahead, so only text at or after
+//     left to right and the ';' takes no lookahead (a meta-command none past
+//     its line, and DirtyFrom is a line), so only text at or after
 //     the edit point moves or changes. The resume needs only the unchanged
 //     prefix DirtyFrom bounds, not where the edit ends.
 //
@@ -101,6 +103,23 @@ func (c *SpanCache) Span(lines [][]rune, buf []rune, at int, rev TextRevision) (
 			break
 		}
 		pos = t.End
+		if fresh {
+			if end, ok := sp.MetaEnd(buf, t); ok {
+				if end == len(buf) {
+					break
+				}
+				next := end + 1
+				if n := len(c.starts); n == 0 || c.starts[n-1] < next {
+					c.starts = append(c.starts, next)
+				}
+				c.scannedTo = max(c.scannedTo, next)
+				if at <= end {
+					return start, end
+				}
+				start, pos = next, next
+				continue
+			}
+		}
 		if fresh && sp.Feed(buf, t) {
 			if n := len(c.starts); n == 0 || c.starts[n-1] < t.End {
 				c.starts = append(c.starts, t.End)

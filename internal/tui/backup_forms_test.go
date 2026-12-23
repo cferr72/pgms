@@ -47,11 +47,11 @@ func wantOnScreen(t *testing.T, s *tuikittest.Screen, texts ...string) {
 func TestBackupFormsFit80x24(t *testing.T) {
 	_, b, _ := backupFixture(t, nil)
 	wantOnScreen(t, showOn(b, 80, 24), "Server:", "Database:", "Jobs:", "Compression:", "Destination (on",
-		"[ Browse ]", "Exclude tables:", "Comma-separated", "Ready: pg_dump 99.1", "[ Start Backup ]")
+		"[ Browse ]", "Exclude tables:", "Exclude data of:", "Comma-separated", "(--no-privileges)", "(--if-exists)", "Ready: pg_dump 99.1", "[ Start Backup ]")
 
 	r := newRestoreFixture(t, pgmo.PostgreSQL18, "app").d
 	wantOnScreen(t, showOn(r, 80, 24), "Server:", "Backup file or folder", "[ Browse ]", "[ History ]",
-		"Target database:", "    [ ] Only those", "Jobs:", "--no-privileges", "Ready: pg_restore 18.7", "[ Analyze ]")
+		"Target database:", "    [ ] Only those", "Jobs:", "Disable triggers", "Restore as role:", "(--no-privileges)", "(--no-tablespaces)", "Ready: pg_restore 18.7", "[ Analyze ]")
 
 	_, g, _ := globalsFixture(t, probedConn(t, 180000))
 	wantOnScreen(t, showOn(g, 80, 24), "Server:", "Contents:", "--no-role-passwords", globalsSuperuserNote,
@@ -91,16 +91,16 @@ func TestBackupFormsTabRing(t *testing.T) {
 	_, b, _ := backupFixture(t, nil)
 	showOn(b, 80, 24)
 	check("Back Up, Jobs greyed", walk(b, b.Form, tcell.KeyTab), b.ddFormat, b.ddContents, b.ddCompress,
-		b.fDest, b.btnBrowse, b.fSchemas, b.fExSchemas, b.fTables, b.fExTables)
+		b.fDest, b.btnBrowse, b.fSchemas, b.fExSchemas, b.fTables, b.fExTables, b.fExData, b.cbNoPriv)
 	b.formatChoice.Select(dump.FormatDirectory)
 	b.syncForm()
-	check("Back Up, reversed", walk(b, b.Form, tcell.KeyBacktab), b.fExTables, b.fTables, b.fExSchemas,
+	check("Back Up, reversed", walk(b, b.Form, tcell.KeyBacktab), b.cbNoPriv, b.fExData, b.fExTables, b.fTables, b.fExSchemas,
 		b.fSchemas, b.btnBrowse, b.fDest, b.ddCompress, b.ddContents, b.fJobs, b.ddFormat, b.ddDatabase)
 
 	r := newRestoreFixture(t, pgmo.PostgreSQL18, "app").d
 	showOn(r, 80, 24)
-	check("Restore", walk(r, r.Form, tcell.KeyTab), r.btnBrowse, r.btnHistory, r.fTarget, r.cbCreate,
-		r.cbClean, r.cbSingleTx, r.fJobs, r.cbNoOwner, r.cbNoPriv)
+	check("Restore", walk(r, r.Form, tcell.KeyTab), r.btnBrowse, r.btnHistory, r.fTarget, r.ddContents, r.fRole, r.cbCreate,
+		r.cbClean, r.cbSingleTx, r.fJobs, r.cbNoOwner, r.cbNoPriv, r.cbNoComm, r.cbNoTblspc)
 	if r.FocusedClipboardTarget() != nil {
 		t.Error("a field answers Copy/Paste while the buttons have the focus")
 	}

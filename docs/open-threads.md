@@ -36,12 +36,7 @@ Items that need nothing the lab lacks (four superuser clusters pg15–pg18, tmux
 `scripts/wintest.sh`). Each is verified in the built binary (`verification.md`);
 delete an item here when done. Order is a suggestion.
 
-- **W17 Smaller known gaps**: Windows-safe Validate command line quoting
-  (§ P13.4); Backup/Restore extra switches (§ P13.3/P13.4); Max fetch rows inside a
-  transaction (§ P9.5); user type names in `ColumnTypes` (§ P9.5); a psql meta-command
-  line (`\d`) with no `;` swallows the next statement into its refusal
-  (`sqltext.SplitStatements` has no psql end-of-line rule for it; found
-  2026-12-16 under `query parse`, the executor the same).
+None open.
 
 Not on this list (needs more than the lab has, or the author): a physical standby
 (P14.3), `verify-full`, non-superuser live runs, `track_io_timing`, `pgbench`,
@@ -562,16 +557,16 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P9.5 results: what they leave out
 
-- **Max fetch rows inside a transaction block fails it**: the cut is a
-  cancel request (57014), and PostgreSQL fails the block on any error.
-  Messages says so and the bar shows the failed state; a portal row limit
-  (`Execute` with a max-rows count) would avoid it but needs the
-  protocol below pgconn's `ExecParams`. A set that ended before the cancel
-  landed keeps the transaction.
-- **A user type's name is unknown**: `ColumnTypes` is pgx's name for the
-  built-ins, "" for an enum, a composite or an extension's type (they are
-  text-kind, left-aligned). Nothing shows the names yet; a header tooltip
-  or Output Column Metadata would need `format_type` over the tab's pool.
+- **A Max fetch rows cut inside a transaction block runs without parallel
+  workers**: the server launches none for a row-limited `Execute`, so a
+  parallel plan can be slower there than outside a block.
+- **Column type names are shown nowhere**: `ColumnTypes` has them, user types
+  included, for a header tooltip or Output Column Metadata to come. The
+  command line's `type` is still null for a user type (`docs/cli.md`): its
+  sink names the columns before the first row, while the session is busy.
+- **A psql meta-command inside a statement** (`SELECT 1 \gx`) goes to the
+  server, whose syntax error it is; only one that begins a statement is
+  refused by pgMS.
 - **bytea_output 'escape'** cells are not sniffed for pictures (only `\x…`
   hex is).
 - **Results To Text** shows tabs and control characters as the editor
@@ -849,10 +844,9 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   the `--dbname` text alone takes most of one. No way to copy it yet.
 - **No per-method compression level** (`gzip:9`, `zstd:19`): the method's
   default level only. pg_dump 15 gets gzip at 6 and refuses lz4/zstd.
-- **No other pg_dump switches** (`--no-owner`, `--no-privileges`,
-  `--clean`, `--create`, `--exclude-table-data`, `--section`): the plan
-  named the ones here; the restore side (P13.4) carries owner and
-  privilege choices.
+- **No other pg_dump switches** (`--role`, `--inserts`, `--no-comments`,
+  `--no-tablespaces`, `--exclude-table-data-and-children`…); `--section` as
+  the pre-data and post-data contents alone, one at a time.
 - **An exclude pattern that matches nothing is not reported**: pg_dump's
   `--strict-names` covers the included ones only, so a mistyped exclusion
   leaves the table in the backup.
@@ -863,9 +857,10 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 ## P13.4 Restore dialog: what it leaves out
 
 - **No selective restore**: no entry picker over the `--list` (`--use-list`),
-  no `--schema`/`--table`/`--section`, no `--data-only`/`--schema-only`.
-- **No `--role`, `--no-comments`, `--disable-triggers`, `--no-tablespaces`**
-  or other pg_restore switches: the plan named the ones here.
+  no `--schema`/`--table`: only the contents (schema, data, pre-data,
+  post-data).
+- **A restore of some contents shows no percentage**: `--list` does not say
+  which section an entry is in.
 - **A database pgMS creates takes the server's defaults** (encoding, locale,
   owner = the connected role): `--create` is the way to keep the dumped
   database's.
@@ -874,11 +869,9 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   pg_restore's DROP DATABASE fail, which is the failure shown.
 - **The percentage is approximate**: a few entries (an ACL, the encoding)
   print no step line, so a run can jump from below 100.
-- **Validate's command line is POSIX-shell quoted on every platform** (this
-  dialog's, Back Up's and Back Up Globals'): on Windows a path is shown as
-  `'C:\…\app.dump'` and the `--dbname` value's `'\''` escapes do not paste
-  into cmd or PowerShell. Found at P15.1.6; display only — the run passes
-  arguments directly, not through a shell.
+- **Validate's command line on Windows is cmd's**: in PowerShell a quoted
+  program path needs `& ` before it, and an argument holding `"` or `%` is
+  escaped with carets, which PowerShell does not read.
 
 ## P13.5 Back Up Globals: what it leaves out
 

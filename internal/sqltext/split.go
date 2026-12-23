@@ -28,7 +28,9 @@ type Statement struct {
 // outside a CREATE FUNCTION/PROCEDURE ... BEGIN ATOMIC body. Next lexes the
 // script, so a ';' inside a comment, literal, dollar quote or quoted
 // identifier is none. A statement with nothing but comments and ';' is
-// dropped, so ";;" and a trailing comment send nothing. An unterminated
+// dropped, so ";;" and a trailing comment send nothing. A psql meta-command
+// (\d, \i) is a statement of its own, ended by its line as psql ends it, so it
+// takes nothing of the next statement with it. An unterminated
 // literal or comment runs to the end of the script, which goes to the server
 // as one statement for it to reject.
 //
@@ -79,6 +81,15 @@ func SplitStatements(script string) []Statement {
 				}
 				start, startLine, startCol = offs[t.Start], lineNo, t.Start
 			}
+			if metaEnd, ok := sp.metaEnd(line, t); ok {
+				i = metaEnd
+				for metaEnd > t.End && isSpace(line[metaEnd-1]) {
+					metaEnd--
+				}
+				end, code = offs[metaEnd], true
+				flush()
+				continue
+			}
 			end = offs[t.End]
 			if t.Kind != KindComment && !isSemicolon(line, t) {
 				code = true
@@ -126,7 +137,12 @@ func isSemicolon(buf []rune, t Token) bool {
 // are one statement each, as psql sends them; a transaction's BEGIN; is not
 // tracked. A PL/pgSQL body is a dollar quote, one token, and needs none of
 // this. An unclosed '(' runs the statement to the end of the script.
+//
+// A '\' where a statement would begin opens a psql meta-command, which its line
+// ends whatever is on it (metaEnd). One inside a statement (SELECT 1 \gx) is
+// left to it, for the server to refuse.
 type splitter struct {
+	code           bool // a token other than a comment was fed in this statement
 	parens, begins int
 	words          int     // the words fed in this statement (psql's identifier_count)
 	head           [4]byte // the lower-cased initial of each of the first four words that is CREATE, OR, REPLACE, FUNCTION or PROCEDURE; 0 for another
@@ -141,9 +157,29 @@ type Splitter struct{ s splitter }
 // it is the ';' that ends the statement.
 func (s *Splitter) Feed(buf []rune, t Token) bool { return s.s.feed(buf, t) }
 
+// MetaEnd is metaEnd for a Splitter; ask it before Feed.
+func (s *Splitter) MetaEnd(buf []rune, t Token) (end int, ok bool) { return s.s.metaEnd(buf, t) }
+
+// metaEnd reports whether t, a token Next began in ModeNormal in buf, opens a
+// psql meta-command, and where that ends: at the end of its line. The caller
+// goes on lexing there, in the zero State and with a new statement, and does
+// not feed t: a quote on the line is no SQL literal (\echo it's). psql's '\\',
+// after which SQL may follow on the line, is not told apart: nothing after a
+// meta-command is sent anyway.
+func (s *splitter) metaEnd(buf []rune, t Token) (end int, ok bool) {
+	if s.code || t.Kind != KindPunct || buf[t.Start] != '\\' {
+		return 0, false
+	}
+	*s = splitter{}
+	for end = t.End; end < len(buf) && buf[end] != '\n' && buf[end] != '\r'; end++ {
+	}
+	return end, true
+}
+
 // feed takes t, a token Next began in ModeNormal in buf, and reports whether
 // it is the ';' that ends the statement, which also resets the splitter.
 func (s *splitter) feed(buf []rune, t Token) bool {
+	s.code = s.code || (t.Kind != KindComment && t.Kind != KindNewline)
 	switch t.Kind {
 	case KindPunct:
 		switch buf[t.Start] {

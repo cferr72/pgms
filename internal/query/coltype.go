@@ -1,8 +1,11 @@
 package query
 
 import (
+	"context"
+	"slices"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/radix29/gokit/export"
 )
 
@@ -114,6 +117,52 @@ func ExportKinds(oids []uint32) []export.Kind {
 		kinds[i] = KindOf(oid).ExportKind()
 	}
 	return kinds
+}
+
+// typeNamesQuery names types by OID, without a typmod (a column's
+// numeric(10,2) is not told from numeric, as in pgx's names).
+const typeNamesQuery = "SELECT t.oid, pg_catalog.format_type(t.oid, NULL) FROM pg_catalog.pg_type t " +
+	"WHERE t.oid = ANY($1::pg_catalog.oid[])"
+
+// nameTypes fills in the ColumnTypes pgx does not know, read on the session's
+// own connection: a type its open transaction created is visible nowhere
+// else. The caller holds busy. Nothing is asked when every type is known, nor
+// of a lost session or a failed transaction, and a failed read leaves the
+// names empty.
+func (s *Session) nameTypes(sets []ResultSet) {
+	var unknown []uint32
+	for _, rs := range sets {
+		for i, name := range rs.ColumnTypes {
+			if name == "" && !slices.Contains(unknown, rs.ColumnOIDs[i]) {
+				unknown = append(unknown, rs.ColumnOIDs[i])
+			}
+		}
+	}
+	if len(unknown) == 0 || s.lost.Load() || TxStatus(s.conn.PgConn().TxStatus()) == TxFailed {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), settingsTimeout)
+	defer cancel()
+	names := map[uint32]string{}
+	rows, err := s.conn.Query(ctx, typeNamesQuery, unknown)
+	if err == nil {
+		var oid uint32
+		var name string
+		_, err = pgx.ForEachRow(rows, []any{&oid, &name}, func() error { names[oid] = name; return nil })
+	}
+	if err != nil {
+		if s.conn.PgConn().IsClosed() {
+			s.lost.Store(true)
+		}
+		return
+	}
+	for _, rs := range sets {
+		for i, name := range rs.ColumnTypes {
+			if name == "" {
+				rs.ColumnTypes[i] = names[rs.ColumnOIDs[i]]
+			}
+		}
+	}
 }
 
 // KindOfName is the kind of a column whose type is named t: pgx's name for a

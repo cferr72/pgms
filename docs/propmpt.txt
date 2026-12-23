@@ -1,6 +1,6 @@
-- W15
-
 - open threads
+
+- go over code and search for duplicate and possible optimizations
 
 - cleanup and compact the plan especially what is already done and not need it anymore
 

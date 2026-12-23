@@ -46,6 +46,13 @@ type RestoreDialog struct {
 	fJobs      *widgets.InputField
 	cbNoOwner  *widgets.CheckBox
 	cbNoPriv   *widgets.CheckBox
+	ddContents *widgets.DropDown
+	cbNoTrig   *widgets.CheckBox
+	cbNoComm   *widgets.CheckBox
+	cbNoTblspc *widgets.CheckBox
+	fRole      *widgets.InputField
+
+	contentsChoice *widgets.DropDownBinding[dump.Contents]
 
 	status    string
 	statusErr bool
@@ -179,8 +186,14 @@ func (d *RestoreDialog) show(sc *db.ServerConn, dbName string) {
 	d.fJobs = widgets.NewInputField("Jobs: ", backupJobsWidth, false)
 	d.fJobs.SetInputKind(widgets.InputDigits)
 	d.fJobs.SetValue("1")
-	d.cbNoOwner = widgets.NewCheckBox("Skip ownership: objects owned by you (--no-owner)")
-	d.cbNoPriv = widgets.NewCheckBox("Skip privileges (--no-privileges)")
+	d.ddContents = widgets.NewDropDown(backupLabel("Contents:"), nil, backupDDWidth)
+	d.contentsChoice = widgets.BindDropDown(d.ddContents, backupContents, backupContentsLabel)
+	d.cbNoTrig = widgets.NewCheckBox("Disable triggers")
+	d.cbNoOwner = widgets.NewCheckBox("No owner (--no-owner)")
+	d.cbNoPriv = widgets.NewCheckBox("No privileges (--no-privileges)")
+	d.cbNoComm = widgets.NewCheckBox("No comments (--no-comments)")
+	d.cbNoTblspc = widgets.NewCheckBox("No tablespaces (--no-tablespaces)")
+	d.fRole = widgets.NewInputField(backupLabel("Restore as role:"), 40, false)
 	d.lastAutoTarget, d.savedTarget = dbName, ""
 	d.fTarget.SetValue(dbName)
 	d.applyRules()
@@ -194,20 +207,19 @@ func (d *RestoreDialog) show(sc *db.ServerConn, dbName string) {
 func (d *RestoreDialog) setFormRows() {
 	d.Form.SetRows(
 		serverRow(d.sc),
-		propsheet.Note(""),
 		propsheet.Note("Backup file or folder (on this machine):"),
 		pathRow(d.fFile, d.btnBrowse, d.btnHistory),
-		propsheet.Note(""),
 		propsheet.NewFieldRow(d.fTarget),
-		propsheet.Note(""),
+		besideRow(d.ddContents, 2, d.cbNoTrig),
+		propsheet.NewFieldRow(d.fRole),
 		propsheet.NewFieldRow(d.cbCreate),
 		propsheet.NewFieldRow(d.cbClean),
 		// Indented under --clean, which it qualifies.
 		propsheet.Columns(propsheet.FormColumn{Width: 3},
 			propsheet.FormColumn{MinWidth: d.cbIfExists.Width(), Rows: fieldRows(d.cbIfExists)}),
 		besideRow(d.cbSingleTx, 3, d.fJobs),
-		propsheet.NewFieldRow(d.cbNoOwner),
-		propsheet.NewFieldRow(d.cbNoPriv),
+		besideRow(d.cbNoOwner, 2, d.cbNoPriv),
+		besideRow(d.cbNoComm, 2, d.cbNoTblspc),
 	)
 }
 
@@ -272,24 +284,23 @@ func (d *RestoreDialog) autoFillTarget(name string) {
 // applyRules greys what the choices rule out, pg_restore's own refusals:
 // --if-exists without --clean; one transaction with --create, with parallel
 // jobs, or where this pg_restore cannot (dump.Client.SingleTransactionError);
-// jobs inside one transaction. --create's target is the archive's own
+// jobs inside one transaction; --clean and --create with contents that hold no
+// tables, disabled triggers but for a data-only restore. --create's target is the archive's own
 // database, so the field shows its name, greyed, and gets the typed one
 // back after.
 func (d *RestoreDialog) applyRules() {
-	clean, create := d.cbClean.Checked(), d.cbCreate.Checked()
-	if !clean {
-		d.cbIfExists.SetChecked(false)
-	}
-	d.cbIfExists.SetEnabled(clean)
+	contents := d.contents()
+	allowTick(d.cbNoTrig, contents == dump.ContentsData)
+	allowTick(d.cbClean, contents != dump.ContentsData)
+	allowTick(d.cbCreate, !contents.NeedsTables())
+	allowTick(d.cbIfExists, d.cbClean.Checked())
+	create := d.cbCreate.Checked()
 
 	txOK := !create
 	if d.pgRestore != nil && d.pgRestore.SingleTransactionError(d.sc.Server.Version()) != nil {
 		txOK = false
 	}
-	if !txOK {
-		d.cbSingleTx.SetChecked(false)
-	}
-	d.cbSingleTx.SetEnabled(txOK)
+	allowTick(d.cbSingleTx, txOK)
 	if d.cbSingleTx.Checked() {
 		d.fJobs.SetValue("1")
 	}
@@ -310,6 +321,12 @@ func (d *RestoreDialog) applyRules() {
 		}
 		d.fTarget.SetValue(name)
 	}
+}
+
+// contents is what of the archive is to be restored.
+func (d *RestoreDialog) contents() dump.Contents {
+	c, _ := d.contentsChoice.Selected()
+	return c
 }
 
 // syncForm follows every input: the rules, and the resting status.

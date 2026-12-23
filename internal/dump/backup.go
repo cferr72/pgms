@@ -69,10 +69,28 @@ type Contents int
 
 // The contents.
 const (
-	ContentsAll    Contents = iota // definitions and data
-	ContentsSchema                 // --schema-only
-	ContentsData                   // --data-only
+	ContentsAll      Contents = iota // definitions and data
+	ContentsSchema                   // --schema-only
+	ContentsData                     // --data-only
+	ContentsPreData                  // --section=pre-data: definitions but indexes, constraints, triggers and rules
+	ContentsPostData                 // --section=post-data: those
 )
+
+// contentsFlags are the contents' arguments, pg_dump's and pg_restore's alike,
+// by Contents.
+var contentsFlags = [...]string{"", "--schema-only", "--data-only", "--section=pre-data", "--section=post-data"}
+
+// arg is c's argument, "" for everything.
+func (c Contents) arg() (string, error) {
+	if c < 0 || int(c) >= len(contentsFlags) {
+		return "", fmt.Errorf("unknown contents %d", c)
+	}
+	return contentsFlags[c], nil
+}
+
+// NeedsTables reports whether c restores into tables that must be there
+// already: it holds none itself.
+func (c Contents) NeedsTables() bool { return c == ContentsData || c == ContentsPostData }
 
 // The compression methods (DumpOptions.Compression). The zero value is
 // pg_dump's default: gzip for the custom and directory formats, none for
@@ -105,6 +123,17 @@ type DumpOptions struct {
 	// not a success.
 	Schemas, ExcludeSchemas []string
 	Tables, ExcludeTables   []string
+	// ExcludeTableData are patterns of tables dumped without their rows.
+	ExcludeTableData []string
+	// NoPrivileges leaves out GRANT and REVOKE (--no-privileges).
+	NoPrivileges bool
+	// NoOwner leaves out ownership (--no-owner), Clean drops each object
+	// before creating it (--clean), with IF EXISTS when IfExists is set
+	// (--if-exists, which needs Clean), and Create starts the script with
+	// CREATE DATABASE and a connection to it (--create): FormatPlain only.
+	// pg_dump ignores them for an archive, whose restore decides them
+	// (RestoreOptions).
+	NoOwner, Clean, IfExists, Create bool
 	// Compression is one of the Compress constants.
 	Compression string
 	// Progress, when set, receives each --verbose line without its
@@ -165,12 +194,20 @@ func (c *Client) dumpArgs(o DumpOptions, path string) ([]string, error) {
 	case o.Jobs > 1:
 		args = append(args, "--jobs="+strconv.Itoa(o.Jobs))
 	}
-	switch o.Contents {
-	case ContentsSchema:
-		args = append(args, "--schema-only")
-	case ContentsData:
-		args = append(args, "--data-only")
+	contents, err := o.Contents.arg()
+	if err != nil {
+		return nil, err
 	}
+	if contents != "" {
+		args = append(args, contents)
+	}
+	if err := o.CheckSwitches(); err != nil {
+		return nil, err
+	}
+	args = appendFlags(args, []flagArg{
+		{o.Create, "--create"}, {o.Clean, "--clean"}, {o.IfExists, "--if-exists"},
+		{o.NoOwner, "--no-owner"}, {o.NoPrivileges, "--no-privileges"},
+	})
 	comp, err := c.compressArg(o)
 	if err != nil {
 		return nil, err
@@ -191,6 +228,7 @@ func (c *Client) dumpArgs(o DumpOptions, path string) ([]string, error) {
 	}{
 		{"--schema=", o.Schemas}, {"--exclude-schema=", o.ExcludeSchemas},
 		{"--table=", o.Tables}, {"--exclude-table=", o.ExcludeTables},
+		{"--exclude-table-data=", o.ExcludeTableData},
 	} {
 		for _, p := range l.patterns {
 			if p = strings.TrimSpace(p); p != "" {
@@ -199,6 +237,40 @@ func (c *Client) dumpArgs(o DumpOptions, path string) ([]string, error) {
 		}
 	}
 	return append(args, "--verbose"), nil
+}
+
+// CheckSwitches is why o's plain script switches do not go together, or with
+// its format and contents; nil when they do.
+func (o DumpOptions) CheckSwitches() error {
+	switch {
+	case o.Format != FormatPlain && (o.NoOwner || o.Clean || o.IfExists || o.Create):
+		return errors.New("--no-owner, --clean, --if-exists and --create are for the plain format: " +
+			"an archive's are chosen when it is restored")
+	case o.IfExists && !o.Clean:
+		return errors.New("--if-exists needs --clean")
+	case o.Clean && o.Contents == ContentsData:
+		return errCleanDataOnly
+	}
+	return nil
+}
+
+// errCleanDataOnly is pg_dump's and pg_restore's own refusal.
+var errCleanDataOnly = errors.New("--clean drops definitions, which a data-only run does not hold")
+
+// flagArg is an argument given when on.
+type flagArg struct {
+	on   bool
+	flag string
+}
+
+// appendFlags adds the flags that are on to args.
+func appendFlags(args []string, flags []flagArg) []string {
+	for _, f := range flags {
+		if f.on {
+			args = append(args, f.flag)
+		}
+	}
+	return args
 }
 
 // hasPattern reports whether patterns has one that is not blank.
@@ -244,8 +316,8 @@ func (c *Client) CommandLine(co pgmo.ConnectionOptions, dbName string, o DumpOpt
 	return cl.commandLine(co, dbName, args)
 }
 
-// commandLine is the command command runs with args on dbName of co, as a
-// shell would read it: the connection without its password.
+// commandLine is the command command runs with args on dbName of co, as this
+// platform's shell would read it (shellLine): the connection without its password.
 func (c *Client) commandLine(co pgmo.ConnectionOptions, dbName string, args []string) (string, error) {
 	co.Database = dbName
 	conn, _, err := c.connection(co)
@@ -253,18 +325,7 @@ func (c *Client) commandLine(co pgmo.ConnectionOptions, dbName string, args []st
 		return "", err
 	}
 	words := append([]string{c.Path, "--dbname=" + conn, "--no-password"}, args...)
-	for i, w := range words {
-		words[i] = shellQuote(w)
-	}
-	return strings.Join(words, " "), nil
-}
-
-// shellQuote quotes s for a POSIX shell when it needs it.
-func shellQuote(s string) string {
-	if s != "" && !strings.ContainsAny(s, " \t\n'\"\\$`*?[]{}()<>|&;#~!") {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return shellLine(words), nil
 }
 
 // CheckDestination checks o.Path before a run, reporting whether it exists
