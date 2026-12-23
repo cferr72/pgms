@@ -62,6 +62,7 @@ const (
 	detailCTE       = "CTE"
 	detailReference = "reference"
 	detailKeyword   = "keyword"
+	detailValue     = "value"     // a configuration parameter's
 	detailVariable  = "variable"  // its type after a colon
 	detailParameter = "parameter" // its type after a colon
 )

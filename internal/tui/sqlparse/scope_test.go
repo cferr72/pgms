@@ -387,7 +387,8 @@ func FuzzScope(f *testing.F) {
 		"BEGIN CASE a WHEN CASE b WHEN 1 THEN 2 END THEN RETURN QUERY EXECUTE a; END CASE; EXCEPTION WHEN x THEN OPEN c FOR ",
 		"DROP FUNCTION IF EXISTS s.f(int, ", "GRANT SELECT ON ALL TABLES IN SCHEMA ", "CREATE UNIQUE INDEX i ON ONLY t USING gin (a, lower(b)) INCLUDE (",
 		"ALTER TABLE ONLY t ADD COLUMN a int DEFAULT (1) REFERENCES u (b), ALTER c SET DATA TYPE ", "CREATE TABLE t (a int, LIKE b, UNIQUE (a, ",
-		"CREATE TABLE t (a int) PARTITION BY RANGE (", "CREATE TRIGGER g BEFORE INSERT ON t EXECUTE FUNCTION ", "VACUUM (FULL", "SELECT CAST(a AS s."} {
+		"CREATE TABLE t (a int) PARTITION BY RANGE (", "CREATE TRIGGER g BEFORE INSERT ON t EXECUTE FUNCTION ", "VACUUM (FULL", "SELECT CAST(a AS s.",
+		"SET LOCAL a.b = ", "SET TIME ZONE ", "ALTER ROLE ALL IN DATABASE d SET a TO ", "ALTER DATABASE", "ALTER SYSTEM RESET a."} {
 		f.Add(s, 3)
 	}
 	f.Fuzz(func(t *testing.T, s string, at int) {
@@ -425,6 +426,7 @@ func FuzzScope(f *testing.F) {
 			NamesProcedure(prefix.Tokens)
 			NamesType(prefix.Tokens)
 			DDLAt(prefix.Tokens)
+			SettingAt(prefix.Tokens)
 			NarrowToDMLStatement(whole, upTo)
 			StarAt(prefix.Tokens, Tokenize(buf, upTo, end).Tokens, upTo)
 		}

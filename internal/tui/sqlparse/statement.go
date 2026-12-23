@@ -65,7 +65,7 @@ func DMLStatementStarts(tokens []Token) []int {
 		default:
 			// After DDL: SELECT may be a privilege or an event there.
 			starting = prev.Kind == TokenIdent && !identFold(prev, "revoke") || prev.Kind == TokenParenClose ||
-				prev.Kind == TokenLiteral || prev.Kind == TokenStar
+				prev.Kind == TokenLiteral || prev.Kind == TokenStar || leadsSetting(tokens[lead:i])
 			if !starting {
 				continue
 			}
@@ -127,6 +127,9 @@ func leadsDDL(toks []Token, i int) bool {
 func actsInAlter(toks []Token, lead, i int) bool {
 	if i <= lead || toks[lead].Kind != TokenKeyword || toks[lead].Text != "ALTER" {
 		return false
+	}
+	if leadsSetting(toks[lead:]) {
+		return false // SET and RESET are all it takes
 	}
 	switch toks[i].Text {
 	case "GRANT":

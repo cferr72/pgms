@@ -712,6 +712,17 @@ inventory) over one pgmo read, `Database.Catalog`.
   alone. A `CHECK` or `PRIMARY KEY` in a `CREATE TABLE` offers the columns typed
   above it, a `DEFAULT` none. A new name, and a kind completion has no names of,
   offers nothing. A query inside DDL completes as any other.
+- **`SET`, `SHOW` and `RESET` offer the parameters the server lets them have**
+  (2026-12-23, `sqlparse/setting.go`, `completion_settings.go`; rules checked on
+  pg15 and pg18): `SHOW` all of them; `SET`, and `ALTER DATABASE` and `ROLE`'s,
+  those of context `user` and `superuser`, whatever the role's own rights;
+  `RESET` the same without `transaction_*` (refused from 16); `ALTER SYSTEM` all
+  but the internal ones, `transaction_*`, `data_directory`, `config_file` and
+  `allow_alter_system`. `pg_settings` is read once per server identity, the
+  first time a position needs it, and again on Ctrl+R. A value is bare only
+  where that means it: `log_statement = all` is a syntax error and
+  `log_error_verbosity = default` the default, so those are `'all'` and
+  `'default'`. `DateStyle` is written unquoted: the server ignores its case.
 - **`ALTER TABLE t DROP type` is an action, `DROP TYPE x` after it a new
   statement** (2026-12-23, `sqlparse.actsInAlter`): the next word tells.
 - **Keywords are positional and short**: a statement's first word, what

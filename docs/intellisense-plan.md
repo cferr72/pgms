@@ -1,6 +1,6 @@
 # IntelliSense and syntax coloring plan
 
-Status: proposed 2026-12-23; S1 to S7 done. It answers gossms's
+Status: proposed 2026-12-23; S1 to S8 done. It answers gossms's
 `docs/intellisense-plan.md` (uncommitted there on 2026-12-23; its W1 is in the
 working tree) for PostgreSQL. What completion does today is in
 [decisions.md](decisions.md) § Highlighting and § Completion.
@@ -51,10 +51,11 @@ The gaps were reproduced against the provider (its test fixture, cursor at
   columns, types, and the argument types an overloaded routine needs
   (`sqlparse/ddl.go`, `completion_ddl.go`); `decisions.md` § Completion has the
   rules, `open-threads.md` what is left out.
-- **S8. Configuration parameters.** `SET |`, `SHOW |`, `RESET |` and `ALTER
-  SYSTEM|DATABASE|ROLE … SET |` offer nothing. Offer `pg_settings` names (372
-  on pg15, 416 on pg18), and after `=`/`TO` an enum's or boolean's values.
-  Read per server, on first use.
+- **S8. Configuration parameters. Done 2026-12-23.** `SET`, `SHOW`, `RESET` and
+  `ALTER SYSTEM|DATABASE|ROLE … SET` offer the parameters the statement may
+  name, and after `=` or `TO` an enum's or boolean's values
+  (`sqlparse/setting.go`, `completion_settings.go`); `decisions.md`
+  § Completion has the rules, `open-threads.md` what is left out.
 - **S9. Bracket matching.** Highlight the partner of the `()`, `[]`,
   `CASE`/`END` or dollar-quote delimiter at the caret, and `BEGIN`/`IF`/`LOOP`
   with its `END` in a PL/pgSQL body. A bare `BEGIN` in a script is a

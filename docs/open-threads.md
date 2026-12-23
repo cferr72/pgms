@@ -551,6 +551,11 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   |`), a `CREATE STATISTICS`' columns, a range type's `SUBTYPE`, or a routine
   argument's first word, which may be its name or its type. `COPY` offers no
   materialized view, though 18 copies one out.
+- **Of configuration parameters** (`completion_settings.go`): a routine's own
+  `SET` clause, `GRANT SET ON PARAMETER`, a string parameter's values (the
+  schemas of a `search_path`), `SET TRANSACTION`'s modes, and the parameters an
+  extension defines once its library is loaded in the tab's session but not in
+  the pool's. A read that failed is not retried until Ctrl+R or a reconnect.
 - **`*` is not written out** (`completion_expand.go`) over a `NATURAL` join, a
   parenthesised join with an alias, `ROWS FROM`, a function returning
   `anyelement` (`unnest` too), or a derived column named by an expression the

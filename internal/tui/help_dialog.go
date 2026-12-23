@@ -195,6 +195,8 @@ var helpLines = []string{
 	"  DROP / ALTER / GRANT ... ON / CREATE INDEX ON  The objects of that kind,",
 	"              then the table's columns; types where one is named; an",
 	"              overloaded function with its argument types",
+	"  SET / SHOW / RESET / ALTER SYSTEM SET  The configuration parameters it",
+	"              takes, then after = or TO an enum's or boolean's values",
 	"  $$ ... $$   The body of a function, procedure or DO completes too, in",
 	"              SQL or PL/pgSQL as its LANGUAGE says; PL/pgSQL offers its own",
 	"              names too: parameters, DECLAREd and loop variables, FOUND,",

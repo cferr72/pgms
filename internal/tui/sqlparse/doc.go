@@ -37,6 +37,7 @@
 //   - query.go — Query, FromRef, SelectItem, CTE, Scope (ScopeAt)
 //   - call.go — Call (CallAt): the call an argument starts in
 //   - ddl.go — DDL (DDLAt), NamesType: what a statement that defines, alters or grants takes
+//   - setting.go — Setting (SettingAt): a configuration parameter's name or value
 //   - statement.go — NarrowToDMLStatement: statements with no ';' between them
 //   - plpgsql.go — PLStatementAt, PLStatement.Read: a PL/pgSQL body's statement as SQL
 //   - plpgsql_names.go — PLStatement.Variables, PLRoutineAt: the names a PL/pgSQL body has of its own

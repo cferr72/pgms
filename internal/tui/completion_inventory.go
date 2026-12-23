@@ -44,6 +44,10 @@ type completionInventory struct {
 	// foreignKeys index the catalog's by the table they are on.
 	foreignKeys map[pgmo.ObjectName][]*pgmo.CatalogForeignKey
 
+	// settings is the server's configuration parameters, read on their own
+	// first use (completion_settings.go).
+	settings *completionSettings
+
 	// waiters are the editors whose popup showed the loading placeholder,
 	// re-asked (RefreshCompletion) when the load lands.
 	waiters []*editor.Editor
@@ -84,6 +88,7 @@ func (a *App) completionInventoryFor(sc *db.ServerConn, database string, since t
 		inv = &completionInventory{database: database}
 		a.completion[key] = inv
 	}
+	inv.settings = a.completionSettingsFor(sc)
 	stale := inv.catalog == nil && inv.err == nil || inv.sc == nil || !inv.sc.IsOpen() || inv.loadedAt.Before(since)
 	if !inv.loading && stale {
 		a.startCompletionLoad(key, inv, sc)
@@ -159,10 +164,12 @@ func (a *App) reloadCompletion(sc *db.ServerConn, database string) {
 		a.completion[key] = inv
 	}
 	a.startCompletionLoad(key, inv, sc)
+	a.reloadSettings(sc)
 }
 
 // purgeCompletion drops every inventory read through sc, on disconnect.
 func (a *App) purgeCompletion(sc *db.ServerConn) {
+	a.purgeSettings(sc)
 	for key, inv := range a.completion {
 		if inv.sc == sc || sc.IsEntra() && strings.HasPrefix(key, connectionIdentity(sc)+"\x00") {
 			inv.load.Abandon()

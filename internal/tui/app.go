@@ -130,6 +130,9 @@ type App struct {
 	// completion is IntelliSense's catalog snapshots, one per server
 	// identity and database (completionKey, completion_inventory.go).
 	completion map[string]*completionInventory
+	// completionParams is the configuration parameters it offers, one per
+	// server identity (connectionIdentity, completion_settings.go).
+	completionParams map[string]*completionSettings
 
 	// saves is the background config saves (app_saves.go).
 	saves appSaves
