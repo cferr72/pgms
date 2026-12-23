@@ -30,6 +30,7 @@ func queryEditorRow(label string) *propsheet.EditorRow {
 	ed := editor.NewEditor(sqledit.Highlighter(theme.Active()))
 	ed.SetIndentRule(sqledit.IndentRule)
 	sqledit.Configure(ed)
+	ed.SetPairFinder(sqledit.PairAt)
 	ed.SetGutterVisible(false)
 	return propsheet.NewEditorRow(label, ed, queryEditorHeight)
 }

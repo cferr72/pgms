@@ -3,14 +3,15 @@ package sqledit
 import "github.com/radix29/pgms/internal/sqltext"
 
 // body.go lexes what is inside a routine's body (sqltext.BodyHead tells one from
-// a string), for the highlighter alone. To the server, the executor and
+// a string), for the highlighter and the paired tokens (pairs.go). To the server, the executor and
 // Ctrl+Enter a body stays one string token (sqltext.Next).
 
-// lineState is what the highlighter carries from one line to the next.
+// lineState is what the highlighter and PairAt carry from one line to the next.
 // States compare with ==, as editor.LineStateAt needs.
 type lineState struct {
 	script sqltext.State // the script's, as the executor lexes it
 	head   sqltext.BodyHead
+	atomic atomicState // for partnerOf alone
 	// body is the language of the dollar quote script is in, and inner the
 	// lexer state inside it. Both are zero outside one.
 	body  sqltext.BodyLang
@@ -37,6 +38,7 @@ func (s lineState) scan(line []rune, emit func(t sqltext.Token, lang sqltext.Bod
 		i = t.End
 		if t.Kind != sqltext.KindDollarString {
 			s.head = s.head.Next(t.Kind, line[t.Start:t.End])
+			s.atomic = s.atomic.next(t.Kind, line[t.Start:t.End])
 			if emit != nil {
 				emit(t, sqltext.LangSQL)
 			}
@@ -83,6 +85,7 @@ func (s lineState) scan(line []rune, emit func(t sqltext.Token, lang sqltext.Bod
 		if closed {
 			s.body, s.inner = sqltext.LangUnset, sqltext.State{}
 			s.head = s.head.Next(t.Kind, nil)
+			s.atomic = s.atomic.next(t.Kind, nil)
 		}
 	}
 }

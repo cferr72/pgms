@@ -205,6 +205,9 @@ func newRoutineRows(pf *nroutinePrefetch, schema string) nroutineRows {
 	r := nroutineRows{inSchemaRows: newInSchemaRows(pf.schemas, schema), language: languageRow(pf.languages),
 		body: queryEditorRow("Body"), definer: propsheet.Check("Security definer", false)}
 	r.body.Editor().SetHighlighter(sqledit.BodyHighlighter(theme.Active(), r.language.Value))
+	pairs := func(string) { r.body.Editor().SetPairFinder(sqledit.BodyPairAt(r.language.Value)) }
+	pairs("")
+	r.language.SetOnChange(pairs) // the editor keeps the last language's answer
 	return r
 }
 

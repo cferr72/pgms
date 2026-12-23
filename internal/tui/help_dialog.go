@@ -111,6 +111,8 @@ var helpLines = []string{
 	"  Triple-click Select the statement under the mouse, as Ctrl+Enter",
 	"              does; so does a double-click on a line number",
 	"  Click on a line number  Select the line",
+	"  Cursor at ( ) [ ] CASE END $$  Marks it and its partner; in a",
+	"              PL/pgSQL body BEGIN, IF and LOOP with their END too",
 	"  Query menu  Cancel Executing Query (toolbar ■): the server cancels the",
 	"              running statement; the session and its state stay",
 	"  Query menu  Reconnect: a new session after a lost connection",

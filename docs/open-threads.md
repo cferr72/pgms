@@ -565,6 +565,18 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   columns, not relations: `sqlparse.CurrentClause` stays in the ON. The item
   itself is read once typed.
 
+## Paired tokens at the caret: what they leave out
+
+- **Parentheses around a `;`**: a rule's `DO ALSO (SELECT 1; SELECT 2)` marks
+  nothing (`sqledit/pairs.go`): brackets end at a `;`.
+- **`THEN`, `ELSE`, `EXCEPTION` and the word after `END`** (`END IF`) are not
+  marked; the caret must touch the `END` or its opener.
+- **A body whose `LANGUAGE sql` follows it** pairs as PL/pgSQL, as it is
+  coloured.
+- **Cost**: 1 µs in a 20,000-statement script, but a body is read from its
+  start: 22 ms at the end of one of 20,000 lines, once per caret position on a
+  pairing token.
+
 ## P9.4 query panel: what it leaves out
 
 - **Two backends per tab**: the tab's connection pool (IntelliSense,

@@ -37,6 +37,7 @@ func cronCommandRow() *propsheet.EditorRow {
 	ed := editor.NewEditor(sqledit.Highlighter(theme.Active()))
 	ed.SetIndentRule(sqledit.IndentRule)
 	sqledit.Configure(ed)
+	ed.SetPairFinder(sqledit.PairAt)
 	ed.SetGutterVisible(false)
 	return propsheet.NewEditorRow("Command", ed, cronCommandHeight)
 }

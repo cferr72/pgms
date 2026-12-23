@@ -589,6 +589,24 @@ lexes.
 - **The body's language is a LANGUAGE clause before it**, as
   `pg_get_functiondef` writes; with none it is taken for `plpgsql`. A body in
   another language stays a string (`docs/open-threads.md` for one after it).
+- **The token at the caret is marked with its partner** (2026-12-23,
+  `pairs.go`, gossms `73465d4`'s mechanism over tuikit's `SetPairFinder`;
+  syntax checked on pg15 and pg18): `()`, `[]`, `CASE`/`END`, a dollar quote's
+  two delimiters, `BEGIN ATOMIC`/`END`, and in PL/pgSQL `BEGIN`, `IF`, `LOOP`
+  and the `CASE` statement with their `END`. A closer left of the caret wins,
+  then an opener right of it. An unpaired token marks nothing, any other
+  `BEGIN` of a script included: it is a transaction's.
+  - A PL/pgSQL word opens a block only at the start of its statement, so the
+    `IF` of `DROP TABLE IF EXISTS` does not. A word after `.` or `AS` is a name.
+  - Brackets and a `CASE` expression end at a `;`: one left open must not take
+    a later statement's closer. Nothing pairs into or out of a body.
+  - The search starts at the caret's statement, found from the cached line
+    states, not at the top of the script. The states count the open
+    `BEGIN ATOMIC` bodies, the one thing outside a dollar quote that reaches
+    over a `;`.
+  - In the query panel (SQL only), the New View/Materialized View query, New
+    Function/Procedure body and pg_cron Command editors; not the read-only
+    definitions, as in gossms.
 - **`"` is the only sigil that opens completion**: `#` and `@` are
   operators in PostgreSQL, and `$` starts a parameter, not a name.
 
