@@ -14,5 +14,20 @@ decision taken; what could not be decided is under § Needs the author.
    expected to be plain text. *Decision:* the tuikit colour is deliberate
    ("as SSMS pairs them"), so the test follows it; plain text stays tested with
    a palette that leaves the role unset.
+2. **pgmo's per-database pool test was called flaky in three threads** (pgmo,
+   docs only). Already fixed by `c948c99` (each open of a fake has its own
+   handle): 30 of 100 runs fail on the commit before it, 0 of 450 now. The
+   threads are closed.
+3. **Server Log: a stale press on "Follow: On" restarted Follow** after it had
+   stopped itself (pgms). The cell now carries its state (`ToolCell.LiveID`),
+   so a press on the old state does nothing.
+4. **Server Log: Follow grew the grid without bound** (pgms). *Decision:* it
+   keeps the newest 100,000 entries, or as many as the last read brought when
+   that is more; the status line says how many were dropped.
+5. **A password in a service file entry beat the one typed** for pg_dump,
+   pg_restore and pg_dumpall (pgms). *Decision:* the run reads a private copy
+   of the entry without the password, rather than having its keywords expanded
+   on the command line, which would show them in a process list. Live-tested on
+   pg15 and pg18; the unfixed code fails the same test.
 
 ## Needs the author

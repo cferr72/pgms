@@ -9,3 +9,5 @@
 - review pgms, pgmo and tuikit and check for bugs, inconsistencies, optimizations, simplifications , architecture and refractoring. you can change pgms pgmo and tuikit and break back compatibility if it helps. plan only, ask before implementing to switch models. do not commit to git. create a plan file in docs/ to fix them. add a recommended implementation order list and prefix each step with W.
     
 - show me the top 5 know bugs,issues etc if thre are any in pgms pgmo tuikit projects. show only issues that can be fixed. create a plan file in docs/ to fix them. list the items in implementation order and add prefix W
+
+run in a loop and search for know issues/bugs in pgms and pgmo and when you find one, fix it commit it and add the progres to docs/fix_progress.md then go again. dont stop until there are no more issues issues. if you need to take desisions document them in fix_progress. if you cannot take the decision document it there and move to next issue

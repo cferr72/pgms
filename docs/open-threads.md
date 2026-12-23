@@ -799,7 +799,8 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 - **A password file outlives a killed pgMS**: it is removed when the tool
   exits, but a pgMS killed (SIGKILL, a crash, power loss) mid-run leaves
-  its `pgms-*.pgpass` (and `pgms-*.pg_service.conf`) in the user's temporary directory, mode 0600. No
+  its `pgms-*.pgpass` (and a `pgms-*.pg_service.conf`, without the password)
+  in the user's temporary directory, mode 0600. No
   sweep at start-up: another pgMS may be mid-run, and a pg_dump -j or
   pg_dumpall reads the file all along its run, so no age is safe.
 - **A client key passphrase (`sslpassword`) is refused**: libpq reads it
