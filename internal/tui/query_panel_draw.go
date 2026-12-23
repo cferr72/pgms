@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v3"
+	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/query"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/theme"
@@ -94,15 +95,40 @@ func (p *QueryPanel) connInfoParts() (text, action string) {
 	if p.pid != 0 {
 		user += fmt.Sprintf(" (%d)", p.pid)
 	}
-	target := connectTarget(p.conn.Opts)
-	if strings.Contains(p.conn.Opts.Host, ",") {
-		target = p.conn.Address() // of several hosts, the one it is on
-	}
-	text = fmt.Sprintf("%s | %s |", cmp.Or(p.profile, target), user)
+	text = fmt.Sprintf("%s | %s |", p.headerServerName(), user)
 	if !p.connected() {
 		return text + " " + p.database + " (disconnected)", ""
 	}
 	return text, core.Truncate(p.database, sessionLabelMax) + " ▾"
+}
+
+// headerNameMax caps the profile or server name in the connection bar, so a
+// long one cannot push the database and the session cells off it.
+const headerNameMax = 20
+
+// headerServerName is the connection bar's name for the server: the profile,
+// else the host[:port] the connection is on (an Azure or Fabric host cut to its
+// first label), else the service it was opened through.
+func (p *QueryPanel) headerServerName() string {
+	switch {
+	case p.profile != "":
+		return headerName(p.profile, "")
+	case p.conn.Opts.Host == "":
+		return headerName(connectTarget(p.conn.Opts), "")
+	}
+	_, port := p.conn.Endpoint()
+	return headerName(p.conn.ShortAddress(), config.HostPort("", port))
+}
+
+// headerName is name, or when it is wider than headerNameMax its first columns,
+// "..." and tail, the end of name that must stay: a port tells two clusters on
+// one host apart.
+func headerName(name, tail string) string {
+	if core.DisplayWidth(name) <= headerNameMax {
+		return name
+	}
+	keep := headerNameMax - len("...") - core.DisplayWidth(tail)
+	return strings.TrimSuffix(core.Truncate(strings.TrimSuffix(name, tail), keep+1), "\u2026") + "..." + tail
 }
 
 // txState is the session's transaction state for the connection bar: in full,

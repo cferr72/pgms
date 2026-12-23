@@ -9,26 +9,39 @@ import (
 // 150-column canvas.
 const hScrollStep = 4
 
+// amRefreshID names the shared Refresh cell, for R and F5.
+const amRefreshID = "refresh"
+
 // HandleKey routes keys for the active tab: the group first (Tab cycles
 // the tabs, an open grid popup takes everything, the page its own keys),
-// then the panel's letter shortcuts. Unhandled keys return false, including
+// then F5 and the panel's letter shortcuts. Unhandled keys return false, including
 // a scroll key at its boundary, so the keyboard can always leave.
 func (am *ActivityMonitor) HandleKey(ev *tcell.EventKey) bool {
 	if am.tabBar().HandleKey(ev) {
 		return true
 	}
-	if ev.Key() == tcell.KeyRune && ev.Modifiers()&(tcell.ModCtrl|tcell.ModAlt) == 0 {
-		return am.handleRune(core.EvRune(ev))
+	switch ev.Key() {
+	case tcell.KeyF5:
+		// Claimed even while Refresh is greyed, so the app never sees it. An
+		// open cell menu or popup has already taken it: the group gives it
+		// every key.
+		am.refreshTools.RunID(amRefreshID)
+		return true
+	case tcell.KeyRune:
+		if ev.Modifiers()&(tcell.ModCtrl|tcell.ModAlt) == 0 {
+			return am.handleRune(core.EvRune(ev))
+		}
 	}
 	return false
 }
 
 // handleRune routes Refresh, the dashboards' Pause and rate keys, and a
-// process tab's switches.
+// process tab's switches; Refresh, Pause and the switches run their toolbar
+// cell, so a key can't do what a greyed cell refuses.
 func (am *ActivityMonitor) handleRune(r rune) bool {
 	if pt := am.procTab(); pt != nil {
 		if i := pt.optionByKey(r); i >= 0 {
-			pt.toggleOption(i)
+			am.tools.RunID(pt.optionID(i))
 			return true
 		}
 	}
@@ -42,7 +55,7 @@ func (am *ActivityMonitor) handleRune(r rune) bool {
 		am.tools.RunID("pause")
 		return true
 	case 'r', 'R':
-		am.refreshTools.RunCell(0)
+		am.refreshTools.RunID(amRefreshID)
 		return true
 	case '+', '=':
 		// Faster: a shorter interval, earlier in the list.

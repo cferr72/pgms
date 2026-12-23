@@ -15,6 +15,10 @@ func TestStatementsReadAtEveryWord(t *testing.T) {
 		"ALTER SYSTEM SET a = 1",
 		"SET SESSION AUTHORIZATION r",
 		"SET LOCAL TIME ZONE DEFAULT",
+		"ALTER TABLE ONLY s . t DROP CONSTRAINT IF EXISTS c CASCADE , VALIDATE CONSTRAINT c , ALTER CONSTRAINT c NOT DEFERRABLE",
+		"ALTER TABLE t RENAME CONSTRAINT c TO d",
+		"COMMENT ON CONSTRAINT c ON DOMAIN d IS NULL",
+		"INSERT INTO t VALUES ( 1 ) ON CONFLICT ON CONSTRAINT c DO UPDATE SET a = 1",
 		"SHOW TIME ZONE",
 		"RESET SESSION AUTHORIZATION",
 		"WITH RECURSIVE s ( f ) AS ( SELECT 1 ) SEARCH DEPTH FIRST BY f , g SET o CYCLE f SET c TO 1 DEFAULT 0 USING p SELECT 1",
@@ -34,6 +38,9 @@ func TestStatementsReadAtEveryWord(t *testing.T) {
 				DDLAt(tokens)
 				NamesType(tokens)
 				ScopeAt(tokens, len(buf))
+				for i := range tokens {
+					ConstraintTable(tokens[i:])
+				}
 			}()
 		}
 	}

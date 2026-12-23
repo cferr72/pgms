@@ -22,7 +22,8 @@ import (
 // columns a "*" or an INSERT's list stands for (completion_expand.go), a
 // qualifier's members after a dot, types where a cast names one, what a DDL
 // statement or a GRANT takes (completion_ddl.go), configuration parameters after
-// SET and SHOW (completion_settings.go), keywords for the rest
+// SET and SHOW (completion_settings.go), the words that follow a keyword or a
+// sort item (completion_follow.go), keywords for the rest
 // (completion_keywords.go). A routine's body between its dollar quotes completes
 // as its own language, PL/pgSQL's statements read as the SQL they run
 // (completion_plpgsql.go).
@@ -324,6 +325,18 @@ func (c *sqlCompletion) sqlItems(pos *completionPosition, inv *completionInvento
 	if ddl, ok := sqlparse.DDLAt(pos.before); ok {
 		return c.ddlItems(pos, inv, ddl)
 	}
+	if sqlparse.NamesConflictConstraint(pos.before) {
+		return c.conflictConstraintItems(pos, inv)
+	}
+	if !cur.MemberAccess && !cur.AfterCast {
+		words, ok := statementFollowChoices(pos.before, cur.Prefix, pos.pl != nil)
+		if !ok {
+			words, ok = sortFollowChoices(pos.before, cur.Prefix)
+		}
+		if ok {
+			return c.keywordItems(words, cur.Prefix, true)
+		}
+	}
 	// Right after a complete relation reference: an alias or a clause
 	// keyword, never another relation.
 	if !cur.MemberAccess && !cur.AfterCast && pos.scope.Clause == sqlparse.ClauseTable && afterReference(pos.before) {
@@ -349,6 +362,19 @@ func (c *sqlCompletion) sqlItems(pos *completionPosition, inv *completionInvento
 		}
 	}
 	return c.nameItems(pos, inv, path)
+}
+
+// conflictConstraintItems is the constraints an INSERT's ON CONFLICT ON
+// CONSTRAINT can name: its target's.
+func (c *sqlCompletion) conflictConstraintItems(pos *completionPosition, inv *completionInventory) []editor.CompletionItem {
+	if !inv.ready() {
+		return c.loadingItems(inv)
+	}
+	q := pos.scope.Query
+	if q == nil || q.Target < 0 {
+		return nil
+	}
+	return c.constraintItems(pos, inv, c.searchPath(inv), &q.From[q.Target], sqlparse.ConstraintConflict)
 }
 
 // loadingItems stands in for names while inv is not ready.

@@ -126,6 +126,47 @@ func TestQueryConnectionHeader(t *testing.T) {
 	check("closed", "srv | alice (4242) | app (disconnected)", "", "")
 }
 
+// A long server or profile name is cut to 20 columns, the port kept, so the
+// database picker and the session's controls still fit (gossms 732ca99).
+func TestConnectionHeaderShortensALongServerName(t *testing.T) {
+	a, qp := newQueryApp(t)
+	fakeSession(qp, query.TxIdle)
+	for _, tc := range []struct {
+		profile string
+		opts    config.Connection
+		want    string
+	}{
+		{"", config.Connection{Host: "srv"}, "srv"},
+		{"", config.Connection{Host: "srv", Port: 5433}, "srv:5433"},
+		{"", config.Connection{Host: "orders.postgres.database.azure.com", Port: 6432}, "orders:6432"},
+		{"", config.Connection{Host: "a-very-long-server-name.postgres.database.azure.com"}, "a-very-long-serve..."},
+		{"", config.Connection{Host: "database-server.example.com"}, "database-server.e..."},
+		{"", config.Connection{Host: "database-server.example.com", Port: 5433}, "database-ser...:5433"},
+		{"", config.Connection{Host: "192.168.100.100", Port: 5433}, "192.168.100.100:5433"},
+		{"", config.Connection{Service: "pg18"}, "service pg18"},
+		{"", config.Connection{Service: "a-long-service-name"}, "service a-long-se..."},
+		{"Production", config.Connection{Host: "database-server.example.com"}, "Production"},
+		{"Production cluster, Frankfurt", config.Connection{Host: "srv", Port: 5433}, "Production cluste..."},
+		{"\u6570\u636e\u5e93\u6570\u636e\u5e93\u6570\u636e\u5e93\u6570\u636e", config.Connection{Host: "srv"},
+			"\u6570\u636e\u5e93\u6570\u636e\u5e93\u6570\u636e..."},
+	} {
+		tc.opts.User = "alice"
+		qp.profile, qp.conn.Opts = tc.profile, tc.opts
+		if text, _ := qp.connInfoParts(); text != tc.want+" | alice (4242) |" {
+			t.Errorf("profile %q, %s: header %q, want the name %q", tc.profile, tc.opts.Host, text, tc.want)
+		}
+		if w := core.DisplayWidth(tc.want); w > headerNameMax {
+			t.Errorf("%q is %d columns", tc.want, w)
+		}
+	}
+	// On the screen: the database is still on the row after the longest name.
+	qp.profile, qp.conn.Opts.Host = "", strings.Repeat("long-", 30)+"name"
+	a.draw()
+	if row := screenOf(a).Row(qp.frame.Bounds().Y); !strings.Contains(row, "app \u25be") || !strings.Contains(row, "idle") {
+		t.Errorf("row %q lost the database or the transaction state", row)
+	}
+}
+
 // F5 with nothing to run says so; on an unconnected panel it opens the
 // Connect dialog for that panel.
 func TestQueryExecuteRefusals(t *testing.T) {

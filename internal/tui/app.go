@@ -334,7 +334,8 @@ func (a *App) buildUI() {
 // (SetJoinedFrames), not a line between two borders of their own, which cost
 // three columns. Focus marks it as always belonging to the focused frame:
 // keyboard focus is always on one side or the other, and each draws it as
-// part of its box.
+// part of its box. draw makes its ends that frame's corners (SetActiveSide),
+// so a focused ┬/┴ does not paint the other frame's border.
 func newVerticalSplitter() *layout.Splitter {
 	sp := layout.NewSplitter(layout.SplitterVertical, 0.25)
 	sp.SetLimits(0.1, 0.8)
@@ -448,7 +449,13 @@ func (a *App) draw() {
 	}
 	a.drawStatusMenu(s)
 	a.panels.DrawContent(s)
-	// After both frames: the bar joins the edges they each drew on it.
+	// After both frames: the bar joins the edges they each drew on it, its
+	// ends as the focused frame's corners.
+	side := layout.SideFirst
+	if a.panels.Focused() {
+		side = layout.SideSecond
+	}
+	a.explorerSplit.SetActiveSide(side)
 	a.explorerSplit.Draw(s)
 	// Then the panels' floating menus and popups, exactly once, over the
 	// finished workspace and the footer (tuikit layout.LayeredPanel, gossms

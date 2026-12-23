@@ -73,8 +73,8 @@ TLSv1.3. Left for the author to update (that file is preserved as is).
 Code copied from gossms (`PLAN.md` P7.2.4) drifts from its source. The
 upstream check (`CLAUDE.md` § Upstream baseline) is how it is caught.
 
-As of 2026-12-23 the baselines are gossms `034000e`, gosmo `10f98a7`, tuikit
-`6314638` and gotuipic `f552036`. What was left unported from the reviewed
+As of 2026-12-23 the baselines are gossms `bb5e423`, gosmo `e4651f1`, tuikit
+`7118a28` and gotuipic `f552036`. What was left unported from the reviewed
 ranges is under its feature's section below (§ P8.4c).
 
 ## P7.2.4 leftovers: what the copied code waits for
@@ -496,10 +496,14 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   `t%ROWTYPE` are not offered. A PL/pgSQL statement is found by lexing the body
   from its start: 0.22 ms per keystroke 500 statements in, 2.2 ms 5000 in; 30
   declarations in scope add 0.04 ms.
-- **Not offered**: option words inside `WITH (…)`; sequences as FROM items.
+- **Not offered**: option words inside `WITH (…)` and `EXPLAIN (…)`; sequences
+  as FROM items; the modes after `BEGIN`; after a sort item's `AT TIME ZONE` or
+  a window's `ORDER BY`, the zone's and frame's words.
 - **In DDL** (`sqlparse/ddl.go`), what the snapshot has no names of: indexes,
   sequences, roles, databases, extensions, languages, access methods,
-  constraints, triggers, policies, a composite type's attributes. Nor the
+  triggers, policies, a composite type's attributes. A table's constraints are
+  offered, but not a domain's, nor after `SET CONSTRAINTS`; `COMMENT ON
+  CONSTRAINT` offers them only with its `ON t` already past the cursor. Nor the
   columns ahead of their table (`GRANT SELECT (|) ON t`, a trigger's `UPDATE OF
   |`), a `CREATE STATISTICS`' columns, a range type's `SUBTYPE`, or a routine
   argument's first word, which may be its name or its type. `COPY` offers no
@@ -545,7 +549,8 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   opens a new connection; New Query on another database's node opens a tab
   there.
 - **The connection bar names the server as connected through**: a service
-  connection reads "service pg18", not the host it resolved to.
+  connection reads "service pg18", not the host it resolved to. A name over
+  20 columns is cut, its port kept (`headerServerName`).
 
 ## P9.5 results: what they leave out
 
@@ -740,6 +745,10 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   and jsonlog are unaffected.
 - **Follow keeps every entry**: a server logging heavily for hours grows
   the grid without bound until Refresh.
+- **A stale click on Follow can restart it** (read, not reproduced): Follow
+  stops itself on a failed step or a rotated-away file, and the cell has no
+  `ToolCell.LiveID`, so a click on a painted "Follow: On" that lands before
+  the next frame turns it on again. gossms has no Follow.
 - **No severity selector**: the Filter matches text ("ERROR"), not a
   severity and above.
 - **No Object Explorer nodes for log files**, and no footer action.
@@ -937,14 +946,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   file names are `gossms.*`. The workflow never touches it; the author adds
   a pgms install section (`apt-get install pgms`, same key and source line —
   one source line serves both packages).
-- **gossms's `apt` job omits `dpkg-scanpackages --multiversion`** (gossms
-  bug, at the baseline and on `origin/main`): its comment says the index
-  lists every version, but it keeps only the newest per package — the live
-  index lists gossms 1.0.2 alone though the pool holds 15 versions. pgms's
-  job passes `--multiversion`, so a pgms release republishes every gossms
-  version; the next gossms release drops older versions again, of both
-  packages (`apt-get install pgms=<old>` breaks until pgms's next release).
-  Not ported as-is; report to gossms.
 - **Concurrent pushes to radix29/apt**: gossms and pgms both push there; if
   both release at once the second push is rejected (non-fast-forward) and
   its `apt` job fails — re-run it.
@@ -965,5 +966,3 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   needs a `_windows.go` file, which the existing comment rules out. Hiding
   the menu item has not been seen in a real MSIX install (no Store package
   yet).
-- **gossms has no install-channel check**: report to gossms (its Homebrew
-  and APT users are sent to the GitHub download).

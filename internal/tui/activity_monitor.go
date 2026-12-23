@@ -260,7 +260,7 @@ func NewActivityMonitor(app *App, sc *db.ServerConn) *ActivityMonitor {
 	am.refreshTools = controls.ToolRow{
 		NoOverflow: true,
 		Status:     app.setStatus,
-		Cells:      []controls.ToolCell{{Label: "Refresh", Action: am.refresh}},
+		Cells:      []controls.ToolCell{{ID: amRefreshID, Label: "Refresh", Action: am.refresh}},
 	}
 	am.bindRateChoice()
 	am.buildTools()

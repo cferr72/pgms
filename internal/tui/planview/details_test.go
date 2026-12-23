@@ -616,3 +616,22 @@ func TestOperatorFormInterruptedPressKeepsItsOwner(t *testing.T) {
 		}
 	}
 }
+
+// The Properties label column follows the widest label, so on a narrow
+// terminal one long EXPLAIN key left every value 0-1 columns.
+func TestOperatorDetailsKeepAValueColumnBesideALongAttribute(t *testing.T) {
+	for _, width := range []int{60, 80} {
+		v := newTreeTabView(t)
+		node := v.selectedNode()
+		node.Properties = append(node.Properties, pgmo.PlanProperty{Key: strings.Repeat("LongAttribute", 5), Value: "x"})
+		v.rebuildDetails()
+		v.SetBounds(0, 0, width, 30)
+		s := tuikittest.NewScreen(width, 30)
+		v.Draw(s)
+		r := v.operators.detailsContentRect
+		// Ten columns: the first wrapped piece of the root's Cost.
+		if _, _, ok := findTextInRect(s, r, "5913.20..1"); !ok {
+			t.Errorf("width %d: no ten-column value in the %d-column Properties:\n%s", width, r.W, rectText(s, r))
+		}
+	}
+}

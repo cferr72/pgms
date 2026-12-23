@@ -695,6 +695,13 @@ inventory) over one pgmo read, `Database.Catalog`.
   under it is generated.
 - **A statement's target is a table even when a CTE has its name**
   (2026-12-23, `FromRef.IsTarget`; pg15 and pg18).
+- **A constraint is offered only where the server takes it** (2026-12-23,
+  `takesConstraint`; checked on pg15 and pg18), from its own table: no inherited
+  one after `DROP CONSTRAINT`, no inherited CHECK or NOT NULL after `RENAME` (a
+  partition's copy of a key may be renamed), CHECK, FOREIGN KEY and NOT NULL
+  after `VALIDATE`, FOREIGN KEY and NOT NULL of the table's own after `ALTER`,
+  keys, UNIQUE and EXCLUDE that are not deferrable after `ON CONFLICT ON
+  CONSTRAINT`. NOT NULL ones have rows from 18. A failed read is a status line.
 - **`CALL` offers procedures on the path, and schemas** (2026-12-23); after
   `CALL s.`, that schema's.
 - **Statements end at `;` only** (`sqltext.StatementSpan`, psql's rule) for
@@ -756,6 +763,15 @@ inventory) over one pgmo read, `Database.Catalog`.
   typed); not the server's whole list. Functions in FROM are the
   set- or row-returning ones; routines returning `internal`, `trigger` and
   the other handler pseudo-types are never offered.
+- **The words after a keyword are offered with nothing typed, and no name beside
+  them** (2026-12-23, `completion_follow.go`, gossms `ec33388`; checked on pg15
+  and pg18): after a set operator, a `WITH`'s list, `INSERT`, `DELETE`, `MERGE`,
+  `REFRESH`, `EXPLAIN` and its options, `COMMIT`, `ROLLBACK` and a finished sort
+  item. A `WITH` in a subquery, an `INSERT` or a view leads into a query only; a
+  PL/pgSQL `COMMIT` takes no `PREPARED`; an aggregate's or a window's `ORDER BY`
+  takes no `LIMIT`. A started word after a sort item may also be an operator.
+- **A fully typed word that can end a statement is Soft** (2026-12-23,
+  `statementFinalWords`, gossms's): `COMMIT⏎` is a line break, Tab still commits.
 - **Enter commits a keyword at an alias position** (gossms `d6a56a3`,
   2026-12-16): `FROM orders wh⏎` gives `WHERE `, as Tab does; only the
   nothing-typed position is Soft for keywords (`FROM orders o ⏎` is a line

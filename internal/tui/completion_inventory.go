@@ -12,9 +12,9 @@ import (
 )
 
 // completion_inventory.go is IntelliSense's metadata: one pgmo.Catalog
-// snapshot per server identity and database, shared by every SQL editor on
-// that database, loaded on first use and indexed once for per-keystroke
-// lookups. UI goroutine only.
+// snapshot, and the tables' constraints beside it, per server identity and
+// database, shared by every SQL editor on that database, loaded on first use
+// and indexed once for per-keystroke lookups. UI goroutine only.
 
 // completionInventoryTimeout bounds one Catalog load, so a hung or very slow
 // server can't leave the popup on "Loading suggestions..." forever.
@@ -46,6 +46,9 @@ type completionInventory struct {
 	sequences map[pgmo.ObjectName]bool
 	// foreignKeys index the catalog's by the table they are on.
 	foreignKeys map[pgmo.ObjectName][]*pgmo.CatalogForeignKey
+	// constraints are the user tables', by table (setConstraints). Empty when
+	// their read failed.
+	constraints map[pgmo.ObjectName][]pgmo.CatalogConstraint
 
 	// settings is the server's configuration parameters, read on their own
 	// first use (completion_settings.go).
@@ -109,7 +112,7 @@ func (a *App) startCompletionLoad(key string, inv *completionInventory, sc *db.S
 	inv.loading, inv.sc = true, sc
 	ctx, seq := inv.load.BeginTimeout(sc.Server.Context(), completionInventoryTimeout)
 	started := time.Now()
-	land := func(cat *pgmo.Catalog, err error) {
+	land := func(cat *pgmo.Catalog, constraints []pgmo.CatalogConstraint, constraintsErr, err error) {
 		if !inv.load.Done(seq) || a.completion[key] != inv {
 			return
 		}
@@ -123,6 +126,10 @@ func (a *App) startCompletionLoad(key string, inv *completionInventory, sc *db.S
 			inv.err = nil
 			inv.loadedAt = started
 			inv.apply(cat)
+			inv.setConstraints(constraints)
+			if constraintsErr != nil {
+				a.setStatus("IntelliSense: no constraint names: " + constraintsErr.Error())
+			}
 			if cat.ForeignKeysErr != nil {
 				a.setStatus("IntelliSense: no join conditions: " + cat.ForeignKeysErr.Error())
 			}
@@ -143,8 +150,15 @@ func (a *App) startCompletionLoad(key string, inv *completionInventory, sc *db.S
 			ed.CloseCompletion()
 		}
 	}, func() {
-		cat, err := sc.Server.DatabaseRef(inv.database).Catalog(ctx)
-		a.postAndWake(func() { land(cat, err) })
+		d := sc.Server.DatabaseRef(inv.database)
+		cat, err := d.Catalog(ctx)
+		var constraints []pgmo.CatalogConstraint
+		var constraintsErr error
+		if err == nil {
+			// Its failure leaves the snapshot usable.
+			constraints, constraintsErr = d.TableConstraints(ctx)
+		}
+		a.postAndWake(func() { land(cat, constraints, constraintsErr, err) })
 	})
 }
 
@@ -232,6 +246,14 @@ func (inv *completionInventory) apply(cat *pgmo.Catalog) {
 	for i := range cat.ForeignKeys {
 		k := &cat.ForeignKeys[i]
 		inv.foreignKeys[k.Table] = append(inv.foreignKeys[k.Table], k)
+	}
+}
+
+// setConstraints indexes constraints by the table each is on.
+func (inv *completionInventory) setConstraints(constraints []pgmo.CatalogConstraint) {
+	inv.constraints = map[pgmo.ObjectName][]pgmo.CatalogConstraint{}
+	for _, c := range constraints {
+		inv.constraints[c.Table] = append(inv.constraints[c.Table], c)
 	}
 }
 
