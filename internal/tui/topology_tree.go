@@ -13,10 +13,11 @@ type topologyTreeItem struct {
 	label    string
 	row      topologyDisplayRow
 	children []*topologyTreeItem
-	expanded bool
 }
 
-func buildTopologyTree(snapshot topology.Snapshot, known map[string]string, filter string, expanded map[string]bool) []*topologyTreeItem {
+// buildTopologyTree nests the servers and observations by relationship. The
+// graph's filter walks it: a match keeps the servers upstream of it.
+func buildTopologyTree(snapshot topology.Snapshot, known map[string]string, filter string) []*topologyTreeItem {
 	nodes := make(map[string]*topology.Node, len(snapshot.Nodes))
 	labels := make(map[string]string, len(known)+len(snapshot.Nodes))
 	roles := make(map[string]string, len(snapshot.Nodes))
@@ -257,7 +258,6 @@ func buildTopologyTree(snapshot topology.Snapshot, known map[string]string, filt
 	roots = append(roots, rootExtras...)
 	for _, root := range roots {
 		sortTopologyTreeChildren(root)
-		applyTreeExpansion(root, expanded, filter)
 	}
 	if strings.TrimSpace(filter) != "" {
 		filtered := roots[:0]
@@ -344,23 +344,6 @@ func relationSortKey(r *topology.Relationship) string {
 	return priority + "\x00" + r.ID
 }
 
-func applyTreeExpansion(item *topologyTreeItem, expanded map[string]bool, filter string) {
-	if len(item.children) == 0 {
-		return
-	}
-	if value, ok := expanded[item.key]; ok {
-		item.expanded = value
-	} else {
-		item.expanded = true
-	}
-	for _, child := range item.children {
-		applyTreeExpansion(child, expanded, filter)
-	}
-	if filter != "" && treeContainsFilter(item, filter) {
-		item.expanded = true
-	}
-}
-
 func filterTopologyTree(item *topologyTreeItem, filter string) bool {
 	if topologyRowMatchesFilter(item.row, filter) {
 		return true
@@ -375,16 +358,4 @@ func filterTopologyTree(item *topologyTreeItem, filter string) bool {
 	}
 	item.children = kept
 	return matchedChild
-}
-
-func treeContainsFilter(item *topologyTreeItem, filter string) bool {
-	if topologyRowMatchesFilter(item.row, filter) {
-		return true
-	}
-	for _, child := range item.children {
-		if treeContainsFilter(child, filter) {
-			return true
-		}
-	}
-	return false
 }

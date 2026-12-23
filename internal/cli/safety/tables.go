@@ -21,19 +21,6 @@ func phraseSet(s string) map[string]bool {
 	return m
 }
 
-// typeModifiers are the words CREATE, ALTER and DROP may put before the
-// object type: CREATE TEMP TABLE, CREATE UNIQUE INDEX, CREATE TRUSTED
-// PROCEDURAL LANGUAGE, CREATE RECURSIVE VIEW, CREATE CONSTRAINT TRIGGER.
-var typeModifiers = wordSet(`TEMP TEMPORARY UNLOGGED GLOBAL LOCAL UNIQUE TRUSTED PROCEDURAL RECURSIVE
-CONSTRAINT`)
-
-// objectWords are the object types longer than one word, each prefix that
-// continues listed, so objectType can read them word by word.
-var objectWords = phraseSet(`MATERIALIZED_VIEW FOREIGN_TABLE FOREIGN_DATA FOREIGN_DATA_WRAPPER
-EVENT_TRIGGER USER_MAPPING ACCESS_METHOD TEXT_SEARCH TEXT_SEARCH_CONFIGURATION TEXT_SEARCH_DICTIONARY
-TEXT_SEARCH_PARSER TEXT_SEARCH_TEMPLATE OPERATOR_CLASS OPERATOR_FAMILY LARGE_OBJECT DEFAULT_PRIVILEGES
-DEFAULT_CONVERSION OWNED_BY`)
-
 // adminObjects make CREATE/ALTER/DROP of them admin: the cluster and its
 // databases, roles, tablespaces, replication, foreign servers, extensions
 // (whose scripts run as their installer), event triggers, languages,
@@ -46,37 +33,12 @@ OWNED OWNED_BY`)
 // DEFAULT PRIVILEGES …, DROP OWNED BY ….
 var unnamedObjects = phraseSet(`SYSTEM DEFAULT_PRIVILEGES OWNED OWNED_BY`)
 
-// notCalls are the keywords that may stand before '(' without being a
-// function: clauses, operators, the SQL-standard forms the grammar spells
-// itself (CAST, EXTRACT, COALESCE, XMLELEMENT, JSON_OBJECT, …) and the type
-// names that take a modifier (numeric(10,2), varchar(20)).
-var notCalls = wordSet(`SELECT FROM WHERE AND OR NOT IN EXISTS ANY SOME ALL ARRAY ROW VALUES AS JOIN ON
-USING OVER FILTER GROUP BY HAVING WINDOW PARTITION ORDER LATERAL ROLLUP CUBE SETS GROUPING CAST TREAT
-COALESCE NULLIF GREATEST LEAST EXTRACT OVERLAY POSITION SUBSTRING TRIM NORMALIZE COLLATION XMLCONCAT
-XMLELEMENT XMLEXISTS XMLFOREST XMLPARSE XMLPI XMLROOT XMLSERIALIZE XMLTABLE XMLATTRIBUTES XMLNAMESPACES
-JSON JSON_ARRAY JSON_ARRAYAGG JSON_OBJECT JSON_OBJECTAGG JSON_EXISTS JSON_QUERY JSON_VALUE JSON_SCALAR
-JSON_SERIALIZE JSON_TABLE COLUMNS NESTED PATH IS THEN ELSE WHEN CASE LIMIT OFFSET FETCH RETURNING INTO
-SET UNION INTERSECT EXCEPT TABLESAMPLE REPEATABLE DISTINCT WITH RECURSIVE MATERIALIZED SEARCH CYCLE
-INSERT UPDATE DELETE MERGE CONFLICT DO MATCHED TABLE ONLY BETWEEN LIKE ILIKE SIMILAR ESCAPE PRIMARY KEY
-UNIQUE CHECK REFERENCES FOREIGN INCLUDE EXCLUDE DEFAULT GENERATED IDENTITY OPTIONS CURSOR FOR ANALYZE
-ANALYSE EXPLAIN VERBOSE COPY RETURN CALL EXECUTE PREPARE DECIMAL DEC FLOAT VARYING CHARACTER CHAR NCHAR
-NATIONAL VARCHAR NUMERIC INTERVAL BIT TIME TIMESTAMP INT INTEGER SMALLINT BIGINT REAL DOUBLE PRECISION
-BOOLEAN`)
-
-// callPositions are the keywords after which an expression — and so a
-// function call — may start. After any other word, a name followed by '('
-// is an alias's column list (FROM f() AS g(i), FROM f() g(i)) or a type's
-// modifier (character varying(20)), not a call.
-var callPositions = wordSet(`SELECT DISTINCT ALL WHERE AND OR NOT ON HAVING BY THEN ELSE WHEN CASE
-RETURNING LIMIT OFFSET VALUES FROM JOIN LATERAL IS LIKE ILIKE BETWEEN SIMILAR ESCAPE AT ANY SOME DEFAULT
-CHECK RETURN USING FILTER WHERE`)
-
 // The volatile built-ins (scripts/gen-safety-funcs.sh lists the rest, which
 // cannot write), by what a call does. A volatile built-in on none of these
 // lists is write: fail closed.
 var (
 	// readVolatile only read, though volatile: clocks, randomness, sizes,
-	// session-level locks and settings, the server's state and files.
+	// session-level locks and settings (setConfig reads which), the server's state and files.
 	readVolatile = wordSet(`clock_timestamp current_query currval lastval gen_random_uuid uuidv4 uuidv7
 random random_normal array_sample array_shuffle setseed set_config timeofday pg_sleep pg_sleep_for
 pg_sleep_until txid_status pg_xact_status pg_xact_commit_timestamp pg_xact_commit_timestamp_origin

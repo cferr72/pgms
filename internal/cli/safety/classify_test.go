@@ -111,6 +111,47 @@ func TestClassify(t *testing.T) {
 		{"COMMIT PREPARED 'x'", spec.ClassAdmin, "COMMIT PREPARED", "", []string{"transaction-control"}, "ends a prepared transaction"},
 		{"LOCK TABLE t IN ACCESS EXCLUSIVE MODE", spec.ClassWrite, "LOCK", "t", nil, "table locks"},
 		{"DISCARD ALL", spec.ClassRead, "DISCARD", "", []string{"not-in-transaction"}, ""},
+		// Names and settings as the server compares them (W58).
+		{`EXPLAIN ("analyze") DELETE FROM t`, spec.ClassWrite, "EXPLAIN ANALYZE DELETE", "t", []string{"uncounted"}, "runs the statement"},
+		{`EXPLAIN (U&"\0061nalyze") DELETE FROM t`, spec.ClassWrite, "EXPLAIN ANALYZE DELETE", "t", []string{"uncounted"}, "runs the statement"},
+		{`EXPLAIN (COSTS off, U&"!0061nalyze" UESCAPE '!') DELETE FROM t`, spec.ClassWrite, "EXPLAIN ANALYZE DELETE", "t", []string{"uncounted"}, "runs the statement"},
+		{`EXPLAIN (U&"\zz") DELETE FROM t`, spec.ClassWrite, "EXPLAIN ANALYZE DELETE", "t", []string{"uncounted"}, "runs the statement"},
+		{"EXPLAIN (ANALYZE, ANALYZE off) DELETE FROM t", spec.ClassRead, "EXPLAIN", "", nil, ""},
+		{"EXPLAIN (ANALYZE off, ANALYZE) DELETE FROM t", spec.ClassWrite, "EXPLAIN ANALYZE DELETE", "t", []string{"uncounted"}, "runs the statement"},
+		{`SET "Session_Replication_Role" = replica`, spec.ClassAdmin, "SET", "session_replication_role", nil, "triggers"},
+		{`SET LOCAL U&"session\005freplication_role" = replica`, spec.ClassAdmin, "SET", "session_replication_role", nil, "triggers"},
+		{`SET U&"\zz" = replica`, spec.ClassAdmin, "SET", `U&"\zz"`, nil, "cannot be read"},
+		{"SELECT set_config('Session_Replication_Role', 'replica', false)", spec.ClassAdmin, "SELECT", "", nil, "triggers"},
+		{"SELECT set_config($$session_replication_role$$, 'replica', false)", spec.ClassAdmin, "SELECT", "", nil, "triggers"},
+		{`SELECT set_config(E'session\x5freplication_role', 'replica', false)`, spec.ClassAdmin, "SELECT", "", nil, "cannot be read"},
+		{"SELECT set_config('session_' || 'replication_role', 'replica', false)", spec.ClassWrite, "SELECT", "", nil, "not a literal"},
+		{"SELECT set_config('standard_conforming_strings', 'off', false)", spec.ClassWrite, "SELECT", "", []string{"dynamic-sql"}, "where a literal ends"},
+		{"SET standard_conforming_strings = off", spec.ClassWrite, "SET", "standard_conforming_strings", []string{"dynamic-sql"}, "where a literal ends"},
+		{"SELECT search('x')", spec.ClassWrite, "SELECT", "", []string{"exec"}, "function search"},
+		{"SELECT options(1)", spec.ClassWrite, "SELECT", "", []string{"exec"}, "function options"},
+		{"SELECT public.values(1)", spec.ClassWrite, "SELECT", "", []string{"exec"}, "function public.values"},
+		{"EXECUTE p(pg_terminate_backend(1))", spec.ClassAdmin, "EXECUTE", "p", []string{"dynamic-sql"}, "pg_terminate_backend"},
+		{"EXECUTE", spec.ClassWrite, "EXECUTE", "", []string{"dynamic-sql"}, "not prepared"},
+		{"COPY BINARY t FROM PROGRAM 'x'", spec.ClassAdmin, "COPY FROM PROGRAM", "t", nil, "runs a command"},
+		{"COPY BINARY t FROM STDIN", spec.ClassWrite, "COPY FROM", "t", nil, ""},
+		{"ALTER TABLE t ADD COLUMN c int DEFAULT nextval('s')", spec.ClassDDL, "ALTER TABLE", "t", []string{"sequence-advance"}, ""},
+		// What holds a read run's session (W59).
+		{"SET transaction_read_only = off", spec.ClassWrite, "SET", "transaction_read_only", nil, "read-only session"},
+		{`SET LOCAL "Transaction_Read_Only" TO off`, spec.ClassWrite, "SET", "transaction_read_only", nil, "read-only session"},
+		{"SET SESSION default_transaction_read_only TO DEFAULT", spec.ClassWrite, "SET", "default_transaction_read_only", nil, "read-only session"},
+		{"RESET default_transaction_read_only", spec.ClassWrite, "RESET", "", nil, "read-only session"},
+		{`RESET U&"transaction\005fread_only"`, spec.ClassWrite, "RESET", "", nil, "read-only session"},
+		{`RESET U&"\zz"`, spec.ClassAdmin, "RESET", "", nil, "cannot be read"},
+		{"RESET ALL", spec.ClassRead, "RESET", "", nil, ""},
+		{"RESET work_mem", spec.ClassRead, "RESET", "", nil, ""},
+		{"RESET standard_conforming_strings", spec.ClassRead, "RESET", "", nil, ""},
+		{"RESET session_replication_role", spec.ClassAdmin, "RESET", "", nil, "triggers"},
+		{"SELECT set_config('Default_Transaction_Read_Only', 'off', false)", spec.ClassWrite, "SELECT", "", nil, "read-only session"},
+		{"SET TRANSACTION READ WRITE", spec.ClassWrite, "SET", "transaction", nil, "READ WRITE"},
+		{"SET LOCAL TRANSACTION ISOLATION LEVEL SERIALIZABLE, READ /* */ WRITE", spec.ClassWrite, "SET", "transaction", nil, "READ WRITE"},
+		{"SET SESSION CHARACTERISTICS AS TRANSACTION DEFERRABLE READ WRITE", spec.ClassWrite, "SET", "characteristics", nil, "READ WRITE"},
+		{"SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY", spec.ClassRead, "SET", "transaction", nil, ""},
+		{"SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY", spec.ClassRead, "SET", "characteristics", nil, ""},
 		// Unknown fails closed.
 		{"FROBNICATE t", spec.ClassWrite, "FROBNICATE", "", nil, "not a statement the classifier knows"},
 	} {
@@ -143,6 +184,29 @@ func TestClassifyScript(t *testing.T) {
 	}
 	if empty := Classify(" -- nothing\n"); empty.Class != spec.ClassRead || len(empty.Statements) != 0 {
 		t.Errorf("empty script %+v", empty)
+	}
+}
+
+// TestPrepared: an EXECUTE finds the statement the server would.
+func TestPrepared(t *testing.T) {
+	long := strings.Repeat("a", 63)
+	for sql, want := range map[string]spec.Class{
+		`PREPARE "x" AS DELETE FROM t; PREPARE "X" AS SELECT 1; EXECUTE "x"`:       spec.ClassWrite,
+		`PREPARE "x" AS DELETE FROM t; PREPARE "X" AS SELECT 1; EXECUTE X`:         spec.ClassWrite,
+		`PREPARE "x" AS DELETE FROM t; PREPARE "X" AS SELECT 1; EXECUTE "X"`:       spec.ClassRead,
+		`PREPARE U&"\0078" AS DELETE FROM t; EXECUTE x`:                            spec.ClassWrite,
+		`PREPARE x AS DELETE FROM t; PREPARE x AS SELECT 1; EXECUTE x`:             spec.ClassWrite,
+		`PREPARE x(int) AS SELECT $1; EXECUTE x(1)`:                                spec.ClassRead,
+		`PREPARE x(int) AS SELECT $1; EXECUTE x(public.f())`:                       spec.ClassWrite,
+		`PREPARE x(bool) AS SELECT $1; EXECUTE x(pg_terminate_backend(1))`:         spec.ClassAdmin,
+		`PREPARE x AS SELECT pg_terminate_backend(1); EXPLAIN ANALYZE EXECUTE x`:   spec.ClassAdmin,
+		`PREPARE x AS SELECT pg_terminate_backend(1); CREATE TABLE t AS EXECUTE x`: spec.ClassAdmin,
+		"PREPARE " + long + "b AS DELETE FROM t; EXECUTE " + long + "c":            spec.ClassWrite,
+		"PREPARE " + long + "b AS SELECT 1; EXECUTE " + long + "c":                 spec.ClassRead,
+	} {
+		if got := Classify(sql).Class; got != want {
+			t.Errorf("%s: %s, want %s", sql, got, want)
+		}
 	}
 }
 
@@ -186,7 +250,9 @@ func TestRank(t *testing.T) {
 // statement gets a class.
 func FuzzClassify(f *testing.F) {
 	for _, s := range []string{"SELECT 1", "EXPLAIN (ANALYZE", "COPY (", "COPY t", "PREPARE", "EXECUTE", "REINDEX (",
-		"CREATE", "SET", "ROLLBACK", "SELECT a.(", "f(", ")(", "VACUUM (", "SELECT $$x", "WITH x AS (INSERT"} {
+		"CREATE", "SET", "ROLLBACK", "SELECT a.(", "f(", ")(", "VACUUM (", "SELECT $$x", "WITH x AS (INSERT",
+		"WITH a(", "WITH a(x) AS (SELECT 1), b(", `U&"\0061" UESCAPE '!' (`, "U&'", "SET U&\"", "set_config('a'", "SELECT OPERATOR(", "SELECT 1) f(",
+		"THEN INSERT (", "COPY BINARY (", "COPY t FROM STDIN WHERE", "ALTER TABLE t ADD", "EXPLAIN (ANALYZE,"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {

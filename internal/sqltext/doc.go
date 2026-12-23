@@ -18,4 +18,8 @@
 //     splitter, and the psql ';' rule it shares with StatementAt
 //   - statement.go — StatementAt, the editor's Ctrl+Enter statement bounds,
 //     and ClickedStatementAt, a mouse pick's
+//   - head.go      — FirstKeyword, HasWord and ObjectType: what statement a
+//     text is
+//   - fold.go      — UpperASCII, LowerASCII and EqualFoldASCII, the ASCII-only
+//     folding keywords compare by
 package sqltext

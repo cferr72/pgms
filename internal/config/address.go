@@ -1,6 +1,8 @@
 package config
 
 import (
+	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 )
@@ -34,6 +36,20 @@ func InstanceKey(host string, port int) string {
 		port = DefaultPort
 	}
 	return strings.Join(hosts, ",") + ":" + strconv.Itoa(port)
+}
+
+// HostPort is a host and port as pgMS shows them: "host[:port]", port 0 and
+// DefaultPort left out, an IPv6 address bracketed before a port
+// ("[::1]:5433").
+func HostPort(host string, port int) string {
+	if port == 0 || port == DefaultPort {
+		return host
+	}
+	p := strconv.Itoa(port)
+	if ip, err := netip.ParseAddr(host); err == nil && ip.Is6() {
+		return net.JoinHostPort(host, p)
+	}
+	return host + ":" + p
 }
 
 // IsSocketDir reports whether a libpq host names a Unix-domain socket

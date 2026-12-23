@@ -56,7 +56,7 @@ func monSessionRow(s pgmo.Session) []any {
 
 // monSessions is a server with: the CLI's own session (1), an idle client,
 // a head blocker (10) idle in transaction for a minute holding up 11 and
-// 12, 12 also queued behind 11 (so reached twice), 13 a hidden session of
+// 12, 12 also queued behind 11, 13 a hidden session of
 // another role blocked by 12, a two-process cycle (20, 21) with 22 behind
 // it, and the checkpointer.
 func monSessions() []pgmo.Session {
@@ -217,7 +217,7 @@ func TestMonitorSessionsFilters(t *testing.T) {
 	}
 }
 
-// Each process once, under the first blocker reaching it; the cycle rooted
+// Each process once, under the blocker nearest the head; the cycle rooted
 // at its lowest pid, its members marked; a hidden one's details NULL bar
 // what the server still shows.
 func TestMonitorBlocking(t *testing.T) {
@@ -231,7 +231,7 @@ func TestMonitorBlocking(t *testing.T) {
 		got = append(got, fmt.Sprint(r[:5]))
 	}
 	want := []string{
-		"[10 0 false 10 <nil>]", "[10 1 false 11 10]", "[10 2 false 12 10,11]", "[10 3 false 13 12]",
+		"[10 0 false 10 <nil>]", "[10 1 false 11 10]", "[10 1 false 12 10,11]", "[10 2 false 13 12]",
 		"[20 0 true 20 21]", "[20 1 true 21 20]", "[20 2 false 22 21]",
 	}
 	if !slices.Equal(got, want) {

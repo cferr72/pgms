@@ -238,7 +238,7 @@ func Run(ctx context.Context, srv *pgmo.Server, o Op, interval time.Duration, re
 		res.Notices = append(res.Notices, n.Message)
 		mu.Unlock()
 	}
-	conn, err := srv.OpenSession(ctx, o.Target.DBName, onNotice)
+	conn, err := srv.OpenSession(ctx, o.Target.DBName, pgmo.SessionHandlers{OnNotice: onNotice})
 	if err != nil {
 		return Result{}, err
 	}

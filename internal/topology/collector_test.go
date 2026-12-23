@@ -391,3 +391,34 @@ func TestCollectorDoesNotRetainReplicationConnectionStrings(t *testing.T) {
 		t.Fatal("observation evidence was lost")
 	}
 }
+
+type panickingReader struct{ *fakeReader }
+
+func (panickingReader) WALSenders(context.Context) ([]*pgmo.WALSender, error) { panic("unknown type") }
+
+// A reader's panic fails its own connection, is reported with its stack, and
+// neither ends the pass nor holds the collector.
+func TestReaderPanicFailsOnlyItsConnection(t *testing.T) {
+	var reported atomic.Int32
+	c := NewCollector(Config{MaxConcurrent: 1, OnPanic: func(_ string, r any, stack []byte) {
+		if r == "unknown type" && strings.Contains(string(stack), "WALSenders") {
+			reported.Add(1)
+		}
+	}})
+	conns := []Connection{conn("bad", panickingReader{goodReader()}), conn("good", goodReader())}
+	for pass := int32(1); pass <= 2; pass++ {
+		s, err := c.Refresh(context.Background(), conns)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(s.Errors) != 1 || s.Errors[0].ConnectionID != "bad" || s.Errors[0].State != ResultFailed || !strings.Contains(s.Errors[0].Message, "unknown type") {
+			t.Fatalf("errors = %+v", s.Errors)
+		}
+		if s.Nodes[0].Results[FamilySenders].State != ResultFailed || s.Nodes[1].Role != RolePrimary {
+			t.Fatalf("nodes = %+v", s.Nodes)
+		}
+		if reported.Load() != pass {
+			t.Fatalf("%d panics reported after pass %d", reported.Load(), pass)
+		}
+	}
+}

@@ -2,16 +2,19 @@ package dump
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/radix29/pgmo"
 )
@@ -362,16 +365,9 @@ func (c *Client) runStaged(ctx context.Context, co pgmo.ConnectionOptions, path 
 		return nil, err
 	}
 	defer cleanup()
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("%s: %w", c, err)
-	}
 	res := &DumpResult{}
-	msgs := readVerbose(stderr, c.name(), progress, &res.Warnings)
-	if err := cmd.Wait(); err != nil {
+	msgs, err := c.runVerbose(cmd, progress, &res.Warnings)
+	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -405,6 +401,26 @@ func destPath(path string, exists bool) (string, error) {
 		return path, nil
 	}
 	return filepath.EvalSymlinks(path)
+}
+
+// runVerbose runs cmd, c's tool, reading its stderr with readVerbose; the
+// error is Start's or Wait's. If stderr cannot be read to its end the pipe is
+// closed, so the tool never blocks writing to it, and the messages say so
+// (toolMessages.readErr) — a warning as well, for a run that succeeds.
+func (c *Client) runVerbose(cmd *exec.Cmd, progress func(string), warnings *[]string) (*toolMessages, error) {
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return &toolMessages{}, err
+	}
+	if err := cmd.Start(); err != nil {
+		return &toolMessages{}, err
+	}
+	msgs := readVerbose(stderr, c.name(), progress, warnings)
+	if msgs.readErr != nil {
+		stderr.Close()
+		*warnings = append(*warnings, msgs.readFailure())
+	}
+	return msgs, cmd.Wait()
 }
 
 // stagePath creates the empty file, or directory (isDir), a tool writes
@@ -463,6 +479,14 @@ type toolMessages struct {
 	// that there were some, errCount how many.
 	ignored int
 	tail    []string // the last lines read, for a failure with no error line
+	// readErr is why reading stopped before the end, nil at the end: what
+	// the tool wrote after it is unknown.
+	readErr error
+}
+
+// readFailure is what a run says of readErr.
+func (m *toolMessages) readFailure() string {
+	return fmt.Sprintf("its messages could not be read to the end: %v", m.readErr)
 }
 
 // failure is the message a failed run reports: its error lines, else the
@@ -470,6 +494,11 @@ type toolMessages struct {
 // and the first: the rest are the same kind of line, hundreds of them for a
 // dump of objects the target already has.
 func (m *toolMessages) failure() string {
+	if m.readErr != nil {
+		read := *m
+		read.readErr = nil
+		return strings.TrimSpace(read.failure() + " (" + m.readFailure() + ")")
+	}
 	switch {
 	case m.ignored > 0 && len(m.errs) > 0:
 		return fmt.Sprintf("%d error(s) ignored on restore, the rest restored; the first: %s",
@@ -491,9 +520,10 @@ const (
 const ignoredPrefix = "errors ignored on restore: "
 
 // onlyBenign reports whether pg_restore went on past errors and every one
-// was a benignError: the restore did all it was asked.
+// was a benignError: the restore did all it was asked. Never of messages not
+// read to the end.
 func (m *toolMessages) onlyBenign() bool {
-	return m.ignored > 0 && m.benign > 0 && m.serverErrs == 0
+	return m.readErr == nil && m.ignored > 0 && m.benign > 0 && m.serverErrs == 0
 }
 
 // benignError reports whether a pg_restore error is one that changes
@@ -535,7 +565,44 @@ func toolLine(raw string, tool Tool) (string, bool) {
 	return raw, false
 }
 
-// readVerbose reads a tool's stderr to its end: each line without the
+// maxLine is how much of one stderr line is kept. pg_restore prints a failed
+// statement whole ("Command was: …"), so a line can be as long as a literal.
+const maxLine = 64 * 1024
+
+// readLine is r's next line without its line ending, cut to max bytes (at a
+// whole character, "…" after it) but always read to its end. The last line
+// needs no newline; after it the error is io.EOF. Any other error comes with
+// what was read of the line.
+func readLine(r *bufio.Reader, max int) (string, error) {
+	var line []byte
+	n := 0 // the bytes read, the line ending included
+	for {
+		b, err := r.ReadSlice('\n')
+		n += len(b)
+		// Two bytes over max, so a line of max bytes keeps its "\r\n" to trim.
+		line = append(line, b[:min(len(b), max+2-len(line))]...)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err == io.EOF && n > 0 {
+			err = nil
+		}
+		if n == len(line) {
+			line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
+		}
+		if len(line) <= max {
+			return string(line), err
+		}
+		cut := max
+		for cut > max-utf8.UTFMax && cut > 0 && !utf8.RuneStart(line[cut]) {
+			cut--
+		}
+		return string(line[:cut]) + "…", err
+	}
+}
+
+// readVerbose reads a tool's stderr to its end, however long its lines
+// (readLine), or to a read error, kept as readErr: each line without the
 // "tool: " prefix (toolLine) goes to progress, a warning to warnings as
 // well, and error, detail and hint lines are kept for the error, joined by
 // what continues them: libpq's tab-indented second line, and the server's
@@ -554,11 +621,19 @@ func readVerbose(r io.Reader, tool Tool, progress func(string), warnings *[]stri
 			inErr = true
 		}
 	}
-	eachLine(r, func(raw string) {
+	br := bufio.NewReader(r)
+	for {
+		raw, err := readLine(br, maxLine)
+		if err != nil {
+			if err != io.EOF {
+				m.readErr = err
+			}
+			break
+		}
 		if tool == PgRestore && benignError(raw) {
 			m.benign++
 			inErr, entry = false, ""
-			return
+			continue
 		}
 		if strings.Contains(raw, "ERROR:  ") {
 			m.serverErrs++
@@ -575,7 +650,7 @@ func readVerbose(r io.Reader, tool Tool, progress func(string), warnings *[]stri
 			default:
 				inErr = false
 			}
-			return
+			continue
 		}
 		m.tail = append(m.tail, line)
 		if len(m.tail) > tailLines {
@@ -615,34 +690,8 @@ func readVerbose(r io.Reader, tool Tool, progress func(string), warnings *[]stri
 		if progress != nil {
 			progress(line)
 		}
-	})
-	return m
-}
-
-// maxLine is how much of one line eachLine keeps.
-const maxLine = 64 * 1024
-
-// eachLine calls fn with each line of r, without its line end, to r's end.
-// A line longer than maxLine is cut, never a reason to stop: a failed
-// statement pg_restore quotes ("Command was: …") can be megabytes on one
-// line, and a tool whose stderr is no longer read blocks for good.
-func eachLine(r io.Reader, fn func(line string)) {
-	br := bufio.NewReaderSize(r, maxLine)
-	var line []byte
-	for {
-		part, err := br.ReadSlice('\n')
-		line = append(line, part[:min(len(part), maxLine-len(line))]...)
-		if errors.Is(err, bufio.ErrBufferFull) {
-			continue
-		}
-		if len(line) > 0 {
-			fn(strings.TrimSuffix(strings.TrimSuffix(string(line), "\n"), "\r"))
-		}
-		if err != nil {
-			return
-		}
-		line = line[:0]
 	}
+	return m
 }
 
 // tocEntryLabel is the entry a "from TOC entry 1; 3079 16434 EXTENSION

@@ -156,7 +156,7 @@ func nameParts(toks []token, i int) (parts []string, ok bool) {
 			ok = ok && strings.HasPrefix(toks[i].raw, `"`)
 			continue
 		}
-		parts = append(parts, asciiLower(toks[i].raw))
+		parts = append(parts, sqltext.LowerASCII(toks[i].raw))
 	}
 	return parts, ok
 }

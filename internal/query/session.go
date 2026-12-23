@@ -31,15 +31,19 @@ type Session struct {
 	// version is the server's, for the EXPLAIN options it may take.
 	version pgmo.ServerVersion
 
-	// mu guards sink and pending, which the notice handler writes on the
-	// goroutine reading the connection.
+	// mu guards sink, pending and notified, which the notice and
+	// notification handlers write on the goroutine reading the connection.
 	mu sync.Mutex
 	// sink is the run in progress, whose Messages a notice joins; nil
 	// between runs.
 	sink *Result
-	// pending holds notices that arrived between runs (during EndTransaction
-	// or Close), for the next run's Messages to lead with.
+	// pending holds notices and notifications that arrived between runs
+	// (during EndTransaction, Set or Close), for the next run's Messages to
+	// lead with.
 	pending []Message
+	// notified holds the notifications read during the run in progress, until
+	// flushNotified puts them after the statement they were read with.
+	notified []Message
 
 	// lost is set once the session is known unusable. Atomic because Close
 	// can run on another goroutine.
@@ -74,7 +78,10 @@ var ErrSessionLost = errors.New("the session's connection to the server was lost
 // reads its state. ctx bounds the dial and the read.
 func Open(ctx context.Context, srv *pgmo.Server, database string) (*Session, SessionState, error) {
 	s := &Session{version: srv.Version()}
-	conn, err := srv.OpenSession(ctx, database, s.onNotice)
+	conn, err := srv.OpenSession(ctx, database, pgmo.SessionHandlers{
+		OnNotice:       s.onNotice,
+		OnNotification: s.onNotification,
+	})
 	if err != nil {
 		return nil, SessionState{}, err
 	}
@@ -103,6 +110,31 @@ func (s *Session) onNotice(n *pgconn.Notice) {
 		return
 	}
 	s.pending = append(s.pending, m)
+}
+
+// onNotification is the session's pgmo.NotificationHandler. The server sends
+// what a statement's commit notified after its command tag, but pgconn reads
+// both before handing over the tag, so during a run it is held for
+// flushNotified rather than shown ahead of its own NOTIFY. One sent while the
+// session was idle is read, and so shown, with the next statement, as in psql.
+func (s *Session) onNotification(n *pgconn.Notification) {
+	m := Message{Text: notificationText(n)}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sink != nil {
+		s.notified = append(s.notified, m)
+		return
+	}
+	s.pending = append(s.pending, m)
+}
+
+// flushNotified adds the notifications read since the last call to the run
+// in progress.
+func (s *Session) flushNotified() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sink.Messages = append(s.sink.Messages, s.notified...)
+	s.notified = nil
 }
 
 // attach makes res the run notices go to, leading with any that arrived

@@ -11,6 +11,7 @@ import (
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgms/internal/cli/output"
 	"github.com/radix29/pgms/internal/cli/spec"
+	"github.com/radix29/pgms/internal/sqltext"
 )
 
 // server config's own options.
@@ -90,19 +91,11 @@ func serverConfigCommands(d Deps) []*spec.Command {
 	}
 }
 
-// foldName lowers A–Z and nothing else, as the server compares parameter
-// names (guc_name_compare) — never strings.ToLower, which folds more.
-func foldName(s string) string {
-	return strings.Map(func(r rune) rune {
-		if 'A' <= r && r <= 'Z' {
-			return r + ('a' - 'A')
-		}
-		return r
-	}, s)
+// containsFolded reports whether s contains sub, A–Z folded and nothing else,
+// as the server compares parameter names (guc_name_compare).
+func containsFolded(s, sub string) bool {
+	return strings.Contains(sqltext.LowerASCII(s), sqltext.LowerASCII(sub))
 }
-
-// containsFolded reports whether s contains sub, both folded as foldName.
-func containsFolded(s, sub string) bool { return strings.Contains(foldName(s), foldName(sub)) }
 
 // hiddenSettingsWarning is the warning for a role that pg_settings hides the
 // superuser-only parameters from; "" when the role sees them, or when its

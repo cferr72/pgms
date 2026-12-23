@@ -1,6 +1,6 @@
 # Replication Topology
 
-Connect the servers you want to monitor in Object Explorer, then open **Tools → Replication Topology**. Choose the registered sessions with Space, or press A to monitor all open registrations, and Enter to collect. F5 refreshes the registration inventory and takes another sample. In all-session mode new open registrations are included automatically. In subset mode use S to include additional registrations. The dashboard borrows the application connections and performs read-only collection.
+Connect the servers you want to monitor in Object Explorer, then open **Tools → Replication Topology**. Choose the registered sessions with Space, or press A to monitor all open registrations, and Enter to collect. F5 refreshes the registration inventory and takes another sample. In all-session mode new open registrations are included automatically. In subset mode use S to include additional registrations; Enter there while a sample is being taken cancels it and starts over with the new choice. The dashboard borrows the application connections and performs read-only collection.
 
 ## Graph views and controls
 
@@ -21,7 +21,7 @@ Connect the servers you want to monitor in Object Explorer, then open **Tools �
 | M, [ / ] | Maximize graph or adjust detail pane |
 | V | Cycle through the graph, observation ledger and diagnostics |
 | W / E | View warning / error findings |
-| / | Filter observations |
+| / | Filter observations and the graph as you type; Enter or a click elsewhere applies, Esc cancels |
 | S | Choose registered connections |
 | F5 | Refresh |
 | Ctrl+W | Close the dashboard |

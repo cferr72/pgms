@@ -713,7 +713,7 @@ func TestEntraConfiguredRootChildrenAndSessions(t *testing.T) {
 	if !root.EntraActive() {
 		t.Fatal("child close invalidated root")
 	}
-	session, err := root.Server.OpenSession(context.Background(), "another", nil)
+	session, err := root.Server.OpenSession(context.Background(), "another", pgmo.SessionHandlers{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -732,7 +732,7 @@ func TestEntraConfiguredRootChildrenAndSessions(t *testing.T) {
 	root.entra.mu.Lock()
 	root.entra.expires = time.Now().Add(59 * time.Second)
 	root.entra.mu.Unlock()
-	if _, err := root.Server.OpenSession(context.Background(), "", nil); err == nil || !strings.Contains(err.Error(), entraSignInRequired) {
+	if _, err := root.Server.OpenSession(context.Background(), "", pgmo.SessionHandlers{}); err == nil || !strings.Contains(err.Error(), entraSignInRequired) {
 		t.Fatal("dedicated session bypassed expiry guard")
 	}
 	if peer.authenticated.Load() != before {
@@ -802,7 +802,7 @@ func TestEntraCancelRequestOutlivesConnectionRequest(t *testing.T) {
 	defer root.Close()
 	openCtx, cancelOpen := context.WithCancel(context.Background())
 	defer cancelOpen()
-	session, err := root.Server.OpenSession(openCtx, "", nil)
+	session, err := root.Server.OpenSession(openCtx, "", pgmo.SessionHandlers{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -846,7 +846,7 @@ func TestEntraQueryCancellationPreservesSession(t *testing.T) {
 	defer root.Close()
 	openCtx, cancelOpen := context.WithCancel(context.Background())
 	defer cancelOpen()
-	session, err := root.Server.OpenSession(openCtx, "", nil)
+	session, err := root.Server.OpenSession(openCtx, "", pgmo.SessionHandlers{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1019,7 +1019,7 @@ func TestEntraEstablishedPhysicalAuthenticationRejectionGuidance(t *testing.T) {
 			root.entra.mu.Unlock()
 			switch path {
 			case "dedicated session":
-				session, openErr := root.Server.OpenSession(context.Background(), "", nil)
+				session, openErr := root.Server.OpenSession(context.Background(), "", pgmo.SessionHandlers{})
 				if session != nil {
 					_ = session.Close(context.Background())
 				}
@@ -1308,7 +1308,7 @@ func TestEntraPendingSessionBoundaryCancellation(t *testing.T) {
 				defer cancel()
 				result := make(chan error, 1)
 				go func() {
-					session, err := root.Server.OpenSession(ctx, "pending-boundary", nil)
+					session, err := root.Server.OpenSession(ctx, "pending-boundary", pgmo.SessionHandlers{})
 					if session != nil {
 						_ = session.Close(context.Background())
 					}
@@ -1424,7 +1424,7 @@ func TestEntraPhysicalPathsShareCutoffWithoutAcquisition(t *testing.T) {
 					var value int
 					return root.Server.DatabaseQuerier(database).QueryRow(context.Background(), "SELECT 1").Scan(&value)
 				case "dedicated session":
-					session, err := root.Server.OpenSession(context.Background(), database, nil)
+					session, err := root.Server.OpenSession(context.Background(), database, pgmo.SessionHandlers{})
 					if err == nil {
 						_ = session.Close(context.Background())
 					}
@@ -1535,7 +1535,7 @@ func TestEntraFabricRejectsOtherDatabasesOnEveryPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	session, err := root.Server.OpenSession(context.Background(), "postgres", nil)
+	session, err := root.Server.OpenSession(context.Background(), "postgres", pgmo.SessionHandlers{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1549,7 +1549,7 @@ func TestEntraFabricRejectsOtherDatabasesOnEveryPath(t *testing.T) {
 		}
 		t.Fatal("Fabric child accepted another database")
 	}
-	if session, err := root.Server.OpenSession(context.Background(), "other", nil); session != nil || err == nil {
+	if session, err := root.Server.OpenSession(context.Background(), "other", pgmo.SessionHandlers{}); session != nil || err == nil {
 		if session != nil {
 			_ = session.Close(context.Background())
 		}
@@ -1624,7 +1624,7 @@ func TestEntraExpiryLeavesEstablishedSessionsUsable(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	dedicated, err := root.Server.OpenSession(context.Background(), "", nil)
+	dedicated, err := root.Server.OpenSession(context.Background(), "", pgmo.SessionHandlers{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1644,7 +1644,7 @@ func TestEntraExpiryLeavesEstablishedSessionsUsable(t *testing.T) {
 			t.Fatalf("expiry deliberately closed an established session: %v", err)
 		}
 	}
-	if session, err := root.Server.OpenSession(context.Background(), "", nil); session != nil || err == nil ||
+	if session, err := root.Server.OpenSession(context.Background(), "", pgmo.SessionHandlers{}); session != nil || err == nil ||
 		!strings.Contains(err.Error(), entraSignInRequired) {
 		if session != nil {
 			_ = session.Close(context.Background())

@@ -84,3 +84,25 @@ func TestIdentityKey(t *testing.T) {
 		t.Error("user/service boundary is ambiguous")
 	}
 }
+
+func TestHostPort(t *testing.T) {
+	for _, c := range []struct {
+		host string
+		port int
+		want string
+	}{
+		{"db1", 0, "db1"},
+		{"db1", DefaultPort, "db1"},
+		{"db1", 5433, "db1:5433"},
+		{"192.168.1.10", 5433, "192.168.1.10:5433"},
+		{"::1", 0, "::1"},
+		{"::1", 5433, "[::1]:5433"},
+		{"fe80::1%eth0", 5433, "[fe80::1%eth0]:5433"},
+		{"/var/run/postgresql", 5433, "/var/run/postgresql:5433"},
+		{`C:\pg`, 5433, `C:\pg:5433`},
+	} {
+		if got := HostPort(c.host, c.port); got != c.want {
+			t.Errorf("HostPort(%q, %d) = %q, want %q", c.host, c.port, got, c.want)
+		}
+	}
+}

@@ -51,7 +51,9 @@ confirm the new test fails. Run each mutation through a script that copies
 the file aside and restores it in a `finally`, and counts a build failure as
 "not caught" rather than as a failing test; then grep that every mutated line
 is back. A shell loop whose backup path was wrong once left eleven mutations
-in place (P8.1).
+in place (P8.1), and a timeout that killed the script left one (W68: SIGTERM
+skips a `finally`). `go test -overlay` mutates without touching the tree, and
+lets mutations run side by side.
 
 ## Credentials in tests
 

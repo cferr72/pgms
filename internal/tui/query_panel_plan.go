@@ -186,7 +186,7 @@ func writingStatements(text string) []string {
 		if !query.Explainable(st.Text) || !query.Writes(st.Text) {
 			continue
 		}
-		kw := query.FirstKeyword(st.Text)
+		kw := sqltext.FirstKeyword(st.Text)
 		if kw == "(" {
 			kw = "SELECT"
 		}

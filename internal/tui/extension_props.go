@@ -183,19 +183,15 @@ func pageExtensionMembers(sc *db.ServerConn, dbName, name string) propPage {
 }
 
 func pageExtensionComment(sc *db.ServerConn, dbName, name string) propPage {
-	return propPage{
-		title: "Comment",
-		load: func(ctx context.Context) (*propsheet.Form, propApply, error) {
-			e, err := findExtension(ctx, sc, dbName, name)
-			if err != nil {
-				return nil, nil, err
-			}
-			f, apply := commentForm(e.Comment, func(ctx context.Context, text string) error {
-				return sc.Server.DatabaseRef(dbName).ExtensionRef(name).SetComment(ctx, text)
-			})
-			return ownerGated(sc, f, apply, e.Owner)
-		},
-	}
+	return commentPage(sc, func(ctx context.Context) (text, owner string, err error) {
+		e, err := findExtension(ctx, sc, dbName, name)
+		if err != nil {
+			return "", "", err
+		}
+		return e.Comment, e.Owner, nil
+	}, func(ctx context.Context, text string) error {
+		return sc.Server.DatabaseRef(dbName).ExtensionRef(name).SetComment(ctx, text)
+	})
 }
 
 // extensionFolders are the database folders an extension or a member of one

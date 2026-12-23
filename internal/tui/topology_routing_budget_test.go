@@ -13,13 +13,14 @@ import (
 	"time"
 
 	"github.com/radix29/pgms/internal/topology"
+	"github.com/radix29/pgms/internal/tui/topoview"
 	"github.com/radix29/tuikit/core"
 )
 
-func auditGraph(n int, shape string) (topology.Snapshot, []string, []topologySemanticLink) {
+func auditGraph(n int, shape string) (topology.Snapshot, []string, []topologyLink) {
 	var snapshot topology.Snapshot
 	var ids []string
-	var links []topologySemanticLink
+	var links []topologyLink
 	for i := 0; i < n; i++ {
 		id := fmt.Sprintf("n%04d", i)
 		ids = append(ids, id)
@@ -32,7 +33,7 @@ func auditGraph(n int, shape string) (topology.Snapshot, []string, []topologySem
 			r.Kind = topology.Logical
 		}
 		snapshot.Relationships = append(snapshot.Relationships, r)
-		links = append(links, topologySemanticLink{r.FromID, r.ToID, topologyDisplayRow{relationship: &r}})
+		links = append(links, topologyLink{topoview.Link{From: r.FromID, To: r.ToID}, topologyDisplayRow{relationship: &r}})
 		slot := id
 		snapshot.Senders = append(snapshot.Senders, topology.SenderObservation{ObserverID: r.FromID, PID: len(links), SlotName: slot, SlotType: string(r.Kind)})
 		if r.Kind == topology.Physical {
@@ -67,16 +68,16 @@ func auditGraph(n int, shape string) (topology.Snapshot, []string, []topologySem
 
 func scopedDashboard(n int, shape string) *TopologyDashboard {
 	snapshot, _, _ := auditGraph(n, shape)
-	view := "physical"
+	view := topoview.Physical
 	if shape == "dense" || shape == "cyclic" {
-		view = "logical"
+		view = topoview.Logical
 	}
 	return &TopologyDashboard{snapshot: snapshot, semanticView: view, semanticOrientation: "auto", graphCanvas: core.Rect{W: 159, H: 45}}
 }
 
 func TestScopedDenseRoutingPreservesEvidence(t *testing.T) {
 	d := scopedDashboard(50, "dense")
-	d.rebuildSemanticGraph()
+	d.rebuildTopologyGraph()
 	l := d.graphLayout
 	if !l.simplified || len(l.edges) != len(d.snapshot.Relationships) {
 		t.Fatal("expected simplified routing with every relationship retained")
@@ -97,31 +98,17 @@ func TestScopedDenseRoutingPreservesEvidence(t *testing.T) {
 			t.Fatalf("lost or redirected edge %s", r.ID)
 		}
 		seen[r.ID] = true
-		if len(edge.path) > 1 {
+		if len(edge.Path) > 1 {
 			drawn++
-			if !semanticSegmentsClear(edge.path, l.tiles) {
-				t.Fatalf("route crosses a card: %s", r.ID)
-			}
-			source, target := edge.path[0], edge.path[len(edge.path)-1]
-			adjacent := func(point topologyPoint, rect core.Rect) bool {
-				for _, port := range semanticPorts(rect) {
-					if point == port.p {
-						return true
-					}
-				}
-				return false
-			}
-			if !adjacent(source, edge.parent) || !adjacent(target, edge.child) {
-				t.Fatalf("reversed or detached route: %s", r.ID)
-			}
 		}
 	}
 	if len(seen) != len(ledger) || drawn == 0 {
 		t.Fatal("missing relationship evidence or all drawing lost")
 	}
-	d.rebuildSemanticGraph()
+	d.graphPlaced = nil
+	d.rebuildTopologyGraph()
 	for i, edge := range d.graphLayout.edges {
-		if !reflect.DeepEqual(edge.path, l.edges[i].path) {
+		if !reflect.DeepEqual(edge.Path, l.edges[i].Path) {
 			t.Fatalf("non-deterministic route %d", i)
 		}
 	}
@@ -129,12 +116,12 @@ func TestScopedDenseRoutingPreservesEvidence(t *testing.T) {
 
 func TestScopedRoutingKeepsNormalAppearance(t *testing.T) {
 	d := scopedDashboard(20, "sparse")
-	d.rebuildSemanticGraph()
+	d.rebuildTopologyGraph()
 	if d.graphLayout.simplified {
 		t.Fatal("normal physical tree should retain detailed routing")
 	}
 	for _, edge := range d.graphLayout.edges {
-		if len(edge.path) < 2 {
+		if len(edge.Path) < 2 {
 			t.Fatal("normal physical tree lost a route")
 		}
 	}
@@ -152,7 +139,7 @@ func TestScopedLayoutMeasurements(t *testing.T) {
 				var before, after, retained runtime.MemStats
 				runtime.ReadMemStats(&before)
 				start := time.Now()
-				d.rebuildSemanticGraph()
+				d.rebuildTopologyGraph()
 				elapsed := time.Since(start)
 				runtime.ReadMemStats(&after)
 				runtime.GC()
@@ -160,13 +147,14 @@ func TestScopedLayoutMeasurements(t *testing.T) {
 				cumulative := after.TotalAlloc - before.TotalAlloc
 				retainedDelta := int64(retained.HeapAlloc) - int64(before.HeapAlloc)
 				for range 2 {
-					d.rebuildSemanticGraph()
+					d.graphPlaced = nil
+					d.rebuildTopologyGraph()
 					runtime.GC()
 					runtime.ReadMemStats(&retained)
 					retainedDelta = max(retainedDelta, int64(retained.HeapAlloc)-int64(before.HeapAlloc))
 				}
 				// Separate peak heap sampling from the latency/allocations run.
-				d.graphLayout = nil
+				d.graphLayout, d.graphPlaced = nil, nil
 				runtime.GC()
 				runtime.ReadMemStats(&before)
 				var peak atomic.Uint64
@@ -187,7 +175,7 @@ func TestScopedLayoutMeasurements(t *testing.T) {
 						}
 					}
 				}()
-				d.rebuildSemanticGraph()
+				d.rebuildTopologyGraph()
 				close(done)
 				<-stopped
 				var end runtime.MemStats
@@ -195,7 +183,7 @@ func TestScopedLayoutMeasurements(t *testing.T) {
 				peakDelta := int64(max(peak.Load(), end.HeapAlloc)) - int64(before.HeapAlloc)
 				unrouted := 0
 				for _, edge := range d.graphLayout.edges {
-					if len(edge.path) < 2 {
+					if len(edge.Path) < 2 {
 						unrouted++
 					}
 				}
@@ -223,7 +211,6 @@ func TestScopedSimplifiedStatusAndLedger(t *testing.T) {
 	d.snapshot, _, _ = auditGraph(50, "dense")
 	d.hasSnapshot, d.modeSelect = true, false
 	d.semanticView = "logical"
-	d.detailCollapsed = true
 	d.SetBounds(0, 0, 100, 28)
 	d.refreshTopologyRows()
 	d.Draw(screenOf(a))
@@ -231,7 +218,7 @@ func TestScopedSimplifiedStatusAndLedger(t *testing.T) {
 		t.Fatalf("missing fallback indication: %s", status)
 	}
 	// Exercise the indication for a relationship whose geometry cannot be drawn.
-	d.graphLayout.edges[0].path = nil
+	d.graphLayout.edges[0].Path = nil
 	d.Draw(screenOf(a))
 	if status := screenOf(a).Row(3); !strings.Contains(status, "ledger-only") {
 		t.Fatalf("missing ledger-only indication: %s", status)

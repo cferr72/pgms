@@ -127,7 +127,7 @@ func runGlobals(ctx context.Context, c *dump.Client, sc *db.ServerConn, o dump.G
 	if sc.IsEntra() {
 		return nil, errors.New(entraUnsupportedMessage)
 	}
-	co, err := db.ToOptions(sc.Opts, db.RoleExplorer)
+	co, err := sc.Options(db.RoleExplorer)
 	if err != nil {
 		return nil, err
 	}
@@ -312,7 +312,7 @@ func (d *GlobalsDialog) commandLine() (dump.GlobalsOptions, string, error) {
 		msg, _ := d.restingStatus()
 		return o, "", errors.New(msg)
 	}
-	co, err := db.ToOptions(d.sc.Opts, db.RoleExplorer)
+	co, err := d.sc.Options(db.RoleExplorer)
 	if err != nil {
 		return o, "", err
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgsql"
 	"github.com/radix29/pgms/internal/cli/output"
+	"github.com/radix29/pgms/internal/sqltext"
 )
 
 // objectname.go is how an object command reads its <object> argument and
@@ -345,10 +346,10 @@ func objectNotFound(ctx context.Context, dbase *pgmo.Database, n ObjectName, kin
 	if err != nil {
 		return output.NewError(output.CodeNotFound, msg, hint)
 	}
-	want := lowerASCII(n.Name)
+	want := sqltext.LowerASCII(n.Name)
 	// The names equal but for case first: they are what was meant.
 	slices.SortStableFunc(objects, func(a, b pgmo.SearchResult) int {
-		ea, eb := lowerASCII(a.Name) == want, lowerASCII(b.Name) == want
+		ea, eb := sqltext.LowerASCII(a.Name) == want, sqltext.LowerASCII(b.Name) == want
 		switch {
 		case ea && !eb:
 			return -1
@@ -359,7 +360,7 @@ func objectNotFound(ctx context.Context, dbase *pgmo.Database, n ObjectName, kin
 	})
 	names := make([]string, 0, maxSuggestions)
 	for _, r := range objects {
-		if strings.Contains(lowerASCII(r.Name), want) && !slices.Contains(names, r.Identity) {
+		if strings.Contains(sqltext.LowerASCII(r.Name), want) && !slices.Contains(names, r.Identity) {
 			names = append(names, r.Identity)
 			if len(names) == maxSuggestions {
 				break
@@ -370,16 +371,4 @@ func objectNotFound(ctx context.Context, dbase *pgmo.Database, n ObjectName, kin
 		hint = "Did you mean " + strings.Join(names, ", ") + "?"
 	}
 	return output.NewError(output.CodeNotFound, msg, hint)
-}
-
-// lowerASCII is s with ASCII A–Z lowered and every other byte kept, as the
-// server folds an unquoted identifier.
-func lowerASCII(s string) string {
-	b := []byte(s)
-	for i, c := range b {
-		if c >= 'A' && c <= 'Z' {
-			b[i] = c + ('a' - 'A')
-		}
-	}
-	return string(b)
 }

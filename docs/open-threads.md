@@ -7,9 +7,8 @@ is for what is *not* being done, or is blocked.
 ## Minimal Entra MFA: acceptance pending
 
 The Browser/Device Code implementation has controlled offline regressions, but live
-service acceptance and required environment-dependent verification remain open.
-The [feature quickstart](../specs/001-entra-mfa/quickstart.md) owns the exact evidence,
-blocked checks and approved-app/service prerequisites; offline tests are not live MFA.
+service acceptance and required environment-dependent verification remain open;
+offline tests are not live MFA.
 
 Native Browser application-path checks passed on Azure PostgreSQL and MSIT Fabric,
 including SQL, query/monitoring children and disconnect cleanup. The user reported
@@ -719,8 +718,16 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## Found in W33 (2026-12-22)
 
-- **Topology with its details collapsed still draws their empty box**, over
-  the row above the help line (`DrawBox` on a zero-height `graphDetail`).
+- **S in Topology keeps the graph's bounds for the list of servers** until the
+  next resize: two blank rows above it, and fewer rows than fit (seen in W62).
+
+## `TestLiveReindexAutocommit` needs a service on `postgres`
+
+It runs `REINDEX (VERBOSE) DATABASE postgres`, which PostgreSQL refuses from
+any other database: with the lab services, which connect to `radu`, it fails
+on every cluster (seen 2026-12-23 on pg15 and pg18). Naming
+`current_database()` instead would reindex the lab's own `radu`; a throwaway
+database is the fix.
 
 ## P11.5 Top Queries: what it leaves out
 
@@ -788,6 +795,9 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   pg15 and pg18), which pgmo's `ParseExplainJSON` refuses ("entry 1 is not
   an object"). It should become a statement without a plan tree, which
   planview already shows; `explain.newStatement` needs a nil-`Plan` guard.
+  The same string answers `CREATE TABLE IF NOT EXISTS … AS` of a table that
+  exists (`"CREATE TABLE AS"`, W60): a query window whose only plan it is
+  reports "the document holds no plan".
 
 ## P12.3 Query window plans: what they leave out
 

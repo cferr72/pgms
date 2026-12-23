@@ -33,12 +33,13 @@ func ConnectOptions() []spec.Option {
 // dial resolves and opens the connection inv asks for through profile (empty
 // ad hoc) in cfg. res's header names the target from the start, so a failure
 // says where it failed; once connected, it names the server and database the
-// connection reached.
-func (d Deps) dial(ctx context.Context, inv *spec.Invocation, cfg *config.Config, profile string, res *output.Result) (*connect.Target, *db.ServerConn, error) {
+// connection reached. readOnly starts its sessions read-only.
+func (d Deps) dial(ctx context.Context, inv *spec.Invocation, cfg *config.Config, profile string, readOnly bool, res *output.Result) (*connect.Target, *db.ServerConn, error) {
 	t, err := connect.Resolve(inv, cfg, profile)
 	if err != nil {
 		return nil, nil, err
 	}
+	t.ReadOnly = readOnly
 	res.Server, res.Database = connect.Address(t.Conn), t.Conn.Database
 	if t.SavedPasswordDropped {
 		res.Warnings = append(res.Warnings,
@@ -63,7 +64,7 @@ func (d Deps) connectServer(ctx context.Context, inv *spec.Invocation, res *outp
 	if err != nil {
 		return nil, err
 	}
-	_, sc, err := d.dial(ctx, inv, cfg, profile, res)
+	_, sc, err := d.dial(ctx, inv, cfg, profile, false, res)
 	return sc, err
 }
 
@@ -102,6 +103,19 @@ func readError(err error) *output.Error {
 		return output.NewError(output.CodeConnectionFailed, msg, "")
 	}
 	return output.NewError(output.CodeGeneralError, msg, "")
+}
+
+// readOnlyViolation is read_only_sql_transaction.
+const readOnlyViolation = "25006"
+
+// hintReadOnly gives the errors of a read-only session's refused writes hint,
+// which says why the session was read-only: the server's error does not.
+func hintReadOnly(res *output.Result, hint string) {
+	for _, e := range res.Errors {
+		if e.SQL != nil && e.SQL.SQLState == readOnlyViolation {
+			e.Hint = hint
+		}
+	}
 }
 
 // noteTarget records in the audit facts where the call connects, read

@@ -591,6 +591,29 @@ func relationPrivilegesPage(sc *db.ServerConn, dbName string, sec pgmo.Securable
 	}
 }
 
+// clusterPrivilegesPage is relationPrivilegesPage for an object of the whole
+// cluster, a database or a tablespace: kind names the privileges it accepts,
+// and GRANT runs on the server's own connection, not a database's.
+func clusterPrivilegesPage(sc *db.ServerConn, kind pgmo.SecurableKind, sec pgmo.Securable,
+	read func(ctx context.Context) (owner string, grants []pgmo.PrivilegeGrant, aclDefault bool, err error)) propPage {
+	return propPage{
+		title: "Privileges",
+		load: func(ctx context.Context) (*propsheet.Form, propApply, error) {
+			owner, grants, aclDefault, err := read(ctx)
+			if err != nil {
+				return nil, nil, err
+			}
+			roles, err := sc.Server.Roles(ctx, pgmo.ObjectFilter{})
+			if err != nil {
+				return nil, nil, err
+			}
+			f, apply := buildPrivilegesForm(roles, kind.Privileges(), grants, aclDefault,
+				func(ctx context.Context, c pgmo.PrivilegeChange) error { return sc.Server.ApplyPrivileges(ctx, sec, c) })
+			return privilegesGated(sc, f, apply, owner, grants)
+		},
+	}
+}
+
 func pageTablePrivileges(sc *db.ServerConn, dbName, schema, name string) propPage {
 	sec := sc.Server.DatabaseRef(dbName).TableRef(schema, name).Securable()
 	return relationPrivilegesPage(sc, dbName, sec, func(ctx context.Context) (string, []pgmo.PrivilegeGrant, bool, error) {
@@ -603,19 +626,15 @@ func pageTablePrivileges(sc *db.ServerConn, dbName, schema, name string) propPag
 }
 
 func pageTableComment(sc *db.ServerConn, dbName, schema, name string) propPage {
-	return propPage{
-		title: "Comment",
-		load: func(ctx context.Context) (*propsheet.Form, propApply, error) {
-			t, err := findTable(ctx, sc, dbName, schema, name)
-			if err != nil {
-				return nil, nil, err
-			}
-			f, apply := commentForm(t.Comment, func(ctx context.Context, text string) error {
-				return sc.Server.DatabaseRef(dbName).TableRef(schema, name).SetComment(ctx, text)
-			})
-			return ownerGated(sc, f, apply, t.Owner)
-		},
-	}
+	return commentPage(sc, func(ctx context.Context) (text, owner string, err error) {
+		t, err := findTable(ctx, sc, dbName, schema, name)
+		if err != nil {
+			return "", "", err
+		}
+		return t.Comment, t.Owner, nil
+	}, func(ctx context.Context, text string) error {
+		return sc.Server.DatabaseRef(dbName).TableRef(schema, name).SetComment(ctx, text)
+	})
 }
 
 // showTablePropertiesFor opens Table Properties.

@@ -114,7 +114,7 @@ func (d *RestoreDialog) validate() {
 		d.setStatusMsg(err.Error(), true)
 		return
 	}
-	co, err := db.ToOptions(d.sc.Opts, db.RoleExplorer)
+	co, err := d.sc.Options(db.RoleExplorer)
 	if err != nil {
 		d.setStatusMsg(err.Error(), true)
 		return

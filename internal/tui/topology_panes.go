@@ -6,8 +6,8 @@ import (
 	"github.com/radix29/tuikit/core"
 )
 
-// topology_panes.go adapts the Topology panel's three views to the stops of
-// its containers.Panes. Exactly one is on screen, and the views share one
+// topology_panes.go adapts the Topology panel's two views to the stops of
+// its containers.Panes, with the filter field. Exactly one view is on screen, and they share one
 // rect: a hidden one reports no bounds, which takes it out of the focus and of
 // the mouse routing while its releases still reach it.
 
@@ -16,17 +16,14 @@ type topologyZone int
 
 const (
 	topologyGridZone topologyZone = iota
-	topologyTreeZone
 	topologyGraphZone
+	topologyFilterZone // open over the footer row, beside the view
 )
 
 // shownZone is the view on screen.
 func (d *TopologyDashboard) shownZone() topologyZone {
-	switch {
-	case d.modeSelect || d.view != 0:
+	if d.modeSelect || d.view != topologyGraphView {
 		return topologyGridZone
-	case d.useTreeFallback():
-		return topologyTreeZone
 	}
 	return topologyGraphZone
 }
@@ -35,8 +32,8 @@ func (d *TopologyDashboard) shownZone() topologyZone {
 func (d *TopologyDashboard) bindPanes() {
 	d.panes.SetStops(
 		core.FocusStop[topologyZone]{ID: topologyGridZone, Control: topologyGridPane{d.grid, d}},
-		core.FocusStop[topologyZone]{ID: topologyTreeZone, Control: topologyTreePane{d.tree, d}},
 		core.FocusStop[topologyZone]{ID: topologyGraphZone, Control: &topologyGraphPane{d: d}},
+		core.FocusStop[topologyZone]{ID: topologyFilterZone, Control: topologyFilterPane{d.filter, d}},
 	)
 }
 
@@ -55,19 +52,6 @@ func (p topologyGridPane) Bounds() core.Rect {
 
 func (p topologyGridPane) OverlayActive() bool {
 	return p.d.shownZone() == topologyGridZone && p.DataGrid.OverlayActive()
-}
-
-// topologyTreePane is the narrow panel's tree while it is the view on screen.
-type topologyTreePane struct {
-	*controls.TreeView
-	d *TopologyDashboard
-}
-
-func (p topologyTreePane) Bounds() core.Rect {
-	if p.d.shownZone() != topologyTreeZone {
-		return core.Rect{}
-	}
-	return p.TreeView.Bounds()
 }
 
 // topologyGraphPane is the graph canvas, which the panel draws, as a control.

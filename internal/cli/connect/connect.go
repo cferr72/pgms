@@ -104,7 +104,9 @@ type Target struct {
 	// SavedPasswordDropped is set when the profile had a password the
 	// overrides made unusable.
 	SavedPasswordDropped bool
-	Timeout              time.Duration
+	// ReadOnly has Open start every session read-only (db.RoleCLIRead).
+	ReadOnly bool
+	Timeout  time.Duration
 }
 
 // Resolve builds the connection inv asks for: profile (a saved connection
@@ -297,10 +299,8 @@ func Address(c config.Connection) string {
 		return "service " + c.Service
 	case c.Host == "":
 		return ""
-	case c.Port != 0 && c.Port != config.DefaultPort:
-		return fmt.Sprintf("%s:%d", c.Host, c.Port)
 	}
-	return c.Host
+	return config.HostPort(c.Host, c.Port)
 }
 
 func usage(msg, hint string) *output.Error {
@@ -328,12 +328,17 @@ func ProfileNotFound(cfg *config.Config, name string) error { return profileNotF
 // ConnectFunc is db.Connect's shape, so tests can stand in for a server.
 type ConnectFunc func(ctx context.Context, opts config.Connection, role db.Role) (*db.ServerConn, error)
 
-// Open dials t as a command-line connection (db.RoleCLI) within t.Timeout,
+// Open dials t as a command-line connection (db.RoleCLI, or
+// db.RoleCLIRead when t.ReadOnly) within t.Timeout,
 // mapping a failure to its exit code (Classify).
 func Open(ctx context.Context, t *Target, connect ConnectFunc) (*db.ServerConn, error) {
 	dctx, cancel := context.WithTimeout(ctx, t.Timeout)
 	defer cancel()
-	sc, err := connect(dctx, t.Conn, db.RoleCLI)
+	role := db.RoleCLI
+	if t.ReadOnly {
+		role = db.RoleCLIRead
+	}
+	sc, err := connect(dctx, t.Conn, role)
 	if err != nil {
 		timedOut := ctx.Err() == nil && errors.Is(dctx.Err(), context.DeadlineExceeded)
 		return nil, Classify(err, timedOut, t)

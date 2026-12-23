@@ -314,10 +314,22 @@ func ConnectEntra(ctx context.Context, cfg *EntraConfig, token *EntraToken, role
 }
 
 // ConnectChild reuses an explicitly associated workspace, never ambient resolution.
-// Ordinary requests retain the existing Connect path.
+// An ordinary request is Connect, on the server parent is on when only the
+// database differs (pinnedOptions).
 func ConnectChild(ctx context.Context, parent *ServerConn, opts config.Connection, role Role) (*ServerConn, error) {
 	if !parent.IsEntra() && opts.AuthMethod == config.AuthPassword {
-		return Connect(ctx, opts, role)
+		same := opts
+		if parent != nil {
+			same.Database = parent.Opts.Database
+		}
+		if parent == nil || same != parent.Opts {
+			return Connect(ctx, opts, role)
+		}
+		co, err := parent.pinnedOptions(opts, role)
+		if err != nil {
+			return nil, err
+		}
+		return dial(ctx, opts, co, role)
 	}
 	if parent == nil || parent.entra == nil || parent.entraPool == nil || !parent.EntraActive() {
 		return nil, errors.New("an Entra child requires its active parent workspace")

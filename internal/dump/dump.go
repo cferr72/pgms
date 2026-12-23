@@ -269,7 +269,7 @@ type SchemaOptions struct {
 
 // SchemaOnly runs `pg_dump --schema-only` on dbName of the cluster co
 // connects to and returns its script, UTF-8 whatever the database's
-// encoding. co is the connection's own options (db.ToOptions), dbName
+// encoding. co is the connection's own options (db.ServerConn.Options), dbName
 // replacing its database; how they reach pg_dump is command's. server is
 // the connected server's version, checked against the client's version,
 // read again, first (Recheck). Cancelling ctx kills pg_dump.

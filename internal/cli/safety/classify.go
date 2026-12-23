@@ -29,6 +29,7 @@
 package safety
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -148,14 +149,17 @@ func maxClass(a, b spec.Class) spec.Class {
 
 // token is one lexed token of a statement. word is a word's text folded to
 // upper case in ASCII only, as PostgreSQL's lexer folds keywords (a Turkish
-// dotless ı must not become I); a quoted identifier's is its name, unquoted
-// and not folded.
+// dotless ı must not become I); a quoted identifier's is its name and a string
+// literal's its value, unquoted and not folded (decode), with unread set when
+// that cannot be told.
 type token struct {
 	kind  sqltext.Kind
 	word  string
 	raw   string
 	line  int // 1-based script line
 	depth int // parenthesis depth, 0 at the statement's top level
+
+	unread bool
 }
 
 func (t token) is(w string) bool { return t.kind == sqltext.KindWord && t.word == w }
@@ -216,9 +220,9 @@ func lex(s sqltext.Statement) []token {
 		tk := token{kind: t.Kind, raw: raw, line: startLine, depth: depth}
 		switch t.Kind {
 		case sqltext.KindWord:
-			tk.word = asciiUpper(raw)
-		case sqltext.KindQuotedIdent:
-			tk.word = unquoteIdent(raw)
+			tk.word = sqltext.UpperASCII(raw)
+		case sqltext.KindQuotedIdent, sqltext.KindString, sqltext.KindDollarString:
+			tk.decode('\\')
 		case sqltext.KindPunct:
 			switch raw {
 			case "(", "[":
@@ -228,39 +232,9 @@ func lex(s sqltext.Statement) []token {
 				tk.depth = depth
 			}
 		}
-		out = append(out, tk)
+		out = joinUescape(append(out, tk))
 	}
 	return out
-}
-
-// asciiUpper folds a-z to A-Z and nothing else.
-func asciiUpper(s string) string {
-	b := []byte(s)
-	for i, c := range b {
-		if 'a' <= c && c <= 'z' {
-			b[i] = c - 'a' + 'A'
-		}
-	}
-	return string(b)
-}
-
-// asciiLower folds A-Z to a-z and nothing else.
-func asciiLower(s string) string {
-	b := []byte(s)
-	for i, c := range b {
-		if 'A' <= c && c <= 'Z' {
-			b[i] = c - 'A' + 'a'
-		}
-	}
-	return string(b)
-}
-
-// unquoteIdent is a "quoted" (or U&"quoted") identifier's name: the quotes
-// off, a doubled quote one. A U& escape stays as written.
-func unquoteIdent(raw string) string {
-	raw = strings.TrimPrefix(strings.TrimPrefix(raw, "U&"), "u&")
-	raw = strings.TrimSuffix(strings.TrimPrefix(raw, `"`), `"`)
-	return strings.ReplaceAll(raw, `""`, `"`)
 }
 
 // classifyStatement classifies one statement: its leader, then the floor
@@ -269,11 +243,17 @@ func classifyStatement(toks []token, prepared map[string]Statement) Statement {
 	st := Statement{Line: toks[0].line, Class: spec.ClassWrite}
 	from := leaderRule(&st, toks, prepared)
 	if from >= 0 {
-		floor(&st, toks[from:])
-		calls(&st, toks[from:])
-		readWrites(&st, toks[from:])
+		st.scan(toks[min(from, len(toks)):])
 	}
 	return st
+}
+
+// scan reads a part of the statement that runs now: the floor, the functions
+// it calls and the tables it writes.
+func (st *Statement) scan(toks []token) {
+	floor(st, toks)
+	calls(st, toks)
+	readWrites(st, toks)
 }
 
 // raise lifts st to class c for reason, keeping the first reason that set the
@@ -318,7 +298,7 @@ func leaderRule(st *Statement, toks []token, prepared map[string]Statement) int 
 		st.Class = spec.ClassWrite
 		st.Object = dmlTarget(toks)
 	case "CREATE", "ALTER", "DROP":
-		return createAlterDrop(st, toks)
+		return createAlterDrop(st, toks, prepared)
 	case "TRUNCATE":
 		st.Class, st.Leader, st.Flags = spec.ClassDDL, "TRUNCATE", FlagUncounted
 		i := 1
@@ -372,7 +352,8 @@ func leaderRule(st *Statement, toks []token, prepared map[string]Statement) int 
 		st.Class, st.Reason = spec.ClassAdmin, w+" is administration"
 		return -1
 	case "COPY":
-		return copyStatement(st, toks)
+		copyStatement(st, toks)
+		return -1
 	case "CALL":
 		st.Class, st.Flags = spec.ClassWrite, FlagExec
 		st.Object = objectName(toks, 1)
@@ -392,14 +373,15 @@ func leaderRule(st *Statement, toks []token, prepared map[string]Statement) int 
 		st.Class, st.Object = spec.ClassRead, next(1).raw
 		for i, tk := range toks {
 			if tk.depth == 0 && tk.is("AS") && i+1 < len(toks) {
-				prepared[asciiUpper(st.Object)] = classifyStatement(toks[i+1:], prepared)
+				prepare(prepared, next(1), classifyStatement(toks[i+1:], prepared))
 				break
 			}
 		}
 		return -1
 	case "EXECUTE":
 		st.Object = next(1).raw
-		if p, ok := prepared[asciiUpper(st.Object)]; ok {
+		// Its arguments are expressions that run now, whatever it runs.
+		if p, ok := prepared[next(1).name()]; ok && !next(1).unread {
 			st.Class, st.Flags, st.Reason = p.Class, p.Flags, p.Reason
 			for _, w := range p.Writes {
 				w.Line = st.Line
@@ -408,11 +390,11 @@ func leaderRule(st *Statement, toks []token, prepared map[string]Statement) int 
 			if p.Reason == "" && p.Class != spec.ClassRead {
 				st.Reason = "runs " + p.Leader + at(p.Line)
 			}
-			return -1
+			return 2
 		}
 		st.Class, st.Flags = spec.ClassWrite, FlagDynamic
 		st.Reason = "prepared statement " + st.Object + " is not prepared in the script"
-		return -1
+		return 2
 	case "EXPLAIN":
 		return explain(st, toks, prepared)
 	case "DECLARE":
@@ -438,7 +420,10 @@ func leaderRule(st *Statement, toks []token, prepared map[string]Statement) int 
 	case "NOTIFY":
 		st.Class = spec.ClassWrite
 		return -1
-	case "SHOW", "RESET", "FETCH", "MOVE", "CLOSE", "LISTEN", "UNLISTEN", "DEALLOCATE":
+	case "RESET":
+		resetStatement(st, toks)
+		return -1
+	case "SHOW", "FETCH", "MOVE", "CLOSE", "LISTEN", "UNLISTEN", "DEALLOCATE":
 		st.Class = spec.ClassRead
 		return -1
 	case "DISCARD":
@@ -451,6 +436,24 @@ func leaderRule(st *Statement, toks []token, prepared map[string]Statement) int 
 		st.Reason = "not a statement the classifier knows"
 	}
 	return 0
+}
+
+// prepare records st as what an EXECUTE of name runs. A name prepared twice
+// keeps the higher class and both statements' flags and writes: the server
+// refuses the second PREPARE unless the first was deallocated.
+func prepare(prepared map[string]Statement, name token, st Statement) {
+	if name.unread {
+		return // an EXECUTE of it finds nothing: write
+	}
+	key := name.name()
+	if old, ok := prepared[key]; ok {
+		flags, writes := old.Flags|st.Flags, slices.Concat(old.Writes, st.Writes)
+		if rank[old.Class] > rank[st.Class] {
+			st = old
+		}
+		st.Flags, st.Writes = flags, writes
+	}
+	prepared[key] = st
 }
 
 // selectInto makes a SELECT with an INTO at its own level ddl: it creates
@@ -606,49 +609,30 @@ func tranControl(st *Statement, toks []token) {
 	st.Class, st.Flags = spec.ClassWrite, FlagTranControl
 }
 
-// setStatement classifies SET: a session or transaction setting reads, as
-// gossms's EXECUTE AS and SET options do; session_replication_role, which
-// switches off triggers and foreign-key enforcement, is administration.
-func setStatement(st *Statement, toks []token) {
-	st.Class = spec.ClassRead
-	i := 1
-	if i < len(toks) && (toks[i].is("SESSION") || toks[i].is("LOCAL")) && !(i+1 < len(toks) && toks[i+1].is("AUTHORIZATION")) {
-		i++
-	}
-	if i < len(toks) && toks[i].kind == sqltext.KindWord {
-		st.Object = asciiLower(toks[i].raw)
-		if st.Object == "session_replication_role" {
-			st.Class, st.Reason = spec.ClassAdmin, "session_replication_role switches off triggers and foreign-key checks"
-		}
-	}
-}
-
 // copyStatement classifies COPY: FROM writes the table (STDIN) or reads a
 // server file or program (admin); TO reads (STDOUT) or writes a server file
-// or runs a program (admin). A COPY (query) TO runs the query, so the floor
-// and call scan read it.
-func copyStatement(st *Statement, toks []token) int {
+// or runs a program (admin). What it runs is scanned: a COPY (query)'s query,
+// a COPY … FROM's WHERE.
+func copyStatement(st *Statement, toks []token) {
 	st.Class = spec.ClassRead
 	i := 1
+	if i < len(toks) && toks[i].is("BINARY") { // COPY BINARY t, the form before 7.3
+		i++
+	}
+	name := i
 	if i < len(toks) && toks[i].punct("(") {
 		st.Object = "(query)"
-		for i < len(toks) && !(toks[i].punct(")") && toks[i].depth == 0) {
-			i++
-		}
-		i++
+		i = closing(toks, i) + 1
 	} else {
 		st.Object = objectName(toks, i)
 		i = nameEnd(toks, i)
 		if i < len(toks) && toks[i].punct("(") { // a column list
-			for i < len(toks) && !(toks[i].punct(")") && toks[i].depth == 0) {
-				i++
-			}
-			i++
+			i = closing(toks, i) + 1
 		}
 	}
 	if i >= len(toks) {
 		st.Class, st.Reason = spec.ClassWrite, "not a statement the classifier knows"
-		return -1
+		return
 	}
 	dir := toks[i].word
 	var target token
@@ -658,7 +642,7 @@ func copyStatement(st *Statement, toks []token) int {
 	switch {
 	case dir != "FROM" && dir != "TO":
 		st.Class, st.Reason = spec.ClassWrite, "not a statement the classifier knows"
-		return -1
+		return
 	case target.is("PROGRAM"):
 		st.Leader = "COPY " + dir + " PROGRAM"
 		st.Class, st.Reason = spec.ClassAdmin, "COPY "+dir+" PROGRAM runs a command on the server"
@@ -670,15 +654,21 @@ func copyStatement(st *Statement, toks []token) int {
 	default:
 		st.Leader = "COPY TO"
 	}
-	if st.Object == "(query)" {
-		return 1
+	if toks[name].punct("(") {
+		st.scan(toks[name:i])
+		return
 	}
 	if dir == "FROM" {
 		w := Write{Verb: "COPY FROM", Events: []string{"INSERT"}, Line: st.Line}
-		w.setTarget(toks, 1)
+		w.setTarget(toks, name)
 		st.Writes = []Write{w}
+		for j := i; j < len(toks); j++ {
+			if toks[j].depth == 0 && toks[j].is("WHERE") {
+				st.scan(toks[j:])
+				break
+			}
+		}
 	}
-	return -1
 }
 
 // explain classifies EXPLAIN: without ANALYZE nothing runs, so it reads
@@ -688,17 +678,15 @@ func explain(st *Statement, toks []token, prepared map[string]Statement) int {
 	st.Class = spec.ClassRead
 	i, analyze := 1, false
 	if i < len(toks) && toks[i].punct("(") {
-		for i++; i < len(toks) && !(toks[i].punct(")") && toks[i].depth == 0); i++ {
-			if toks[i].is("ANALYZE") || toks[i].is("ANALYSE") {
-				// ANALYZE alone, or ANALYZE true/on/1; false, off or 0 turns it off.
-				analyze = true
-				if i+1 < len(toks) {
-					v := toks[i+1]
-					analyze = !(v.is("FALSE") || v.is("OFF") || v.raw == "0")
-				}
+		end := closing(toks, i)
+		for i++; i < end; i++ {
+			// An option's name starts the list or follows a comma; the last
+			// ANALYZE counts, as on the server.
+			if t := toks[i]; (toks[i-1].punct("(") || toks[i-1].punct(",")) && t.isName() && explainAnalyze(t) {
+				analyze = i+1 >= end || !isFalse(toks[i+1])
 			}
 		}
-		i++
+		i = end + 1
 	} else {
 		for i < len(toks) && (toks[i].is("ANALYZE") || toks[i].is("ANALYSE") || toks[i].is("VERBOSE")) {
 			analyze = analyze || !toks[i].is("VERBOSE")
@@ -720,14 +708,28 @@ func explain(st *Statement, toks []token, prepared map[string]Statement) int {
 	return -1
 }
 
+// explainAnalyze reports whether an EXPLAIN option's name is ANALYZE: the
+// keyword in either spelling, or a quoted "analyze", exactly. One that cannot
+// be read is taken for it.
+func explainAnalyze(t token) bool {
+	return t.is("ANALYZE") || t.is("ANALYSE") || t.unread || t.kind == sqltext.KindQuotedIdent && t.word == "analyze"
+}
+
+// isFalse reports whether an EXPLAIN option's value turns it off: false, off
+// or 0, bare or quoted. Anything else is on, or an error.
+func isFalse(t token) bool {
+	return t.raw == "0" || (t.isName() || t.isLiteral()) && !t.unread &&
+		(sqltext.EqualFoldASCII(t.word, "false") || sqltext.EqualFoldASCII(t.word, "off"))
+}
+
 // createAlterDrop classifies CREATE, ALTER and DROP by the object type: ddl,
 // admin for the objects adminObjects lists, never in a transaction block for
-// the forms notInTransaction lists. Nothing in the statement runs now — a
-// column default, an index expression or a view's query runs later — but
-// for CREATE TABLE … AS and CREATE MATERIALIZED VIEW … AS, whose query runs
-// at once: it returns the index after their AS for the floor and the call
-// scan, -1 otherwise.
-func createAlterDrop(st *Statement, toks []token) int {
+// the forms notInTransaction lists. Little in the statement runs now: a new
+// table's column default, an index expression or a view's query runs later.
+// What does is scanned: the query of CREATE TABLE … AS and CREATE MATERIALIZED
+// VIEW … AS, from the returned index after their AS (-1 for none), and
+// runsNow's expressions.
+func createAlterDrop(st *Statement, toks []token, prepared map[string]Statement) int {
 	verb, typ, i := objectType(toks)
 	after := i
 	st.Class, st.Leader = spec.ClassDDL, verb
@@ -761,38 +763,64 @@ named:
 	if rewires(verb, typ, toks, after) {
 		st.Flags |= FlagRewires
 	}
+	for _, part := range runsNow(verb, typ, toks, after) {
+		calls(st, part)
+	}
 	if verb == "CREATE" && (typ == "TABLE" || typ == "MATERIALIZED VIEW") {
 		for j := i; j < len(toks); j++ {
-			if toks[j].depth == 0 && toks[j].is("AS") {
-				return j + 1
+			if toks[j].depth != 0 || !toks[j].is("AS") {
+				continue
 			}
+			if j+1 < len(toks) && toks[j+1].is("EXECUTE") {
+				run := classifyStatement(toks[j+1:], prepared)
+				st.raise(run.Class, run.Reason)
+				st.Flags |= run.Flags
+				return -1
+			}
+			return j + 1
 		}
 	}
 	return -1
 }
 
-// objectType returns the verb, the object type words after it ("TABLE",
-// "MATERIALIZED VIEW", "FOREIGN DATA WRAPPER") with OR REPLACE and the
-// modifiers (TEMP, UNIQUE, …) skipped, and the index after them.
+// runsNow is the parts of a CREATE or ALTER whose expressions the server
+// evaluates at once: for ALTER TABLE a column or constraint added (its
+// DEFAULT, stored expression or CHECK, over the rows there are), a column's
+// new type (USING) or expression and an attached partition's bounds, a new
+// partition's bounds, and a CHECK added to a domain. ALTER … SET DEFAULT is
+// not one.
+func runsNow(verb, typ string, toks []token, at int) (parts [][]token) {
+	switch {
+	case verb == "ALTER" && typ == "TABLE":
+		for _, a := range tableActions(toks, at) {
+			if len(a) > 0 && (a[0].is("ADD") || a[0].is("ATTACH") || a[0].is("ALTER") && rewritesColumn(a)) {
+				parts = append(parts, a)
+			}
+		}
+	case verb == "ALTER" && typ == "DOMAIN":
+		for i := at; i < len(toks); i++ {
+			if toks[i].is("ADD") {
+				return [][]token{toks[i:]}
+			}
+		}
+	case verb == "CREATE" && (typ == "TABLE" || typ == "FOREIGN TABLE"):
+		for i := at; i+1 < len(toks); i++ {
+			if toks[i].depth == 0 && toks[i].is("FOR") && toks[i+1].is("VALUES") {
+				return [][]token{toks[i:]}
+			}
+		}
+	}
+	return parts
+}
+
+// objectType is sqltext.ObjectType over toks.
 func objectType(toks []token) (verb, typ string, i int) {
-	verb = toks[0].word
-	i = 1
-	if verb == "CREATE" && i+1 < len(toks) && toks[i].is("OR") && toks[i+1].is("REPLACE") {
-		i += 2
-	}
-	for i < len(toks) && toks[i].kind == sqltext.KindWord && typeModifiers[toks[i].word] {
-		i++
-	}
-	if i >= len(toks) || toks[i].kind != sqltext.KindWord {
-		return verb, "", i
-	}
-	typ = toks[i].word
-	i++
-	for i < len(toks) && toks[i].kind == sqltext.KindWord && objectWords[typ+" "+toks[i].word] {
-		typ += " " + toks[i].word
-		i++
-	}
-	return verb, typ, i
+	return sqltext.ObjectType(func(i int) string {
+		if i < len(toks) && toks[i].kind == sqltext.KindWord {
+			return toks[i].word
+		}
+		return ""
+	})
 }
 
 // notInTransaction reports whether the CREATE/ALTER/DROP form is one

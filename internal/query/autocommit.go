@@ -87,7 +87,7 @@ func reindexNoBegin(text string) bool {
 		if t.Kind != sqltext.KindWord {
 			return ""
 		}
-		return lowerASCII(string(buf[t.Start:t.End]))
+		return sqltext.LowerASCII(string(buf[t.Start:t.End]))
 	}
 	punct := func(t sqltext.Token, c string) bool {
 		return t.Kind == sqltext.KindPunct && string(buf[t.Start:t.End]) == c
@@ -104,7 +104,7 @@ func reindexNoBegin(text string) bool {
 			t = next()
 			enabled := true
 			if !punct(t, ",") && !punct(t, ")") {
-				value := lowerASCII(string(buf[t.Start:t.End]))
+				value := sqltext.LowerASCII(string(buf[t.Start:t.End]))
 				if value == "false" || value == "off" || value == "0" {
 					enabled = false
 				}
@@ -145,21 +145,10 @@ func leadingWords(text string, n int) []string {
 		switch t.Kind {
 		case sqltext.KindNewline, sqltext.KindComment:
 		case sqltext.KindWord:
-			out = append(out, lowerASCII(string(buf[t.Start:t.End])))
+			out = append(out, sqltext.LowerASCII(string(buf[t.Start:t.End])))
 		default:
 			return out
 		}
 	}
 	return out
-}
-
-// lowerASCII lower-cases ASCII letters only, as pg_strncasecmp compares.
-func lowerASCII(s string) string {
-	b := []byte(s)
-	for i, c := range b {
-		if 'A' <= c && c <= 'Z' {
-			b[i] = c + 'a' - 'A'
-		}
-	}
-	return string(b)
 }

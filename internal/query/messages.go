@@ -1,6 +1,7 @@
 package query
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -78,6 +79,16 @@ func noticeMessage(n *pgconn.Notice) Message {
 	writeHeader(&b, n.Severity, code, n.Message)
 	writeFields(&b, n.Detail, n.Hint)
 	return Message{Text: b.String(), Notice: n}
+}
+
+// notificationText is a LISTEN/NOTIFY notification as psql prints it after the
+// statement it was read with.
+func notificationText(n *pgconn.Notification) string {
+	payload := ""
+	if n.Payload != "" {
+		payload = fmt.Sprintf(" with payload \"%s\"", n.Payload)
+	}
+	return fmt.Sprintf("Asynchronous notification \"%s\"%s received from server process with PID %d.", n.Channel, payload, n.PID)
 }
 
 // writeHeader writes psql's first line: severity, SQLSTATE when given, text.

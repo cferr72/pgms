@@ -1028,8 +1028,8 @@ P11.3.
 - **Two tabs, as gossms's two**: Processes (gossms's Sessions,
   sp_WhoIsActive) is `pg_stat_activity` as a grid; Blocking (Block,
   sp_block) is pgmo's `BlockingTree` drawn in its first column, head
-  blockers at the left and each waiter under what it waits on — a process
-  waiting on two others shows under each. gossms's `amProcTab` is ported
+  blockers at the left and each waiter under what it waits on, each
+  process once (§ Command line: monitor sessions, …). gossms's `amProcTab` is ported
   with its procedures replaced by `Server.Sessions`: read when first shown,
   on R and on each switch; no timer.
 - **The panel's own connection**, not one per tab: gossms gave each
@@ -1334,9 +1334,11 @@ is PostgreSQL's:
   and the timings would be of a warm second run. So with the toggle on,
   Execute sends each statement EXPLAIN takes (`query.Explainable`: SELECT,
   INSERT, UPDATE, DELETE, MERGE, VALUES, WITH, TABLE, EXECUTE, DECLARE,
-  CREATE … AS) under `EXPLAIN (ANALYZE, BUFFERS, TIMING, SUMMARY)` and
-  rolls it back; every other statement (CREATE TABLE, SET, DO) runs as
-  Execute runs it and is kept. Results To File ignores the toggle, as
+  CREATE TABLE or MATERIALIZED VIEW … AS) under `EXPLAIN (ANALYZE, BUFFERS,
+  TIMING, SUMMARY)` and rolls it back; every other statement (CREATE TABLE,
+  CREATE VIEW, SET, DO) runs as Execute runs it and is kept. REFRESH
+  MATERIALIZED VIEW is one of those: EXPLAIN takes it but has no plan for it
+  ("Utility Statement", W60). Results To File ignores the toggle, as
   gossms's does.
 - **A script that writes asks first** (`query.Writes`: INSERT, UPDATE,
   DELETE, MERGE, a WITH holding one, CREATE … AS, SELECT … INTO, EXECUTE),
@@ -1354,7 +1356,10 @@ is PostgreSQL's:
 - **An error's position is the statement's**: the EXPLAIN head's length is
   taken off, so the caret and Messages' go-to-line point into the editor.
 - **Top Queries' keyword classifier moved** to `internal/query`
-  (`FirstKeyword`, `HasWord`, `Explainable`), shared with the plans.
+  (`Explainable`, `Writes`), shared with the plans. The keyword helpers under
+  it are `internal/sqltext`'s since 2026-12-22 (W57): `FirstKeyword`,
+  `HasWord` and `ObjectType` read `sqltext.Next` tokens, so `x2into` holds no
+  `INTO`, and fold in ASCII only.
 
 ## Plan comparison and plan files: gossms's Compare Showplan, a .json plan (2026-12-12)
 
@@ -1653,6 +1658,23 @@ W15, P16.1's first slice (`docs/cli.md`).
   listed as reading. The user's own functions, extensions' and unlisted
   volatile built-ins are `write`; `pg_terminate_backend` and its kind
   `admin`. Fail closed, as gossms's procedure allow-list.
+- **The call scan lists where a call cannot be, not where it can** (W58,
+  2026-12-22). It listed the words a call may follow, so each one forgotten
+  (`DISTINCT ON (…)`, `VARIADIC`, `ZONE`) let an admin call through as
+  `read`. Now a position nobody thought of is a call, and the cost of an
+  omission is a false `write`. `callPlaces` (`safety/calls_test.go`) has a
+  statement per position; `TestLiveCallPlaces` has the servers parse them.
+- **`standard_conforming_strings` off is `write` with `dynamic-sql`, not
+  `admin`**: like DO, it is SQL the classifier cannot see, not
+  administration.
+- **A read run is read-only on the server** (W59, 2026-12-22):
+  `default_transaction_read_only=on` as a startup parameter
+  (`db.RoleCLIRead`), not a `SET`, which `RESET ALL` would undo. It follows
+  the *allowed* class, not the script's: `--allow write` is how a write
+  the classifier cannot see is run on purpose. The whole connection has it,
+  so no pgmo API was needed. `target_session_attrs` `read-write`/`read-only`
+  test this very setting (one would refuse every server, the other take
+  any), so they become `primary`/`standby` for such a run.
 - **Utility statements:** VACUUM, ANALYZE, CLUSTER, REINDEX, TRUNCATE,
   REFRESH are `ddl` (gossms's UPDATE STATISTICS and TRUNCATE TABLE);
   extensions, roles, databases, tablespaces, replication, foreign servers,
@@ -1965,12 +1987,13 @@ W15, gossms's `monitor` group but `kill` (`docs/cli.md` § Monitoring).
 - **Ages against the server's clock.** pgmo's `Session` gained `SampledAt`
   (`statement_timestamp()`, pgmo's API change, swept on 15 and 18) so
   `xact_ms`/`query_ms` never mix the client's clock with the server's.
-- **Blocking lists each process once.** pgmo's `BlockingTree` repeats a
-  waiter under each blocker — PostgreSQL's waits are a graph (holders and
-  the queue ahead) — which on pg18 made 18 rows of 7 processes; the CLI
-  keeps the first placement, as gossms's visited set did, and
-  `blocked_by` lists every blocker. pgmo's tree is unchanged (the TUI's
-  Blocking view wants it).
+- **Blocking lists each process once.** PostgreSQL's waits are a graph
+  (the holders and the queue ahead), and pgmo's `BlockingTree` repeated a
+  waiter under each blocker until 2026-12-22 (W56): 2^(n-1) nodes for n
+  sessions queued on one lock, enough at about 30 to exhaust memory. It now
+  places each process once, under the blocker nearest a head, the lowest
+  PID of several, for the CLI and the TUI's Blocking tab alike;
+  `blocked_by` lists every blocker.
 - **Waits are sampled.** No cumulative wait counter exists, so `--interval`
   means "sample once a second for n seconds", not gossms's "difference two
   reads"; the count is `internal/activity`'s (`CountWaits`, exported for

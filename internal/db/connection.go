@@ -11,7 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -43,6 +43,9 @@ const (
 	// process, so agents' sessions are told apart from the TUI's in
 	// pg_stat_activity.
 	RoleCLI
+	// RoleCLIRead is RoleCLI for a call held at reading: its sessions start
+	// read-only (readOnly).
+	RoleCLIRead
 )
 
 // ApplicationName returns the application_name a connection in role r
@@ -53,7 +56,7 @@ func (r Role) ApplicationName() string {
 		return "pgMS - Query"
 	case RoleActivityMonitor:
 		return "pgMS - Activity Monitor"
-	case RoleCLI:
+	case RoleCLI, RoleCLIRead:
 		return "pgMS - CLI"
 	default:
 		return "pgMS"
@@ -92,6 +95,11 @@ func Connect(ctx context.Context, opts config.Connection, role Role) (*ServerCon
 	if err != nil {
 		return nil, err
 	}
+	return dial(ctx, opts, co, role)
+}
+
+// dial is Connect once opts have become co.
+func dial(ctx context.Context, opts config.Connection, co pgmo.ConnectionOptions, role Role) (*ServerConn, error) {
 	srv, err := pgmo.Connect(ctx, co)
 	if err != nil {
 		return nil, err
@@ -122,7 +130,7 @@ func ToOptions(opts config.Connection, role Role) (pgmo.ConnectionOptions, error
 	if err != nil {
 		return pgmo.ConnectionOptions{}, err
 	}
-	return pgmo.ConnectionOptions{
+	co := pgmo.ConnectionOptions{
 		Host:            opts.Host,
 		Port:            opts.Port,
 		Database:        opts.Database,
@@ -134,7 +142,44 @@ func ToOptions(opts config.Connection, role Role) (pgmo.ConnectionOptions, error
 		ApplicationName: role.ApplicationName(),
 		ConnectTimeout:  connectTimeout,
 		Params:          params,
-	}, nil
+	}
+	if role == RoleCLIRead {
+		readOnly(&co)
+	}
+	return co, nil
+}
+
+// readOnly makes every session of co start with default_transaction_read_only
+// on, over a Custom Properties entry of that name. It is a startup parameter,
+// not a SET, so RESET ALL and DISCARD ALL return to it, and it wins over the
+// server's, the database's and the role's own setting.
+//
+// target_session_attrs' read-write and read-only test that very setting, so
+// one would refuse every server and the other accept any: they become primary
+// and standby, which test recovery instead.
+func readOnly(co *pgmo.ConnectionOptions) {
+	const setting = "default_transaction_read_only"
+	params := map[string]string{setting: "on"}
+	for k, v := range co.Params {
+		if !strings.EqualFold(k, setting) {
+			params[k] = v
+		}
+	}
+	co.Params = params
+	cs, err := co.ConnectionString(false)
+	if err != nil {
+		return // the dial says why
+	}
+	cfg, err := pgconn.ParseConfig(cs) // resolves the service file and PGTARGETSESSIONATTRS
+	if err != nil || cfg.ValidateConnect == nil {
+		return
+	}
+	switch reflect.ValueOf(cfg.ValidateConnect).Pointer() {
+	case reflect.ValueOf(pgconn.ValidateConnectTargetSessionAttrsReadWrite).Pointer():
+		co.TargetSessionAttrs = pgmo.TargetSessionPrimary
+	case reflect.ValueOf(pgconn.ValidateConnectTargetSessionAttrsReadOnly).Pointer():
+		co.TargetSessionAttrs = pgmo.TargetSessionStandby
+	}
 }
 
 // BuildConnectionString is the Connect dialog's Connection String tab: opts
@@ -278,7 +323,7 @@ func (sc *ServerConn) IsOpen() bool {
 // not shown. A nil Server falls back to the fields and leaves the version
 // out.
 func (sc *ServerConn) Label() string {
-	name, user := sc.resolved()
+	name, user := sc.Address(), sc.User()
 	version := ""
 	if sc.Server != nil {
 		version = sc.Server.Version().String()
@@ -295,8 +340,11 @@ func (sc *ServerConn) Label() string {
 // Address is Label's "host[:port]" alone: the server, for a heading that
 // names its release apart (the Activity Monitor's).
 func (sc *ServerConn) Address() string {
-	name, _ := sc.resolved()
-	return name
+	host, port := sc.Endpoint()
+	if host == "" {
+		host = sc.Opts.DisplayName()
+	}
+	return config.HostPort(host, port)
 }
 
 // ShortAddress is Address for a heading with no saved profile to name it:
@@ -305,52 +353,58 @@ func (sc *ServerConn) Address() string {
 // kept; any other host — an IP literal, an on-premises name — is Address
 // unchanged. gossms ff18f68's short Azure/Fabric name.
 func (sc *ServerConn) ShortAddress() string {
-	name := sc.Address()
-	host, port, _ := strings.Cut(name, ":")
+	host, port := sc.Endpoint()
 	lower := strings.ToLower(host)
 	if !strings.HasSuffix(lower, azureHostSuffix) && !strings.HasSuffix(lower, fabricHostSuffix) {
-		return name
+		return sc.Address()
 	}
 	short, _, _ := strings.Cut(host, ".")
-	if port != "" {
-		short += ":" + port
-	}
-	return short
+	return config.HostPort(short, port)
 }
 
 // ClusterKey keys the cluster the connection reached: config.InstanceKey of
-// the host and port it resolved to (a service's or the environment's
-// included), so two connections to one cluster share it whatever their
+// its Endpoint, so two connections to one cluster share it whatever their
 // fields said. The backup history is kept by it.
 func (sc *ServerConn) ClusterKey() string {
-	host, port := sc.Opts.Host, sc.Opts.Port
-	if sc.Server != nil {
-		if p := sc.Server.Pool(); p != nil {
-			cc := p.Config().ConnConfig
-			host, port = cc.Host, int(cc.Port)
-		}
-	}
-	return config.InstanceKey(host, port)
+	return config.InstanceKey(sc.Endpoint())
 }
 
-// resolved is the host[:port] and user the connection resolved to, the
-// fields' own for a nil Server (Label).
-func (sc *ServerConn) resolved() (name, user string) {
-	host, port, user := sc.Opts.Host, sc.Opts.Port, sc.Opts.User
+// Endpoint is the host and port the connection is on, a service's or the
+// environment's included; of several hosts, the one that answered. A nil
+// Server falls back to the fields: host "" when they name none, port
+// DefaultPort when it is blank.
+func (sc *ServerConn) Endpoint() (host string, port int) {
 	if sc.Server != nil {
-		if p := sc.Server.Pool(); p != nil {
-			cc := p.Config().ConnConfig
-			host, port, user = cc.Host, int(cc.Port), cc.User
+		if ep := sc.Server.Endpoint(); ep != (pgmo.Endpoint{}) {
+			return ep.Host, ep.Port
 		}
 	}
-	if host == "" {
-		host = sc.Opts.DisplayName()
+	host, port = sc.Opts.Host, sc.Opts.Port
+	if port == 0 {
+		port = config.DefaultPort
 	}
-	name = host
-	if port != 0 && port != config.DefaultPort {
-		name += ":" + strconv.Itoa(port)
+	return host, port
+}
+
+// Options is ToOptions of the connection's own fields for something else
+// that must reach the same server — pg_dump, another connection: pinned to
+// the Endpoint, since of several hosts another could answer this time.
+func (sc *ServerConn) Options(role Role) (pgmo.ConnectionOptions, error) {
+	return sc.pinnedOptions(sc.Opts, role)
+}
+
+// pinnedOptions is ToOptions, pinned to sc's Endpoint while sc is open. A
+// closed sc pins nothing: Reconnect resolves the hosts again.
+func (sc *ServerConn) pinnedOptions(opts config.Connection, role Role) (pgmo.ConnectionOptions, error) {
+	co, err := ToOptions(opts, role)
+	if err != nil || sc.Server == nil || !sc.IsOpen() {
+		return co, err
 	}
-	return name, user
+	ep := sc.Server.Endpoint()
+	if ep == (pgmo.Endpoint{}) {
+		return co, nil
+	}
+	return co.PinnedTo(ep)
 }
 
 // User is the role the connection logged in as: what libpq's chain resolved

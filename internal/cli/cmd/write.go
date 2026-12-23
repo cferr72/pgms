@@ -76,7 +76,7 @@ func (d Deps) connectGated(ctx context.Context, inv *spec.Invocation, res *outpu
 	if err != nil {
 		return nil, err
 	}
-	_, sc, err := d.dial(ctx, inv, cfg, profile, res)
+	_, sc, err := d.dial(ctx, inv, cfg, profile, false, res)
 	return sc, err
 }
 

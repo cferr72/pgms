@@ -209,39 +209,26 @@ func pageTablespaceOptions(sc *db.ServerConn, name string) propPage {
 }
 
 func pageTablespacePrivileges(sc *db.ServerConn, name string) propPage {
-	return propPage{
-		title: "Privileges",
-		load: func(ctx context.Context) (*propsheet.Form, propApply, error) {
-			t, err := findTablespace(ctx, sc, name)
-			if err != nil {
-				return nil, nil, err
-			}
-			roles, err := sc.Server.Roles(ctx, pgmo.ObjectFilter{})
-			if err != nil {
-				return nil, nil, err
-			}
-			sec := sc.Server.TablespaceRef(name).Securable()
-			f, apply := buildPrivilegesForm(roles, pgmo.SecurableTablespace.Privileges(), t.Privileges, t.PrivilegesDefault,
-				func(ctx context.Context, c pgmo.PrivilegeChange) error { return sc.Server.ApplyPrivileges(ctx, sec, c) })
-			return privilegesGated(sc, f, apply, t.Owner, t.Privileges)
-		},
-	}
+	sec := sc.Server.TablespaceRef(name).Securable()
+	return clusterPrivilegesPage(sc, pgmo.SecurableTablespace, sec, func(ctx context.Context) (string, []pgmo.PrivilegeGrant, bool, error) {
+		t, err := findTablespace(ctx, sc, name)
+		if err != nil {
+			return "", nil, false, err
+		}
+		return t.Owner, t.Privileges, t.PrivilegesDefault, nil
+	})
 }
 
 func pageTablespaceComment(sc *db.ServerConn, name string) propPage {
-	return propPage{
-		title: "Comment",
-		load: func(ctx context.Context) (*propsheet.Form, propApply, error) {
-			t, err := findTablespace(ctx, sc, name)
-			if err != nil {
-				return nil, nil, err
-			}
-			f, apply := commentForm(t.Comment, func(ctx context.Context, text string) error {
-				return sc.Server.TablespaceRef(name).SetComment(ctx, text)
-			})
-			return ownerGated(sc, f, apply, t.Owner)
-		},
-	}
+	return commentPage(sc, func(ctx context.Context) (text, owner string, err error) {
+		t, err := findTablespace(ctx, sc, name)
+		if err != nil {
+			return "", "", err
+		}
+		return t.Comment, t.Owner, nil
+	}, func(ctx context.Context, text string) error {
+		return sc.Server.TablespaceRef(name).SetComment(ctx, text)
+	})
 }
 
 // showTablespacePropertiesFor opens Tablespace Properties.

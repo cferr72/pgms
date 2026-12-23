@@ -84,7 +84,7 @@ func (d *BackupDialog) commandLine() (dump.DumpOptions, string, error) {
 	if err != nil {
 		return o, "", err
 	}
-	co, err := db.ToOptions(d.sc.Opts, db.RoleExplorer)
+	co, err := d.sc.Options(db.RoleExplorer)
 	if err != nil {
 		return o, "", err
 	}

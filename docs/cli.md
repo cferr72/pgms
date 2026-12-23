@@ -380,6 +380,13 @@ They are options of the commands that connect, not globals: `pgms version
   and the TUI never saves them; a saved connection always dials with
   ordinary authentication.
 - The session's `application_name` is `pgMS - CLI`.
+- **A run held at `read` sends `default_transaction_read_only=on`** (§
+  Safety) as a startup parameter. A pooler that refuses startup parameters
+  it does not know must be told to take it (PgBouncer's
+  `ignore_startup_parameters`, which drops it: the server then holds
+  nothing). `target_session_attrs` `read-write` and `read-only`, from the
+  service file or `PGTARGETSESSIONATTRS`, test that setting, so for such a
+  run they mean `primary` and `standby`.
 
 A failed connect maps to an exit code by SQLSTATE and error type, never by
 message text: `28P01` (wrong password) and `28000` (no `pg_hba.conf` entry,
@@ -996,7 +1003,8 @@ and nothing carries across calls.
    same classification and check, and connects to nothing.
 2. A script above `read` checks the audit log is writable first (§ Audit
    log).
-3. It connects, opens a session in the database, and sends each statement
+3. It connects — read-only when the run is held at `read` (§ Safety) —,
+   opens a session in the database, and sends each statement
    through the extended protocol, results in text format. The rows stream
    to the output Sink as they arrive, so the output limits bound memory
    (§ Limits).
@@ -1012,8 +1020,8 @@ and nothing carries across calls.
 Server errors are `SQL_ERROR` (exit 5) with their SQLSTATE, severity, script
 line, detail and context; `42501` (insufficient privilege) is
 `PERMISSION_DENIED` (exit 9). A connection lost mid-run is
-`CONNECTION_FAILED`. Notices (`RAISE NOTICE`) and each statement's command
-tag are `messages`.
+`CONNECTION_FAILED`. Notices (`RAISE NOTICE`), `LISTEN` notifications and each
+statement's command tag are `messages`.
 
 ### Transactions
 
@@ -1144,13 +1152,15 @@ PostgreSQL's plans are `EXPLAIN`'s: the query editor's Estimated Execution
 Plan and Include Actual Execution Plan (`docs/decisions.md` § Query window
 plans), on the command's own session. Each statement `EXPLAIN` takes —
 `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `VALUES`, `WITH`, `TABLE`,
-`EXECUTE`, `DECLARE`, `CREATE TABLE … AS` — is explained in a transaction
+`EXECUTE`, `DECLARE`, `CREATE TABLE` or `MATERIALIZED VIEW … AS` — is
+explained in a transaction
 that is then rolled back: a block of its own, or a savepoint (`pgms_explain`)
 inside `--transaction`'s. A message names each plan (`Plan 1: SELECT planned,
 not executed.`).
 
 `plan estimated` sends each such statement under `EXPLAIN` and runs
-nothing; every other statement (`CREATE TABLE`, `SET`, `PREPARE`) is
+nothing; every other statement (`CREATE TABLE`, `CREATE VIEW`, `SET`,
+`PREPARE`, and `REFRESH MATERIALIZED VIEW`, which has no plan) is
 skipped, with a message. So it needs no `--allow` and the profile's ceiling
 does not apply, whatever the script does; `detectedClass` says what running
 it would need.
@@ -1398,10 +1408,10 @@ and Top Queries' reads. Every `monitor` command is `read` but `kill`, `admin`.
 - **`blocking`.** pgmo's `BlockingTree` over every process, as rows: each
   chain's head, then the processes waiting on it, depth first, by pid;
   chains by head pid. PostgreSQL's waits form a graph — a process waits on
-  every holder and every waiter queued ahead — and the tree repeats a
-  process under each blocker; here each is listed once, under the first
-  blocker the walk reaches, `blocked_by` naming them all (on pg18, three
-  sessions queued on a lock made 18 rows before, 7 after). A cycle — a
+  every holder and every waiter queued ahead — but each is listed once,
+  under the blocker nearest a head (the lowest pid of several),
+  `blocked_by` naming them all: a queue on one lock is its holder at depth
+  0 and every waiter at depth 1. A cycle — a
   deadlock before `deadlock_timeout` breaks it — is headed by its lowest
   pid, `cycle` true on its members only. A head not read (pid 0, a
   prepared transaction; or ended between) has NULL details.
@@ -1565,22 +1575,38 @@ closed**: a statement it does not recognise is `write`.
 It lexes with pgms's one lexer (`internal/sqltext`), so a keyword inside a
 comment, a literal, a dollar quote or a quoted identifier means nothing, and
 splits by `SplitStatements`, so a statement is exactly what the executor
-sends. Keywords fold in ASCII only (`ın` is a name, not `IN`).
+sends. Keywords fold in ASCII only (`ın` is a name, not `IN`). Names compare
+as the server compares them: a bare one folded, a quoted one exact with its
+`U&` escapes undone, both cut to 63 bytes, a setting's in any case. A name
+whose escapes cannot be read counts as the higher class.
 
 **By leader:**
 
 | Class | Statements |
 |---|---|
-| read | `SELECT`, `VALUES`, `TABLE`, `WITH`, `SHOW`, `EXPLAIN` without `ANALYZE` (nothing runs), `DECLARE`, `FETCH`, `MOVE`, `CLOSE`, `LISTEN`, `UNLISTEN`, `PREPARE` (nothing runs until `EXECUTE`), `DEALLOCATE`, `DISCARD`, `RESET`, `SET` (a session or transaction setting, `SET ROLE` included, as gossms's `EXECUTE AS`), `SAVEPOINT`, `RELEASE`, `ROLLBACK TO SAVEPOINT`, `COPY … TO STDOUT` |
+| read | `SELECT`, `VALUES`, `TABLE`, `WITH`, `SHOW`, `EXPLAIN` without `ANALYZE` (nothing runs), `DECLARE`, `FETCH`, `MOVE`, `CLOSE`, `LISTEN`, `UNLISTEN`, `PREPARE` (nothing runs until `EXECUTE`), `DEALLOCATE`, `DISCARD`, `RESET`, `SET` (a session or transaction setting, `SET ROLE` included, as gossms's `EXECUTE AS`; the exceptions are below), `SAVEPOINT`, `RELEASE`, `ROLLBACK TO SAVEPOINT`, `COPY … TO STDOUT` |
 | write | `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY … FROM STDIN`, `LOCK`, `NOTIFY`, `CALL` (its body is unseen), `DO` (code the classifier cannot see), `EXECUTE` of a statement not prepared in the script, `BEGIN`/`START TRANSACTION`/`COMMIT`/`END`/`ROLLBACK`/`ABORT` (as gossms's `BEGIN TRAN`) |
 | ddl | `CREATE`, `ALTER`, `DROP` of anything not admin, `SELECT … INTO`, `TRUNCATE`, `VACUUM`, `ANALYZE`, `CLUSTER`, `REINDEX`, `REFRESH MATERIALIZED VIEW`, `COMMENT ON`, `IMPORT FOREIGN SCHEMA` |
-| admin | `CREATE`/`ALTER`/`DROP` of a database, role, user, group, tablespace, subscription, publication, server, foreign-data wrapper, user mapping, extension (its script runs as its installer), event trigger, language or access method; `ALTER SYSTEM`; `ALTER DEFAULT PRIVILEGES`; `DROP OWNED`; `REASSIGN OWNED`; `GRANT`; `REVOKE`; `SECURITY LABEL`; `CHECKPOINT`; `LOAD`; `REINDEX SYSTEM`/`DATABASE`; `PREPARE TRANSACTION`; `COMMIT`/`ROLLBACK PREPARED`; `COPY` to or from a server file or `PROGRAM`; `SET session_replication_role` (it switches off triggers and foreign-key checks) |
+| admin | `CREATE`/`ALTER`/`DROP` of a database, role, user, group, tablespace, subscription, publication, server, foreign-data wrapper, user mapping, extension (its script runs as its installer), event trigger, language or access method; `ALTER SYSTEM`; `ALTER DEFAULT PRIVILEGES`; `DROP OWNED`; `REASSIGN OWNED`; `GRANT`; `REVOKE`; `SECURITY LABEL`; `CHECKPOINT`; `LOAD`; `REINDEX SYSTEM`/`DATABASE`; `PREPARE TRANSACTION`; `COMMIT`/`ROLLBACK PREPARED`; `COPY` to or from a server file or `PROGRAM`; `SET session_replication_role`, quoted or not, or by `set_config` (it switches off triggers and foreign-key checks) |
 
 `EXPLAIN ANALYZE` runs its statement and takes its class. `EXECUTE` of a
-statement the script prepared takes that statement's class. `CREATE TABLE …
-AS` and `CREATE MATERIALIZED VIEW … AS` run their query now, so it is read
-as below; a column default, an index expression, a view's or a function's
-body runs later, and is not.
+statement the script prepared takes that statement's class — the higher one
+when the name is prepared twice — and its arguments are read as below.
+`CREATE TABLE … AS` and `CREATE MATERIALIZED VIEW … AS` run their query now,
+so it is read as below, and so are the other expressions DDL evaluates at
+once: in `ALTER TABLE` an added column's or constraint's, a new column
+type's `USING`, a partition's bounds; a `CHECK` added to a domain; the
+`WHERE` of `COPY … FROM`. A new table's column default, an index expression,
+a view's or a function's body runs later, and is not.
+
+Turning `standard_conforming_strings` off, by `SET` or `set_config`, is
+`write` with `dynamic-sql`: a backslash then escapes a quote, so the
+classifier cannot tell where a literal ends. A `set_config` whose setting is
+not a literal is `write`. So is what could lift a read-only session: `SET`,
+`RESET` or `set_config` of `transaction_read_only` or
+`default_transaction_read_only`, to any value, and `SET TRANSACTION` or `SET
+SESSION CHARACTERISTICS` with `READ WRITE`. `RESET ALL` and `DISCARD ALL`
+return to read-only and stay `read`.
 
 **Function calls.** A PostgreSQL function can write, so a `SELECT` is `read`
 only when every function it calls is a built-in that cannot:
@@ -1604,10 +1630,34 @@ only when every function it calls is a built-in that cannot:
   outside `pg_catalog`, or a quoted name — is `write` with `exec`: its body
   is unseen.
 
-A call is a name followed by `(` where an expression may start; not after
-`AS` or `::` (a type, an alias), not after a name or `)` (an alias's column
-list: `FROM f() AS g(i)`), and not the keywords that take parentheses
-themselves (`CAST`, `EXTRACT`, `COALESCE`, `numeric(10,2)`, …).
+Every name followed by `(` is a call but where the grammar takes something
+else: after `AS` or `::` (a type, an alias), after a name, a literal or `)`
+(an alias's column list: `FROM f() g(i)`; not after `DISTINCT ON (…)`,
+`OPERATOR(…)` or `RETURNING WITH (…)`), a `WITH` query's column list, and
+the keywords that take parentheses themselves (`CAST`, `EXTRACT`,
+`numeric(10,2)`). A keyword that can name a function (`search`, `options`)
+is one unless it stands where the grammar takes the keyword (`GROUP BY CUBE
+(…)`). The keywords come from `pg_get_keywords()` on the lab clusters
+(`keywords_gen.go`, the same script).
+
+**What it cannot see**, and calls `read`: a user function behind an
+operator, a cast, a view or `t.f` (the attribute notation of `f(t)`); one
+that shadows a built-in through `search_path`, or on an older server has the
+name of a newer one's keyword (`json_exists` on 15); and a server, database
+or role that sets `standard_conforming_strings` off before the script starts.
+
+**A read run is read-only on the server too.** When the allowed class (the
+lower of `--allow` and the ceiling) is `read`, `query run` and `plan actual`
+open their session with `default_transaction_read_only` on, and `data top`,
+`sample`, `count`, `profile` and `export` always do. The server then refuses
+what the classifier missed — table writes, DDL, `nextval`, row locks — with
+`25006`: `SQL_ERROR`, exit 5, hinted. With `--allow write` the session is an
+ordinary one, whatever the script's class, and a script classed `read` is
+still not audited. A read-only transaction does not stop `NOTIFY`, the
+administration functions (`pg_terminate_backend`), a change of settings
+(hidden in a function, one that lifts it for the statements after),
+temporary tables' rows, or what a function does over another connection
+(`dblink`) or outside the database.
 
 **The floor.** An `INSERT`, `UPDATE`, `DELETE` or `MERGE` anywhere in a
 reading statement raises it to `write` (a data-modifying `WITH`, `COPY
