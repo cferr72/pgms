@@ -100,6 +100,10 @@ type Node struct {
 	// disk (warnings.go).
 	Warnings []string
 
+	// unspent is the part of the node's total cost that its statement's does
+	// not include: 0 but where a parent stops reading early (spreadCost).
+	unspent float64
+
 	// charged are the InitPlans whose work ran inside this node, beyond
 	// its children: see charge.
 	charged []*Node
@@ -127,14 +131,16 @@ func (n *Node) IsSubplan() bool {
 }
 
 // OwnCost returns the node's own estimated cost: its total cost minus its
-// children's, at least zero. The planner adds an InitPlan's cost to the node
-// it is attached to, and a SubPlan's per call to the node whose expressions
-// call it, so a node that calls a SubPlan many times keeps the cost of every
-// call after the first.
+// children's, at least zero. A node that its parent does not read to the end
+// (below a Limit) counts for what the parent's cost includes of it only, so
+// the own costs of a statement never sum to more than its total. The planner
+// adds an InitPlan's cost to the node it is attached to, and a SubPlan's per
+// call to the node whose expressions call it, so a node that calls a SubPlan
+// many times keeps the cost of every call after the first.
 func (n *Node) OwnCost() float64 {
-	own := n.TotalCost
+	own := n.TotalCost - n.unspent
 	for _, c := range n.Children {
-		own -= c.TotalCost
+		own -= c.TotalCost - c.unspent
 	}
 	return max(own, 0)
 }

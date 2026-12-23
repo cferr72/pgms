@@ -1,6 +1,7 @@
 package explain
 
 import (
+	"math"
 	"strings"
 	"testing"
 )
@@ -30,6 +31,45 @@ func TestRank(t *testing.T) {
 	plan.Statements = append(plan.Statements, other.Statements...)
 	if r := plan.Rank(RankByCost)[0]; r.Stmt != 0 {
 		t.Errorf("plan rank: statement %d %s", r.Stmt, r.Node.Label())
+	}
+}
+
+// A node counts for the part of its cost its parent includes: all of it but
+// below a Limit, where the plans EXPLAIN writes cost more than their parent.
+func TestOwnCostUnderLimit(t *testing.T) {
+	for _, c := range []struct {
+		doc string
+		own []float64 // by node ID
+	}{
+		// SELECT * FROM orders ORDER BY id LIMIT 10
+		{`[{"Plan": {"Node Type": "Limit", "Startup Cost": 0.29, "Total Cost": 0.49, "Plan Rows": 10, "Plan Width": 8, "Plans": [
+			{"Node Type": "Index Scan", "Parent Relationship": "Outer", "Startup Cost": 0.29, "Total Cost": 408.29, "Plan Rows": 10000, "Plan Width": 8}]}}]`,
+			[]float64{0, 0.49}},
+		// A sort has read all its input before the Limit's first row.
+		{`[{"Plan": {"Node Type": "Limit", "Startup Cost": 100, "Total Cost": 101, "Plan Rows": 10, "Plan Width": 8, "Plans": [
+			{"Node Type": "Sort", "Parent Relationship": "Outer", "Startup Cost": 100, "Total Cost": 120, "Plan Rows": 200, "Plan Width": 8, "Plans": [
+			{"Node Type": "Seq Scan", "Parent Relationship": "Outer", "Startup Cost": 0, "Total Cost": 80, "Plan Rows": 200, "Plan Width": 8}]}]}}]`,
+			[]float64{0, 21, 80}},
+		// Read a quarter of the way: a join takes a quarter of its input.
+		{`[{"Plan": {"Node Type": "Limit", "Startup Cost": 0, "Total Cost": 100, "Plan Rows": 10, "Plan Width": 8, "Plans": [
+			{"Node Type": "Nested Loop", "Parent Relationship": "Outer", "Startup Cost": 0, "Total Cost": 400, "Plan Rows": 40, "Plan Width": 8, "Plans": [
+			{"Node Type": "Seq Scan", "Parent Relationship": "Outer", "Startup Cost": 0, "Total Cost": 80, "Plan Rows": 40, "Plan Width": 8},
+			{"Node Type": "Index Scan", "Parent Relationship": "Inner", "Startup Cost": 0, "Total Cost": 8, "Plan Rows": 1, "Plan Width": 8}]}]}}]`,
+			[]float64{0, 78, 20, 2}},
+		// Nothing stops early: total less the children's.
+		{`[{"Plan": {"Node Type": "Aggregate", "Strategy": "Plain", "Startup Cost": 100, "Total Cost": 100.01, "Plan Rows": 1, "Plan Width": 8, "Plans": [
+			{"Node Type": "Seq Scan", "Parent Relationship": "Outer", "Startup Cost": 0, "Total Cost": 80, "Plan Rows": 200, "Plan Width": 8}]}}]`,
+			[]float64{20.01, 80}},
+	} {
+		plan, err := Parse([]byte(c.doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range plan.Statements[0].Nodes() {
+			if got := n.OwnCost(); math.Abs(got-c.own[n.ID]) > 1e-9 {
+				t.Errorf("%s below %s: own cost %v, want %v", n.NodeType, plan.Statements[0].Root.NodeType, got, c.own[n.ID])
+			}
+		}
 	}
 }
 

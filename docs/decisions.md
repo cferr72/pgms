@@ -1310,7 +1310,10 @@ viewer unchanged. What the package adds is what a viewer derives:
   without VERBOSE): the node it is listed under.
 - **Own cost is gossms's**: total less the children's. A SubPlan's cost is
   charged per call to its caller, so a caller keeps every call's cost but
-  the first; PostgreSQL's costs cannot separate them.
+  the first; PostgreSQL's costs cannot separate them. Where children cost
+  more than their parent, which did not read them to the end (a Limit, a
+  Merge Join), they count for the part its cost includes
+  (`Node.spreadCost`): a scan under a Limit showed thousands of percent.
 - **The estimate's error is per loop**, actual over planned, each at least
   one row (`EstimateRatio`; `EstimateFactor` either way). A node that ran
   zero times has none.
