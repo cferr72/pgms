@@ -182,21 +182,24 @@ func prettyJSON(value string, indent int) string {
 }
 
 // setLanguage makes l the panel's language and gives the editor l's
-// highlighter (none for plain text). A fresh highlighter each time: the
-// built-ins carry per-Editor state and must not be shared
-// (controls.SetHighlighter).
+// highlighter (none for plain text) and, for SQL, its tab expansion (the other
+// languages keep every tab, so set the language before the text). A fresh
+// highlighter each time: the built-ins carry per-Editor state and must not be
+// shared (controls.SetHighlighter).
 func (p *QueryPanel) setLanguage(l format.Language) {
 	p.lang = l
 	var h editor.Highlighter
+	var tabs editor.DataSpans
 	switch l {
 	case format.LangSQL:
-		h = sqledit.Highlighter(theme.Active())
+		h, tabs = sqledit.Highlighter(theme.Active()), sqledit.TabData
 	case format.LangXML:
 		h = editor.XMLHighlighter(theme.Active())
 	case format.LangJSON:
 		h = editor.JSONHighlighter(theme.Active())
 	}
 	p.editor.SetHighlighter(h)
+	p.editor.SetTabExpansion(tabs)
 }
 
 // openValuePanel puts one cell's value in a new, unconnected query panel
@@ -208,11 +211,11 @@ func (a *App) openValuePanel(column string, lang format.Language, value string) 
 	}
 	a.queryPanelCnt++
 	qp := NewQueryPanel(a, title)
+	qp.setLanguage(lang) // before the text: only SQL has code tabs to expand
 	qp.editor.SetText(value)
-	// Read back from the editor, not from value: SetText expands tabs and
-	// folds CRLF, so seeding from value would leave the panel born dirty.
+	// Read back from the editor, not from value: SetText folds CRLF, so
+	// seeding from value would leave the panel born dirty.
 	qp.markSaved()
-	qp.setLanguage(lang)
 	a.panels.SetActiveIndex(a.panels.AddPanel(qp))
 	a.focusPanels()
 	a.setStatus("Opened " + title)

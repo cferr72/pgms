@@ -329,8 +329,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   grantor needs `SET ROLE`, which pgMS does not offer.
 - **The grantee list is every role**, PUBLIC first: on a cluster of
   thousands of roles the filter is the way in.
-- **The Comment editor expands tabs** (tuikit's editor normalises them), so
-  saving an edited comment that held a tab writes spaces.
 - **Rename and Move to Schema stay the tree's** (P8.7), as gossms's Schema
   and Sequence Properties.
 
