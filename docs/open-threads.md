@@ -686,10 +686,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P11.3 Processes and Blocking: what they leave out
 
-- **No `pg_signal_autovacuum_worker` (18)**: an autovacuum worker has no
-  role, so the gate offers its signals to a superuser alone; a holder of
-  that predefined role may signal it on 18 but is withheld. pgmo does not
-  probe the role.
 - **The non-superuser gate is unit-tested, not driven**: the lab logins are
   superusers and a second login needs a password; the rule itself was
   probed with `SET ROLE` on pg15 and pg18.

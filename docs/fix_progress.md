@@ -37,5 +37,11 @@ decision taken; what could not be decided is under § Needs the author.
 7. **F1 help was wrong about Ctrl+Up/Down in a query window** (pgms): it gave
    the directions the wrong way round, and did not say that the keys move the
    bar only while the results have the focus.
+8. **Signals on an autovacuum worker were withheld from holders of
+   pg_signal_autovacuum_worker** (18; pgmo and pgms). pgmo now probes the role
+   and the gate offers Cancel Query and Terminate Session on workers, not on
+   the launcher. The rule was confirmed on pg18 with throwaway roles against a
+   running worker. The command line's `monitor kill` still signals client
+   sessions only, by design.
 
 ## Needs the author

@@ -46,6 +46,9 @@ func (f Facts) phrase(r Right, t Target) string {
 		}
 		return "membership in " + r.attr
 	case kindSignal:
+		if t.AutovacuumWorker && f.Caps.Defines(signalAutovacuum) {
+			return "membership in " + signalAutovacuum
+		}
 		if f.superuserOnly(t) {
 			return ""
 		}

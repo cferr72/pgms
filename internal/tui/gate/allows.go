@@ -87,6 +87,9 @@ func (f Facts) permits(r Right, t Target) bool {
 	case kindPredefined:
 		return c.InRole(r.attr)
 	case kindSignal:
+		if t.AutovacuumWorker && c.InRole(signalAutovacuum) {
+			return true
+		}
 		if f.superuserOnly(t) {
 			return false
 		}
@@ -143,6 +146,10 @@ func (f Facts) manages(t Target, v16 bool) bool {
 	admin, known := f.Caps.AdminOf(t.Role)
 	return admin || !known
 }
+
+// signalAutovacuum is the predefined role (18) that may signal autovacuum
+// workers, which have no role of their own to hold the privileges of.
+const signalAutovacuum = "pg_signal_autovacuum_worker"
 
 // superuserOnly reports a Signal target only a superuser may signal: a
 // process with no role, or a superuser role's — as Target says, or the probe

@@ -130,8 +130,9 @@ var (
 	// Signal is what pg_cancel_backend and pg_terminate_backend need on a
 	// process of Target.Role: that role's privileges, or pg_signal_backend's.
 	// A superuser role's process (RoleSuperuser, or the probe's answer for
-	// Role), and one with no role (the autovacuum launcher and workers), are
-	// a superuser's alone, pg_signal_backend notwithstanding: "must be a
+	// Role), and one with no role (the autovacuum launcher), are a
+	// superuser's alone — from 18 an autovacuum worker (AutovacuumWorker) is
+	// also pg_signal_autovacuum_worker's —, pg_signal_backend notwithstanding: "must be a
 	// superuser to cancel superuser query" on 15, "permission denied to
 	// cancel query" on 18. The server's auxiliary processes (checkpointer,
 	// background writer, …) are no one's: the server answers false with a
@@ -178,11 +179,16 @@ type Target struct {
 	// RoleGrantor), RoleSuperuser and RoleReplication its attributes.
 	Role                           string
 	RoleSuperuser, RoleReplication bool
+
+	// AutovacuumWorker is a process that is one (Signal).
+	AutovacuumWorker bool
 }
 
 // SignalTarget is the Target for a signal sent to process s: its role,
 // "" for a process with none.
-func SignalTarget(s *pgmo.Session) Target { return Target{Role: s.Role} }
+func SignalTarget(s *pgmo.Session) Target {
+	return Target{Role: s.Role, AutovacuumWorker: s.BackendType == "autovacuum worker"}
+}
 
 // RoleTarget is the Target for an action aimed at role r.
 func RoleTarget(r *pgmo.Role) Target {
