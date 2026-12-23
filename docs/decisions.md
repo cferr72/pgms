@@ -2369,3 +2369,30 @@ W15 (`docs/cli.md` § Jobs).
 - **A whole number is always a job id**, and `create` refuses such a name;
   `create` also refuses the replacement pg_cron would make, as New Job does.
 - **Zoneless times are UTC**, as printed; gossms's server local time is msdb's.
+
+## Command line: the last of W15 (2026-12-23)
+
+P16.1 is complete with these (`docs/cli.md` § Security, § Maintenance, § Agent
+context).
+
+- **Wide grants are `--on` classes**, not commands or switches: `PARAMETER::`,
+  `LARGE OBJECT::`, `'ALL TABLES IN SCHEMA::s'`, `'DEFAULT TABLES IN
+  SCHEMA::s'`, the words GRANT and ALTER DEFAULT PRIVILEGES use. `--for-role`
+  is the one option added.
+- **`ALL … IN SCHEMA` reads every object before and after**, so that a grant
+  the server skipped is named; its columns' own grants are left out (a read
+  per table).
+- **Default privileges with no entry read as the server's own default**
+  (`acldefault`): without it, revoking EXECUTE from PUBLIC would look like a
+  change of nothing.
+- **`maint backup-globals` is a command of its own**: `maint backup` takes a
+  database. No `--init`: there is no database name to confirm.
+- **`--target-database` answers for ownership and CONNECT only**; whether a
+  dump may read every table is not probed.
+- **Not ported from gossms**: `--continue-on-error` and `--statistics` (pgms
+  stops at the first error, § Query execution; no STATISTICS IO), `plan
+  cached` (no plan is readable by handle; pg_stat_statements has none),
+  `server memory` and `server volumes` (SQL shows neither), `db files` and
+  `db log-usage` (no per-database files or log), `monitor querystore`,
+  `monitor deadlocks` (only in the server log), `server traceflag`, `xevent`,
+  and `security logins list/users list` (one kind of principal).

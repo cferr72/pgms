@@ -41,19 +41,20 @@ const (
 	backupFileTimeForm = "20060102_150405"
 )
 
-// DumpTools is pg_dump and pg_restore as the maint commands run them;
+// DumpTools is pg_dump, pg_restore and pg_dumpall as the maint commands run them;
 // ClientTools is the real one.
 type DumpTools struct {
 	Find    func(ctx context.Context, tool dump.Tool, dir string) (*dump.Client, error)
 	Dump    func(c *dump.Client, ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion, database string, o dump.DumpOptions) (*dump.DumpResult, error)
 	List    func(c *dump.Client, ctx context.Context, path string) (*dump.Archive, error)
 	Restore func(c *dump.Client, ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion, database string, o dump.RestoreOptions) (*dump.RestoreResult, error)
+	Globals func(c *dump.Client, ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion, o dump.GlobalsOptions) (*dump.DumpResult, error)
 }
 
 // ClientTools is the installed client programs.
 func ClientTools() DumpTools {
 	return DumpTools{Find: dump.Find, Dump: (*dump.Client).Dump, List: (*dump.Client).List,
-		Restore: (*dump.Client).Restore}
+		Restore: (*dump.Client).Restore, Globals: (*dump.Client).DumpGlobals}
 }
 
 // backupNow is the clock a default backup file is named by and a history
@@ -188,7 +189,7 @@ func (d Deps) findTool(ctx context.Context, tool dump.Tool, cfg *config.Config) 
 func toolConnection(sc *db.ServerConn) (pgmo.ConnectionOptions, error) {
 	if sc.IsEntra() {
 		return pgmo.ConnectionOptions{}, output.NewError(output.CodeUnsupported,
-			"pg_dump and pg_restore are not run over a Microsoft Entra sign-in", "Connect with a password.")
+			"pg_dump, pg_restore and pg_dumpall are not run over a Microsoft Entra sign-in", "Connect with a password.")
 	}
 	co, err := sc.Options(db.RoleExplorer)
 	if err != nil {
@@ -202,6 +203,8 @@ func toolConnection(sc *db.ServerConn) (pgmo.ConnectionOptions, error) {
 func toolError(err error) error {
 	msg := err.Error()
 	switch {
+	case strings.Contains(msg, "permission denied for table pg_authid"):
+		return output.NewError(output.CodePermissionDenied, msg, "Add --no-role-passwords, or connect as a superuser.")
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return output.NewError(output.CodeGeneralError, msg, "")
 	case strings.Contains(msg, "permission denied"), strings.Contains(msg, "must be owner of"):
@@ -291,14 +294,7 @@ func (d Deps) maintBackup(ctx context.Context, inv *spec.Invocation) (*output.Re
 	}
 	res.Warnings = append(res.Warnings, r.Warnings...)
 	record.Finished, record.Bytes = backupNow(), r.Bytes
-	h := config.Backups()
-	err = h.Record(record)
-	if err == nil {
-		err = h.Save()
-	}
-	if err != nil {
-		res.Warnings = append(res.Warnings, "The backup succeeded, but was not added to the backup history: "+err.Error())
-	}
+	recordBackup(res, record)
 	res.Fields = append(res.Fields, output.Field{Key: "sizeBytes", Value: strconv.FormatInt(r.Bytes, 10)},
 		output.Field{Key: "start", Value: record.Started.Format(time.RFC3339)},
 		output.Field{Key: "finish", Value: record.Finished.Format(time.RFC3339)})

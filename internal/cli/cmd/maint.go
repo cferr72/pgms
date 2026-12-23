@@ -110,7 +110,7 @@ func MaintCommands(d Deps) []*spec.Command {
 	})
 }
 
-// backupCommands is maint backup, backup-history and restore.
+// backupCommands is maint backup, backup-globals, backup-history and restore.
 func backupCommands(d Deps) []*spec.Command {
 	database := func(help string) []spec.Arg {
 		return []spec.Arg{{Name: "database", Help: help, Required: true}}
@@ -130,7 +130,7 @@ func backupCommands(d Deps) []*spec.Command {
 				"--init --confirm <database> (without --confirm: exit 7); the directory format takes a folder that " +
 				"is absent or empty. Needs --allow admin, and pg_dump of the server's major version or newer " +
 				"(exit 11). --dry-run prints the command. The backup is added to the backup history. The " +
-				"cluster's roles and tablespaces are not in it (pg_dumpall, the TUI's).",
+				"cluster's roles and tablespaces are not in it (maint backup-globals).",
 			Args: database("Database to back up, its name exact"),
 			Options: slices.Concat(ConnectOptions(), writeOptions(), []spec.Option{
 				{Name: optTo, Type: spec.TypeString, Help: "File, or folder for --format directory, to write"},
@@ -155,10 +155,11 @@ func backupCommands(d Deps) []*spec.Command {
 				"pgms maint backup sales --format directory --jobs 4 --to sales_dir -p dev --allow admin",
 			},
 		},
+		globalsCommand(d),
 		{
 			Path:    []string{"maint", "backup-history"},
 			Summary: "List the backups pgms ran of this cluster's databases",
-			Description: "PostgreSQL records no backup: this is the history the TUI and maint backup write on this " +
+			Description: "PostgreSQL records no backup: this is the history the TUI, maint backup and maint backup-globals write on this " +
 				"machine, for the cluster connected to, newest first. A backup taken by anything else, or from " +
 				"another machine, is not in it; exists is false for a file since moved or deleted. --all includes " +
 				"the cluster's globals (database NULL). --last keeps one row per database, NULL with a warning when " +

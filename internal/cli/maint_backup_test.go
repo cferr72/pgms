@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,6 +40,14 @@ func runDumpTool(t *testing.T, ran *[]string, argv ...string) (int, map[string]a
 		name string, o dump.DumpOptions) (*dump.DumpResult, error) {
 		*ran = append(*ran, "dump "+name)
 		return &dump.DumpResult{Bytes: 4}, os.WriteFile(o.Path, []byte("dump"), 0o600)
+	}
+	d.Tools.Globals = func(_ *dump.Client, _ context.Context, _ pgmo.ConnectionOptions, _ pgmo.ServerVersion,
+		o dump.GlobalsOptions) (*dump.DumpResult, error) {
+		if !o.NoRolePasswords {
+			return nil, errors.New("pg_dumpall: error: permission denied for table pg_authid")
+		}
+		*ran = append(*ran, "globals")
+		return &dump.DumpResult{Bytes: 7}, os.WriteFile(o.Path, []byte("globals"), 0o600)
 	}
 	d.Tools.List = func(_ *dump.Client, _ context.Context, path string) (*dump.Archive, error) {
 		return &dump.Archive{Path: path, Database: "app", Entries: make([]dump.TOCEntry, 2)}, nil
@@ -102,6 +111,35 @@ func TestMaintBackupAndHistory(t *testing.T) {
 		if rows := contextSet(t, env, "backups"); len(rows) != c.rows {
 			t.Errorf("%q: %d rows, want %d", c.argv, len(rows), c.rows)
 		}
+	}
+}
+
+func TestMaintBackupGlobals(t *testing.T) {
+	useHistory(t)
+	file := filepath.Join(t.TempDir(), "globals.sql")
+	const noPasswords = "--no-role-passwords"
+	for _, c := range []struct {
+		argv []string
+		exit int
+		ran  []string
+	}{
+		{[]string{noPasswords, "--to", file}, 7, nil},
+		{[]string{noPasswords, "--to", file, "--allow", "admin", "--contents", "tablespaces"}, 2, nil},
+		{[]string{noPasswords, "--to", file, "--allow", "admin", "--dry-run"}, 0, nil},
+		{[]string{"--to", file, "--allow", "admin"}, 9, nil}, // the hashes are a superuser's
+		{[]string{noPasswords, "--to", file, "--allow", "admin", "--contents", "roles"}, 0, []string{"globals"}},
+		{[]string{noPasswords, "--to", file, "--allow", "admin"}, 2, nil}, // the file now exists
+	} {
+		var ran []string
+		exit, env := runDumpTool(t, &ran, append([]string{"backup-globals"}, c.argv...)...)
+		if exit != c.exit || !slices.Equal(ran, c.ran) {
+			t.Errorf("%q: exit %d, ran %q; want %d, %q\n%v", c.argv, exit, ran, c.exit, c.ran, env["errors"])
+		}
+	}
+	var ran []string
+	_, env := runDumpTool(t, &ran, "backup-history", "--all")
+	if rows := contextSet(t, env, "backups"); len(rows) != 1 || rows[0][0] != nil || rows[0][1] != "globals" || rows[0][3] != "roles only" {
+		t.Errorf("history %v", rows)
 	}
 }
 

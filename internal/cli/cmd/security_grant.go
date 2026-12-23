@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/radix29/pgmo"
@@ -27,6 +28,7 @@ const (
 	optFrom            = "from"
 	optWithGrantOption = "with-grant-option"
 	optGrantOptionOnly = "grant-option-only"
+	optForRole         = "for-role"
 )
 
 // The --on classes that are not object kinds: what is left of "::", in lower
@@ -61,7 +63,9 @@ var columnPrivileges = []pgmo.Privilege{pgmo.PrivilegeSelect, pgmo.PrivilegeInse
 
 const onHelp = "What the privilege is on: an object, <schema.name> or f(int, text), or <class>::<name> — TABLE, SEQUENCE, " +
 	"FUNCTION, PROCEDURE, ROUTINE, TYPE, DOMAIN, SCHEMA, DATABASE (alone: the connection's), TABLESPACE, LANGUAGE, " +
-	"FOREIGN DATA WRAPPER, FOREIGN SERVER"
+	"FOREIGN DATA WRAPPER, FOREIGN SERVER, PARAMETER, LARGE OBJECT (its OID); ALL TABLES|SEQUENCES|FUNCTIONS|PROCEDURES|ROUTINES " +
+	"IN SCHEMA::<schema>; or, for objects not created yet, 'DEFAULT TABLES|SEQUENCES|FUNCTIONS|TYPES|SCHEMAS|LARGE OBJECTS', " +
+	"the first four also IN SCHEMA::<schema>"
 
 func grantCommands(d Deps) []*spec.Command {
 	args := []spec.Arg{{Name: "privilege", Required: true, Repeat: true,
@@ -71,16 +75,21 @@ func grantCommands(d Deps) []*spec.Command {
 			{Name: optOn, Type: spec.TypeString, Help: onHelp},
 			{Name: roleOpt, Type: spec.TypeString, Help: roleHelp + ", exactly as stored; PUBLIC is every role"},
 			{Name: optColumns, Type: spec.TypeString, Help: "Only these columns of a table or view, comma-separated"},
+			{Name: optForRole, Type: spec.TypeString,
+				Help: "With --on DEFAULT …: the role creating the objects, exactly as stored; default the connected role"},
 		}, own)
 	}
 	const shared = " --on names the object: a bare name is a table, view, sequence, routine, type or domain of the " +
 		"connection's database (-d), looked up across schemas when it names none and folded as an identifier; a class " +
 		"before :: picks the kind (TABLE takes views too, FUNCTION aggregates), and is how a schema, database, " +
-		"tablespace, language, foreign-data wrapper or foreign server is named. DATABASE:: and TABLESPACE:: take any of " +
-		"the cluster's. The object and the role are read first: either missing is exit 8. A privilege the object does " +
+		"tablespace, language, foreign-data wrapper, foreign server, parameter or large object is named. DATABASE:: and " +
+		"TABLESPACE:: take any of the cluster's. 'ALL TABLES IN SCHEMA::sales' is every table and view the schema holds " +
+		"now; 'DEFAULT TABLES IN SCHEMA::sales' those that --for-role (default the connected role) will create there, " +
+		"'DEFAULT TABLES' anywhere in the database (ALTER DEFAULT PRIVILEGES): existing objects keep what they have. The object and the role are read first: either missing is exit 8. A privilege the object does " +
 		"not take is exit 2, the hint listing those it does; MAINTAIN needs 17 (exit 11). Several privileges are one " +
-		"statement: all or none. Record: verb, permission, class, object, owner, columns, principal, principalType, " +
-		"modifier. Set permissions: the role's own entries on the object, its columns included — after the change, or " +
+		"statement: all or none. Record: verb, permission, class, object, objectCount (ALL … IN SCHEMA), owner, columns, " +
+		"principal, principalType, modifier. Set permissions: the role's own entries on the object, its columns " +
+		"included (with ALL … IN SCHEMA one row per object, columns left out) — after the change, or " +
 		"with --dry-run as they stand. A change the set does not show is a warning, and so is one that changes " +
 		"nothing. Needs --allow admin, and to own the object or hold the privilege WITH GRANT OPTION; without: exit 9."
 	return []*spec.Command{
@@ -99,6 +108,8 @@ func grantCommands(d Deps) []*spec.Command {
 				"pgms security grant USAGE --on SCHEMA::sales --to app_reader -p dev --allow admin",
 				"pgms security grant SELECT,UPDATE --on sales.orders --columns status,note --to app -p dev --allow admin",
 				"pgms security grant EXECUTE --on 'sales.total(int)' --to app -p dev --allow admin",
+				"pgms security grant SELECT --on 'ALL TABLES IN SCHEMA::sales' --to app_reader -p dev --allow admin",
+				"pgms security grant SELECT --on 'DEFAULT TABLES IN SCHEMA::sales' --for-role owner --to app_reader -p dev --allow admin",
 			},
 		},
 		{
@@ -121,44 +132,53 @@ func grantCommands(d Deps) []*spec.Command {
 			Examples: []string{
 				"pgms security revoke SELECT --on sales.orders --from app_reader -p dev --allow admin --dry-run",
 				"pgms security revoke CONNECT --on DATABASE::sales --from PUBLIC -p dev --allow admin",
+				"pgms security revoke EXECUTE --on 'DEFAULT FUNCTIONS' --from PUBLIC -p dev --allow admin --dry-run",
 			},
 		},
 	}
 }
 
 // onSpec is --on split before connecting: its class, in lower case, and the
-// name after "::", unparsed ("" for a bare DATABASE).
-type onSpec struct{ class, name string }
+// name after "::", unparsed ("" for a bare DATABASE, or a DEFAULT class
+// without IN SCHEMA). forRole is --for-role, "" when not given.
+type onSpec struct{ class, name, forRole string }
 
 // parseOn splits --on's value. A known class before "::" picks the kind, its
-// ASCII case ignored; a bare DATABASE is the connection's; anything else is
-// an object's name.
+// ASCII case ignored; a bare DATABASE is the connection's, a bare DEFAULT
+// class the database's; anything else is an object's name.
 func parseOn(s string) (onSpec, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return onSpec{}, usageError("--on is required", onHelp+".")
 	}
 	if before, name, ok := strings.Cut(s, "::"); ok && !strings.ContainsAny(before, `".(`) {
-		class := strings.Join(strings.Fields(sqltext.LowerASCII(before)), " ")
+		class := onClass(before)
 		_, known := onObjectKinds[class]
+		_, allIn := onAllIn[class]
+		_, inSchema, isDefault := defaultOf(class)
 		switch class {
-		case onDatabase, onSchema, onTablespace, onLanguage, onWrapper, onForeignServer:
+		case onDatabase, onSchema, onTablespace, onLanguage, onWrapper, onForeignServer, onParameter, onLargeObject:
 			known = true
 		}
+		known = known || allIn || isDefault && inSchema
 		if !known {
 			return onSpec{}, usageError(fmt.Sprintf("--on %s: unknown class %q", s, strings.TrimSpace(before)),
-				onHelp+". Parameters, large objects and ALL TABLES IN SCHEMA are out of reach here: use query run.")
+				onHelp+".")
 		}
 		if name = strings.TrimSpace(name); name == "" {
 			return onSpec{}, usageError(fmt.Sprintf("--on %s: no name after ::", s), onHelp+".")
 		}
-		return onSpec{class, name}, nil
+		return onSpec{class: class, name: name}, nil
 	}
-	if sqltext.LowerASCII(s) == onDatabase {
-		return onSpec{class: onDatabase}, nil
+	class := onClass(s)
+	if _, inSchema, ok := defaultOf(class); ok && !inSchema || class == onDatabase {
+		return onSpec{class: class}, nil
 	}
-	return onSpec{onObject, s}, nil
+	return onSpec{class: onObject, name: s}, nil
 }
+
+// onClass is an --on class as written, in lower case, its spaces collapsed.
+func onClass(s string) string { return strings.Join(strings.Fields(sqltext.LowerASCII(s)), " ") }
 
 // parsePrivileges is the privilege argument's words as names: joined, split
 // at commas, each in upper case with its spaces collapsed, duplicates
@@ -214,6 +234,14 @@ func newPrivilegeRequest(inv *spec.Invocation, action pgmo.PrivilegeAction) (pri
 	if req.on, err = parseOn(on); err != nil {
 		return req, err
 	}
+	if inv.Given[optForRole] {
+		if _, _, ok := defaultOf(req.on.class); !ok {
+			return req, usageError("--for-role is for --on DEFAULT …", "Leave --for-role out: an object that exists is granted on whoever created it.")
+		}
+		if req.on.forRole = inv.Values[optForRole].(string); req.on.forRole == "" {
+			return req, usageError("--for-role: empty role name", "Name the role that will create the objects.")
+		}
+	}
 	roleOpt, grantOpt := optTo, optWithGrantOption
 	if action == pgmo.ActionRevoke {
 		roleOpt, grantOpt = optFrom, optGrantOptionOnly
@@ -236,9 +264,9 @@ func newPrivilegeRequest(inv *spec.Invocation, action pgmo.PrivilegeAction) (pri
 }
 
 // aclEntry is one privilege an object's ACL grants, or with column one of
-// its columns'.
+// its columns'. object is set only on a target of several (ALL … IN SCHEMA).
 type aclEntry struct {
-	column string
+	object, column string
 	pgmo.PrivilegeGrant
 }
 
@@ -250,7 +278,18 @@ type grantTarget struct {
 	identity string // the object as SQL names it
 	owner    string
 	entries  []aclEntry
+	index    map[heldKey][]aclEntry // of entries: held's
 	columns  []*pgmo.Column
+
+	// objects are the objects of ALL … IN SCHEMA, nil for any other target.
+	objects []string
+	// defaults is set for default privileges: what apply alters. wide is
+	// then, for a schema's, the database-wide ones they add to.
+	defaults *pgmo.DefaultPrivilegeScope
+	wide     *grantTarget
+	// setContext is a parameter's context; notes are warnings of the read.
+	setContext pgmo.SettingContext
+	notes      []string
 }
 
 // grantReader reads a grantTarget: once to resolve --on, and again after the
@@ -277,12 +316,23 @@ func resolveGrantTarget(ctx context.Context, srv *pgmo.Server, on onSpec) (grant
 	if kinds, ok := onObjectKinds[on.class]; ok {
 		return resolveGrantObject(ctx, dbase, on, kinds)
 	}
-	name := srv.CurrentDatabase()
+	switch on.class {
+	case onParameter:
+		return parameterTarget(srv, on.name), nil
+	case onLargeObject:
+		return largeObjectTarget(dbase, on.name)
+	}
+	def, _, isDefault := defaultOf(on.class)
+	allIn, isAllIn := onAllIn[on.class]
+	name, kind := srv.CurrentDatabase(), on.class
+	if isDefault || isAllIn {
+		name, kind = "", onSchema
+	}
 	if on.name != "" {
 		parts, err := pgsql.SplitIdentifiers(on.name, '.')
 		if err != nil || len(parts) != 1 {
-			return nil, usageError(fmt.Sprintf("--on %s::%s: a %s's name is one identifier", sqltext.UpperASCII(on.class), on.name, on.class),
-				`Double-quote a name holding a dot, a space or capitals: `+sqltext.UpperASCII(on.class)+`::"A.b".`)
+			return nil, usageError(fmt.Sprintf("--on %s::%s: a %s's name is one identifier", classOf(on.class), on.name, kind),
+				`Double-quote a name holding a dot, a space or capitals: `+classOf(on.class)+`::"A.b".`)
 		}
 		name = parts[0]
 	}
@@ -292,10 +342,33 @@ func resolveGrantTarget(ctx context.Context, srv *pgmo.Server, on onSpec) (grant
 	default:
 		where = " in database " + pgsql.QuoteIdent(dbase.Name)
 	}
+	creator := on.forRole
+	if isDefault {
+		if creator != "" {
+			if _, err := namedRole(ctx, srv, creator); err != nil {
+				return nil, err
+			}
+		} else {
+			caps, err := srv.Capabilities(ctx)
+			if err != nil {
+				return nil, readError(err)
+			}
+			creator = caps.Role
+		}
+	}
 	return func(ctx context.Context) (*grantTarget, error) {
-		t, err := readNamedTarget(ctx, srv, dbase, on.class, name)
+		var t *grantTarget
+		var err error
+		switch {
+		case isAllIn:
+			t, err = allInTarget(ctx, dbase, on.class, allIn, name)
+		case isDefault:
+			t, err = defaultTarget(ctx, dbase, srv.Version(), def, name, creator, on.forRole != "")
+		default:
+			t, err = readNamedTarget(ctx, srv, dbase, on.class, name)
+		}
 		if errors.Is(err, pgmo.ErrNotFound) {
-			return nil, output.NewError(output.CodeNotFound, fmt.Sprintf("no %s %s%s", on.class, pgsql.QuoteIdent(name), where),
+			return nil, output.NewError(output.CodeNotFound, fmt.Sprintf("no %s %s%s", kind, pgsql.QuoteIdent(name), where),
 				"Check the name: unquoted, it folds to lower case. A schema, language, wrapper or foreign server is looked up in "+
 					"the connection's database (-d).")
 		}
@@ -488,19 +561,14 @@ func (d Deps) securityPrivilegeChange(action pgmo.PrivilegeAction) spec.Handler 
 			}
 		}
 		res.Fields = req.fields(t, principal, typ)
+		res.Warnings = append(res.Warnings, req.targetWarnings(t)...)
 		wanted := req.wanted(t, sc.Server.Version())
 		if req.pending(t, wanted) == nil {
-			res.Warnings = append(res.Warnings, req.noChange())
+			res.Warnings = append(res.Warnings, req.noChange(t))
 		}
-		on := t.on
-		err = applyWrite(ctx, inv, res, func(ctx context.Context) error {
-			if t.class == onDatabase || t.class == onTablespace {
-				return sc.Server.ApplyPrivileges(ctx, on, req.change)
-			}
-			return sc.Server.DatabaseRef(sc.Server.CurrentDatabase()).ApplyPrivileges(ctx, on, req.change)
-		})
+		err = applyWrite(ctx, inv, res, func(ctx context.Context) error { return t.apply(ctx, sc.Server, req.change) })
 		if err != nil {
-			return res, privilegeError(err)
+			return res, privilegeError(t, err)
 		}
 		if !dryRun(inv) {
 			if t, err = read(ctx); err != nil {
@@ -513,6 +581,7 @@ func (d Deps) securityPrivilegeChange(action pgmo.PrivilegeAction) spec.Handler 
 		}
 		if action == pgmo.ActionRevoke && !req.change.GrantOption {
 			res.Warnings = append(res.Warnings, req.stillHeld(t, wanted)...)
+			res.Warnings = append(res.Warnings, req.wideDefaults(t, wanted)...)
 		}
 		res.Sets = []output.Set{entriesSet(t, req.role)}
 		return res, nil
@@ -565,12 +634,17 @@ func (req privilegeRequest) fields(t *grantTarget, principal, typ string) []outp
 	if req.change.Cascade {
 		modifiers = append(modifiers, "CASCADE")
 	}
+	objectCount := output.Field{Key: "objectCount", Null: true}
+	if t.objects != nil {
+		objectCount = output.Field{Key: "objectCount", Value: strconv.Itoa(len(t.objects))}
+	}
 	return []output.Field{
 		{Key: "verb", Value: string(req.change.Action)},
 		{Key: "permission", Value: permission},
 		{Key: "class", Value: t.class},
 		{Key: "object", Value: t.identity},
-		{Key: "owner", Value: t.owner},
+		objectCount,
+		textField("owner", t.owner),
 		textField("columns", strings.Join(cols, ", ")),
 		{Key: "principal", Value: principal},
 		{Key: "principalType", Value: typ},
@@ -579,10 +653,10 @@ func (req privilegeRequest) fields(t *grantTarget, principal, typ string) []outp
 }
 
 // aclKey is one privilege the change is about, on a column or ("") the
-// object.
+// object; object names it on a target of several.
 type aclKey struct {
-	column    string
-	privilege pgmo.Privilege
+	object, column string
+	privilege      pgmo.Privilege
 }
 
 // wanted is every privilege the change grants or revokes on t, as t stands
@@ -596,9 +670,16 @@ func (req privilegeRequest) wanted(t *grantTarget, v pgmo.ServerVersion) []aclKe
 		if columns != nil {
 			privs = columnPrivileges
 		}
-		if v < pgmo.PostgreSQL17 {
-			privs = slices.DeleteFunc(slices.Clone(privs), func(p pgmo.Privilege) bool { return p == pgmo.PrivilegeMaintain })
+		privs = releasePrivileges(privs, v)
+	}
+	if t.objects != nil {
+		out := make([]aclKey, 0, len(privs)*len(t.objects))
+		for _, p := range privs {
+			for _, o := range t.objects {
+				out = append(out, aclKey{object: o, privilege: p})
+			}
 		}
+		return out
 	}
 	if columns == nil {
 		columns = []string{""}
@@ -606,11 +687,11 @@ func (req privilegeRequest) wanted(t *grantTarget, v pgmo.ServerVersion) []aclKe
 	var out []aclKey
 	for _, p := range privs {
 		for _, c := range columns {
-			out = append(out, aclKey{c, p})
+			out = append(out, aclKey{column: c, privilege: p})
 		}
 		if req.change.Action == pgmo.ActionRevoke && t.on.Columns == nil {
 			for _, e := range t.entries {
-				if k := (aclKey{e.column, p}); e.column != "" && e.Grantee == req.role && e.Privilege == p && !slices.Contains(out, k) {
+				if k := (aclKey{column: e.column, privilege: p}); e.column != "" && e.Grantee == req.role && e.Privilege == p && !slices.Contains(out, k) {
 					out = append(out, k)
 				}
 			}
@@ -619,11 +700,23 @@ func (req privilegeRequest) wanted(t *grantTarget, v pgmo.ServerVersion) []aclKe
 	return out
 }
 
-// held is role's entries for k on t.
+// heldKey is an entry's grantee and what it holds.
+type heldKey struct {
+	role string
+	aclKey
+}
+
+// held is role's entries for k on t, indexed on the first call: a schema's
+// objects may hold tens of thousands. The slice is t's own.
 func (t *grantTarget) held(role string, k aclKey) []aclEntry {
-	return slices.DeleteFunc(slices.Clone(t.entries), func(e aclEntry) bool {
-		return e.Grantee != role || e.column != k.column || e.Privilege != k.privilege
-	})
+	if t.index == nil {
+		t.index = make(map[heldKey][]aclEntry, len(t.entries))
+		for _, e := range t.entries {
+			hk := heldKey{e.Grantee, aclKey{e.object, e.column, e.Privilege}}
+			t.index[hk] = append(t.index[hk], e)
+		}
+	}
+	return t.index[heldKey{role, k}]
 }
 
 // pending is the wanted privileges t does not show as the change leaves
@@ -635,7 +728,7 @@ func (req privilegeRequest) pending(t *grantTarget, wanted []aclKey) []aclKey {
 		if req.change.GrantOption {
 			// The owner's grant options are implicit: its entries never
 			// show one.
-			es = slices.DeleteFunc(es, func(e aclEntry) bool {
+			es = slices.DeleteFunc(slices.Clone(es), func(e aclEntry) bool {
 				return !e.Grantable && (req.change.Action == pgmo.ActionRevoke || req.role != t.owner)
 			})
 		}
@@ -661,12 +754,19 @@ func (req privilegeRequest) option() string {
 	return ""
 }
 
-func (req privilegeRequest) noChange() string {
+func (req privilegeRequest) noChange(t *grantTarget) string {
+	if t.objects != nil && len(t.objects) == 0 {
+		return fmt.Sprintf("Schema %s holds none: the statement changes nothing. For those created later, use DEFAULT instead of ALL.", t.identity)
+	}
 	if req.change.Action == pgmo.ActionGrant {
 		return fmt.Sprintf("%s already holds all of it%s: the statement changes nothing, unless its grantor is another role.",
 			req.principal(), req.option())
 	}
-	return fmt.Sprintf("%s is granted none of it%s: the statement changes nothing.", req.principal(), req.option())
+	unless := ""
+	if t.objects != nil && t.on.Kind == pgmo.SecurableTable {
+		unless = ", but for grants on columns, which are not read here"
+	}
+	return fmt.Sprintf("%s is granted none of it%s: the statement changes nothing%s.", req.principal(), req.option(), unless)
 }
 
 // unlanded is the warning for left, what the object read back does not show.
@@ -693,7 +793,7 @@ func (req privilegeRequest) unlanded(t *grantTarget, left []aclKey) string {
 func (req privilegeRequest) stillHeld(t *grantTarget, wanted []aclKey) []string {
 	var public, table []aclKey
 	for _, k := range wanted {
-		whole := aclKey{"", k.privilege}
+		whole := aclKey{object: k.object, privilege: k.privilege}
 		if req.role != "" && (len(t.held("", k)) > 0 || len(t.held("", whole)) > 0) {
 			public = append(public, k)
 		}
@@ -713,28 +813,39 @@ func (req privilegeRequest) stillHeld(t *grantTarget, wanted []aclKey) []string 
 	return out
 }
 
-// keysText is keys as "SELECT, UPDATE (a)".
+// maxKeysShown is how many privileges a warning names: a schema's objects may
+// be thousands.
+const maxKeysShown = 10
+
+// keysText is keys as "SELECT, UPDATE (a)", or "SELECT on app.t".
 func keysText(keys []aclKey) string {
+	more := ""
+	if n := len(keys) - maxKeysShown; n > 0 {
+		keys, more = keys[:maxKeysShown], fmt.Sprintf(" and %d more", n)
+	}
 	s := make([]string, len(keys))
 	for i, k := range keys {
 		s[i] = string(k.privilege)
 		if k.column != "" {
 			s[i] += " (" + pgsql.QuoteIdent(k.column) + ")"
 		}
+		if k.object != "" {
+			s[i] += " on " + k.object
+		}
 	}
-	return strings.Join(s, ", ")
+	return strings.Join(s, ", ") + more
 }
 
 // entriesSet is role's entries on t as the permissions set: security
-// permissions' columns less the object, which the record names.
+// permissions' columns, the object NULL when the record names it.
 func entriesSet(t *grantTarget, role string) output.Set {
 	set := output.Set{Name: "permissions", Columns: []output.Column{
-		{Name: "column", Type: "text", Nullable: true}, {Name: "privilege", Type: "text"},
+		{Name: "object", Type: "text", Nullable: true}, {Name: "column", Type: "text", Nullable: true}, {Name: "privilege", Type: "text"},
 		{Name: "grantor", Type: "text", Nullable: true}, {Name: "grantable", Type: "bool"},
 	}}
 	for _, e := range t.entries {
 		if e.Grantee == role {
-			set.Rows = append(set.Rows, []*string{nonEmpty(e.column), ptr(string(e.Privilege)), nonEmpty(e.Grantor), boolCell(e.Grantable)})
+			set.Rows = append(set.Rows, []*string{nonEmpty(e.object), nonEmpty(e.column), ptr(string(e.Privilege)), nonEmpty(e.Grantor), boolCell(e.Grantable)})
 		}
 	}
 	set.TotalRowCount = len(set.Rows)
@@ -743,10 +854,14 @@ func entriesSet(t *grantTarget, role string) output.Set {
 
 // privilegeError is applyWrite's error for a GRANT or REVOKE on an object,
 // with the hint its refusals deserve.
-func privilegeError(err error) error {
+func privilegeError(t *grantTarget, err error) error {
 	e, ok := errors.AsType[*output.Error](err)
 	switch {
 	case !ok:
+	case e.Code == output.CodePermissionDenied && t.defaults != nil:
+		e.Hint = "A role's default privileges are changed by that role, by a member of it that inherits its privileges, or by a superuser."
+	case e.Code == output.CodePermissionDenied && t.on.Kind == pgmo.SecurableParameter:
+		e.Hint = "It needs a superuser, or a role holding the privilege on the parameter WITH GRANT OPTION."
 	case e.Code == output.CodePermissionDenied:
 		e.Hint = "It needs the object's owner, a member of the owner, or a role holding the privilege WITH GRANT OPTION. " +
 			"Use a role that has it, or have it granted."

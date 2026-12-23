@@ -181,6 +181,36 @@ func TestAgentContextMissingPermissions(t *testing.T) {
 	}
 }
 
+// The database rows answer for --target-database, else the connection's: an
+// owner whose privileges the role is known to lack, a CONNECT not held.
+func TestAgentContextTargetDatabase(t *testing.T) {
+	c := newContextFake()
+	secret := databaseRow("secret", false, true)
+	secret[2] = "readers" // a role app_reader is a member of
+	c.dbRows = [][]any{databaseRow("postgres", false, true), secret}
+	rows := func(argv ...string) (string, [][]any) {
+		_, env := runContext(t, c, append([]string{"agent", "context", "-p", "dev", "-o", "json"}, argv...)...)
+		return env["data"].(map[string]any)["targetDatabase"].(string), slices.DeleteFunc(contextSet(t, env, "missing_permissions"),
+			func(r []any) bool { return r[1] == "cluster" })
+	}
+	if target, got := rows(); target != "postgres" || len(got) != 0 {
+		t.Errorf("no target: %s, %v", target, got)
+	}
+	target, got := rows("--target-database", "secret")
+	if target != "secret" || len(got) != 1 || got[0][0] != "CONNECT on the database" || got[0][1] != "database secret" {
+		t.Errorf("secret: %s, %v", target, got)
+	}
+	c.unheld = true // the membership is not inherited
+	if _, got = rows("--target-database", "secret"); len(got) != 2 || got[0][0] != "ownership of the database" {
+		t.Errorf("not the owner: %v", got)
+	}
+	h := newQueryHarness(t)
+	r := runTree(t, context.Background(), newCommandTree(c.deps(t, h)), "agent", "context", "-p", "dev", "--target-database", "Secret")
+	if r.exit != 8 {
+		t.Errorf("unknown database: exit %d, want 8", r.exit)
+	}
+}
+
 // Every command missing_permissions names exists.
 func TestAgentContextNamesOnlyCommands(t *testing.T) {
 	tree := commandTree()

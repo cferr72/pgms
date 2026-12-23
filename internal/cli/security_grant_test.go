@@ -210,7 +210,7 @@ func TestSecurityGrantRefusals(t *testing.T) {
 		{"grant select --on orders" + admin, nil, 2, "PUBLIC", 0},
 		{"grant select, --on orders --to app" + admin, nil, 2, "SELECT,INSERT", 0},
 		{"grant all,select --on orders --to app" + admin, nil, 2, "ALL alone", 0},
-		{"grant select --on parameter::work_mem --to app" + admin, nil, 2, "query run", 0},
+		{"grant select --on trigger::work_mem --to app" + admin, nil, 2, "PARAMETER", 0},
 		{"grant select --on schema:: --to app" + admin, nil, 2, "", 0},
 		{"grant usage --on schema::a.b --to app" + admin, nil, 2, "Double-quote", 0},
 		{"grant select --on orders --to PUBLIC --with-grant-option" + admin, nil, 2, "Name a role", 0},

@@ -21,14 +21,12 @@ classify/run/parse`,
 top/sample/profile/count/export`, `monitor
 sessions/blocking/waits/top-queries/kill` and `security roles
 list/role-members/permissions/grant/revoke/role add-member/role remove-member`, `maint
-backup/backup-history/restore/checkdb/vacuum/update-stats/index-rebuild/index-fragmentation` and `job
+backup/backup-globals/backup-history/restore/checkdb/vacuum/update-stats/index-rebuild/index-fragmentation` and `job
 list/show/history/create/set/stop/delete`; the formats `text`, `json`,
 `jsonl`, `csv`, `tsv` and `markdown`. `profile test`, the `server`, `db`,
 `object`, `script`, `data`, `monitor`, `security`, `maint` and `job` commands, `query run`, `query parse`, the `plan` commands,
 `agent context` and `agent guide` given a connection connect; nothing else
-does. Scoped configurations'
-counterparts beyond `db set --parameter` and `agent context`'s
-`--target-database` are later work (`docs/open-threads.md`); gossms's
+does. gossms's
 `--continue-on-error`, `--statistics`,
 `plan cached`, `server memory`, `server volumes`, `db files`, `db
 log-usage`, `monitor querystore`, `monitor deadlocks`, `job start` and `security
@@ -215,7 +213,7 @@ commands.
 
 ### Agent context
 
-`pgms agent context [-p <profile>] [connection options]` connects as every
+`pgms agent context [--target-database <name>] [-p <profile>] [connection options]` connects as every
 command will and answers what an agent should know before it acts. Header
 `DATABASE` is the connection's.
 
@@ -234,6 +232,7 @@ Record:
 | `predefinedRoles` | The predefined roles whose privileges the role holds (`pg_monitor`, `pg_read_all_settings`, `pg_read_all_stats`, `pg_signal_backend`, `pg_read_server_files`, `pg_checkpoint`, `pg_stat_scan_tables`, `pg_maintain` from 17): membership inherited, so a NOINHERIT member reads as not holding it |
 | `database` | The connection's database |
 | `databasePrivileges` | Those of `CREATE`, `CONNECT`, `TEMPORARY` the role holds there |
+| `targetDatabase` | The database `missing_permissions`' database rows answer for: `--target-database`, else the connection's |
 | `defaultAllow` | `read` |
 | `maxAllow`, `maxAllowSource` | The ceiling `--allow` cannot pass, and where it comes from: `profile`, `default` (the profile sets none), or ad hoc (`admin`) |
 
@@ -246,9 +245,10 @@ Named sets:
   `create`, `temporary`, `is_template`. Every database is listed, whatever the
   role's privileges; the three privilege columns are NULL when the privileges
   were not read, or for a database created since.
-- `missing_permissions` — `permission`, `scope` (`cluster`), `commands`,
+- `missing_permissions` — `permission`, `scope` (`cluster`, or `database
+  <name>`), `commands`,
   `effect`: each privilege a command needs beyond connecting that the role
-  is known to lack. Today seven rows: `pg_read_all_settings (role)`, for
+  is known to lack. Today nine rows, seven of them the cluster's: `pg_read_all_settings (role)`, for
   `server info` (the file paths) and `server config list/get` (the
   superuser-only parameters); `pg_read_all_stats (role)`, for `db list`
   and `db info` (the size of a database the role holds no CONNECT on) and
@@ -260,8 +260,12 @@ Named sets:
   `pg_signal_backend (role)`, for `monitor kill` and `job stop`; `ADMIN OPTION on a role, or
   CREATEROLE`, for `security role add-member/remove-member` — listed when the
   role administers no other role, since the need is per role; `CREATEDB (role
-  attribute)`, for `db create` and `maint restore`.
-  A superuser holds all seven; a role whose
+  attribute)`, for `db create` and `maint restore`. Two answer for
+  `--target-database <name>` (exact; unknown: exit 8), else the connection's
+  database: `ownership of the database`, for `db set` and `db drop`, and
+  `CONNECT on the database`, for `maint backup`, `script db`, `db space` and
+  `db table-sizes`; an owner or privilege not read lists nothing.
+  A superuser holds all nine; a role whose
   capabilities were not probed lists nothing, since "not probed" is not "not
   held".
 - `profiles` — `name`, `server`, `database`, `max_allow`: the saved profiles,
@@ -674,9 +678,10 @@ second Ctrl+C kills the process.
 | `monitor kill <pid> --confirm <pid>` | admin | Record: `action`, `dryRun`, `sql` (dry run), `signalled`, `ended` (after a real terminate); set `session` (§ Monitoring) |
 | `security roles list` / `security role-members <role>` | read | § Security |
 | `security permissions <role>` | read | Record: `role`, `type`, `superuser`, `scope`, `mode`, `memberOf`; set `permissions` (§ Security) |
-| `security grant <privilege>… --on <object> --to <role>` / `security revoke <privilege>… --on <object> --from <role>` | admin | Record: `verb`, `permission`, `class`, `object`, `owner`, `columns`, `principal`, `principalType`, `modifier`, `dryRun`, `sql` (dry run); set `permissions` (§ Security) |
+| `security grant <privilege>… --on <object> --to <role>` / `security revoke <privilege>… --on <object> --from <role>` | admin | Record: `verb`, `permission`, `class`, `object`, `objectCount`, `owner`, `columns`, `principal`, `principalType`, `modifier`, `dryRun`, `sql` (dry run); set `permissions` (§ Security) |
 | `security role add-member <role> <member>` / `security role remove-member <role> <member>` | admin | Record: `role`, `member`, `memberType`, `wasMember`, `dryRun`, `sql` (dry run), `isMember` (real run); set `grants` (§ Security) |
 | `maint backup <database>` | admin | § Maintenance |
+| `maint backup-globals` | admin | § Maintenance |
 | `maint backup-history [<database>]` | read | § Maintenance |
 | `maint restore <database> --from <path>` | admin | § Maintenance |
 | `maint vacuum [<object>]` / `maint update-stats [<object>]` | ddl | § Maintenance |
@@ -1638,8 +1643,25 @@ add-member` and `role remove-member`, `admin`.
     too), `DOMAIN`, `OBJECT` (any of these), `SCHEMA`, `LANGUAGE`, `FOREIGN
     DATA WRAPPER`, `FOREIGN SERVER`, and any `DATABASE` or `TABLESPACE` of
     the cluster; `DATABASE` alone is the connection's. Names fold as
-    identifiers. Parameters, large objects and `ALL … IN SCHEMA` go through
-    `query run`.
+    identifiers.
+  - `PARAMETER::<name>` (`SET`, `ALTER SYSTEM`; any ASCII case, not folded or
+    split at dots) and `LARGE OBJECT::<oid>` name the rest. A dotted
+    parameter no library defines is granted on with a warning, as the server
+    does, and so is `SET` on one that is not a superuser's to set.
+  - `'ALL TABLES IN SCHEMA::<schema>'` — or `SEQUENCES`, `FUNCTIONS`
+    (aggregates too), `PROCEDURES`, `ROUTINES` — is every such object the
+    schema holds now, `TABLES` its views and foreign tables too.
+    `objectCount` says how many; none is a warning. Grants on columns are
+    not read.
+  - `'DEFAULT TABLES'` — or `SEQUENCES`, `FUNCTIONS` (every routine), `TYPES`,
+    `SCHEMAS`, `LARGE OBJECTS` (18; exit 11 before) — is `ALTER DEFAULT
+    PRIVILEGES`: what objects created later start with, anywhere in the
+    database, or with ` IN SCHEMA::<schema>` (not the last two) there.
+    `--for-role` is the role creating them (exact; default the connected
+    role), the record's `owner`. While nothing is set the entries are the
+    server's own default, `PUBLIC`'s `EXECUTE` on functions among them. A
+    schema's entry only adds to the database-wide one, so a `revoke` there of
+    what that gives changes nothing, warned.
   - `--to`/`--from`: a role exactly as stored, or `PUBLIC`, every role.
   - `--columns a,b` narrows to a table's or view's columns. `--with-grant-option`
     on `grant`; `--cascade` and `--grant-option-only` on `revoke`. A grant
@@ -1649,7 +1671,8 @@ add-member` and `role remove-member`, `admin`.
     before 17 exit 11; dependent grants without `--cascade` exit 5; not
     allowed to grant exit 9.
   - Set `permissions`: the role's own entries on the object and its columns
-    (`column`, `privilege`, `grantor`, `grantable`), after the change or,
+    (`object`, `column`, `privilege`, `grantor`, `grantable`; `object` is
+    NULL but with `ALL … IN SCHEMA`), after the change or,
     dry, as they stand. Warned: a change that changes nothing; a privilege
     not there after a GRANT (the server grants what it may and only warns);
     after a REVOKE, an entry of another grantor, and what the role still
@@ -1807,7 +1830,7 @@ against `query run`, whose class is its script's:
 
 ### Backup and restore
 
-`pg_dump` and `pg_restore`, run as the TUI's Back Up and Restore Database run
+`pg_dump`, `pg_restore` and `pg_dumpall`, run as the TUI's dialogs run
 them (`internal/dump`): on **this** machine, so every path is local. The
 programs are found in `client_tools_dir`, else on `PATH`; none found, or one
 older than the server, is `UNSUPPORTED` (exit 11). Passwords never reach a
@@ -1816,6 +1839,7 @@ command line. No Microsoft Entra sign-in. Gated as § Writing commands.
 | Command | Does |
 |---|---|
 | `maint backup <database> [--to <path>] [--format custom\|directory\|tar\|plain] [--contents all\|schema\|data] [--compression …] [--jobs n] [--schema\|--exclude-schema\|--table\|--exclude-table <pattern>]…` | Dumps the database |
+| `maint backup-globals [--to <path>] [--contents all\|roles\|tablespaces] [--no-role-passwords] [--no-privileges]` | Dumps the cluster's roles and tablespaces |
 | `maint backup-history [<database>\|--all] [--last] [--since <time>] [--top n]` | Reads the local backup history |
 | `maint restore <database> --from <path> [--create] [--clean] [--if-exists] [--single-transaction] [--jobs n] [--no-owner] [--no-privileges]` | Restores an archive |
 
@@ -1824,9 +1848,15 @@ command line. No Microsoft Entra sign-in. Gated as § Writing commands.
   <database>`, the one `--confirm` checked before connecting. A directory dump
   takes an absent or empty folder. Record: `database`, `to`, `format`,
   `contents`, `client`, `dryRun`, then `command` (dry run) or `sizeBytes`,
-  `start`, `finish`. Globals (`pg_dumpall`) are the TUI's only.
+  `start`, `finish`.
+- `backup-globals` writes an SQL script for `psql -f`, by default
+  `<server>_globals_<yyyymmdd_hhmmss>.sql` in the current directory; an
+  existing file is exit 2, with no `--init`. The roles' password hashes are in
+  it, which only a superuser reads: another role needs `--no-role-passwords`
+  (exit 9). Record: `to`, `contents`, `rolePasswords`, `client`, `dryRun`,
+  then as `backup`'s.
 - `backup-history`: PostgreSQL records no backup, so this is
-  `backup_history.json`, which the TUI and `maint backup` write, filtered to
+  `backup_history.json`, which the TUI, `maint backup` and `maint backup-globals` write, filtered to
   the cluster connected to. Set `backups`: `database`, `kind`, `format`,
   `contents`, `start`, `finish`, `size_bytes`, `path`, `exists`, `client`,
   `user`; `--last` is one row per database, NULL and warned when it has none.

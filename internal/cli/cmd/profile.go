@@ -38,7 +38,7 @@ type Deps struct {
 	OpenSession func(ctx context.Context, sc *db.ServerConn, database string) (Session, error)
 	// Maintain runs a maint command's statement (RunMaintenance).
 	Maintain func(ctx context.Context, srv *pgmo.Server, op maintenance.Op) (maintenance.Result, error)
-	// Tools runs pg_dump and pg_restore (ClientTools).
+	// Tools runs pg_dump, pg_restore and pg_dumpall (ClientTools).
 	Tools DumpTools
 }
 

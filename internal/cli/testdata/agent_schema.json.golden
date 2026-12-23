@@ -535,7 +535,7 @@
     {
       "path": "agent context",
       "summary": "Show what a profile reaches: server, role, database, ceiling, databases, missing privileges, profiles",
-      "description": "Connects as every command will and reports what an agent should know before it acts: the server's version, whether it is a standby and the managed service it runs on, the role privileges are checked against (current_user) with its attributes and the predefined roles whose privileges it holds, the connection's database and the role's privileges there, the default --allow and the profile's ceiling (max_allow) that caps it, every database with whether the role may connect to it, the privileges commands need that the role is known to lack (missing_permissions), and the profiles saved on this machine. A read that fails is a warning, and what it would have said is null.",
+      "description": "Connects as every command will and reports what an agent should know before it acts: the server's version, whether it is a standby and the managed service it runs on, the role privileges are checked against (current_user) with its attributes and the predefined roles whose privileges it holds, the connection's database and the role's privileges there, the default --allow and the profile's ceiling (max_allow) that caps it, every database with whether the role may connect to it, the privileges commands need that the role is known to lack (missing_permissions), and the profiles saved on this machine. The rows of the commands that act on a <database> argument (db set, db drop, maint backup) answer for --target-database, else for the connection's database: scope names it. A read that fails is a warning, and what it would have said is null.",
       "operationClass": "read",
       "arguments": [],
       "options": [
@@ -655,12 +655,23 @@
           "negation": null,
           "env": null,
           "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--target-database",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "The database a later db set, db drop or maint backup will act on, its name exact: their rows answer for it (default: the connection's)"
         }
       ],
       "examples": [
         "pgms agent context -p dev",
         "pgms agent context -p dev -o json",
-        "pgms agent context --service pg18"
+        "pgms agent context --service pg18",
+        "pgms agent context -p dev --target-database sales"
       ]
     },
     {
@@ -7996,7 +8007,7 @@
     {
       "path": "security grant",
       "summary": "Grant privileges on an object to a role",
-      "description": "GRANT <privilege> ON <object> TO <role>. A table's privilege is no use without USAGE on its schema, which is a grant of its own. --with-grant-option lets the role grant it on. --on names the object: a bare name is a table, view, sequence, routine, type or domain of the connection's database (-d), looked up across schemas when it names none and folded as an identifier; a class before :: picks the kind (TABLE takes views too, FUNCTION aggregates), and is how a schema, database, tablespace, language, foreign-data wrapper or foreign server is named. DATABASE:: and TABLESPACE:: take any of the cluster's. The object and the role are read first: either missing is exit 8. A privilege the object does not take is exit 2, the hint listing those it does; MAINTAIN needs 17 (exit 11). Several privileges are one statement: all or none. Record: verb, permission, class, object, owner, columns, principal, principalType, modifier. Set permissions: the role's own entries on the object, its columns included — after the change, or with --dry-run as they stand. A change the set does not show is a warning, and so is one that changes nothing. Needs --allow admin, and to own the object or hold the privilege WITH GRANT OPTION; without: exit 9.",
+      "description": "GRANT <privilege> ON <object> TO <role>. A table's privilege is no use without USAGE on its schema, which is a grant of its own. --with-grant-option lets the role grant it on. --on names the object: a bare name is a table, view, sequence, routine, type or domain of the connection's database (-d), looked up across schemas when it names none and folded as an identifier; a class before :: picks the kind (TABLE takes views too, FUNCTION aggregates), and is how a schema, database, tablespace, language, foreign-data wrapper, foreign server, parameter or large object is named. DATABASE:: and TABLESPACE:: take any of the cluster's. 'ALL TABLES IN SCHEMA::sales' is every table and view the schema holds now; 'DEFAULT TABLES IN SCHEMA::sales' those that --for-role (default the connected role) will create there, 'DEFAULT TABLES' anywhere in the database (ALTER DEFAULT PRIVILEGES): existing objects keep what they have. The object and the role are read first: either missing is exit 8. A privilege the object does not take is exit 2, the hint listing those it does; MAINTAIN needs 17 (exit 11). Several privileges are one statement: all or none. Record: verb, permission, class, object, objectCount (ALL … IN SCHEMA), owner, columns, principal, principalType, modifier. Set permissions: the role's own entries on the object, its columns included (with ALL … IN SCHEMA one row per object, columns left out) — after the change, or with --dry-run as they stand. A change the set does not show is a warning, and so is one that changes nothing. Needs --allow admin, and to own the object or hold the privilege WITH GRANT OPTION; without: exit 9.",
       "operationClass": "admin",
       "arguments": [
         {
@@ -8158,7 +8169,7 @@
           "default": null,
           "negation": null,
           "env": null,
-          "help": "What the privilege is on: an object, <schema.name> or f(int, text), or <class>::<name> — TABLE, SEQUENCE, FUNCTION, PROCEDURE, ROUTINE, TYPE, DOMAIN, SCHEMA, DATABASE (alone: the connection's), TABLESPACE, LANGUAGE, FOREIGN DATA WRAPPER, FOREIGN SERVER"
+          "help": "What the privilege is on: an object, <schema.name> or f(int, text), or <class>::<name> — TABLE, SEQUENCE, FUNCTION, PROCEDURE, ROUTINE, TYPE, DOMAIN, SCHEMA, DATABASE (alone: the connection's), TABLESPACE, LANGUAGE, FOREIGN DATA WRAPPER, FOREIGN SERVER, PARAMETER, LARGE OBJECT (its OID); ALL TABLES|SEQUENCES|FUNCTIONS|PROCEDURES|ROUTINES IN SCHEMA::<schema>; or, for objects not created yet, 'DEFAULT TABLES|SEQUENCES|FUNCTIONS|TYPES|SCHEMAS|LARGE OBJECTS', the first four also IN SCHEMA::<schema>"
         },
         {
           "name": "--to",
@@ -8181,6 +8192,16 @@
           "help": "Only these columns of a table or view, comma-separated"
         },
         {
+          "name": "--for-role",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "With --on DEFAULT …: the role creating the objects, exactly as stored; default the connected role"
+        },
+        {
           "name": "--with-grant-option",
           "short": null,
           "type": "bool",
@@ -8195,13 +8216,15 @@
         "pgms security grant SELECT --on sales.orders --to app_reader -p dev --allow admin --dry-run",
         "pgms security grant USAGE --on SCHEMA::sales --to app_reader -p dev --allow admin",
         "pgms security grant SELECT,UPDATE --on sales.orders --columns status,note --to app -p dev --allow admin",
-        "pgms security grant EXECUTE --on 'sales.total(int)' --to app -p dev --allow admin"
+        "pgms security grant EXECUTE --on 'sales.total(int)' --to app -p dev --allow admin",
+        "pgms security grant SELECT --on 'ALL TABLES IN SCHEMA::sales' --to app_reader -p dev --allow admin",
+        "pgms security grant SELECT --on 'DEFAULT TABLES IN SCHEMA::sales' --for-role owner --to app_reader -p dev --allow admin"
       ]
     },
     {
       "path": "security revoke",
       "summary": "Revoke privileges on an object from a role",
-      "description": "REVOKE <privilege> ON <object> FROM <role>. It takes back the role's own grant only: what the role holds through PUBLIC or, for a column, on the whole table stays, and is a warning; what it holds through its roles is not looked at (security permissions). It also takes back only what the object's owner granted (or the connected role, when it is not the owner): an entry of another grantor stays, a warning naming it. --cascade also revokes what the role granted on through its grant option; without it the server refuses while such a grant exists (exit 5). --grant-option-only keeps the privilege and takes back only the right to grant it on. --on names the object: a bare name is a table, view, sequence, routine, type or domain of the connection's database (-d), looked up across schemas when it names none and folded as an identifier; a class before :: picks the kind (TABLE takes views too, FUNCTION aggregates), and is how a schema, database, tablespace, language, foreign-data wrapper or foreign server is named. DATABASE:: and TABLESPACE:: take any of the cluster's. The object and the role are read first: either missing is exit 8. A privilege the object does not take is exit 2, the hint listing those it does; MAINTAIN needs 17 (exit 11). Several privileges are one statement: all or none. Record: verb, permission, class, object, owner, columns, principal, principalType, modifier. Set permissions: the role's own entries on the object, its columns included — after the change, or with --dry-run as they stand. A change the set does not show is a warning, and so is one that changes nothing. Needs --allow admin, and to own the object or hold the privilege WITH GRANT OPTION; without: exit 9.",
+      "description": "REVOKE <privilege> ON <object> FROM <role>. It takes back the role's own grant only: what the role holds through PUBLIC or, for a column, on the whole table stays, and is a warning; what it holds through its roles is not looked at (security permissions). It also takes back only what the object's owner granted (or the connected role, when it is not the owner): an entry of another grantor stays, a warning naming it. --cascade also revokes what the role granted on through its grant option; without it the server refuses while such a grant exists (exit 5). --grant-option-only keeps the privilege and takes back only the right to grant it on. --on names the object: a bare name is a table, view, sequence, routine, type or domain of the connection's database (-d), looked up across schemas when it names none and folded as an identifier; a class before :: picks the kind (TABLE takes views too, FUNCTION aggregates), and is how a schema, database, tablespace, language, foreign-data wrapper, foreign server, parameter or large object is named. DATABASE:: and TABLESPACE:: take any of the cluster's. 'ALL TABLES IN SCHEMA::sales' is every table and view the schema holds now; 'DEFAULT TABLES IN SCHEMA::sales' those that --for-role (default the connected role) will create there, 'DEFAULT TABLES' anywhere in the database (ALTER DEFAULT PRIVILEGES): existing objects keep what they have. The object and the role are read first: either missing is exit 8. A privilege the object does not take is exit 2, the hint listing those it does; MAINTAIN needs 17 (exit 11). Several privileges are one statement: all or none. Record: verb, permission, class, object, objectCount (ALL … IN SCHEMA), owner, columns, principal, principalType, modifier. Set permissions: the role's own entries on the object, its columns included (with ALL … IN SCHEMA one row per object, columns left out) — after the change, or with --dry-run as they stand. A change the set does not show is a warning, and so is one that changes nothing. Needs --allow admin, and to own the object or hold the privilege WITH GRANT OPTION; without: exit 9.",
       "operationClass": "admin",
       "arguments": [
         {
@@ -8363,7 +8386,7 @@
           "default": null,
           "negation": null,
           "env": null,
-          "help": "What the privilege is on: an object, <schema.name> or f(int, text), or <class>::<name> — TABLE, SEQUENCE, FUNCTION, PROCEDURE, ROUTINE, TYPE, DOMAIN, SCHEMA, DATABASE (alone: the connection's), TABLESPACE, LANGUAGE, FOREIGN DATA WRAPPER, FOREIGN SERVER"
+          "help": "What the privilege is on: an object, <schema.name> or f(int, text), or <class>::<name> — TABLE, SEQUENCE, FUNCTION, PROCEDURE, ROUTINE, TYPE, DOMAIN, SCHEMA, DATABASE (alone: the connection's), TABLESPACE, LANGUAGE, FOREIGN DATA WRAPPER, FOREIGN SERVER, PARAMETER, LARGE OBJECT (its OID); ALL TABLES|SEQUENCES|FUNCTIONS|PROCEDURES|ROUTINES IN SCHEMA::<schema>; or, for objects not created yet, 'DEFAULT TABLES|SEQUENCES|FUNCTIONS|TYPES|SCHEMAS|LARGE OBJECTS', the first four also IN SCHEMA::<schema>"
         },
         {
           "name": "--from",
@@ -8384,6 +8407,16 @@
           "negation": null,
           "env": null,
           "help": "Only these columns of a table or view, comma-separated"
+        },
+        {
+          "name": "--for-role",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "With --on DEFAULT …: the role creating the objects, exactly as stored; default the connected role"
         },
         {
           "name": "--cascade",
@@ -8408,7 +8441,8 @@
       ],
       "examples": [
         "pgms security revoke SELECT --on sales.orders --from app_reader -p dev --allow admin --dry-run",
-        "pgms security revoke CONNECT --on DATABASE::sales --from PUBLIC -p dev --allow admin"
+        "pgms security revoke CONNECT --on DATABASE::sales --from PUBLIC -p dev --allow admin",
+        "pgms security revoke EXECUTE --on 'DEFAULT FUNCTIONS' --from PUBLIC -p dev --allow admin --dry-run"
       ]
     },
     {
@@ -8829,7 +8863,7 @@
     {
       "path": "maint backup",
       "summary": "Back up a database with pg_dump to a file on this machine",
-      "description": "pg_dump of <database>, written on the machine pgms runs on (not the server's), through a staging file renamed over the destination once the dump succeeds. Without --to the file is <database>_<yyyymmdd_hhmmss> in the current directory. An existing file is refused (exit 2) unless --init --confirm <database> (without --confirm: exit 7); the directory format takes a folder that is absent or empty. Needs --allow admin, and pg_dump of the server's major version or newer (exit 11). --dry-run prints the command. The backup is added to the backup history. The cluster's roles and tablespaces are not in it (pg_dumpall, the TUI's).",
+      "description": "pg_dump of <database>, written on the machine pgms runs on (not the server's), through a staging file renamed over the destination once the dump succeeds. Without --to the file is <database>_<yyyymmdd_hhmmss> in the current directory. An existing file is refused (exit 2) unless --init --confirm <database> (without --confirm: exit 7); the directory format takes a folder that is absent or empty. Needs --allow admin, and pg_dump of the server's major version or newer (exit 11). --dry-run prints the command. The backup is added to the backup history. The cluster's roles and tablespaces are not in it (maint backup-globals).",
       "operationClass": "admin",
       "arguments": [
         {
@@ -9115,9 +9149,208 @@
       ]
     },
     {
+      "path": "maint backup-globals",
+      "summary": "Back up the cluster's roles and tablespaces with pg_dumpall to an SQL script on this machine",
+      "description": "pg_dumpall --globals-only: the roles, their memberships and settings, the tablespaces and the privileges on parameters, which maint backup leaves out and a restore into a new cluster needs first. Written on the machine pgms runs on, through a staging file. Without --to the file is <server>_globals_<yyyymmdd_hhmmss>.sql in the current directory; an existing file is refused (exit 2). The script holds the roles' password hashes, which only a superuser can read: another role adds --no-role-passwords (without: exit 9). Run it with psql -f. Needs --allow admin, and pg_dumpall of the server's major version or newer (exit 11). --dry-run prints the command. The backup is added to the backup history (maint backup-history --all, kind globals).",
+      "operationClass": "admin",
+      "arguments": [],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--allow",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "read",
+            "write",
+            "ddl",
+            "admin"
+          ],
+          "default": "read",
+          "negation": null,
+          "env": null,
+          "help": "Highest operation class the command may reach; the profile's ceiling (max_allow) caps it"
+        },
+        {
+          "name": "--dry-run",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-dry-run",
+          "env": null,
+          "help": "Read what the change needs and print the SQL it would run, without running it"
+        },
+        {
+          "name": "--to",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "File to write"
+        },
+        {
+          "name": "--contents",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "all",
+            "roles",
+            "tablespaces"
+          ],
+          "default": "all",
+          "negation": null,
+          "env": null,
+          "help": "Roles and tablespaces, or one of them"
+        },
+        {
+          "name": "--no-role-passwords",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-no-role-passwords",
+          "env": null,
+          "help": "Leave the password hashes out"
+        },
+        {
+          "name": "--no-privileges",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-no-privileges",
+          "env": null,
+          "help": "Leave GRANT and REVOKE out (tablespaces, parameters)"
+        }
+      ],
+      "examples": [
+        "pgms maint backup-globals -p dev --allow admin --dry-run",
+        "pgms maint backup-globals --to globals.sql --no-role-passwords -p dev --allow admin"
+      ]
+    },
+    {
       "path": "maint backup-history",
       "summary": "List the backups pgms ran of this cluster's databases",
-      "description": "PostgreSQL records no backup: this is the history the TUI and maint backup write on this machine, for the cluster connected to, newest first. A backup taken by anything else, or from another machine, is not in it; exists is false for a file since moved or deleted. --all includes the cluster's globals (database NULL). --last keeps one row per database, NULL with a warning when the history holds none.",
+      "description": "PostgreSQL records no backup: this is the history the TUI, maint backup and maint backup-globals write on this machine, for the cluster connected to, newest first. A backup taken by anything else, or from another machine, is not in it; exists is false for a file since moved or deleted. --all includes the cluster's globals (database NULL). --last keeps one row per database, NULL with a warning when the history holds none.",
       "operationClass": "read",
       "arguments": [
         {

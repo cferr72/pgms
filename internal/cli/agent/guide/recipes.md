@@ -171,6 +171,8 @@ them, with the user's approval, `--allow admin` and `--dry-run` first:
 `security role add-member` and `remove-member` for a membership, `security
 grant SELECT --on sales.orders --to report_reader` and `revoke` for a
 privilege — a table also needs USAGE on its schema (`--on SCHEMA::sales`).
+`--on 'ALL TABLES IN SCHEMA::sales'` covers those that exist, `--on 'DEFAULT
+TABLES IN SCHEMA::sales' --for-role owner` those that role creates later.
 Read the warnings: a REVOKE succeeds even when PUBLIC or another grantor's
 grant leaves the role its privilege.
 
