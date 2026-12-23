@@ -57,8 +57,8 @@ func jobWriteCommands(d Deps) []*spec.Command {
 			Summary: "Change a job's schedule, command, database or user, or switch it on or off",
 			Description: "One cron.alter_job call with every property given, at least one (exit 2). Needs --allow admin and " +
 				"EXECUTE on cron.alter_job, which PUBLIC lacks (exit 9); --job-user naming another user, a superuser. " +
-				"--no-active keeps the job but stops it running, --active starts it again. A run under way is not " +
-				"touched. pg_cron has no rename. --dry-run prints the statement and a planned_change set (option, " +
+				"--no-active keeps the job but stops it running, --active starts it again; pg_cron cancels a run under " +
+				"way when the job is switched off (job delete), and no other change touches it. pg_cron has no rename. --dry-run prints the statement and a planned_change set (option, " +
 				"current, new); otherwise the change set holds before, requested and after. " + jobReadNeeds,
 			Args: job,
 			Options: slices.Concat(ConnectOptions(), writeOptions(), []spec.Option{
@@ -78,7 +78,7 @@ func jobWriteCommands(d Deps) []*spec.Command {
 		{
 			Path:    []string{"job", "stop"},
 			Summary: "Cancel a job's run under way; the job stays scheduled",
-			Description: "pg_cancel_backend on the process of each run cron.job_run_details shows unfinished: its " +
+			Description: "pg_cancel_backend on the process of each run under way: its " +
 				"statement fails, and pg_cron records the run failed. Needs --allow admin, and the job's user's " +
 				"privileges or " + signalBackend + " (a superuser's job, a superuser; exit 9). A job that is not " +
 				"running is exit 0 with stopped false and a warning. The job itself is unchanged: an active one runs " +
@@ -98,7 +98,8 @@ func jobWriteCommands(d Deps) []*spec.Command {
 			Summary: "Unschedule a job, deleting it",
 			Description: "cron.unschedule. Needs --allow admin and --confirm with the job exactly as given (missing or " +
 				"different: exit 7, before connecting). The record is the job as it was, to make it again from. Its " +
-				"runs stay in cron.job_run_details, and one under way goes on (warned). " + jobReadNeeds,
+				"runs stay in cron.job_run_details, and one under way is cancelled (warned): a background worker is ended, a " +
+				"libpq connection (cron.use_background_workers off) only closed, so its command may run to its end. " + jobReadNeeds,
 			Args: job,
 			Options: slices.Concat(ConnectOptions(), writeOptions(), []spec.Option{
 				{Name: optConfirm, Type: spec.TypeString, Help: "The job again, exactly as given: accepts the deletion"},
@@ -172,6 +173,20 @@ func checkJobTarget(ctx context.Context, srv *pgmo.Server, ch pgmo.CronJobChange
 func executeDenied(function string) error {
 	return output.NewError(output.CodePermissionDenied, "the role has no EXECUTE on "+function,
 		"A superuser grants it (PUBLIC has none), or use a role that has it.")
+}
+
+// cancelledRun says what pg_cron does to the run under way of a job deleted or
+// switched off, recorded failed either way: it depends on how it runs jobs.
+func cancelledRun(c *pgmo.Cron) string {
+	const ended = "Its process is ended and its open transaction rolled back."
+	const closed = "only its connection is closed, so its command may run to its end on the server: job stop first cancels that."
+	switch {
+	case !c.SettingsVisible:
+		return ended + " With cron.use_background_workers off " + closed
+	case c.UseBackgroundWorkers:
+		return ended
+	}
+	return "Here " + closed
 }
 
 // --- job create -------------------------------------------------------------
@@ -280,6 +295,12 @@ func (d Deps) jobSet(ctx context.Context, inv *spec.Invocation) (*output.Result,
 	if ch.Active != nil {
 		active = boolCell(*ch.Active)
 	}
+	running := false
+	if ch.Active != nil && !*ch.Active {
+		if running, err = runUnderWay(ctx, sc.Server, c, j); err != nil {
+			return res, readError(err)
+		}
+	}
 	was := *j // Alter updates j's own fields as it succeeds.
 	res.Fields = jobFields(j)[:2]
 	werr := applyWrite(ctx, inv, res, func(ctx context.Context) error { return j.Alter(ctx, ch) })
@@ -320,8 +341,8 @@ func (d Deps) jobSet(ctx context.Context, inv *spec.Invocation) (*output.Result,
 	}
 	set.TotalRowCount = len(set.Rows)
 	res.Sets = []output.Set{set}
-	if ch.Active != nil && !*ch.Active && was.Running() {
-		res.Warnings = append(res.Warnings, "A run is under way and goes on: job stop cancels it.")
+	if running {
+		res.Warnings = append(res.Warnings, "A run was under way: pg_cron cancels it when the job is switched off. "+cancelledRun(c))
 	}
 	return res, nil
 }
@@ -331,8 +352,14 @@ func (d Deps) jobSet(ctx context.Context, inv *spec.Invocation) (*output.Result,
 // unfinished are the statuses of a run still under way.
 var unfinished = []pgmo.CronRunStatus{pgmo.CronRunStarting, pgmo.CronRunConnecting, pgmo.CronRunSending, pgmo.CronRunRunning}
 
+// cronWorker is pg_stat_activity's backend_type of a background worker
+// running a job.
+const cronWorker = "pg_cron"
+
 // runProcess reports whether r's process is still there, and still r's: the
-// pid may since be another session's.
+// pid may since be another session's. A background worker's run is recorded
+// succeeded, with an end, as each of its statements ends: it is under way
+// while the worker, started before that end, is there.
 func runProcess(ctx context.Context, srv *pgmo.Server, r *pgmo.CronJobRun) (bool, error) {
 	if r.PID == 0 {
 		return false, nil
@@ -344,7 +371,51 @@ func runProcess(ctx context.Context, srv *pgmo.Server, r *pgmo.CronJobRun) (bool
 	if err != nil {
 		return false, err
 	}
-	return s.Database == r.Database && s.Role == r.Username, nil
+	if s.Database != r.Database || s.Role != r.Username {
+		return false, nil
+	}
+	return r.Status.Running() || s.BackendType == cronWorker && s.BackendStart.Before(r.End), nil
+}
+
+// liveRuns is j's runs whose process is still there.
+func liveRuns(ctx context.Context, srv *pgmo.Server, c *pgmo.Cron, j *pgmo.CronJob) ([]*pgmo.CronJobRun, error) {
+	runs, err := c.SearchJobHistory(ctx, pgmo.CronJobHistoryFilter{JobID: j.JobID, Statuses: unfinished})
+	if err != nil {
+		return nil, err
+	}
+	if !j.Running() {
+		// The latest may have a statement left: see runProcess.
+		last, err := c.SearchJobHistory(ctx, pgmo.CronJobHistoryFilter{JobID: j.JobID, Max: 1})
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range last {
+			if !r.Status.Running() {
+				runs = append(runs, r)
+			}
+		}
+	}
+	var live []*pgmo.CronJobRun
+	for _, r := range runs {
+		ok, err := runProcess(ctx, srv, r)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			live = append(live, r)
+		}
+	}
+	return live, nil
+}
+
+// runUnderWay reports whether j is running: as pg_cron records it, or by a
+// process it left a finished status on.
+func runUnderWay(ctx context.Context, srv *pgmo.Server, c *pgmo.Cron, j *pgmo.CronJob) (bool, error) {
+	if j.Running() {
+		return true, nil
+	}
+	live, err := liveRuns(ctx, srv, c, j)
+	return len(live) > 0, err
 }
 
 func (d Deps) jobStop(ctx context.Context, inv *spec.Invocation) (*output.Result, error) {
@@ -358,19 +429,9 @@ func (d Deps) jobStop(ctx context.Context, inv *spec.Invocation) (*output.Result
 	if err != nil {
 		return res, err
 	}
-	runs, err := c.SearchJobHistory(ctx, pgmo.CronJobHistoryFilter{JobID: j.JobID, Statuses: unfinished})
+	live, err := liveRuns(ctx, sc.Server, c, j)
 	if err != nil {
 		return res, readError(err)
-	}
-	var live []*pgmo.CronJobRun
-	for _, r := range runs {
-		ok, err := runProcess(ctx, sc.Server, r)
-		if err != nil {
-			return res, readError(err)
-		}
-		if ok {
-			live = append(live, r)
-		}
 	}
 	res.Fields = jobFields(j)[:3]
 	res.Sets = []output.Set{runsSet("runs", live)}
@@ -404,7 +465,7 @@ func (d Deps) jobStop(ctx context.Context, inv *spec.Invocation) (*output.Result
 	if dryRun(inv) {
 		return res, nil
 	}
-	ended, err := waitRuns(ctx, c, j.JobID, live)
+	ended, err := waitRuns(ctx, sc.Server, c, j.JobID, live)
 	res.Sets = []output.Set{runsSet("runs", live)}
 	switch {
 	case err != nil:
@@ -425,7 +486,12 @@ func (d Deps) jobStop(ctx context.Context, inv *spec.Invocation) (*output.Result
 
 // waitRuns reads runs again into place until all have ended, for at most
 // killWait.
-func waitRuns(ctx context.Context, c *pgmo.Cron, jobID int64, runs []*pgmo.CronJobRun) (bool, error) {
+func waitRuns(ctx context.Context, srv *pgmo.Server, c *pgmo.Cron, jobID int64, runs []*pgmo.CronJobRun) (bool, error) {
+	// A run read as finished (runProcess) is recorded failed a moment after its
+	// worker has gone.
+	late := slices.ContainsFunc(runs, func(r *pgmo.CronJobRun) bool { return !r.Status.Running() })
+	const recorded = 1500 * time.Millisecond
+	var gone time.Duration // since every run has ended
 	for waited := time.Duration(0); ; waited += killPoll {
 		// The newest runs: a job on a seconds schedule may start another.
 		now, err := c.SearchJobHistory(ctx, pgmo.CronJobHistoryFilter{JobID: jobID})
@@ -439,10 +505,22 @@ func waitRuns(ctx context.Context, c *pgmo.Cron, jobID int64, runs []*pgmo.CronJ
 					runs[i] = n
 				}
 			}
-			running = running || runs[i].Status.Running()
+			on := runs[i].Status.Running()
+			if !on {
+				if on, err = runProcess(ctx, srv, runs[i]); err != nil {
+					return false, err
+				}
+			}
+			running = running || on
 		}
-		if !running || waited >= killWait {
-			return !running, nil
+		if !running {
+			failed := !slices.ContainsFunc(runs, func(r *pgmo.CronJobRun) bool { return r.Status != pgmo.CronRunFailed })
+			if !late || failed || gone >= recorded {
+				return true, nil
+			}
+			gone += killPoll
+		} else if waited >= killWait {
+			return false, nil
 		}
 		if err := sleepCtx(ctx, killPoll); err != nil {
 			return false, err
@@ -473,9 +551,13 @@ func (d Deps) jobDelete(ctx context.Context, inv *spec.Invocation) (*output.Resu
 		return res, err
 	}
 	res.Fields = jobFields(j)
-	if j.Running() {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("job %s has a run under way, which goes on without it: "+
-			"job stop first cancels it.", jobLabel(j)))
+	running, err := runUnderWay(ctx, sc.Server, c, j)
+	if err != nil {
+		return res, readError(err)
+	}
+	if running {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("job %s has a run under way: pg_cron cancels it when the job is deleted. ",
+			jobLabel(j))+cancelledRun(c))
 	}
 	if err := applyWrite(ctx, inv, res, func(ctx context.Context) error { return j.Drop(ctx) }); err != nil {
 		return res, err

@@ -11528,7 +11528,7 @@
     {
       "path": "job set",
       "summary": "Change a job's schedule, command, database or user, or switch it on or off",
-      "description": "One cron.alter_job call with every property given, at least one (exit 2). Needs --allow admin and EXECUTE on cron.alter_job, which PUBLIC lacks (exit 9); --job-user naming another user, a superuser. --no-active keeps the job but stops it running, --active starts it again. A run under way is not touched. pg_cron has no rename. --dry-run prints the statement and a planned_change set (option, current, new); otherwise the change set holds before, requested and after. The jobs are read in the database cron.database_name names, whichever -d reaches; a role that may not read that setting (pg_read_all_settings) must connect to it. No pg_cron there: exit 11; no USAGE on its schema cron: exit 9. A role sees only its own jobs and runs, a superuser every one.",
+      "description": "One cron.alter_job call with every property given, at least one (exit 2). Needs --allow admin and EXECUTE on cron.alter_job, which PUBLIC lacks (exit 9); --job-user naming another user, a superuser. --no-active keeps the job but stops it running, --active starts it again; pg_cron cancels a run under way when the job is switched off (job delete), and no other change touches it. pg_cron has no rename. --dry-run prints the statement and a planned_change set (option, current, new); otherwise the change set holds before, requested and after. The jobs are read in the database cron.database_name names, whichever -d reaches; a role that may not read that setting (pg_read_all_settings) must connect to it. No pg_cron there: exit 11; no USAGE on its schema cron: exit 9. A role sees only its own jobs and runs, a superuser every one.",
       "operationClass": "admin",
       "arguments": [
         {
@@ -11741,7 +11741,7 @@
     {
       "path": "job stop",
       "summary": "Cancel a job's run under way; the job stays scheduled",
-      "description": "pg_cancel_backend on the process of each run cron.job_run_details shows unfinished: its statement fails, and pg_cron records the run failed. Needs --allow admin, and the job's user's privileges or pg_signal_backend (a superuser's job, a superuser; exit 9). A job that is not running is exit 0 with stopped false and a warning. The job itself is unchanged: an active one runs again at its next time (job set --no-active first to prevent it). The runs are watched for up to 5 seconds: stopped false, warned, when one has not ended by then. Set runs: them as last read. The jobs are read in the database cron.database_name names, whichever -d reaches; a role that may not read that setting (pg_read_all_settings) must connect to it. No pg_cron there: exit 11; no USAGE on its schema cron: exit 9. A role sees only its own jobs and runs, a superuser every one.",
+      "description": "pg_cancel_backend on the process of each run under way: its statement fails, and pg_cron records the run failed. Needs --allow admin, and the job's user's privileges or pg_signal_backend (a superuser's job, a superuser; exit 9). A job that is not running is exit 0 with stopped false and a warning. The job itself is unchanged: an active one runs again at its next time (job set --no-active first to prevent it). The runs are watched for up to 5 seconds: stopped false, warned, when one has not ended by then. Set runs: them as last read. The jobs are read in the database cron.database_name names, whichever -d reaches; a role that may not read that setting (pg_read_all_settings) must connect to it. No pg_cron there: exit 11; no USAGE on its schema cron: exit 9. A role sees only its own jobs and runs, a superuser every one.",
       "operationClass": "admin",
       "arguments": [
         {
@@ -11904,7 +11904,7 @@
     {
       "path": "job delete",
       "summary": "Unschedule a job, deleting it",
-      "description": "cron.unschedule. Needs --allow admin and --confirm with the job exactly as given (missing or different: exit 7, before connecting). The record is the job as it was, to make it again from. Its runs stay in cron.job_run_details, and one under way goes on (warned). The jobs are read in the database cron.database_name names, whichever -d reaches; a role that may not read that setting (pg_read_all_settings) must connect to it. No pg_cron there: exit 11; no USAGE on its schema cron: exit 9. A role sees only its own jobs and runs, a superuser every one.",
+      "description": "cron.unschedule. Needs --allow admin and --confirm with the job exactly as given (missing or different: exit 7, before connecting). The record is the job as it was, to make it again from. Its runs stay in cron.job_run_details, and one under way is cancelled (warned): a background worker is ended, a libpq connection (cron.use_background_workers off) only closed, so its command may run to its end. The jobs are read in the database cron.database_name names, whichever -d reaches; a role that may not read that setting (pg_read_all_settings) must connect to it. No pg_cron there: exit 11; no USAGE on its schema cron: exit 9. A role sees only its own jobs and runs, a superuser every one.",
       "operationClass": "admin",
       "arguments": [
         {

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -18,13 +19,15 @@ import (
 
 // cronFake is a server whose pg_cron lives in database crondb.
 type cronFake struct {
-	setup  []any // Database.Cron's row
-	status string
-	pid    int32 // the running run's process, as pg_stat_activity has it
-	role   string
-	sent   []string
-	filter []any // the last history read's arguments
-	lag    int   // history reads a cancelled run still shows running in
+	setup   []any // Database.Cron's row
+	status  string
+	pid     int32 // the running run's process, as pg_stat_activity has it
+	role    string
+	sent    []string
+	filter  []any     // the last history read's arguments
+	lag     int       // history reads a cancelled run still shows running in
+	started time.Time // the process's
+	latest  string    // job 3's last status, "running" when empty
 }
 
 func newCronFake() *cronFake {
@@ -52,7 +55,7 @@ func (c *cronFake) server(t *testing.T) *pgmotest.Fake {
 	f.On("a.pid = $1", func(q pgmotest.Query) pgmotest.Result {
 		r := pgmotest.Result{Types: monSessionTypes}
 		if fmt.Sprint(q.Arg(0)) == fmt.Sprint(c.pid) {
-			r.Rows = [][]any{monSessionRow(pgmo.Session{PID: int(c.pid), Database: "sales", Role: c.role, BackendType: "pg_cron"})}
+			r.Rows = [][]any{monSessionRow(pgmo.Session{PID: int(c.pid), Database: "sales", Role: c.role, BackendType: "pg_cron", BackendStart: c.started})}
 		}
 		return r
 	})
@@ -67,7 +70,7 @@ func (c *cronFake) server(t *testing.T) *pgmotest.Fake {
 	})
 	jobs := [][]any{
 		{int64(3), "nightly", "0 3 * * *", "VACUUM", "sales", "alice", "localhost", int32(5432), true,
-			int64(41), "running", "", cronT0, nil},
+			int64(41), cmp.Or(c.latest, "running"), "", cronT0, nil},
 		{int64(4), "", "30 seconds", "SELECT 1", "crondb", "bob", "localhost", int32(5432), false,
 			int64(40), "failed", "ERROR: no", cronT0, cronT0.Add(1500 * time.Millisecond)},
 		{int64(5), "dup", "@daily", "SELECT 2", "crondb", "alice", "localhost", int32(5432), true, int64(0), "", "", nil, nil},
@@ -102,7 +105,11 @@ func (c *cronFake) server(t *testing.T) *pgmotest.Fake {
 				c.lag--
 				status = "running"
 			}
-			add(41, 3, status, "", cronT0, nil)
+			var end any
+			if status == "succeeded" {
+				end = cronT0.Add(time.Second)
+			}
+			add(41, 3, status, "", cronT0, end)
 		}
 		add(39, 3, "failed", "ERROR: disk full", cronT0.Add(-24*time.Hour), cronT0.Add(-24*time.Hour+time.Second))
 		add(38, 3, "failed", "ERROR: disk full", cronT0.Add(-48*time.Hour), cronT0.Add(-48*time.Hour+time.Second))
@@ -292,6 +299,28 @@ func TestJobStopNothingRunning(t *testing.T) {
 	}
 }
 
+// A background worker's run reads succeeded after its first statement: while
+// the worker that started before that is there, job stop cancels it.
+func TestJobStopLaterStatement(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		started time.Time
+		stopped string
+	}{
+		{"the run's worker", cronT0, "true"},
+		{"a later worker with its pid", cronT0.Add(time.Hour), "false"},
+	} {
+		c := newCronFake()
+		c.status, c.started = "succeeded", tc.started
+		c.latest = "succeeded"
+		exit, env := runJob(t, c, "stop", "3", "--allow", "admin")
+		data, _ := env["data"].(map[string]any)
+		if exit != 0 || data["stopped"] != tc.stopped || (len(c.sent) == 1) != (tc.stopped == "true") {
+			t.Errorf("%s: exit %d, sent %q, %v, %q", tc.name, exit, c.sent, data, warnings(env))
+		}
+	}
+}
+
 // A dry run's record is the job as it would be made.
 func TestJobCreateDryRunRecord(t *testing.T) {
 	_, env := runJob(t, newCronFake(), "create", "new", "--schedule", "@daily", "--command", "SELECT 1", "--inactive",
@@ -299,5 +328,35 @@ func TestJobCreateDryRunRecord(t *testing.T) {
 	data, _ := env["data"].(map[string]any)
 	if data["jobId"] != nil || data["active"] != "false" || data["jobDatabase"] != "crondb" || data["jobUser"] != "alice" {
 		t.Errorf("record %v", data)
+	}
+}
+
+// pg_cron cancels the run under way of a job deleted or switched off, and how
+// depends on cron.use_background_workers. A background worker's run reads
+// succeeded from its first statement on.
+func TestJobRemovedWhileRunning(t *testing.T) {
+	for _, argv := range [][]string{{"delete", "nightly", "--confirm", "nightly"}, {"set", "nightly", "--no-active"}} {
+		for _, tc := range []struct {
+			name, status string
+			visible      bool // the cron.* settings
+			background   bool
+			started      time.Time // the process
+			says         string    // "" for no warning
+		}{
+			{"worker", "running", true, true, cronT0, "transaction rolled back"},
+			{"worker, a later statement", "succeeded", true, true, cronT0, "transaction rolled back"},
+			{"worker, ended", "succeeded", true, true, cronT0.Add(time.Hour), ""},
+			{"libpq", "running", true, false, cronT0, "Here only its connection is closed"},
+			{"settings hidden", "running", false, false, cronT0, "rolled back. With cron.use_background_workers off only its connection"},
+		} {
+			c := newCronFake()
+			c.status, c.latest, c.started = tc.status, tc.status, tc.started
+			c.setup[2], c.setup[7] = tc.visible, tc.background
+			exit, env := runJob(t, c, slices.Concat(argv, []string{"--allow", "admin"})...)
+			w := strings.Join(warnings(env), " ")
+			if exit != 0 || !strings.Contains(w, tc.says) || strings.Contains(w, "pg_cron cancels it") != (tc.says != "") {
+				t.Errorf("%s, %s: exit %d, warnings %q; want …%s…", argv[0], tc.name, exit, w, tc.says)
+			}
+		}
 	}
 }
