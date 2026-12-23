@@ -2246,3 +2246,18 @@ the author's call there).
 - **An editor without SQL keeps every tab**: JSON, XML, comments, a new
   routine's body, Results To Text. A kept tab is drawn as a fixed indent width
   of blanks, not to a tab stop. The Tab key types spaces.
+
+## Command line: server config set and reset (2026-12-23)
+
+W15 (`docs/cli.md` § Server).
+
+- **ALTER SYSTEM and a reload, as the Settings page**, the reload always: a
+  value left in the file unapplied is what nobody expects of `set`.
+- **Checks from `pg_settings` come before the first write**; values are left
+  to the server, which checks type and range. The statements are not atomic,
+  so a refused value leaves the earlier ones, reloaded and reported.
+- **No `--accept-risk`.** gossms's blocks are memory and CPU figures the
+  server takes and suffers from; here the range check covers them, and the
+  one value that stops a start (`shared_preload_libraries`) is warned about.
+- **No `--confirm`, no `RESET ALL`, no `missing_permissions` row** (ALTER
+  SYSTEM is granted per parameter; `server config get` shows it).

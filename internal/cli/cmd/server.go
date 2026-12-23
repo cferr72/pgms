@@ -16,8 +16,7 @@ import (
 //
 // Ported from gossms's server.go and server_info.go. gossms's server memory
 // and server volumes read SQL Server's DMVs; PostgreSQL has no counterpart a
-// role can read through SQL, so they are not ported. server config set/reset
-// and the write gate are later work (docs/open-threads.md W15).
+// role can read through SQL, so they are not ported.
 func ServerCommands(d Deps) []*spec.Command {
 	return slices.Concat([]*spec.Command{
 		{

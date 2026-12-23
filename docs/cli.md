@@ -14,7 +14,7 @@ transaction wrapper are PostgreSQL's.
 **This document grows per phase.** It states only what is implemented. Today
 (P16.1, W15) the commands are `version`, `help`, `agent guide/schema/context`,
 `profile list/show/test`, `server info`, `server log`, `server config
-list/get`, `db list/info/space/table-sizes`, `object
+list/get/set/reset`, `db list/info/space/table-sizes`, `object
 list/search/describe/definition/dependencies/indexes/stats`, `query
 classify/run/parse`,
 `plan estimated/actual`, `script object/db`, `data
@@ -27,7 +27,7 @@ list/role-members/permissions/grant/revoke/role add-member/role remove-member`; 
 does. gossms's other groups
 (`job`, `maint`), `data import`, the writing
 `db` commands (`db set`, `db create/drop`, scoped
-configurations), `server config set/reset`, `agent context`'s
+configurations), `agent context`'s
 `--target-database` are later work
 (`docs/open-threads.md`); gossms's `--continue-on-error`, `--statistics`,
 `plan cached`, `server memory`, `server volumes`, `db files`, `db
@@ -733,6 +733,28 @@ matches one (`timezone` is `TimeZone`). An unknown one is `NOT_FOUND` (exit
 role that cannot see the superuser-only ones, that it may be one of them.
 gossms's aliases (`maxdop`) and CPU/memory context are SQL Server's and are
 not ported: PostgreSQL's names are already the short ones.
+
+`server config set <name> <value>...` and `server config reset <name>...` are
+`ALTER SYSTEM SET`/`RESET` and `pg_reload_conf`, as Server Properties'
+Settings page applies its edits; class `admin`, `--dry-run` (§ Writing
+commands), no `--confirm` (each undoes the other). A value is the server's
+own text (`64MB`, `5min`); a list parameter takes its elements
+comma-separated in one value. Every name is read first, and nothing is sent
+for: an odd argument count or a name set twice (exit `2`), an unknown name
+(`8`), a `context` `internal` parameter (`11`), one the role may not
+`ALTER SYSTEM` (`9`). The statements cannot share a transaction: a value the
+server refuses is `SQL_ERROR` (exit `5`) with the earlier ones written and
+reloaded. The `change` set: `name`, `before`, `requested` (null for
+`reset`), `after` (this session's value, read back), `unit`, `source`,
+`context`, `pending_restart`; `--dry-run` has `planned_change` (`name`,
+`current`, `new`, `unit`, `context`) and the `sql`. Warnings: waits for a
+restart (for `shared_preload_libraries`, that a library that cannot load
+stops the server starting), taken by new sessions only, masked in this
+session by a database, role or connection value, the reload not seen within
+2 s. A role without `EXECUTE` on `pg_reload_conf` gets exit `9`, the file
+written but not reloaded. The reload applies every changed line of the
+configuration files, others' edits included. There is no `RESET ALL`, and
+gossms's `--accept-risk` and `--override` are SQL Server's.
 
 ### Server log
 

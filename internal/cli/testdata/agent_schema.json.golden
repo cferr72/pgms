@@ -240,7 +240,7 @@
     },
     {
       "name": "server config",
-      "summary": "List and show the configuration parameters (pg_settings)"
+      "summary": "List, show and change the configuration parameters (pg_settings, ALTER SYSTEM)"
     },
     {
       "name": "db",
@@ -1446,6 +1446,338 @@
       "examples": [
         "pgms server config get shared_buffers -p dev",
         "pgms server config get work_mem maintenance_work_mem -p dev -o json"
+      ]
+    },
+    {
+      "path": "server config set",
+      "summary": "Write parameters with ALTER SYSTEM SET and reload the configuration",
+      "description": "Takes name value pairs; a name is as for server config get, and a value starting with -- follows --. A value is written as the server reads it (64MB, 5min, on). A list parameter (search_path, shared_preload_libraries) takes its elements comma-separated in one value. A name with no value or given twice is exit 2. Needs --allow admin, and a superuser or ALTER SYSTEM granted on each parameter (server config get's can_alter_system); the reload needs a superuser or EXECUTE on pg_reload_conf. Each parameter is read first: an unknown name is exit 8, a read-only one (context internal) exit 11, one the role may not change exit 9, and nothing is sent. Then one ALTER SYSTEM per parameter, which rewrites postgresql.auto.conf, and pg_reload_conf, which applies every changed line of the configuration files, others' edits too. ALTER SYSTEM cannot run in a transaction: a value the server refuses stops the command (exit 5) with the earlier parameters written and reloaded, as the change set shows. The change set holds before, requested, after (this session's value, read back), unit, source, context and pending_restart. --dry-run prints the statements and a planned_change set without running them. Warnings: a value that waits for a restart, one only new sessions take, one this session does not show because its database, role or connection sets its own, and a reload not seen within 2 s.",
+      "operationClass": "admin",
+      "arguments": [
+        {
+          "name": "name",
+          "help": "A parameter's name",
+          "format": null,
+          "required": true,
+          "repeat": false
+        },
+        {
+          "name": "value",
+          "help": "Its new value; further name value pairs may follow",
+          "format": null,
+          "required": true,
+          "repeat": true
+        }
+      ],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--allow",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "read",
+            "write",
+            "ddl",
+            "admin"
+          ],
+          "default": "read",
+          "negation": null,
+          "env": null,
+          "help": "Highest operation class the command may reach; the profile's ceiling (max_allow) caps it"
+        },
+        {
+          "name": "--dry-run",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-dry-run",
+          "env": null,
+          "help": "Read what the change needs and print the SQL it would run, without running it"
+        }
+      ],
+      "examples": [
+        "pgms server config set work_mem 64MB -p dev --allow admin --dry-run",
+        "pgms server config set log_min_duration_statement 500ms log_lock_waits on -p dev --allow admin"
+      ]
+    },
+    {
+      "path": "server config reset",
+      "summary": "Remove parameters from postgresql.auto.conf (ALTER SYSTEM RESET) and reload",
+      "description": "postgresql.conf's value, or the built-in one, then applies; one postgresql.auto.conf does not set is left as it is. A parameter already waiting for a restart stays pending until it. There is no RESET ALL: it would drop what others wrote. Needs --allow admin, and a superuser or ALTER SYSTEM granted on each parameter (server config get's can_alter_system); the reload needs a superuser or EXECUTE on pg_reload_conf. Each parameter is read first: an unknown name is exit 8, a read-only one (context internal) exit 11, one the role may not change exit 9, and nothing is sent. Then one ALTER SYSTEM per parameter, which rewrites postgresql.auto.conf, and pg_reload_conf, which applies every changed line of the configuration files, others' edits too. ALTER SYSTEM cannot run in a transaction: a value the server refuses stops the command (exit 5) with the earlier parameters written and reloaded, as the change set shows. The change set holds before, requested, after (this session's value, read back), unit, source, context and pending_restart. --dry-run prints the statements and a planned_change set without running them. Warnings: a value that waits for a restart, one only new sessions take, one this session does not show because its database, role or connection sets its own, and a reload not seen within 2 s.",
+      "operationClass": "admin",
+      "arguments": [
+        {
+          "name": "name",
+          "help": "A parameter's name",
+          "format": null,
+          "required": true,
+          "repeat": true
+        }
+      ],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--allow",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "read",
+            "write",
+            "ddl",
+            "admin"
+          ],
+          "default": "read",
+          "negation": null,
+          "env": null,
+          "help": "Highest operation class the command may reach; the profile's ceiling (max_allow) caps it"
+        },
+        {
+          "name": "--dry-run",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-dry-run",
+          "env": null,
+          "help": "Read what the change needs and print the SQL it would run, without running it"
+        }
+      ],
+      "examples": [
+        "pgms server config reset work_mem -p dev --allow admin --dry-run"
       ]
     },
     {
