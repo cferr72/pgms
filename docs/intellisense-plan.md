@@ -1,6 +1,6 @@
 # IntelliSense and syntax coloring plan
 
-Status: proposed 2026-12-23; S1 to S5 done. It answers gossms's
+Status: proposed 2026-12-23; S1 to S6 done. It answers gossms's
 `docs/intellisense-plan.md` (uncommitted there on 2026-12-23; its W1 is in the
 working tree) for PostgreSQL. What completion does today is in
 [decisions.md](decisions.md) § Highlighting and § Completion.
@@ -41,15 +41,11 @@ The gaps were reproduced against the provider (its test fixture, cursor at
   `sql` or `plpgsql`; so does New Function/Procedure's editor
   (`sqltext/body.go`, `sqlparse/plpgsql.go`, `completion_plpgsql.go`);
   `decisions.md` § Completion has the rules.
-- **S6. PL/pgSQL names** (needs S5). The routine's parameters, the `DECLARE`d
-  names above the cursor, `FOR` loop variables, `FOUND`, `SQLSTATE` and
-  `SQLERRM` (exception handlers only), and in a trigger function `NEW`, `OLD`
-  and `TG_*`.
-  - Block scope: an inner `DECLARE` ends with its `END`.
-  - `rec.` completes for `t%ROWTYPE`; a plain `record` offers nothing. `NEW.`
-    has no known table, so it offers nothing.
-  - In the New Function/Procedure dialog the parameters come from its own
-    arguments field, not the text.
+- **S6. PL/pgSQL names. Done 2026-12-23.** A body offers its parameters,
+  `DECLARE`d and loop variables, `FOUND`, a handler's `SQLSTATE` and `SQLERRM`,
+  a trigger function's `NEW`, `OLD` and `TG_*`, and a row variable's columns
+  after its dot (`sqlparse/plpgsql_names.go`, `completion_plpgsql.go`);
+  `decisions.md` § Completion has the rules.
 - **S7. DDL positions.** Known in `open-threads.md`; the snapshot already
   holds what most of them need.
   - `CREATE INDEX ON |`, `GRANT SELECT ON |`, `REFRESH MATERIALIZED VIEW |`,
@@ -98,7 +94,7 @@ The gaps were reproduced against the provider (its test fixture, cursor at
   the pgms code that uses them.
 - Add provider tests and fuzz seeds, then drive the binary in tmux
   ([verification.md](verification.md)); S2, S3, S4 and S8 on a lab cluster too.
-- S5 and S6 must not make a keystroke lex the whole script: measure against
+- No step may make a keystroke lex the whole script: measure against
   `sqlparse.SpanCache`'s figures in `open-threads.md`.
 - Update F1 help for visible changes and close the matching `open-threads.md`
   entry. Each step ships alone.

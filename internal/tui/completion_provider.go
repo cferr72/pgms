@@ -51,7 +51,9 @@ type sqlCompletion struct {
 	// in, the CREATE around it left out (New Function's editor). nil for a
 	// script.
 	language func() string
-	buf      []rune
+	// routine, set with language, is that routine's parameters and result.
+	routine func() sqlparse.PLRoutine
+	buf     []rune
 	// spans finds the cursor's statement without lexing the script from
 	// the top on every keystroke (W14). Live across calls, never reset.
 	spans sqlparse.SpanCache
@@ -101,6 +103,8 @@ type completionPosition struct {
 	// what that statement is inside of.
 	pl      *sqlparse.PLReading
 	plBlock sqlparse.PLBlock
+	// vars is the names the body has of its own here, innermost first.
+	vars []sqlparse.PLVariable
 	// replaceAfter extends the replaced span over a quoted name's rest
 	// through its closing quote.
 	replaceAfter int
@@ -188,7 +192,7 @@ func (c *sqlCompletion) positionAt(req editor.CompletionRequest) (*completionPos
 	buf := c.buf
 	upTo := sqlparse.OffsetForCursor(req.Lines, req.Row, req.Col)
 	rev := sqlparse.TextRevision{Doc: req.Text.Doc, Version: req.Text.Version, DirtyFrom: req.Text.DirtyFrom}
-	start, end, body, ok := c.statementAt(req.Lines, upTo, rev)
+	start, end, body, routine, ok := c.statementAt(req.Lines, upTo, rev)
 	if !ok {
 		return nil, false
 	}
@@ -227,7 +231,7 @@ func (c *sqlCompletion) positionAt(req editor.CompletionRequest) (*completionPos
 	whole := sqlparse.NarrowToDMLStatement(slices.Concat(pre.Tokens, sqlparse.Tokenize(buf, forward, end).Tokens), upTo)
 	if body != nil {
 		r := body.Read(buf, whole, pos.cur.ReplaceFrom)
-		pos.pl, pos.plBlock = &r, body.Block
+		pos.pl, pos.plBlock, pos.vars = &r, body.Block, body.Variables(buf, routine)
 		if r.AfterRange {
 			pos.cur.MemberAccess = false
 		}
@@ -255,8 +259,8 @@ func (c *sqlCompletion) positionAt(req editor.CompletionRequest) (*completionPos
 
 // statementAt is the bounds in c.buf of the statement at upTo: the script's, or
 // the one inside the routine's body upTo is in, with body set in a PL/pgSQL one.
-// ok is false in a language completion does not read.
-func (c *sqlCompletion) statementAt(lines [][]rune, upTo int, rev sqlparse.TextRevision) (start, end int, body *sqlparse.PLStatement, ok bool) {
+// with the routine it is of. ok is false in a language completion does not read.
+func (c *sqlCompletion) statementAt(lines [][]rune, upTo int, rev sqlparse.TextRevision) (start, end int, body *sqlparse.PLStatement, routine sqlparse.PLRoutine, ok bool) {
 	buf, lang := c.buf, sqltext.LangSQL
 	if c.language != nil {
 		lang = sqltext.LanguageOf([]rune(c.language()))
@@ -264,25 +268,31 @@ func (c *sqlCompletion) statementAt(lines [][]rune, upTo int, rev sqlparse.TextR
 	if lang == sqltext.LangSQL {
 		start, end = c.spans.Span(lines, buf, upTo, rev)
 		if c.language != nil {
-			return start, end, nil, true
+			return start, end, nil, routine, true
 		}
 		from, to, in, inBody := sqltext.BodyAt(buf, start, end, upTo)
 		if !inBody {
-			return start, end, nil, true
+			return start, end, nil, routine, true
 		}
 		if in == sqltext.LangSQL {
 			start, end = sqltext.StatementSpan(buf[from:to], upTo-from)
-			return from + start, from + end, nil, true
+			return from + start, from + end, nil, routine, true
+		}
+		if in == sqltext.LangPLpgSQL {
+			routine = sqlparse.PLRoutineAt(buf, start, from)
 		}
 		start, end, lang = from, to, in
 	} else {
 		start, end = 0, len(buf)
+		if c.routine != nil {
+			routine = c.routine()
+		}
 	}
 	if lang != sqltext.LangPLpgSQL {
-		return 0, 0, nil, false
+		return 0, 0, nil, routine, false
 	}
 	s := sqlparse.PLStatementAt(buf, start, end, upTo)
-	return s.Start, s.End, &s, true
+	return s.Start, s.End, &s, routine, true
 }
 
 // candidates picks the answer for pos.
@@ -375,16 +385,23 @@ func (c *sqlCompletion) nameItems(pos *completionPosition, inv *completionInvent
 			routines = c.routineItems(inv, path, "", cur.Prefix, pos.next, pos.inQuote)
 			items = append(items, c.schemaItems(inv, cur.Prefix)...)
 		}
+		if sqlparse.ReadsVariables(pos.before) {
+			items = append(items, c.variableItems(pos, anyVariable)...)
+		}
 		items = append(c.keywordItems(expressionKeywords, cur.Prefix, false), sortItems(items, routines...)...)
 		if pos.scope.On != nil {
 			items = append(c.joinItems(r, pos.scope.On, cur.Prefix), items...)
 		}
 		return items
 	default:
-		if cur.Prefix == "" || sqlparse.IsCall(pos.before) {
-			return nil
+		var vars []editor.CompletionItem
+		if sqlparse.TakesValue(pos.before) && sqlparse.ReadsVariables(pos.before) {
+			vars = sortItems(c.variableItems(pos, anyVariable))
 		}
-		return c.keywordItems(clauseKeywords, cur.Prefix, false)
+		if cur.Prefix == "" || sqlparse.IsCall(pos.before) {
+			return vars
+		}
+		return append(c.keywordItems(clauseKeywords, cur.Prefix, false), vars...)
 	}
 }
 
@@ -406,6 +423,9 @@ func (c *sqlCompletion) memberItems(pos *completionPosition, inv *completionInve
 						return sortItems(c.columnItems([]resolvedRef{{name: q, cols: rr.refColumns(ref, 0)}}, prefix, false))
 					}
 				}
+			}
+			if v, ok := pos.variable(q); ok && sqlparse.ReadsVariables(pos.before) {
+				return c.fieldItems(inv, path, v, prefix)
 			}
 		}
 		if !inv.schemas[q] {

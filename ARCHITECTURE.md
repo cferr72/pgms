@@ -151,7 +151,7 @@ pgms/
 │   └── tui/                 # the application: app shell, Object Explorer, Details, Properties, query panels, dialogs
 │       ├── generate_scripts_dialog.go # Generate Scripts... on a database: General (engine pgMS or the local pg_dump --schema-only, privileges, query window or file) and Objects (scripting.ObjectGroups ticks); runs as a Background Task
 │       ├── sqledit/         # what makes a tuikit editor a PostgreSQL editor: highlighter (routine bodies as code), line states, Ctrl+Enter statement, indent, word rules
-│       ├── sqlparse/        # completion scope: tokens, cursor context, the query tree (CTEs, derived tables, aliases, set operations, DML targets), clause state, PL/pgSQL statements as the SQL they run, the incremental statement-span cache
+│       ├── sqlparse/        # completion scope: tokens, cursor context, the query tree (CTEs, derived tables, aliases, set operations, DML targets), clause state, PL/pgSQL statements as the SQL they run and the names they can use, the incremental statement-span cache
 │       ├── planview/        # EXPLAIN viewer control: a native TabGroup of Plan, Tree, JSON, Text and Summary pages; Plan/Tree share one operator child (operator_page.go) with Node Properties; toolbar commands (commands.go)
 │       ├── topoview/        # placement of the Replication Topology graph's cards and routing of its links, on rectangles only: physical trees, layered and compact logical graphs, obstacle routing within a budget, badges
 │       ├── dashboard/       # Activity Monitor dashboards as containers.ChartSections over a plain view model
@@ -192,7 +192,7 @@ pgms/
 │       ├── completion_inventory.go # IntelliSense's metadata: one pgmo.Catalog per identity and database (completionKey), loaded on first use (latest, repair on panic), indexed by schema and name, search_path lookups, the editors waiting on a load
 │       ├── completion_joins.go # a join's condition where its ON starts, from the foreign keys between its two sides (either direction, composite, a partition through its parents)
 │       ├── completion_keywords.go # IntelliSense's keyword lists per position: a statement's first word, after a FROM item, beside an expression's columns
-│       ├── completion_plpgsql.go # what a PL/pgSQL body adds to completion: its statements' first words by block, the words RETURN, FOR, RAISE and the like take
+│       ├── completion_plpgsql.go # what a PL/pgSQL body adds to completion: its statements' first words by block, the words RETURN, FOR, RAISE and the like take, its own names and a row variable's fields
 │       ├── completion_provider.go # the SQL editor's completion provider (installCompletion): the cursor's statement and scope (sqlparse), then relations, columns, members, types or keywords by position
 │       ├── completion_relations.go # resolving a statement's references to columns: relations through the search_path, CTEs ahead of tables, derived tables' and CTE bodies' select lists, functions' result columns, alias column lists
 │       ├── connect_dialog.go # Connect to Server: the properties and Connection String pages (propsheet.Form in a controls.TabGroup) per authentication method, Service and SSL Mode choices (typed dropdown bindings), the editable string (pgmo.ParseConnectionString), the attempt's spinner and cancel

@@ -686,8 +686,21 @@ inventory) over one pgmo read, `Database.Catalog`.
   the scope parser knows nothing of PL/pgSQL. A statement starts after `;`,
   `BEGIN`, `THEN`, `ELSE`, `LOOP` and a label, not after the THEN or ELSE of a
   CASE expression or a MERGE; its first words are the block's (`END IF` only
-  directly in an IF). A declaration offers types. A position that takes one of
-  the body's own names (an INTO target, a loop variable) offers nothing.
+  directly in an IF). A declaration offers types.
+- **A PL/pgSQL body's own names are read from the text above the cursor**
+  (2026-12-23, `sqlparse/plpgsql_names.go`; rules checked on pg15 and pg18), New
+  Function's parameters from its Arguments page. A declaration sees those above
+  it, ends with its block's `END`, and hides an outer one of its name. A `FOR`
+  over a range or a bound cursor declares its variable, for the loop only; over
+  a query it does not. They follow the columns wherever the server evaluates an
+  expression, `VALUES`, `LIMIT` and a `CALL`'s arguments included, and in no
+  utility statement but `CREATE TABLE … AS SELECT`. A place that writes a
+  variable (an assignment, INTO, GET DIAGNOSTICS) offers no constant and, of
+  PL/pgSQL's own names, only `NEW` and `OLD`; OPEN, FETCH, MOVE and CLOSE offer
+  cursors. A FOR's variable is Soft: it may be a new name. A variable of a
+  relation's row (`t%ROWTYPE`, or the type `t`) has its columns after the dot; a
+  query's own alias of that name comes first. A `record`'s and `NEW`'s fields
+  are not known, so nothing is offered.
 - **Keywords are positional and short**: a statement's first word, what
   follows a FROM item, an expression's operators (only once a prefix is
   typed); not the server's whole list. Functions in FROM are the

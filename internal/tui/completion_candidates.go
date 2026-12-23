@@ -62,6 +62,8 @@ const (
 	detailCTE       = "CTE"
 	detailReference = "reference"
 	detailKeyword   = "keyword"
+	detailVariable  = "variable"  // its type after a colon
+	detailParameter = "parameter" // its type after a colon
 )
 
 func (c *sqlCompletion) icon(t NodeType) rune { return objectIcon(t, c.app.cfg.IconStyle) }
@@ -377,7 +379,7 @@ func (c *sqlCompletion) refItems(refs []resolvedRef, prefix string) []editor.Com
 }
 
 // sortItems orders a popup of items and routines: full matches before partial
-// ones, then columns, references, relations and CTEs, routines and types,
+// ones, then columns, a PL/pgSQL body's variables, references, relations and CTEs, routines and types,
 // schemas; by label within each. Duplicate rows (the same text and detail)
 // are dropped.
 //
@@ -385,23 +387,25 @@ func (c *sqlCompletion) refItems(refs []resolvedRef, prefix string) []editor.Com
 // it inserts no parentheses (a '(' already follows, or current_user): its
 // detail is a type name too, and "su|(x)" then led with sum_all, not sum.
 func sortItems(items []editor.CompletionItem, routines ...editor.CompletionItem) []editor.CompletionItem {
-	const routineGroup = 5
+	const routineGroup = 6
 	group := func(it editor.CompletionItem) int {
 		switch {
 		case it.Placeholder:
 			return 9
 		case it.Detail == detailKeyword:
 			return 0
-		case it.Detail == detailReference:
+		case strings.HasPrefix(it.Detail, detailVariable), strings.HasPrefix(it.Detail, detailParameter):
 			return 2
+		case it.Detail == detailReference:
+			return 3
 		case it.Detail == detailCTE, it.Detail == "table", it.Detail == "partitioned table", it.Detail == "view",
 			it.Detail == "materialized view", it.Detail == "foreign table":
 			if strings.Contains(it.Label, ".") {
-				return 4
+				return 5
 			}
-			return 3
+			return 4
 		case it.Detail == detailSchema:
-			return 6
+			return 7
 		case it.CursorOffset != 0 || it.Detail == "type" || it.Detail == "domain" || strings.HasSuffix(it.Detail, "function") ||
 			it.Detail == "aggregate":
 			return routineGroup

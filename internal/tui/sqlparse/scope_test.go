@@ -382,6 +382,8 @@ func FuzzScope(f *testing.F) {
 		"CALL s.p(a => 1, ", "SELECT f(VARIADIC b := ARRAY[1, 2], ", "=>", "WITH a AS (SELECT f(), g(",
 		"SELECT a.b.*", "SELECT DISTINCT ON (a) *", "SELECT ) *", "SELECT * FROM (a NATURAL JOIN b JOIN c USING (", "RETURNING x, *",
 		"DO $$ DECLARE a int := 1; c CURSOR FOR SELECT 1; BEGIN <<l>> FOR i IN 1..2 LOOP a[i] := f(", "DO $$ BEGIN IF a THEN SELECT 1 INTO STRICT a, b.c FROM t; ELSE RAISE NOTICE 'x', 1 USING hint = ",
+		"DECLARE a t%ROWTYPE; b ALIAS FOR $9; c CURSOR (d int) IS SELECT 1; e ALIAS FOR; BEGIN FOR x IN c(1) LOOP FOR y IN 1..2 LOOP GET DIAGNOSTICS a = ROW_COUNT, ",
+		"CREATE FUNCTION f(IN a int DEFAULT (1), double precision, b OUT numeric(1,2)) RETURNS TABLE (c t, ", "FETCH NEXT FROM a INTO b, c.",
 		"BEGIN CASE a WHEN CASE b WHEN 1 THEN 2 END THEN RETURN QUERY EXECUTE a; END CASE; EXCEPTION WHEN x THEN OPEN c FOR "} {
 		f.Add(s, 3)
 	}
@@ -407,7 +409,10 @@ func FuzzScope(f *testing.F) {
 				t.Fatalf("%q at %d: tokens out of order", s, upTo)
 			}
 			ScopeAt(r.Tokens, upTo)
+			TakesValue(r.Tokens)
+			ReadsVariables(r.Tokens)
 		}
+		pl.Variables(buf, PLRoutineAt(buf, 0, upTo))
 		prefix := Tokenize(buf, start, upTo)
 		CursorAt(buf, prefix, upTo)
 		if prefix.State == sqltext.ModeNormal {

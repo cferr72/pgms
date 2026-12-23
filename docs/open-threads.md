@@ -524,20 +524,25 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   5000-statement script against 2.4 ms lexing from the top. Still O(script):
   flattening the lines (`FlattenLinesInto`) on each call. A keystroke that
   bumps the version twice (typing over a selection) costs one cold scan.
+- **In a New dialog's editor Tab leaves the editor** with the popup open, Enter
+  commits: tuikit's `propsheet.EditorRow` takes Tab before the editor sees it.
 - **Ctrl+R reloads in the query panel only** (P9.4); a dialog opened after
   a change reloads on its own.
-- **Not resolved**: a PL/pgSQL body's own variables, parameters and `DECLARE`d
-  names (S6); `U&"…"` names (escapes undecoded);
+- **Not resolved**: `U&"…"` names (escapes undecoded);
   a parenthesised join's alias; columns added by a recursive CTE's
   `SEARCH`/`CYCLE`; temporary
   tables (another session's schema; the query panel's own temp schema
   could be read with its session).
 - **In a routine's body**: a `BEGIN ATOMIC` one is read as part of its CREATE;
   a single-quoted one, and a dollar quote inside a body (`EXECUTE $q$ … $q$`),
-  offer nothing. In PL/pgSQL a `RAISE … USING`'s
+  offer nothing. A `sql` body's parameters are not offered. In PL/pgSQL a name
+  qualified by its block's label or the function's name (`f.p_id`), a `record`'s
+  fields even when its query is known, and those of a standalone composite type
+  are not either. A `RAISE … USING`'s
   options, `GET DIAGNOSTICS`' items, condition names but `OTHERS`, and
   `t%ROWTYPE` are not offered. A PL/pgSQL statement is found by lexing the body
-  from its start: 0.22 ms per keystroke 500 statements in, 2.2 ms 5000 in.
+  from its start: 0.22 ms per keystroke 500 statements in, 2.2 ms 5000 in; 30
+  declarations in scope add 0.04 ms.
 - **Not offered**: DDL-specific lists
   (`ALTER TABLE t ALTER COLUMN |`, `DROP FUNCTION |`, `CREATE INDEX … ON
   t (|`); option words inside `WITH (…)`; sequences as FROM items.
