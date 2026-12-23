@@ -124,6 +124,7 @@ func (lv *LogViewer) applyRead(r *logRead) {
 	}
 	lv.sel, lv.readErrs, lv.clips, lv.tail = r.sel, r.errs, r.clips, r.tail
 	lv.entries = sortLogRowsDesc(r.rows)
+	lv.keep, lv.dropped = max(logFollowKeep, len(lv.entries)), 0
 	// Follow's state first: the summary applyFilter writes says it.
 	switch {
 	case lv.follow && lv.tail == nil:
@@ -531,6 +532,11 @@ func (lv *LogViewer) applyFollow(r *logFollow) {
 	}
 	if len(r.rows) > 0 || r.truncated != "" || r.rotated != "" {
 		lv.entries = sortLogRowsDesc(append(lv.entries, r.rows...))
+		if n := len(lv.entries) - lv.keep; n > 0 {
+			clear(lv.entries[lv.keep:]) // release the rows, not only the length
+			lv.entries = lv.entries[:lv.keep]
+			lv.dropped += n
+		}
 		lv.refreshShown(r.truncated == "")
 	}
 	if lv.follow {

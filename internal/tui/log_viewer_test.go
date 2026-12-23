@@ -243,6 +243,56 @@ func TestLogViewerFollowAppends(t *testing.T) {
 	}
 }
 
+// Follow drops the oldest entries past what it keeps, and says so; a read
+// starts over.
+func TestLogViewerFollowDropsTheOldest(t *testing.T) {
+	l := newFakeLog()
+	l.add("log/cur.log", logLine(0, 1, "LOG", "one")+logLine(1, 1, "LOG", "two"), true)
+	lv := hostedLogViewer(t, l)
+	if lv.keep != logFollowKeep {
+		t.Fatalf("keep %d", lv.keep)
+	}
+	lv.keep = 3
+	l.appendTo("log/cur.log", logLine(2, 1, "LOG", "three")+logLine(3, 1, "LOG", "four"))
+	lv.setFollow(true)
+	drainUntil(t, lv.app, func() bool { return lv.tail != nil && len(lv.entries) > 2 }, "the follow step")
+	if len(lv.entries) != 3 || lv.entries[0].entry.Message != "four" || lv.entries[2].entry.Message != "two" ||
+		!strings.Contains(lv.Grid.Status(), "oldest 1 dropped") {
+		t.Errorf("%d entries, status %q", len(lv.entries), lv.Grid.Status())
+	}
+	lv.Refresh()
+	drainUntil(t, lv.app, func() bool { return !lv.busy }, "the refresh")
+	if len(lv.entries) != 4 || strings.Contains(lv.Grid.Status(), "dropped") {
+		t.Errorf("after Refresh: %d entries, status %q", len(lv.entries), lv.Grid.Status())
+	}
+}
+
+// Follow stopping itself after a frame leaves "Follow: On" painted until the
+// next one: a press on it does nothing, rather than starting Follow again.
+func TestLogViewerStaleFollowPress(t *testing.T) {
+	l := newFakeLog()
+	l.add("log/a.log", logLine(0, 1, "LOG", "x"), true)
+	lv := hostedLogViewer(t, l)
+	press := func() {
+		r := lv.Tools.Cells[logToolFollow].Rect
+		lv.HandleMouse(tcell.NewEventMouse(r.X+1, r.Y, tcell.Button1, 0))
+		lv.HandleMouse(tcell.NewEventMouse(r.X+1, r.Y, tcell.ButtonNone, 0))
+	}
+	lv.follow = true
+	gridText(lv)
+	lv.stopFollow()
+	press()
+	if lv.follow {
+		t.Error("a press on the stale Follow: On started it again")
+	}
+	gridText(lv)
+	press()
+	if !lv.follow {
+		t.Error("a press on Follow: Off as drawn did not start it")
+	}
+	drainUntil(t, lv.app, func() bool { return lv.tail != nil }, "the follow step")
+}
+
 // A rotation while following finishes the old file and follows the new
 // one, both on screen; a truncated file is read again from its start.
 func TestLogViewerFollowRotatesAndTruncates(t *testing.T) {
