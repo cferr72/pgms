@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/activity"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/tuikittest"
@@ -169,5 +170,82 @@ func TestOpenMoreUpdatesRotateRefusal(t *testing.T) {
 	}
 	if row := rotateRow(); !strings.Contains(row, "pg_rotate_logfile") {
 		t.Errorf("after the read the same More menu draws Rotate as %q, want the refusal", row)
+	}
+}
+
+// F5 runs Activity Monitor's Refresh on every tab, through the cell's gate,
+// and is claimed even when refused so it never reaches the app (gossms
+// fee4941).
+func TestActivityMonitorF5RunsTheRefreshCell(t *testing.T) {
+	am := hostedActivityMonitor(t, 120, 30)
+	for _, tab := range amAllTabs {
+		t.Run(amTabLabels[tab], func(t *testing.T) {
+			ran := 0
+			am.setTab(tab)
+			cell := &am.refreshTools.Cells[0]
+			run := cell.Action
+			defer func() { cell.Action = run }()
+			cell.Action = func() { ran++ }
+			cell.Disabled = false
+			if !amKey(am, tcell.KeyF5) || ran != 1 {
+				t.Fatalf("F5 ran Refresh %d times, want 1", ran)
+			}
+			if !amRune(am, 'r') || ran != 2 {
+				t.Fatalf("R after F5: Refresh ran %d times, want 2", ran)
+			}
+			cell.Disabled = true
+			if !amKey(am, tcell.KeyF5) || ran != 2 {
+				t.Errorf("F5 on a greyed Refresh ran it (%d) or was not claimed", ran)
+			}
+		})
+	}
+}
+
+// An open cell menu owns F5; the refresh under it would close it.
+func TestActivityMonitorF5LeavesAnOpenGridMenuAlone(t *testing.T) {
+	am := hostedActivityMonitor(t, 100, 30)
+	am.setTab(amTabProcesses)
+	pt := am.procTab()
+	pt.applyResult(procResult{sessions: ptrs(amSessions())}, nil, amT0)
+	amRender(am, 100, 30)
+	am.group.FocusContent(true)
+	pt.grid.HandleKey(tcell.NewEventKey(tcell.KeyF10, "", tcell.ModShift))
+	if !am.OverlayActive() {
+		t.Fatal("Shift+F10 opened no cell menu, so this proves nothing")
+	}
+	ran := 0
+	am.refreshTools.Cells[0].Action, am.refreshTools.Cells[0].Disabled = func() { ran++ }, false
+	amKey(am, tcell.KeyF5)
+	if ran != 0 {
+		t.Error("F5 refreshed under an open cell menu")
+	}
+}
+
+// A process tab's switch letters run their toolbar cell, so a cell the
+// toolbar withholds withholds its key.
+func TestActivityMonitorKeysAreWithheldWithTheirCells(t *testing.T) {
+	am := hostedActivityMonitor(t, 120, 30)
+	for _, tab := range amAllTabs {
+		am.setTab(tab)
+		pt := am.procTab()
+		if pt == nil {
+			continue
+		}
+		am.buildTools()
+		for i, o := range pt.options {
+			cell := amToolLabelled(am, pt.optionLabel(i))
+			if cell == nil {
+				t.Fatalf("no cell for %q", o.Label)
+			}
+			was := pt.on[i]
+			cell.Disabled = true
+			if !amRune(am, o.Key) || pt.on[i] != was {
+				t.Errorf("%q switched past its greyed cell (%v), or was not claimed", o.Key, pt.on[i])
+			}
+			cell.Disabled = false
+			if !amRune(am, o.Key) || pt.on[i] == was {
+				t.Errorf("%q did not switch through its live cell", o.Key)
+			}
+		}
 	}
 }

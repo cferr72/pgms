@@ -82,6 +82,7 @@ func (am *ActivityMonitor) buildProcTools(pt *amProcTab) {
 	}
 	for i := range pt.options {
 		am.tools.Cells = append(am.tools.Cells, controls.ToolCell{
+			ID: pt.optionID(i),
 			// The check box alone shows the state; Selected is the rate
 			// radio's look.
 			Label:    pt.optionLabel(i),
@@ -102,7 +103,7 @@ func (am *ActivityMonitor) layoutTools() {
 	am.refreshTools.Cells[0].Rect = am.refreshRect
 }
 
-// refresh is the title bar's ⟳ and R: a tick now, or a stopped collector
+// refresh is the title bar's ⟳, R and F5: a tick now, or a stopped collector
 // restarted.
 func (am *ActivityMonitor) refresh() {
 	if pt := am.procTab(); pt != nil {
