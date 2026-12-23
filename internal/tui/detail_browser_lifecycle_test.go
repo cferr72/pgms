@@ -231,7 +231,7 @@ func TestARowActionDoesNotOutliveItsRows(t *testing.T) {
 	_, _, _, run = paneDelete(t, a, pane)
 	run()
 	pane.showRows([]string{"Name"}, [][]string{{"app.Alpha"}}, paneTables()[:1])
-	answerConfirm(t, a, false)
+	answerDelete(t, a, false)
 	if got := writes(f); len(got) != 0 || a.progressDialog().Visible() {
 		t.Errorf("a Delete answered after its rows changed sent %q", got)
 	}

@@ -818,7 +818,8 @@ func TestDeleteRemovesTheHighlightedEntry(t *testing.T) {
 	if len(a.cfg.Connections) != 2 {
 		t.Fatal("deleted before the confirmation")
 	}
-	a.handleKey(key(tcell.KeyEnter)) // Yes
+	a.handleKey(key(tcell.KeyLeft)) // No to Yes
+	a.handleKey(key(tcell.KeyEnter))
 	waitForSaves(t, a)
 	if len(a.cfg.Connections) != 1 || a.cfg.Connections[0].Host != "first" {
 		t.Errorf("saved connections %+v", a.cfg.Connections)

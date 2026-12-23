@@ -62,6 +62,46 @@ func answerConfirm(t *testing.T, a *App, tick bool) {
 	d.HandleKey(tcell.NewEventKey(tcell.KeyEnter, "", tcell.ModNone))
 }
 
+// answerDelete answers Yes to a delete question. Those open on No, so Yes is
+// one Left away; on a question opening on Yes that Left lands elsewhere and
+// the caller's assertion fails, which pins the default at every use.
+func answerDelete(t *testing.T, a *App, tick bool) {
+	t.Helper()
+	a.confirmDialog().HandleKey(tcell.NewEventKey(tcell.KeyLeft, "", tcell.ModNone))
+	answerConfirm(t, a, tick)
+}
+
+// Enter pressed straight through a delete question deletes nothing: for one
+// object, for a selection and for a pg_cron job, which asks separately
+// (gossms daef7e8).
+func TestEnterOnAnOpeningDeleteQuestionDeletesNothing(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		ask  func(a *App, sc *dbconn.ServerConn)
+	}{
+		{"one", func(a *App, sc *dbconn.ServerConn) {
+			a.deleteObject(opNode(sc, NodeTable, "app", "t"))
+		}},
+		{"several", func(a *App, sc *dbconn.ServerConn) {
+			a.confirmDeleteObjects(sc, paneTables()[:2], func() {})
+		}},
+		{"cron job", func(a *App, sc *dbconn.ServerConn) {
+			a.deleteCronJob(sc, opNode(sc, NodeCronJob, "", "1"))
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := newTestApp()
+			sc, f := opFake(t)
+			c.ask(a, sc)
+			sent := len(f.Queries())
+			answerConfirm(t, a, false) // Enter on the opening focus
+			if a.confirmDialog().Visible() || a.progressDialog().Visible() || len(f.Queries()) != sent {
+				t.Errorf("Enter started the delete: %v", f.Queries()[sent:])
+			}
+		})
+	}
+}
+
 // typeInto sends text to a dialog's focused field, rune by rune.
 func typeInto(d interface{ HandleKey(*tcell.EventKey) bool }, text string) {
 	for _, r := range text {
@@ -225,10 +265,10 @@ func TestDeleteCascadeFollowsTheCheckbox(t *testing.T) {
 	a := newTestApp()
 	sc, f := opFake(t)
 	a.deleteObject(opNode(sc, NodeTable, "app", "Orders"))
-	answerConfirm(t, a, true)
+	answerDelete(t, a, true)
 	waitWrites(t, a, f, 1)
 	a.deleteObject(opNode(sc, NodeTable, "app", "archive"))
-	answerConfirm(t, a, false)
+	answerDelete(t, a, false)
 	waitWrites(t, a, f, 2)
 	want := []string{`DROP TABLE app."Orders" CASCADE`, `DROP TABLE app.archive`}
 	if got := writes(f); !slices.Equal(got, want) {
@@ -335,7 +375,8 @@ func TestScriptingADeleteRunsNothing(t *testing.T) {
 	sc, f := opFake(t)
 	a.deleteObject(opNode(sc, NodeSequence, "app", "s"))
 	d := a.confirmDialog()
-	// Tick the box (Backtab, Space), then the third button, Script.
+	// Left to Yes, tick the box (Backtab, Space), then the third button, Script.
+	d.HandleKey(tcell.NewEventKey(tcell.KeyLeft, "", tcell.ModNone))
 	d.HandleKey(tcell.NewEventKey(tcell.KeyBacktab, "", tcell.ModNone))
 	d.HandleKey(tcell.NewEventKey(tcell.KeyRune, " ", tcell.ModNone))
 	d.HandleKey(tcell.NewEventKey(tcell.KeyTab, "", tcell.ModNone))

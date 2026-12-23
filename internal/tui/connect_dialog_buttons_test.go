@@ -101,14 +101,19 @@ func TestConnectDeleteAsksFirst(t *testing.T) {
 	if !d.app.confirmDialog().Visible() {
 		t.Fatal("Delete removed the connection without asking")
 	}
-	// Escape answers No.
+	// Enter on the opening focus answers No, and so does Escape.
+	answerConfirm(t, d.app, false)
+	if len(d.app.cfg.Connections) != 2 {
+		t.Fatalf("Enter on the opening question deleted: %d connections left, want 2", len(d.app.cfg.Connections))
+	}
+	d.ButtonGroup().Run(connectBtnDelete)
 	d.app.confirmDialog().HandleKey(tcell.NewEventKey(tcell.KeyEscape, "", tcell.ModNone))
 	if len(d.app.cfg.Connections) != 2 {
 		t.Fatalf("answering No deleted anyway: %d connections left, want 2", len(d.app.cfg.Connections))
 	}
 
 	d.ButtonGroup().Run(connectBtnDelete)
-	answerConfirm(t, d.app, false)
+	answerDelete(t, d.app, false)
 
 	if len(d.app.cfg.Connections) != 1 || d.app.cfg.Connections[0].Host != "keep" {
 		t.Fatalf("after Yes the saved connections are %+v, want only \"keep\"", d.app.cfg.Connections)
@@ -128,7 +133,7 @@ func TestConnectDeleteAsksFirst(t *testing.T) {
 func TestConnectDeleteOfTheLastRowClearsTheForm(t *testing.T) {
 	d := twoPaneConnectDialog(t, config.Connection{Host: "only", User: "u"})
 	d.ButtonGroup().Run(connectBtnDelete)
-	answerConfirm(t, d.app, false)
+	answerDelete(t, d.app, false)
 
 	if len(d.historyConns) != 0 {
 		t.Fatalf("History still holds %d rows", len(d.historyConns))
