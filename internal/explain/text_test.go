@@ -1,6 +1,7 @@
 package explain
 
 import (
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
@@ -35,6 +36,24 @@ func TestTextMatchesFormatText(t *testing.T) {
 				t.Errorf("%s line %d:\n got  %q\n want %q", twin, i+1, g, w)
 				break
 			}
+		}
+	}
+}
+
+// A Sample Scan's method, arguments and seed are one line (show_tablesample).
+func TestTextTablesample(t *testing.T) {
+	const scan = `[{"Plan": {"Node Type": "Sample Scan", "Relation Name": "t", "Alias": "t", "Startup Cost": 0.00, "Total Cost": 1.00, "Plan Rows": 10, "Plan Width": 4,
+	  "Sampling Method": "system", "Sampling Parameters": ["'10'::real"]%s, "Filter": "(id > 5)"}}]`
+	for seed, want := range map[string]string{
+		"": "  Sampling: system ('10'::real)\n  Filter: (id > 5)\n",
+		`, "Repeatable Seed": "'0'::double precision"`: "  Sampling: system ('10'::real) REPEATABLE ('0'::double precision)\n  Filter: (id > 5)\n",
+	} {
+		plan, err := Parse(fmt.Appendf(nil, scan, seed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, got, _ := strings.Cut(plan.Text(), "\n"); got != want {
+			t.Errorf("text:\n%s\nwant\n%s", got, want)
 		}
 	}
 }
