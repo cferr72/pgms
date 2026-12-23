@@ -25,7 +25,7 @@ list/role-members/permissions/grant/revoke/role add-member/role remove-member`; 
 `object`, `script`, `data`, `monitor` and `security` commands, `query run`, `query parse`, the `plan` commands,
 `agent context` and `agent guide` given a connection connect; nothing else
 does. gossms's other groups
-(`job`, `maint`), `data import`, the writing
+(`job`, `maint`), the writing
 `db` commands (`db set`, `db create/drop`, scoped
 configurations), `agent context`'s
 `--target-database` are later work
@@ -663,6 +663,7 @@ second Ctrl+C kills the process.
 | `data top <object>` / `data sample <object>` | read | Record: `object`, `type`, `sql`; then the rows (§ Data) |
 | `data profile <object>` / `data count <object>` | read | § Data |
 | `data export [<object>]` | read | Every row to `--out-file`, which it requires (§ Data) |
+| `data import <table>` | write | Load a file with COPY; `--truncate-first` is ddl (§ Data) |
 | `monitor sessions` / `monitor blocking` | read | § Monitoring |
 | `monitor waits` / `monitor top-queries` | read | Record, then the sets (§ Monitoring) |
 | `monitor kill <pid> --confirm <pid>` | admin | Record: `action`, `dryRun`, `sql` (dry run), `signalled`, `ended` (after a real terminate); set `session` (§ Monitoring) |
@@ -1320,7 +1321,7 @@ for the same object. Nothing is run; both are class `read`.
 ## Data
 
 `data top`, `data sample`, `data count`, `data profile` and `data export`
-compose SELECTs over a table, view, materialized view or foreign table
+(the reads; `data import` is below) compose SELECTs over a table, view, materialized view or foreign table
 (partitions and partitioned tables are tables) and run them on a query
 session, as `query run` would: cells are the grid's text, JSON types them,
 `--max-rows` and `--out-file` apply. They are class `read`; the role needs
@@ -1380,6 +1381,44 @@ a sequence, function or other kind is exit 2 naming its kind, anything else
   file. An object together with SQL, or `--columns`/`--where`/`--order-by`
   without an object, is exit 2. A failed export leaves an existing file as
   it was.
+- **`data import <table>`** loads `--in-file` into a table through `COPY …
+  FROM STDIN` (pgmo `Database.CopyFrom`). It is class `write` (§ Writing
+  commands); `--truncate-first` makes it `ddl`. The file is what `data
+  export` writes, one result set: `.csv`/`.tsv` with a header row, read with
+  the writer's NULL convention (an empty field NULL, `""` the empty string),
+  or pgms's `.jsonl`. A UTF-8 byte order mark is dropped. `.json` is
+  refused: export to `.jsonl`. `--in-format` names the format for
+  `--in-file -` (stdin, not with `--password-stdin`) or another extension. A
+  second result set, a wrong field count or a malformed field is exit 2
+  naming the line. Only a table (partitioned included) is loaded.
+  - **Columns.** Matched by name, exactly; a name the table lacks, or given
+    twice, is exit 2. Generated columns in the file are skipped with a
+    warning, so an export loads back; columns the file lacks take their
+    defaults. An identity column in the file keeps the file's values,
+    `GENERATED ALWAYS` too, and a warning says its sequence did not move.
+    Set `columns`: `file_column`, `column`, `type`, `action` (`load`,
+    `skipped (generated)`, `default`).
+  - **Values** go as text and the server parses each as its column's type.
+    A refused one (SQLSTATE class 22) is exit 2, `line n, column c: …`, `n`
+    the file's line. A constraint violation is `SQL_ERROR`, its hint naming
+    the line when the server names the row. In `.jsonl`, a `json`/`jsonb`
+    column takes its cell's JSON as written — except `null`, which is SQL
+    NULL: the export writes a jsonb `null` and NULL alike. A one-column CSV
+    writes NULL as `""`, so its `""` cells load as empty strings, with a
+    warning.
+  - **The load** is one statement, all or nothing (`rows` `0` on failure).
+    Constraints are checked and triggers fire. It needs INSERT on the columns
+    loaded; a table with row-level security takes no `COPY FROM` from a role
+    subject to it. `--timeout` (default 60 s) bounds the load, not the
+    catalog reads before it.
+  - **`--truncate-first`** runs `TRUNCATE TABLE` in the load's transaction,
+    so a failed load keeps the old rows. It needs `--allow ddl`, TRUNCATE on
+    the table and `--confirm` with the table exactly as given (`BLOCKED`,
+    exit 7, before connecting). There is no CASCADE: a table referenced by a
+    foreign key is refused by the server.
+  - **`--dry-run`** reads the whole file, counts `rows` and loads nothing;
+    `sql` is the TRUNCATE (if any) and the COPY statement. Values are not
+    checked: only the server parses them, on a load.
 - **Fragments.** `--where` is spliced as `WHERE (<expr>` + line break +
   `)`, `--order-by` (top, export) as `ORDER BY <list>` with the next clause
   on a new line, so a trailing `--` comment ends at its line. A fragment
@@ -1711,7 +1750,7 @@ against `query run`, whose class is its script's:
   profile's ceiling it is `BLOCKED`, exit 7, before connecting, the record
   naming `detectedClass` and `allowedClass`. `--dry-run` is refused alike.
 - **`--confirm <target>`**, where no opposite command undoes the change
-  (`monitor kill`): the target exactly as given, checked before `--allow`;
+  (`monitor kill`, `data import --truncate-first`): the target exactly as given, checked before `--allow`;
   missing or different is exit 7.
 - **`--dry-run`** connects and reads what the change needs, then prints the
   SQL pgmo would send as the `sql` section (pgmo `WithScript`: the same code

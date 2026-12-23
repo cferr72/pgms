@@ -1,0 +1,42 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// Every refusal of data import is made before it connects.
+func TestDataImportRefusedBeforeConnecting(t *testing.T) {
+	dir := t.TempDir()
+	file := func(name, text string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	csv := file("t.csv", "id\n1\n")
+	load := []string{"data", "import", "app.t", "-p", "dev", "--in-file", csv}
+	for _, c := range []struct {
+		argv []string
+		exit int
+		part string
+	}{
+		{[]string{"data", "import", "app.t", "-p", "dev"}, 2, "needs --in-file"},
+		{[]string{"data", "import", "app.t", "-p", "dev", "--in-file", "-"}, 2, "--in-format"},
+		{[]string{"data", "import", "app.t", "-p", "dev", "--in-file", file("t.json", "[]")}, 2, ".json is not imported"},
+		{load, 7, "--allow"},
+		{append(load[:len(load):len(load)], "--confirm", "app.t", "--allow", "write"), 2, "--truncate-first"},
+		{append(load[:len(load):len(load)], "--truncate-first", "--allow", "ddl"), 7, "--confirm app.t"},
+		{append(load[:len(load):len(load)], "--truncate-first", "--confirm", "app.t", "--allow", "ddl"), 7, "write"},
+		{[]string{"data", "import", "app.t", "-p", "dev", "--in-file", file("e.csv", ""), "--allow", "write"}, 2, "empty"},
+	} {
+		h := newQueryHarness(t)
+		r, _ := runData(t, h, c.argv...)
+		if r.exit != c.exit || !strings.Contains(r.stdout, c.part) || h.dialled != 0 {
+			t.Errorf("%v: exit %d, dialled %d\n%s", c.argv, r.exit, h.dialled, r.stdout)
+		}
+	}
+}

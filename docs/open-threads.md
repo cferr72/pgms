@@ -49,11 +49,11 @@ delete an item here when done. Order is a suggestion.
   list/role-members/permissions`; (2026-12-22) the write gate
   (`internal/cli/cmd/write.go`), `monitor kill`, `security role
   add-member/remove-member` and `security grant/revoke`; (2026-12-23)
-  `server config set/reset`.
+  `server config set/reset` and `data import`.
   Still to port
   from gossms's `internal/cli`: `agent context`'s `--target-database`, with
   the first command that needs a privilege in a database it names;
-  the writing groups (`data import`, `db set`, `db
+  the writing groups (`db set`, `db
   create/drop`, `maint`, cron jobs)
   over that gate; `security grant/revoke` on parameters (pgmo reads no
   parameter's ACL by name), large objects and `ALL … IN SCHEMA`, and default

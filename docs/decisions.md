@@ -2261,3 +2261,24 @@ W15 (`docs/cli.md` § Server).
   one value that stops a start (`shared_preload_libraries`) is warned about.
 - **No `--confirm`, no `RESET ALL`, no `missing_permissions` row** (ALTER
   SYSTEM is granted per parameter; `server config get` shows it).
+
+## Command line: data import (2026-12-23)
+
+W15 (`docs/cli.md` § Data).
+
+- **gossms's command and file readers over `COPY`** (pgmo `CopyFrom`).
+- **No cell parsers.** Values go as text and the server parses them; it
+  names the row and column, mapped back to the file's line. So `--dry-run`
+  checks the file's shape, not its values: the only server-side check is a
+  load, whose triggers and sequences a rollback does not wholly undo.
+- **`--truncate-first` is one transaction with the load**, unlike gossms's:
+  TRUNCATE is transactional, so a failed load keeps the rows. Still `ddl`
+  with `--confirm`. No CASCADE; identities are not restarted.
+- **No `--no-check-constraints`, `--fire-triggers`, `--tablock`**: COPY
+  always checks and fires, and locks as an INSERT does.
+- **Exact column names**, no case-insensitive fallback.
+- **A warning, not a `setval`, for identity values**: moving a sequence is a
+  second change the command was not asked for.
+- **A `.jsonl` `null` is SQL NULL** in a json column too: the export writes
+  both alike.
+- **No `missing_permissions` row**: the need is on the one table named.

@@ -49,7 +49,12 @@ func dryRun(inv *spec.Invocation) bool {
 // refuses the change (and its dry run) too. It returns the configuration and
 // profile the command then connects through.
 func (d Deps) gate(inv *spec.Invocation, res *output.Result) (*config.Config, string, error) {
-	class := inv.Command.Class
+	return d.gateClass(inv, res, inv.Command.Class)
+}
+
+// gateClass is gate for a command whose class depends on its options
+// (data import --truncate-first is ddl).
+func (d Deps) gateClass(inv *spec.Invocation, res *output.Result, class spec.Class) (*config.Config, string, error) {
 	inv.Audit.Class = class
 	cfg, profile, ceiling, err := d.profileCeiling(inv)
 	if err != nil {

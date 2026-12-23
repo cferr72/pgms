@@ -117,6 +117,15 @@ summary; the file appears only when the run succeeded. `data export`
 requires it and runs reads only; `.jsonl` keeps types and tells NULL from
 an empty string in every case.
 
+```bash
+pgms data import -p dev sales.customers --in-file customers.csv --allow write --dry-run
+pgms data import -p dev sales.customers --in-file customers.csv --allow write
+```
+
+`data import` loads an exported `.csv`, `.tsv` or `.jsonl` with `COPY`, all
+or nothing. `--truncate-first` replaces the rows (`--allow ddl`, `--confirm
+<table>`); only do it when asked to.
+
 ### Find what uses disk
 
 ```bash
