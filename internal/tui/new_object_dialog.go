@@ -282,7 +282,7 @@ func (d *newObjectDialog[P]) onConfirmDiscard(_ int, proceed func()) {
 // in order on a background goroutine, stopping at the first error. runCtx is
 // d.ctx for a real Apply/OK and a pgmo.WithScript context for Script Changes,
 // the only difference between the paths.
-func (d *newObjectDialog[P]) runPipeline(runCtx context.Context, onSuccess func()) {
+func (d *newObjectDialog[P]) runPipeline(runCtx context.Context, onSuccess func(notes string)) {
 	if d.prefetch == nil {
 		d.SetMessage("Still loading — try again in a moment.", true)
 		return
@@ -318,12 +318,12 @@ func (d *newObjectDialog[P]) runPipeline(runCtx context.Context, onSuccess func(
 		spinner:  "animating the create dialog spinner",
 		work:     "creating the object",
 		panicked: d.applyPanicked,
-	}, runCtx, d.applyFns, func(runCtx context.Context, progress applyProgress, runErr error) {
+	}, runCtx, d.applyFns, func(runCtx context.Context, progress applyProgress, runErr error, notes string) {
 		if runErr != nil {
 			d.createFailed(runCtx, runErr, progress)
 			return
 		}
-		onSuccess()
+		onSuccess(notes)
 	})
 }
 
@@ -395,9 +395,13 @@ func (d *newObjectDialog[P]) runApply(hideOnSuccess bool) {
 			d.noun, d.objectName()), true)
 		return
 	}
-	d.runPipeline(d.ctx, func() {
+	d.runPipeline(d.ctx, func(notes string) {
 		d.created = true
-		d.app.setStatus(fmt.Sprintf("%s %s created", d.noun, d.objectName()))
+		status := fmt.Sprintf("%s %s created", d.noun, d.objectName())
+		if notes != "" {
+			status += ". " + notes
+		}
+		d.app.setStatus(status)
 		d.refresh(d.sc)
 		if hideOnSuccess {
 			d.Dismiss()
@@ -414,7 +418,7 @@ func (d *newObjectDialog[P]) runApply(hideOnSuccess bool) {
 func (d *newObjectDialog[P]) runScript() {
 	scriptCtx, script := pgmo.WithScript(d.ctx)
 	sc, database := d.sc, d.database
-	d.runPipeline(scriptCtx, func() { d.app.openQueryWithText(sc, database, script.String()) })
+	d.runPipeline(scriptCtx, func(string) { d.app.openQueryWithText(sc, database, script.String()) })
 }
 
 // pageError is a preflight refusal over a field of page rather than the

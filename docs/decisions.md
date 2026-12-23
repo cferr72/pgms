@@ -2309,7 +2309,9 @@ the author's call there).
 W15 (`docs/cli.md` § Server).
 
 - **ALTER SYSTEM and a reload, as the Settings page**, the reload always: a
-  value left in the file unapplied is what nobody expects of `set`.
+  value left in the file unapplied is what nobody expects of `set`. Except for
+  a role that may not reload (ALTER SYSTEM granted on a parameter does not
+  carry it): both write, send no reload and say the value waits (W98).
 - **Checks from `pg_settings` come before the first write**; values are left
   to the server, which checks type and range. The statements are not atomic,
   so a refused value leaves the earlier ones, reloaded and reported.

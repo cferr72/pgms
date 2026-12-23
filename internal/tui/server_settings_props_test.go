@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -113,7 +114,7 @@ func TestSettingsFormWrites(t *testing.T) {
 	f.On("pg_reload_conf", pgmotest.Rows([]any{true}))
 	answerConfigLoads(f, 2)
 	edits := testSettings(f)
-	form, apply := settingsForm(f.Server(), edits, &settingsPlace{})
+	form, apply := settingsForm(f.Server(), edits, &settingsPlace{}, true)
 	if err := apply(t.Context()); err != nil || form.Dirty() || len(systemWrites(f)) != 0 {
 		t.Fatalf("untouched page: err %v, dirty %v, sent %q", err, form.Dirty(), systemWrites(f))
 	}
@@ -173,7 +174,7 @@ func TestSettingsApplyFailureReloadsWhatLanded(t *testing.T) {
 		edits := testSettings(f)
 		edits[2].cur = "app"
 		edits[3].cur = " 1TB " // trimmed: not a string parameter
-		if err := applySettings(t.Context(), f.Server(), edits); err == nil || !strings.Contains(err.Error(), "refused") {
+		if err := applySettings(t.Context(), f.Server(), edits, true); err == nil || !strings.Contains(err.Error(), "refused") {
 			t.Errorf("%s: err %v, want the refusal", tc.fail, err)
 		}
 		if got := systemWrites(f); !slices.Equal(got, tc.want) {
@@ -186,7 +187,7 @@ func TestSettingsApplyFailureReloadsWhatLanded(t *testing.T) {
 // parameter postgresql.auto.conf sets, when the files are readable.
 func TestSettingsFormEditability(t *testing.T) {
 	f := pgmotest.New(t)
-	form, _ := settingsForm(f.Server(), testSettings(f), &settingsPlace{})
+	form, _ := settingsForm(f.Server(), testSettings(f), &settingsPlace{}, true)
 	value, reset := settingValueRow(t, form), settingResetRow(t, form)
 	for _, tc := range []struct {
 		row              int
@@ -212,7 +213,7 @@ func TestSettingsFormEditability(t *testing.T) {
 	for _, e := range unknown {
 		e.autoKnown, e.inAuto = false, false
 	}
-	form, _ = settingsForm(f.Server(), unknown, &settingsPlace{name: "fsync"})
+	form, _ = settingsForm(f.Server(), unknown, &settingsPlace{name: "fsync"}, true)
 	if settingResetRow(t, form).ReadOnly() {
 		t.Error("Reset refused while the files could not be read")
 	}
@@ -225,7 +226,7 @@ func TestSettingsFormWithoutAlterSystem(t *testing.T) {
 	f := pgmotest.New(t)
 	edits := testSettings(f)
 	edits[3].st.CanAlterSystem = false // work_mem
-	form, _ := settingsForm(f.Server(), edits, &settingsPlace{})
+	form, _ := settingsForm(f.Server(), edits, &settingsPlace{}, true)
 	value, reset := settingValueRow(t, form), settingResetRow(t, form)
 	selectSetting(form, 3)
 	if !value.ReadOnly() || !reset.ReadOnly() {
@@ -242,7 +243,7 @@ func TestSettingsFormWithoutAlterSystem(t *testing.T) {
 	for _, e := range edits {
 		e.st.CanAlterSystem = false
 	}
-	form, _ = settingsForm(f.Server(), edits, &settingsPlace{})
+	form, _ = settingsForm(f.Server(), edits, &settingsPlace{}, true)
 	if !formHasNote(form, "ALTER SYSTEM none") {
 		t.Error("no note with no parameter granted")
 	}
@@ -255,7 +256,7 @@ func TestSettingsFormFocusAndFilter(t *testing.T) {
 	f := pgmotest.New(t)
 	edits := testSettings(f)
 	place := &settingsPlace{name: "Search_Path"}
-	form, _ := settingsForm(f.Server(), edits, place)
+	form, _ := settingsForm(f.Server(), edits, place, true)
 	if got := form.Grids()[0].SelectedRow(); got != 2 {
 		t.Errorf("focus selected row %d, want search_path's 2", got)
 	}
@@ -290,7 +291,7 @@ func TestSettingsFormFocusAndFilter(t *testing.T) {
 	}
 
 	// A reload (Apply, F5) builds the page again where it was.
-	form, _ = settingsForm(f.Server(), testSettings(f), place)
+	form, _ = settingsForm(f.Server(), testSettings(f), place, true)
 	if got := settingFilterRow(t, form).Value(); got != "work" {
 		t.Errorf("reloaded filter %q, want work", got)
 	}
@@ -302,7 +303,7 @@ func TestSettingsFormFocusAndFilter(t *testing.T) {
 	}
 	settingFilterRow(t, form).Edit("")
 	selectSetting(form, 1)
-	form, _ = settingsForm(f.Server(), testSettings(f), place)
+	form, _ = settingsForm(f.Server(), testSettings(f), place, true)
 	if got := form.Grids()[0].SelectedRow(); got != 1 {
 		t.Errorf("reloaded selection row %d, want fsync's 1", got)
 	}
@@ -331,7 +332,7 @@ func TestValidateSettingValue(t *testing.T) {
 			t.Errorf("%s = %q: err %v, want ok %v", tc.st.Name, tc.v, err, tc.ok)
 		}
 	}
-	form, _ := settingsForm(f.Server(), edits, &settingsPlace{name: "fsync"})
+	form, _ := settingsForm(f.Server(), edits, &settingsPlace{name: "fsync"}, true)
 	settingValueRow(t, form).Edit("maybe")
 	if err := form.Validate(); err == nil {
 		t.Error("an invalid bool passed the page's validation")
@@ -356,7 +357,7 @@ func TestApplySettingsWaitsForTheReload(t *testing.T) {
 	reads := answerConfigLoads(f, 4)
 	edits := testSettings(f)
 	edits[3].cur = "8MB"
-	if err := applySettings(t.Context(), f.Server(), edits); err != nil {
+	if err := applySettings(t.Context(), f.Server(), edits, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := reads.Load(); got != 4 {
@@ -404,6 +405,7 @@ func TestSettingsPagesWithoutFileSettings(t *testing.T) {
 	f.On("pg_file_settings", pgmotest.Fail(&pgconn.PgError{Code: "42501", Message: "permission denied for view pg_file_settings"}))
 	f.On("FROM pg_catalog.pg_settings s", pgmotest.Rows([]any{"work_mem", "4096", "kB", "Resource Usage / Memory", "d", "",
 		"user", "integer", "default", "64", "2147483647", []string{}, "4096", "4096", "", int64(0), false, true}))
+	f.On("has_function_privilege('pg_catalog.pg_reload_conf()'", pgmotest.Rows([]any{false}))
 	sc := &dbconn.ServerConn{Server: f.Server()}
 	form, _, err := pageSettings(sc, "").load(t.Context())
 	if err != nil {
@@ -412,8 +414,66 @@ func TestSettingsPagesWithoutFileSettings(t *testing.T) {
 	if settingResetRow(t, form).ReadOnly() || settingValueRow(t, form).Value() != "4096" {
 		t.Error("Settings without the files: Reset refused, or work_mem not shown")
 	}
+	if !formHasNote(form, "may not reload") {
+		t.Error("no note that the role may not reload")
+	}
 	form, apply, err := pageConfigFiles(sc).load(t.Context())
 	if err != nil || apply != nil || len(form.Grids()) != 0 {
 		t.Errorf("Configuration Files: err %v, apply %v, %d grids; want the note alone", err, apply != nil, len(form.Grids()))
+	}
+}
+
+// Without the right to reload, Apply writes, sends no reload and notes that
+// the change waits; a refused write says the earlier ones landed. The page says
+// so beforehand, unless it is read-only as a whole.
+func TestSettingsWithoutReload(t *testing.T) {
+	f := pgmotest.New(t)
+	edits := testSettings(f)
+	form, apply := settingsForm(f.Server(), edits, &settingsPlace{}, false)
+	if !formHasNote(form, "may not reload") || formHasNote(form, "and reloads the configuration") {
+		t.Error("the page does not say that Apply will not reload")
+	}
+	if can, _ := settingsForm(f.Server(), testSettings(f), &settingsPlace{}, true); formHasNote(can, "may not reload") {
+		t.Error("the note shown to a role that may reload")
+	}
+	edits[3].cur = "8MB"
+	notes := &applyNotes{}
+	if err := apply(context.WithValue(t.Context(), applyNotesKey{}, notes)); err != nil {
+		t.Fatal(err)
+	}
+	if got := systemWrites(f); !slices.Equal(got, []string{`ALTER SYSTEM SET work_mem = '8MB'`}) {
+		t.Errorf("sent %q, want the write alone", got)
+	}
+	if notes.text() != settingsWaitNote {
+		t.Errorf("noted %q, want %q", notes.text(), settingsWaitNote)
+	}
+
+	f = pgmotest.New(t)
+	f.OnExec("SET work_mem", pgmotest.Fail(errors.New("refused")))
+	edits = testSettings(f)
+	edits[2].cur, edits[3].cur = "app", "8MB"
+	err := applySettings(t.Context(), f.Server(), edits, false)
+	if err == nil || !strings.Contains(err.Error(), "refused") || !strings.Contains(err.Error(), "were written") {
+		t.Errorf("half way: %v, want the refusal and what landed", err)
+	}
+
+	for _, e := range edits {
+		e.st.CanAlterSystem = false
+	}
+	if form, _ = settingsForm(f.Server(), edits, &settingsPlace{}, false); formHasNote(form, "may not reload") {
+		t.Error("the reload note shown on a read-only page")
+	}
+}
+
+// A reload that fails for another reason is an error saying the write landed.
+func TestSettingsReloadFailureSaysWhatLanded(t *testing.T) {
+	f := pgmotest.New(t)
+	f.On("pg_reload_conf", pgmotest.Fail(errors.New("lost")))
+	answerConfigLoads(f, 2)
+	edits := testSettings(f)
+	edits[3].cur = "8MB"
+	err := applySettings(t.Context(), f.Server(), edits, true)
+	if err == nil || !strings.Contains(err.Error(), "were written") || !strings.Contains(err.Error(), "lost") {
+		t.Errorf("err %v, want the failure and that the write landed", err)
 	}
 }

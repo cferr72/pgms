@@ -110,6 +110,10 @@ func CurrentClause(tokens []Token) Clause {
 	depth := 0
 	usingRefs := false // a MERGE's or DELETE's USING names relations
 	create := false    // CREATE TABLE t (...) defines, it does not read
+	// joined is set from a JOIN, and inJoin from its ON or USING, to the end of
+	// the FROM clause: a comma there, outside an array's or subscript's
+	// brackets, starts the next FROM item, as in parseBranch.
+	joined, inJoin, brackets := false, false, 0
 	for i, t := range tokens {
 		switch t.Kind {
 		case TokenParenOpen:
@@ -119,8 +123,28 @@ func CurrentClause(tokens []Token) Clause {
 			depth = max(depth-1, 0)
 			continue
 		}
-		if depth != 0 || t.Kind != TokenKeyword {
+		if depth != 0 {
 			continue
+		}
+		if t.Kind != TokenKeyword {
+			switch {
+			case t.Kind == TokenComma && inJoin && brackets == 0:
+				clause = ClauseTable
+				joined, inJoin = false, false
+			case t.Kind == TokenOther && t.Text == "[":
+				brackets++
+			case t.Kind == TokenOther && t.Text == "]":
+				brackets = max(brackets-1, 0)
+			}
+			continue
+		}
+		switch {
+		case fromEnders[t.Text]:
+			joined, inJoin = false, false
+		case t.Text == "JOIN":
+			joined = true
+		case t.Text == "ON" || t.Text == "USING":
+			inJoin, brackets = joined, 0
 		}
 		switch t.Text {
 		case "MERGE", "DELETE":

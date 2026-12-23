@@ -225,16 +225,35 @@ func settingWrites(ctx context.Context, edits []*settingEdit) (wrote bool, err e
 // what applies them: a parameter of postmaster context is then pending a
 // restart. A write that fails after others landed still reloads, so what
 // landed is in effect as the reloaded page shows it, not sitting in the file.
-func applySettings(ctx context.Context, srv *pgmo.Server, edits []*settingEdit) error {
+//
+// canReload is pgmo's CanReloadConfiguration: ALTER SYSTEM granted on a
+// parameter does not carry the reload. Without it none is sent, and the user is
+// told that what was written waits. Whichever way the reload is missing, an
+// error says that the writes landed.
+func applySettings(ctx context.Context, srv *pgmo.Server, edits []*settingEdit, canReload bool) error {
 	wrote, err := settingWrites(ctx, edits)
 	if !wrote {
 		return err
 	}
-	if _, rerr := srv.ReloadConfigurationAndWait(ctx, configLoadWait); err == nil {
-		err = rerr
+	if !canReload {
+		if err != nil {
+			return fmt.Errorf("%w. The changes before it were written to postgresql.auto.conf and wait for a configuration reload, which this role may not run", err)
+		}
+		noteApply(ctx, settingsWaitNote)
+		return nil
 	}
-	return err
+	_, rerr := srv.ReloadConfigurationAndWait(ctx, configLoadWait)
+	switch {
+	case rerr == nil:
+		return err
+	case err == nil:
+		return fmt.Errorf("the changes were written to postgresql.auto.conf, but reloading the configuration failed: %w", rerr)
+	}
+	return fmt.Errorf("%w. The changes before it were written to postgresql.auto.conf, but reloading the configuration failed: %w", err, rerr)
 }
+
+// settingsWaitNote is Apply's report when the role may not reload.
+const settingsWaitNote = "Written to postgresql.auto.conf, but not in effect: this role may not reload the configuration."
 
 // configLoadWait is how long Apply waits for its reload to take effect, so
 // the page's re-read sees the new values and pending restarts
@@ -301,8 +320,8 @@ func (p *settingsPlace) setName(name string) {
 
 // settingsForm builds the Settings page over edits, filtered and selected as
 // place says and keeping it up to date, and the apply writing its changes
-// through srv.
-func settingsForm(srv *pgmo.Server, edits []*settingEdit, place *settingsPlace) (*propsheet.Form, propApply) {
+// through srv, reloading the configuration if the role may (canReload).
+func settingsForm(srv *pgmo.Server, edits []*settingEdit, place *settingsPlace, canReload bool) (*propsheet.Form, propApply) {
 	term, focus := place.get()
 	section := propsheet.Section("Selected setting")
 	details := []*propsheet.StaticRow{
@@ -438,8 +457,11 @@ func settingsForm(srv *pgmo.Server, edits []*settingEdit, place *settingsPlace) 
 		list.Filter,
 		gridRow,
 	}
-	if len(edits) > 0 && !slices.ContainsFunc(edits, func(e *settingEdit) bool { return e.st.CanAlterSystem }) {
+	switch {
+	case len(edits) > 0 && !slices.ContainsFunc(edits, func(e *settingEdit) bool { return e.st.CanAlterSystem }):
 		rows = append(rows, propsheet.Note("Read-only: this role may ALTER SYSTEM none of these parameters. It needs SUPERUSER, or ALTER SYSTEM granted on a parameter."))
+	case !canReload:
+		rows = append(rows, propsheet.Note("This role may not reload the configuration (EXECUTE on pg_reload_conf): what Apply writes takes effect once another role reloads it, or at a server restart."))
 	}
 	if pending > 0 {
 		rows = append(rows, propsheet.Note(fmt.Sprintf("%d changed in the configuration files wait for a server restart (Pending Restart): Value is still the running one, New value the files'. Apply the running value to undo the change.", pending)))
@@ -450,11 +472,15 @@ func settingsForm(srv *pgmo.Server, edits []*settingEdit, place *settingsPlace) 
 	for _, r := range details {
 		rows = append(rows, r)
 	}
+	applied := "Apply writes each change to postgresql.auto.conf (ALTER SYSTEM) and reloads the configuration; a postmaster parameter then waits for a restart."
+	if !canReload {
+		applied = "Apply writes each change to postgresql.auto.conf (ALTER SYSTEM) without reloading the configuration."
+	}
 	rows = append(rows,
-		propsheet.Note("Apply writes each change to postgresql.auto.conf (ALTER SYSTEM) and reloads the configuration; a postmaster parameter then waits for a restart. Value is this session's: one its database, role or connection set (Source) does not follow the file."),
+		propsheet.Note(applied+" Value is this session's: one its database, role or connection set (Source) does not follow the file."),
 	)
 	f := propsheet.NewForm(rows...)
-	apply := func(ctx context.Context) error { return applySettings(ctx, srv, edits) }
+	apply := func(ctx context.Context) error { return applySettings(ctx, srv, edits, canReload) }
 	return f, apply
 }
 
@@ -472,7 +498,11 @@ func pageSettings(sc *db.ServerConn, focus string) propPage {
 			if filesRead && err != nil {
 				return nil, nil, err
 			}
-			f, apply := settingsForm(sc.Server, settingEdits(settings, files, filesRead), place)
+			canReload, err := sc.Server.CanReloadConfiguration(ctx)
+			if err != nil {
+				return nil, nil, err
+			}
+			f, apply := settingsForm(sc.Server, settingEdits(settings, files, filesRead), place, canReload)
 			return f, apply, nil
 		},
 	}

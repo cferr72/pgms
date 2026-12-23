@@ -30,7 +30,8 @@ const configReloadWait = 2 * time.Second
 const preloadLibraries = "shared_preload_libraries"
 
 const configWriteText = "Needs --allow admin, and a superuser or ALTER SYSTEM granted on each parameter (server " +
-	"config get's can_alter_system); the reload needs a superuser or EXECUTE on pg_reload_conf. Each parameter is " +
+	"config get's can_alter_system); the reload needs a superuser or EXECUTE on pg_reload_conf, and without it the values are written and wait for one, " +
+	"with a warning. Each parameter is " +
 	"read first: an unknown name is exit 8, a read-only one (context internal) exit 11, one the role may not " +
 	"change exit 9, and nothing is sent. Then one ALTER SYSTEM per parameter, which rewrites " +
 	"postgresql.auto.conf, and pg_reload_conf, which applies every changed line of the configuration files, " +
@@ -154,6 +155,11 @@ func (d Deps) applyConfig(ctx context.Context, inv *spec.Invocation, reset bool)
 	if err != nil {
 		return res, err
 	}
+	// ALTER SYSTEM granted on a parameter does not carry the reload.
+	canReload, err := srv.CanReloadConfiguration(ctx)
+	if err != nil {
+		return res, readError(err)
+	}
 	written, reloaded := 0, false
 	apply := func(ctx context.Context) error {
 		var err error
@@ -168,7 +174,7 @@ func (d Deps) applyConfig(ctx context.Context, inv *spec.Invocation, reset bool)
 			}
 			written++
 		}
-		if written == 0 {
+		if written == 0 || !canReload {
 			return err
 		}
 		// What landed before a refused one is reloaded, not left in the file.
@@ -176,7 +182,7 @@ func (d Deps) applyConfig(ctx context.Context, inv *spec.Invocation, reset bool)
 		reloaded, rerr = srv.ReloadConfigurationAndWait(ctx, configReloadWait)
 		if err == nil && rerr != nil {
 			e := writeError(rerr)
-			e.Message = "postgresql.auto.conf was written, but the configuration was not reloaded: " + e.Message
+			e.Message = "postgresql.auto.conf was written, but reloading the configuration failed: " + e.Message
 			return e
 		}
 		return err
@@ -187,6 +193,10 @@ func (d Deps) applyConfig(ctx context.Context, inv *spec.Invocation, reset bool)
 			if c.st.Context == pgmo.ContextPostmaster {
 				res.Warnings = append(res.Warnings, c.st.Name+" takes effect only at a server restart.")
 			}
+		}
+		if !canReload {
+			res.Warnings = append(res.Warnings, "The role may not reload the configuration (EXECUTE on pg_reload_conf): "+
+				"the values would be written to postgresql.auto.conf and wait for a reload or a server restart.")
 		}
 		return res, applyWrite(ctx, inv, res, apply)
 	}
@@ -210,9 +220,13 @@ func (d Deps) applyConfig(ctx context.Context, inv *spec.Invocation, reset bool)
 		}
 		after[i] = st
 	}
-	set, warnings := configChangeSet(changes, after, written, reset)
+	set, warnings := configChangeSet(changes, after, written, reset, canReload)
 	res.Sets = []output.Set{set}
-	if !reloaded && werr == nil {
+	switch {
+	case !canReload:
+		res.Warnings = append(res.Warnings, "Written to postgresql.auto.conf but not in effect: the role may not reload the "+
+			"configuration (EXECUTE on pg_reload_conf), so it waits for a role that may, or a server restart.")
+	case !reloaded && werr == nil:
 		res.Warnings = append(res.Warnings, fmt.Sprintf("The reload was not seen to take effect within %d s: "+
 			"`pgms server config get` shows the value once it has.", int(configReloadWait/time.Second)))
 	}
@@ -249,7 +263,9 @@ func plannedConfigSet(changes []configChange, reset bool) output.Set {
 
 // configChangeSet is a real run's change set and its warnings: the written
 // parameters wait, are for new sessions, or are masked in this session.
-func configChangeSet(changes []configChange, after []*pgmo.Setting, written int, reset bool) (output.Set, []string) {
+// Without a reload (canReload false) nothing is taken by new sessions, and the
+// server has not marked a restart-only parameter pending.
+func configChangeSet(changes []configChange, after []*pgmo.Setting, written int, reset, canReload bool) (output.Set, []string) {
 	set := output.Set{Name: "change", Columns: []output.Column{
 		configTextColumn("name", false), configTextColumn("before", false), configTextColumn("requested", true),
 		configTextColumn("after", false), configTextColumn("unit", true), configTextColumn("source", false),
@@ -264,12 +280,13 @@ func configChangeSet(changes []configChange, after []*pgmo.Setting, written int,
 			continue
 		}
 		switch {
-		case st.PendingRestart:
+		case st.PendingRestart || !canReload && st.Context == pgmo.ContextPostmaster:
 			w := fmt.Sprintf("%s runs %s until the server restarts.", st.Name, st.Value)
 			if strings.EqualFold(st.Name, preloadLibraries) {
 				w += " A library that cannot be loaded stops the server from starting: check the names first."
 			}
 			warnings = append(warnings, w)
+		case !canReload && (st.Context == pgmo.ContextBackend || st.Context == pgmo.ContextSuperuserBackend):
 		case st.Context == pgmo.ContextBackend || st.Context == pgmo.ContextSuperuserBackend:
 			warnings = append(warnings, st.Name+" is taken by sessions started from now on.")
 		case st.Source != "configuration file" && st.Source != "default":

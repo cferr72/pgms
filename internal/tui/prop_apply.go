@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/radix29/pgmo"
@@ -19,7 +20,7 @@ import (
 //
 // Not ported: watchBlocking (the spinner naming the session a write waits on —
 // pgMS cannot yet tell its own backend from another pgMS's,
-// docs/open-threads.md § P8.5a), the planned runs and the apply notes, and
+// docs/open-threads.md § P8.5a), the planned runs, and
 // gossms's permission advice (PostgreSQL's refusal already names the object and
 // the privilege; the gate is P8.6).
 
@@ -47,6 +48,35 @@ func (r *applyRun) cancel() {
 		r.cancelled = true
 		r.stop()
 	}
+}
+
+// applyNotes collects what a successful run has to tell the user beyond "saved":
+// a result that differs from what was asked without being an error, such as
+// settings written but waiting for a reload. Written from the apply goroutine.
+type applyNotes struct {
+	mu    sync.Mutex
+	notes []string
+}
+
+type applyNotesKey struct{}
+
+// noteApply records msg for the run's success report; a no-op on a context no
+// pipeline gave a collector.
+func noteApply(ctx context.Context, msg string) {
+	n, _ := ctx.Value(applyNotesKey{}).(*applyNotes)
+	if n == nil {
+		return
+	}
+	n.mu.Lock()
+	n.notes = append(n.notes, msg)
+	n.mu.Unlock()
+}
+
+// text is every note recorded, in order, as one message.
+func (n *applyNotes) text() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return strings.Join(n.notes, " ")
 }
 
 // applyProgress is how far runApplySteps got, and which steps reached the
@@ -144,8 +174,9 @@ func (d *PropDialog) dirtyApplyFns() (pages []int, fns []propApply) {
 // runPipeline is the shared shape behind runApply and runScript: validate dirty
 // pages, run their closures sequentially against runCtx on a background
 // goroutine, report back on the UI goroutine. noChanges runs on the UI goroutine
-// when nothing was dirty; onSuccess once every closure succeeded.
-func (d *PropDialog) runPipeline(runCtx context.Context, noChanges, onSuccess func()) {
+// when nothing was dirty; onSuccess once every closure succeeded, with what they
+// noted (noteApply), "" for nothing.
+func (d *PropDialog) runPipeline(runCtx context.Context, noChanges func(), onSuccess func(notes string)) {
 	if !d.validateDirty() {
 		return
 	}
@@ -160,14 +191,14 @@ func (d *PropDialog) runPipeline(runCtx context.Context, noChanges, onSuccess fu
 		spinner:  "animating the properties spinner",
 		work:     "applying property changes",
 		panicked: d.applyPanicked,
-	}, runCtx, fns, func(runCtx context.Context, progress applyProgress, runErr error) {
+	}, runCtx, fns, func(runCtx context.Context, progress applyProgress, runErr error, notes string) {
 		// A cancelled statement may have committed unobserved (applyFailed).
 		d.rightsWritten = progress.rights || d.run.cancelled
 		if runErr != nil {
 			d.applyFailed(runCtx, runErr, progress, pages)
 			return
 		}
-		onSuccess()
+		onSuccess(notes)
 	})
 }
 
@@ -185,13 +216,15 @@ type applyHost struct {
 
 // runApplyPipeline starts the spinner, runs fns in order under runCtx on a
 // background goroutine (runApplySteps), and reports back on the UI goroutine.
-// onDone gets the run's own context (for pgmo.Scripting), how far it got and its
-// error. The spinner is already cleared when onDone runs.
+// onDone gets the run's own context (for pgmo.Scripting), how far it got, its
+// error, and what its steps noted (noteApply). The spinner is already cleared
+// when onDone runs.
 func (a *App) runApplyPipeline(h applyHost, runCtx context.Context, fns []propApply,
-	onDone func(runCtx context.Context, progress applyProgress, err error)) {
+	onDone func(runCtx context.Context, progress applyProgress, err error, notes string)) {
 	h.sheet.StartApplying(pipelineLabel(runCtx))
 	h.sheet.SetMessage("", false)
-	runCtx = h.run.start(runCtx)
+	notes := &applyNotes{}
+	runCtx = h.run.start(context.WithValue(runCtx, applyNotesKey{}, notes))
 	stop := h.run.stop
 
 	done := make(chan struct{})
@@ -202,7 +235,7 @@ func (a *App) runApplyPipeline(h applyHost, runCtx context.Context, fns []propAp
 		progress, runErr := runApplySteps(runCtx, fns)
 		a.postAndWake(func() {
 			h.sheet.SetApplying(false)
-			onDone(runCtx, progress, runErr)
+			onDone(runCtx, progress, runErr, notes.text())
 		})
 	})
 }
@@ -296,12 +329,18 @@ func (d *PropDialog) applyNow(hideOnSuccess bool) {
 			d.Dismiss()
 		}
 	}
-	d.runPipeline(d.ctx, hide, func() {
-		d.app.setStatus("Properties saved")
+	d.runPipeline(d.ctx, hide, func(notes string) {
+		if notes == "" {
+			d.app.setStatus("Properties saved")
+		} else {
+			// The status bar too, since OK closes the dialog the message is shown in.
+			d.app.setStatus("Properties saved. " + notes)
+		}
 		// Only a dialog that stays open reloads: InvalidateAll dispatches the current
 		// page's fetch at once, and OK would close over it.
 		if !hideOnSuccess {
 			d.InvalidateAll()
+			d.SetMessage(notes, false)
 		}
 		d.saved()
 		hide()
@@ -356,7 +395,7 @@ func (d *PropDialog) runScript() {
 	scriptCtx, script := pgmo.WithScript(d.ctx)
 	sc, database := d.sc, d.database
 	noChanges := func() { d.SetMessage("No changes to script.", false) }
-	d.runPipeline(scriptCtx, noChanges, func() {
+	d.runPipeline(scriptCtx, noChanges, func(string) {
 		if script.Len() == 0 {
 			noChanges()
 			return

@@ -101,6 +101,34 @@ func TestPropDialogApplyWritesEveryDirtyPage(t *testing.T) {
 	}
 }
 
+// What an apply notes reaches the status bar after "Properties saved" — the
+// only place left once OK closes the dialog — and, on Apply, the dialog's own
+// message, which stands through the reload.
+func TestPropDialogReportsApplyNotes(t *testing.T) {
+	const note = "waits for a reload."
+	for _, ok := range []bool{false, true} {
+		p := &testPage{title: "a"}
+		a, d, _ := openPages(t, p)
+		write := p.write
+		p.write = func(ctx context.Context, text string) error {
+			noteApply(ctx, note)
+			return write(ctx, text)
+		}
+		d.runApply(ok)
+		drainUntil(t, a, func() bool { return !d.Applying() && a.statusText == "Properties saved. "+note }, "the noted apply")
+		if ok {
+			if d.Visible() {
+				t.Error("OK left the dialog open")
+			}
+			continue
+		}
+		drainUntil(t, a, func() bool { return d.PageState(0) == propsheet.PageReady && !d.Dirty() }, "the reload")
+		if d.Message() != note {
+			t.Errorf("message %q, want the note", d.Message())
+		}
+	}
+}
+
 // A failed Apply reloads the pages whose statements reached the server — one
 // that completed, and the failing one if it wrote before failing — and leaves
 // the others with their edits and the server's error on the message line.

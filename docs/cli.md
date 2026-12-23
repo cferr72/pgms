@@ -772,8 +772,8 @@ reloaded. The `change` set: `name`, `before`, `requested` (null for
 restart (for `shared_preload_libraries`, that a library that cannot load
 stops the server starting), taken by new sessions only, masked in this
 session by a database, role or connection value, the reload not seen within
-2 s. A role without `EXECUTE` on `pg_reload_conf` gets exit `9`, the file
-written but not reloaded. The reload applies every changed line of the
+2 s. A role without `EXECUTE` on `pg_reload_conf` still writes: no reload is
+sent, and a warning says the values wait for one or for a restart. The reload applies every changed line of the
 configuration files, others' edits included. There is no `RESET ALL`, and
 gossms's `--accept-risk` and `--override` are SQL Server's.
 
@@ -1353,8 +1353,8 @@ for the same object. Nothing is run; both are class `read`.
   not scripted (data, the database itself, roles and tablespaces, system
   objects, extension members, sequences' current values), then pgmo's
   session settings. `objects` counts the objects scripted — not the
-  entries that restate part of another (a shell type, a sequence's OWNED
-  BY, a detached default, default privileges), nor those that could only
+  entries that restate part of another (a shell type, a dummy view, a
+  sequence's OWNED BY, a detached default, default privileges), nor those that could only
   be a comment, which the record's `notes` lists. pgmo's warnings (each
   dependency loop broken) are in the header and the envelope's `warnings`.
 - **Output.** No script carries a database context: PostgreSQL has no

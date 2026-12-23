@@ -328,6 +328,52 @@ func TestFromItemAfterJoin(t *testing.T) {
 	}
 }
 
+// A comma past a join's condition expects the next FROM item; one inside the
+// condition, or in another clause, does not.
+func TestClauseAfterJoinComma(t *testing.T) {
+	const upsert = " ON CONFLICT (a) DO UPDATE SET a = 1, |"
+	for _, c := range []struct {
+		text string
+		want Clause
+	}{
+		{"SELECT * FROM a JOIN b ON a.x = b.x, |", ClauseTable},
+		{"SELECT * FROM a JOIN b ON a.x = b.x, c|", ClauseTable},
+		{"SELECT * FROM a JOIN b USING (x), |", ClauseTable},
+		{"SELECT * FROM a JOIN b USING (x) AS j, |", ClauseTable},
+		{"SELECT * FROM a LEFT JOIN b ON a.x = b.x AND b.y IS NOT NULL, |", ClauseTable},
+		{"SELECT * FROM a JOIN b ON a.x IS DISTINCT FROM b.x, |", ClauseTable},
+		{"SELECT * FROM a JOIN b ON a.x = ARRAY[1, 2], |", ClauseTable},
+		{"SELECT * FROM a JOIN b ON true, LATERAL |", ClauseTable},
+		{"SELECT * FROM a JOIN b ON true, LATERAL (SELECT 1) x, |", ClauseTable},
+		{"SELECT * FROM a JOIN b ON true, c JOIN d ON |", ClauseColumn},
+		{"SELECT * FROM a JOIN b ON true, c JOIN d ON true, |", ClauseTable},
+		{"SELECT * FROM a JOIN b JOIN c ON true ON true, |", ClauseTable},
+		{"SELECT | FROM a JOIN b ON true, c", ClauseColumn},
+		{"UPDATE t SET a = 1 FROM a JOIN b ON true, |", ClauseTable},
+		{"DELETE FROM t USING a JOIN b ON true, |", ClauseTable},
+		{"DELETE FROM t USING a JOIN b USING (x), |", ClauseTable},
+		{"SELECT * FROM t WHERE x IN (SELECT 1 FROM a JOIN b ON true, |", ClauseTable},
+
+		{"SELECT * FROM a JOIN b ON f(a.x, |", ClauseColumn},
+		{"SELECT * FROM a JOIN b USING (x, |", ClauseColumn},
+		{"SELECT * FROM a JOIN b ON a.x = ARRAY[1, |", ClauseColumn},
+		{"SELECT * FROM a JOIN b ON true, f(1, |", ClauseColumn},
+		{"SELECT DISTINCT ON (a) b, |", ClauseColumn},
+		{"SELECT DISTINCT ON (a) b, | FROM a JOIN b ON true", ClauseColumn},
+		{"SELECT * FROM a JOIN b ON true GROUP BY x, |", ClauseColumn},
+		{"SELECT * FROM a JOIN b ON true ORDER BY x, |", ClauseColumn},
+		{"SELECT * FROM a JOIN b ON true UNION SELECT x, |", ClauseColumn},
+		{"INSERT INTO t VALUES (1)" + upsert, ClauseColumn},
+		{"INSERT INTO t SELECT 1 FROM a JOIN b ON true" + upsert, ClauseColumn},
+		{"DELETE FROM t USING a JOIN b ON true RETURNING x, |", ClauseColumn},
+		{"MERGE INTO t USING a JOIN b ON true ON true WHEN MATCHED THEN UPDATE SET x = 1, |", ClauseColumn},
+	} {
+		if _, s := at(t, c.text); s.Clause != c.want {
+			t.Errorf("%s: clause %d, want %d", c.text, s.Clause, c.want)
+		}
+	}
+}
+
 func TestOuterRefs(t *testing.T) {
 	const upsert = "INSERT INTO t VALUES (1) ON CONFLICT (a) DO UPDATE SET a = "
 	for _, c := range []struct {
