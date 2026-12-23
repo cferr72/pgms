@@ -131,7 +131,12 @@ Added as code lands.
   with `showReloading`**: Extension Properties' SET SCHEMA renames every
   member's node, and its menus went on acting on the old name.
   `TestPropertiesApplyReloadsTheFolderListingTheObject` has a row per dialog:
-  the folders it reloads, or why none. A page's load returns its apply through
+  the folders it reloads, or why none. One whose object stays put but whose
+  owner or grants the node carries (`nodeData.Owner`, `Grants`: the menus'
+  gate) opens with `showReloadingRights`: it reloads the one folder listing
+  the object (`ReloadListing`: a partition's Partitions, not Tables), and only
+  after an owner or grant change, since a reload folds what was open below.
+  A page's load returns its apply through
   `gated` or one of its kin (`TestEveryWritablePropPageIsGated`).
 - **A dropdown row's `OnChange` never gives that same row its items again,
   and keeps what it discards elsewhere** (gossms). It fires on every arrow key

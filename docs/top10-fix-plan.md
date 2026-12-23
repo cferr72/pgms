@@ -21,7 +21,7 @@ hold it.
 | W74 | pgms | `.jsonl` import mishandles a domain over `json`/`jsonb` | **done** |
 | W75 | pgmo | Generated scripts silently lose column and table properties | **done** |
 | W76 | pgmo, pgms | A plan with a NOTIFY or other utility entry is refused whole | **done** |
-| W77 | pgms | Menus are gated on the old owner and grants after Apply | read |
+| W77 | pgms | Menus are gated on the old owner and grants after Apply | **done** |
 | W78 | pgmo, pgms | A partition's own MAINTAIN grant is ignored (17+) | read |
 | W79 | tuikit | A row-cursor `DataGrid` loses its column scroll on refresh | reproduced |
 | W80 | pgms | Topology's `S` leaves the server list in the graph's bounds | read |
@@ -66,14 +66,15 @@ line for it. The query window dropped these entries (`mergePlans`), so its
 plan was not lost but `["CREATE TABLE AS"]` alone was refused: both are kept
 now.
 
-### W77 [pgms] Stale owner and grants in the tree
-- **Cause:** the Schema, Sequence, Table, View, Materialized View, Function,
-  Procedure and Tablespace sheets open with `show`, so nothing reloads the node
-  whose `nodeData.Owner` and `Grants` gate its menus.
-- **Fix:** open them with `showReloading`, matching the object's folder. Reload
-  only when the owner or grants changed, so a comment edit does not collapse an
-  expanded folder. Cover Group by Schema and partitions.
-- **Test:** change an owner, then assert the node's owner and its menu's gate.
+### Done: W77 [pgms] Stale owner and grants in the tree
+Uncommitted. The eight sheets open with `showReloadingRights`: after an owner
+or grant change (seen by pgmo's statement observer) or a cancelled Apply, the
+one folder that lists the object reloads (`ObjectExplorer.ReloadListing`),
+through its schema group or its parent's Partitions; any other edit reloads
+nothing. A table's also reloads Sequences: its owner change takes the owned
+ones along. Checked in the built TUI on pg15 and pg18 on a partition and on a
+grouped table: the old build (pg18, the partition) still offers Rename and
+Delete after the owner changed, the new one greys them.
 
 ### W78 [pgmo, pgms] MAINTAIN on a partition
 - **Cause:** `ChildTable` has an owner but no ACL, so `loadPartitionsChildren`
@@ -81,7 +82,7 @@ now.
 - **Fix:** add `Privileges` to `ChildTable`, in both the children and
   descendants queries and `scanChildTable`; set `n.data.Grants`.
 - **Test:** pgmo's fake, golden and live tests; a gate test in pgms.
-- W77 reads the same fields: do W78 after it.
+- W77 (done) reloads the partition's node after its grants change.
 
 ### W79 [tuikit] Column scroll lost on refresh
 - **Cause:** `setSourcePreserving` restores the scroll, then `SetSelectedCell`
@@ -106,7 +107,7 @@ now.
 1. W80 — one line.
 2. The W72 and W74 notes in `docs/cli.md`.
 3. W79 — announce first.
-4. W77, then W78
+4. W78
 
 ## Closing each step
 

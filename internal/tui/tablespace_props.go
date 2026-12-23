@@ -233,6 +233,8 @@ func pageTablespaceComment(sc *db.ServerConn, name string) propPage {
 
 // showTablespacePropertiesFor opens Tablespace Properties.
 func (a *App) showTablespacePropertiesFor(sc *db.ServerConn, name string) {
-	a.propDialog().show(sc, "", "Tablespace Properties", "Tablespace: "+name, sc.Label(),
-		func() []propPage { return tablespacePropPages(sc, name) })
+	a.propDialog().showReloadingRights(sc, "", "Tablespace Properties", "Tablespace: "+name, sc.Label(),
+		func() []propPage { return tablespacePropPages(sc, name) },
+		nodeData{Type: NodeTablespace, Name: name}.key(),
+		NodeTablespaces)
 }

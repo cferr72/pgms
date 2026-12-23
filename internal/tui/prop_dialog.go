@@ -125,6 +125,10 @@ type PropDialog struct {
 	// Never after Script Changes. Reset by every show, so one dialog's hook never
 	// runs for the next.
 	onSaved func()
+
+	// rightsWritten reports that the last run changed an owner or a grant, or was
+	// cancelled and may have: what a showReloadingRights dialog reloads on.
+	rightsWritten bool
 }
 
 // NewPropDialog creates the properties dialog and wires its callbacks.
@@ -162,6 +166,7 @@ func (d *PropDialog) show(sc *db.ServerConn, database, title, headerLeft, header
 	d.sc = sc
 	d.database = database
 	d.onSaved = nil
+	d.rightsWritten = false
 	d.detailNode = nil
 	d.detailTarget = nil
 	if d.app.detailBrowser != nil {
@@ -192,6 +197,30 @@ func (d *PropDialog) showReloading(sc *db.ServerConn, database, title, headerLef
 		return false
 	}
 	d.onSaved = func() { d.app.explorer.ReloadFolders(sc, folder) }
+	return true
+}
+
+// showReloadingRights is show for a dialog whose Apply leaves its object where
+// and as the tree lists it but can change the owner or grants the node carries,
+// which the menus are gated on. After such a write, and no other (a reload folds
+// away what was open below the folder), the folder listing object is reloaded:
+// one of the types folders, in database (ObjectExplorer.ReloadListing).
+func (d *PropDialog) showReloadingRights(sc *db.ServerConn, database, title, headerLeft, headerRight string, pages func() []propPage,
+	object nodeKey, folders ...NodeType) bool {
+	if !d.show(sc, database, title, headerLeft, headerRight, pages) {
+		return false
+	}
+	d.onSaved = func() {
+		if !d.rightsWritten {
+			return
+		}
+		oe := d.app.explorer
+		oe.ReloadListing(sc, object, folderOf(database, folders...))
+		if object.Type == NodeTable {
+			// ALTER TABLE … OWNER TO takes the sequences its columns own along.
+			oe.ReloadFolders(sc, folderOf(database, NodeSequences))
+		}
+	}
 	return true
 }
 

@@ -205,6 +205,8 @@ func pageSchemaComment(sc *db.ServerConn, dbName, schema string) propPage {
 
 // showSchemaPropertiesFor opens Schema Properties.
 func (a *App) showSchemaPropertiesFor(sc *db.ServerConn, dbName, schema string) {
-	a.propDialog().show(sc, dbName, "Schema Properties", "Schema: "+schema, "Database: "+dbName,
-		func() []propPage { return schemaPropPages(sc, dbName, schema) })
+	a.propDialog().showReloadingRights(sc, dbName, "Schema Properties", "Schema: "+schema, "Database: "+dbName,
+		func() []propPage { return schemaPropPages(sc, dbName, schema) },
+		nodeData{Type: NodeSchema, DBName: dbName, Name: schema}.key(),
+		NodeSchemas, NodeSystemSchemas)
 }

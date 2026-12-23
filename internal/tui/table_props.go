@@ -639,6 +639,8 @@ func pageTableComment(sc *db.ServerConn, dbName, schema, name string) propPage {
 
 // showTablePropertiesFor opens Table Properties.
 func (a *App) showTablePropertiesFor(sc *db.ServerConn, dbName, schema, name string) {
-	a.propDialog().show(sc, dbName, "Table Properties", "Table: "+pgsql.QualifiedName(schema, name), "Database: "+dbName,
-		func() []propPage { return tablePropPages(sc, dbName, schema, name) })
+	a.propDialog().showReloadingRights(sc, dbName, "Table Properties", "Table: "+pgsql.QualifiedName(schema, name), "Database: "+dbName,
+		func() []propPage { return tablePropPages(sc, dbName, schema, name) },
+		nodeData{Type: NodeTable, DBName: dbName, Schema: schema, Name: name}.key(),
+		NodeTables, NodeSystemTables, NodePartitions)
 }

@@ -77,14 +77,6 @@ As of 2026-12-22 the baselines are gossms `19cf0d0`, gosmo `e8305ff`, tuikit
 `f900877` and gotuipic `f552036`. What was left unported from the reviewed
 ranges is under its feature's section below (§ P8.4c).
 
-## A changed owner or grant is not in the tree until a Refresh
-
-An object's node keeps the owner and grants its listing read
-(`nodeData.Owner`, `Grants`), which the menus are gated on. Properties
-writes both without reloading the folder, so a menu item may be offered or
-withheld by the old ones; the server still decides. Read in the source
-(W52), not driven.
-
 ## P7.2.4 leftovers: what the copied code waits for
 
 Copied from gossms `765e0891e2a3` ahead of its callers:
