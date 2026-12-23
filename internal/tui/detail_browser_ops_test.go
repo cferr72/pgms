@@ -77,7 +77,7 @@ func TestTheDetailPaneDeletesEverySelectedRow(t *testing.T) {
 	if msg := a.confirmDialog().Message(); !strings.Contains(msg, "sales.beta, sales.gamma") || !strings.Contains(msg, "Each object: All of its data") {
 		t.Errorf("confirmation %q", msg)
 	}
-	answerConfirm(t, a, true)
+	answerDelete(t, a, true)
 	waitWrites(t, a, f, 2)
 	if got, want := writes(f), []string{"DROP TABLE sales.beta CASCADE", "DROP TABLE sales.gamma CASCADE"}; !slices.Equal(got, want) {
 		t.Errorf("sent %q, want %q", got, want)

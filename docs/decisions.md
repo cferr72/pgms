@@ -634,6 +634,14 @@ inventory) over one pgmo read, `Database.Catalog`.
   `pgsql.QuoteIdent`; keyword-named built-ins (`left`, `substring`,
   `current_user`) are written bare, and the SQL value functions without
   parentheses (`current_user()` is a syntax error on pg15 and pg18).
+- **Underlining unknown table names is an option, off by default** (W85,
+  gossms `9886429`): a stale snapshot marks names that exist. It never starts a
+  load, and marks nothing from a snapshot older than the tab. A bare name is
+  known only through the tab's `search_path` (gossms: in any schema). The
+  session's temporary relations are read with its settings after every run
+  (`Settings.TempRelations`), since the snapshot is another connection's.
+  Bare names are left alone in a script that changes the path or the role, and
+  every name after a psql command (`sqlparse.TableNames` has the full list).
 - **Completion quotes a name when it needs it or the user typed `"`** (gossms
   `61ed123`, its `[`). After an open `"` every part the commit inserts is
   quoted (`"lea` gives `"sales"."leads"`, `quoteNameParts`); parts already

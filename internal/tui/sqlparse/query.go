@@ -110,9 +110,14 @@ type CTE struct {
 
 // FromRef is one relation reference.
 type FromRef struct {
-	// Schema and Name name a relation or a function. A three-part name's
-	// first part (the current database, all PostgreSQL accepts) is dropped.
-	Schema, Name, Alias string
+	// Schema and Name name a relation or a function. Database is a three-part
+	// name's first part: PostgreSQL accepts only the current one, so nothing
+	// resolves through it.
+	Database, Schema, Name, Alias string
+
+	// Start and End bound the whole dotted name in the buffer, in runes; both 0
+	// for a Derived ref and ROWS FROM.
+	Start, End int
 
 	// ColumnAliases is the "AS a(x, y)" list renaming the first columns.
 	ColumnAliases []string
@@ -476,6 +481,7 @@ func (p *queryParser) parseTarget(q *Query, bareAlias bool) {
 	}
 	parts, next := multipartName(p.toks, p.i)
 	ref := refFromParts(parts)
+	ref.Start, ref.End = t.Start, p.toks[next-1].End
 	p.i = next
 	if p.at(TokenStar) {
 		p.i++
@@ -1033,6 +1039,7 @@ func (p *queryParser) parseRef(q *Query) bool {
 	}
 	parts, next := multipartName(p.toks, p.i)
 	ref := refFromParts(parts)
+	ref.Start, ref.End = t.Start, p.toks[next-1].End
 	p.i = next
 	switch {
 	case p.at(TokenParenOpen):
@@ -1114,13 +1121,15 @@ func multipartName(tokens []Token, i int) ([]string, int) {
 }
 
 // refFromParts names a reference from multipartName's parts, last part
-// first. A third part from the end is the database, which PostgreSQL only
-// accepts as the current one, so it is dropped.
+// first.
 func refFromParts(parts []string) FromRef {
 	n := len(parts)
 	ref := FromRef{Name: parts[n-1]}
 	if n >= 2 {
 		ref.Schema = parts[n-2]
+	}
+	if n >= 3 {
+		ref.Database = parts[n-3]
 	}
 	return ref
 }

@@ -213,7 +213,7 @@ func (a *App) deleteCronJob(sc *db.ServerConn, node *explorerNode) {
 	}
 	j := cronOf(sc, node).JobRef(cronJobID(node))
 	name := cronJobName(node)
-	a.confirmDialog().ShowConfirm("Delete Job",
+	a.confirmDialog().ShowConfirmDefaultNo("Delete Job",
 		fmt.Sprintf("Delete pg_cron job %q (id %d)? A run under way is cancelled. Its run history is kept.", name, j.JobID),
 		func(confirmed bool) {
 			if !confirmed {

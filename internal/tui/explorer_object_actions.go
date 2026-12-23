@@ -95,7 +95,7 @@ func (a *App) confirmDeleteObjectsWhen(sc *db.ServerConn, objs []nodeData, after
 			a.confirmTypedDialog().ShowTypedConfirmScriptOption(title, msg, n.Name, op.cascadeLabel, false, answered)
 			return
 		}
-		a.confirmDialog().ShowConfirmScript(title, msg, op.cascadeLabel, false, answered)
+		a.confirmDialog().ShowConfirmScriptDefaultNo(title, msg, op.cascadeLabel, false, answered)
 		return
 	}
 
@@ -114,7 +114,7 @@ func (a *App) confirmDeleteObjectsWhen(sc *db.ServerConn, objs []nodeData, after
 	}
 	// The checkbox only when every object answers to the same one: one tick
 	// drives every drop in the batch.
-	a.confirmDialog().ShowConfirmScript("Delete Objects", msg, sharedCascadeLabel(ops), false, answered)
+	a.confirmDialog().ShowConfirmScriptDefaultNo("Delete Objects", msg, sharedCascadeLabel(ops), false, answered)
 }
 
 // scriptDeletes shows the DROP statements this delete would have run without

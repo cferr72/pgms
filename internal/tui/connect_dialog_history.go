@@ -49,7 +49,7 @@ func (d *ConnectDialog) deleteSelectedHistory() {
 		return
 	}
 	name := d.historyConns[i].GeneratedName()
-	d.app.confirmDialog().ShowConfirm("Delete Connection",
+	d.app.confirmDialog().ShowConfirmDefaultNo("Delete Connection",
 		"Remove "+connectionLabel(d.historyConns[i], 0)+" from the saved connections? Any password saved with it is deleted too.",
 		func(confirmed bool) {
 			if !confirmed || !d.app.cfg.RemoveConnection(name) {

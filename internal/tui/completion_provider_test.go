@@ -88,6 +88,7 @@ func testInventory() *completionInventory {
 			{Schema: "pg_catalog", Name: "pg_class", Kind: "table", Columns: cols("oid oid", "relname name")},
 			{Schema: "information_schema", Name: "tables", Kind: "view", Columns: cols("table_name name")},
 		},
+		Sequences: []pgmo.ObjectName{{Schema: "public", Name: "orders_id_seq"}},
 		Routines: []pgmo.CatalogRoutine{
 			{Schema: "pg_catalog", Name: "count", Kind: "aggregate", Returns: "bigint"},
 			{Schema: "pg_catalog", Name: "now", Kind: "function", Returns: "timestamp with time zone"},

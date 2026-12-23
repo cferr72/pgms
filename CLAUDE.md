@@ -14,44 +14,20 @@ keybindings, conventions and test approach; copy nothing SQL Server-specific.
 structure — rather than re-designing; only the PostgreSQL-specific part is
 new** (the author, 2026-12-10).
 
-- Module `github.com/radix29/pgms` (GPL-3.0-or-later). Depends on
-  `github.com/radix29/pgmo` (the author's management-object library,
-  sibling `~/go/pgmo`, PostgreSQL's gosmo), `github.com/radix29/tuikit` (the
-  author's TUI library, sibling `~/go/tuikit`), `github.com/radix29/gotuipic`
-  (picture viewer, sibling `~/go/gotuipic`), `github.com/radix29/gokit`
-  (stdlib-only helpers extracted from goSSMS, sibling `~/go/gokit`, D11) and
-  `github.com/gdamore/tcell/v3`.
+- Depends on the author's sibling checkouts `~/go/pgmo` (management objects,
+  PostgreSQL's gosmo), `~/go/tuikit` (TUI widgets), `~/go/gotuipic` (picture
+  viewer) and `~/go/gokit` (stdlib-only helpers from goSSMS, D11).
 - `go.mod`'s `replace … => ../pgmo`, `../tuikit` and `../gokit` are
-  deliberately **active** during development; commented out only to tag a
-  release against pushed tags of all three (the `dev-with-local-pgmo` skill).
-- **Status: P0–P15 done; P16 open.** `docs/PLAN.md` is the plan for both pgmo
-  and pgms (§ Phase status has what remains); work follows its phase IDs
-  (`P9.4`).
+  deliberately **active** during development; they are commented out only to
+  tag a release against pushed tags of all three (the `dev-with-local-pgmo`
+  skill).
 
 ## Upstream baseline
 
-pgMS is modelled on these sibling commits (`docs/PLAN.md` § Upstream baseline
-is the authority and has the full table):
-
-| Repo | Commit | Date |
-|---|---|---|
-| gossms | `19cf0d0be77f94526ba0b7844f1bf35d66525183` | 2026-12-22 |
-| gosmo | `e8305ffe633dd3126fad2081d25dd3ebbb177b1c` | 2026-12-22 |
-| tuikit | `f900877e6dc2a66c0aebef210999562bf06f2669` | 2026-12-22 |
-| gotuipic | `f552036a8246efc21015e3b1ff123491650bcf1a` | 2026-11-26 |
-
-To find upstream fixes or features worth porting:
-
-```bash
-git -C ~/go/gossms log --oneline --no-merges 19cf0d0be77f..origin/main
-git -C ~/go/gosmo  log --oneline --no-merges e8305ffe633d..origin/main
-git -C ~/go/tuikit log --oneline --no-merges f900877e6dc2..origin/main
-```
-
-Triage each commit as port / n/a / already, port with the upstream sha in the
-commit message, log the review in `docs/PLAN.md` § Upstream sync log, then
-move the baseline here and in the plan. Port a test from gossms's file at
-`origin/main`, not from the commit's diff: later commits revise it (W27).
+pgMS is ported from gossms, gosmo, tuikit and gotuipic at fixed commits.
+`docs/PLAN.md` § Upstream baseline has them; § Checking upstream for changes to
+port has the procedure. Port a test from gossms's file at `origin/main`, not
+from the commit's diff, because later commits revise it (W27).
 
 ## Required reading by task
 
@@ -62,6 +38,7 @@ Read the named document only when the task touches it.
 | What to build next, scope, phase order | `docs/PLAN.md` |
 | User-facing behaviour or features | `README.md` |
 | Key bindings | the F1 help (`internal/tui/help_dialog.go`) |
+| The command line (`internal/cli`) | `docs/cli.md` |
 | Anything spanning packages | `ARCHITECTURE.md` § Package map, § Which document owns what |
 | Widgets, grids, dialogs, menus, clipboard, mouse, async UI | `docs/ui-rules.md`, then goSSMS's `docs/ui-rules.md` |
 | Permission gating, emitted SQL, OE filters, query execution | `docs/db-rules.md` |
@@ -92,9 +69,6 @@ run it against the oldest lab cluster (pg15) and the newest (pg18) first
 ## Build & verify
 
 ```sh
-go build -o pgms ./cmd/pgms        # build
-go run ./cmd/pgms                  # run
-go test ./...                      # test
 gofmt -w .  &&  go vet ./...       # format, vet
 staticcheck ./...  &&  deadcode -test ./...   # must stay clean
 go test -race -count=1 ./internal/<pkg>/...  # a change crossing goroutines
@@ -103,6 +77,14 @@ scripts/wintest.sh [go args]       # go on win11cli over ssh (WIN_HOST=win10cli)
 
 **Green tests are not verification** — drive the built binary in tmux
 (`docs/verification.md`), against the lab clusters in `docs/testing.md`.
+
+## Scope and testing
+
+- Do what was asked. Other work worth doing goes at the end of the reply (and
+  in `docs/open-threads.md`), not into the change.
+- Run the tests for what you changed once, and the full suite once at the end.
+  Don't re-run passing tests: it costs time and shows nothing new.
+- Treat another agent's report as a claim to check, not as fact.
 
 ## Credentials
 
@@ -122,7 +104,8 @@ library first.
 Tell the author before making a tuikit change — what changes and why,
 whether it is breaking, and its impact on gossms (the author, 2026-12-05);
 record it in `docs/PLAN.md` § tuikit changes. Build and test gossms against
-it too.
+it too. Don't create a branch in tuikit: edit the checked-out tree, since the
+author handles git.
 
 **Never remove or narrow a pgmo or tuikit capability because pgms doesn't
 call it** — they have other users.
@@ -139,6 +122,10 @@ labels fit `propsheet.LabelWidth` (30); `internal/tui` files one per purpose;
 over ~900 non-test lines is a prompt to split; a new `internal/tui` file gets
 an `ARCHITECTURE.md` § Package map row in the same commit.
 
+Write `\uXXXX` literals through a script, then check with
+`grep -nP '[^\x00-\x7F]'`: Write/Edit can turn them into raw characters, and a
+raw BOM breaks the build.
+
 PostgreSQL-specific:
 
 - Identifiers in generated text go through pgmo's `pgsql.QuoteIdent` — never
@@ -154,7 +141,8 @@ PostgreSQL-specific:
 
 ## Repo hygiene
 
-- **Never `git commit` (or amend, rebase, push, tag) — only the user commits.**
+- Never commit, amend, merge, rebase, push or tag unless the user explicitly
+  asks.
 - Preserve `LICENSE`, `.gitignore`, `.claude/settings.json`, `bin/` and
   `docs/testing.md`.
 - Don't edit `CHANGELOG.md`/`RELEASE.md` in a feature or fix unless asked.

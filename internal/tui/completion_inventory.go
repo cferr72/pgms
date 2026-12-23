@@ -41,6 +41,9 @@ type completionInventory struct {
 	routines  map[string]map[string][]*pgmo.CatalogRoutine
 	types     map[string]map[string]*pgmo.CatalogType
 	schemas   map[string]bool
+	// sequences are the names a FROM can name that relations lacks: completion
+	// does not offer them there, query_panel_names.go must not mark them.
+	sequences map[pgmo.ObjectName]bool
 	// foreignKeys index the catalog's by the table they are on.
 	foreignKeys map[pgmo.ObjectName][]*pgmo.CatalogForeignKey
 
@@ -200,6 +203,10 @@ func (inv *completionInventory) apply(cat *pgmo.Catalog) {
 			inv.relations[r.Schema] = m
 		}
 		m[r.Name] = r
+	}
+	inv.sequences = make(map[pgmo.ObjectName]bool, len(cat.Sequences))
+	for _, n := range cat.Sequences {
+		inv.sequences[n] = true
 	}
 	inv.routines = map[string]map[string][]*pgmo.CatalogRoutine{}
 	for i := range cat.Routines {

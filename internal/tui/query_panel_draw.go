@@ -23,6 +23,7 @@ func (p *QueryPanel) Draw(s tcell.Screen) {
 // DrawContent is Draw without the overlays (layout.LayeredPanel).
 func (p *QueryPanel) DrawContent(s tcell.Screen) {
 	p.updateConnectionHeader()
+	p.scanTableNames()
 	p.frame.DrawContent(s, "")
 }
 

@@ -169,7 +169,7 @@ func TestConnectDeleteProfileRetitlesWithoutReload(t *testing.T) {
 	}
 	d.history.SetSelected(0)
 	d.deleteSelectedHistory()
-	answerConfirm(t, d.app, false)
+	answerDelete(t, d.app, false)
 	if explorerShows(d.app, "Daily") || !explorerShows(d.app, "pg.example.com (u)") {
 		t.Error("the root still shows the deleted connection's profile name")
 	}
