@@ -27,8 +27,9 @@ import (
 // Every decision depends on the tokens alone, never on the source's layout,
 // except where the source's choice is kept on purpose: blank lines between
 // statements (at most one), whether a comment stood on its own line, the
-// line breaks of a statement the style has no rules for, and whether two
-// tokens were written touching (date'2024-01-01', a[1]). Each of those
+// line breaks of a statement the style has no rules for, the line break that
+// joins two string constants ('a' and, on the next line, 'b'), and whether
+// two tokens were written touching (date'2024-01-01', a[1]). Each of those
 // survives into the output unchanged, so formatting twice gives what
 // formatting once did.
 
@@ -353,6 +354,9 @@ func (l *sqlLayout) putC(i, nl, ind, cind int) {
 			nl, ind, cind = nlLine, f.st.deferInd, f.st.deferInd
 		}
 		f.st.deferAt = -1
+	}
+	if nl == nlNone && continued(l.t, i) {
+		nl, ind, cind = nlLine, l.cont(), l.cont()
 	}
 	if len(l.pending) > 0 {
 		if nl == nlNone {

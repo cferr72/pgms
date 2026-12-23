@@ -217,12 +217,20 @@ func checkParens(src string, toks []sqlTok) error {
 	return nil
 }
 
+// continued reports whether token i is a string constant on a later line than
+// the one right before it: the server reads the two as one constant, which it
+// does not when they share a line ('a' 'b' is a syntax error).
+func continued(toks []sqlTok, i int) bool {
+	return i > 0 && toks[i].nl > 0 && toks[i].kind == sqltext.KindString && toks[i-1].kind == sqltext.KindString
+}
+
 // sqlSameTokens is the SQL guard's comparison: in and out lexed, every
 // layout token compared by kind and spelling — a keyword case-insensitively,
 // so a re-cased keyword passes while a re-cased name does not, a "--"
 // comment without its trailing blanks (lexSQL trims them). Layout tokens
 // rather than the lexer's, so an operator split or merged ("<>" against
-// "< >") is a difference. It reports how many tokens agreed before the
+// "< >") is a difference, and so is a line break lost or gained between two
+// string constants (continued). It reports how many tokens agreed before the
 // first difference. a is in already lexed by lexSQL, or nil to lex it here.
 func sqlSameTokens(ctx context.Context, in string, a *sqlLexed, out string) (int, bool, error) {
 	if a == nil {
@@ -242,7 +250,7 @@ func sqlSameTokens(ctx context.Context, in string, a *sqlLexed, out string) (int
 				return n, false, err
 			}
 		}
-		if !sameTok(&a.toks[n], &b.toks[n]) {
+		if !sameTok(&a.toks[n], &b.toks[n]) || continued(a.toks, n) != continued(b.toks, n) {
 			return n, false, nil
 		}
 	}
