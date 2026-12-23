@@ -134,6 +134,8 @@ func assignsTo(tokens []Token) bool {
 				depth = max(depth-1, 0)
 			}
 			left = false
+		case TokenArrow:
+			left = false
 		case TokenKeyword:
 			if depth != 0 {
 				continue

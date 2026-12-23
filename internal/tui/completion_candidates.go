@@ -193,9 +193,13 @@ func (c *sqlCompletion) routineItemsWhere(inv *completionInventory, path []strin
 		if !ok {
 			return
 		}
+		node := NodeFunction
+		if r.Kind == "procedure" {
+			node = NodeProcedure
+		}
 		it := editor.CompletionItem{Text: routineCallName(r), Label: name, Detail: routineDetail(r),
-			Icon: c.icon(NodeFunction), Partial: partial}
-		if next != '(' && (quoted || !sqlValueFunctions[r.Name]) {
+			Icon: c.icon(node), Partial: partial}
+		if next != '(' && (quoted || r.Kind == "procedure" || !sqlValueFunctions[r.Name]) {
 			it.Text += "()"
 			it.CursorOffset = -1
 		}

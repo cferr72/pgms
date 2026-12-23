@@ -1,6 +1,6 @@
 # IntelliSense and syntax coloring plan
 
-Status: proposed 2026-12-23; S1 and S2 done. It answers gossms's
+Status: proposed 2026-12-23; S1 to S3 done. It answers gossms's
 `docs/intellisense-plan.md` (uncommitted there on 2026-12-23; its W1 is in the
 working tree) for PostgreSQL. What completion does today is in
 [decisions.md](decisions.md) § Highlighting and § Completion.
@@ -27,16 +27,10 @@ The gaps were reproduced against the provider (its test fixture, cursor at
 - **S2. JOIN conditions from foreign keys. Done 2026-12-23.** After `JOIN
   items i ON`, `i.order_id = o.id` comes first (`completion_joins.go`, pgmo
   `Catalog.ForeignKeys`); `decisions.md` § Completion has the rules.
-- **S3. `CALL` and named arguments.**
-  - `CALL do|` offers `DO NOTHING` and `DOMAIN`; `CALL public.do|` offers
-    nothing. Offer procedures.
-  - Inside a call's parentheses offer `name => `, with type and `DEFAULT` as
-    detail, skipping those already given. Functions and procedures alike.
-  - pgmo: `CatalogRoutine` has no arguments; add name, mode, type and whether
-    each has a default, in the same bulk read (about 3,400 routines on pg18).
-  - Overloads: the union of the names, narrowed by those already given. An
-    unnamed parameter offers nothing. A procedure's `OUT` argument must be
-    passed (`b => NULL`); a function's must not.
+- **S3. `CALL` and named arguments. Done 2026-12-23.** `CALL` offers
+  procedures, a call's argument its parameters as `name => `
+  (`completion_arguments.go`, `sqlparse/call.go`, pgmo
+  `CatalogRoutine.Arguments`); `decisions.md` § Completion has the rules.
 - **S4. Column-list expansion.**
   - S4a: Ctrl+Space right after `SELECT *` or `o.*` expands it. Today it
     offers columns, and accepting one gives `*customer`. `count(*|)` and

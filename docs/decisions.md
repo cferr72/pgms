@@ -642,6 +642,18 @@ inventory) over one pgmo read, `Database.Catalog`.
   (pgmo leaves the server's copies out). A `PERIOD` key's last pair (18) is
   `&&`: equality would lose the rows it covers. A name both sides share offers
   nothing. A failed key read is a status line; the snapshot stays.
+- **An argument's start offers the call's parameters first**, `name => `
+  (2026-12-23, `completion_arguments.go`, `sqlparse/call.go`; rules checked on
+  pg15 and pg18). The names are the union over the overloads that fit what is
+  given, on either side of the cursor, from every schema on the path. After a
+  named argument only names are offered, and before a positional one none: the
+  server refuses both orders. An overload whose unnamed parameter is still
+  missing offers nothing. A procedure's OUT argument is offered, a function's
+  not; `VARIADIC` is inserted with its name, last only. Aggregates refuse named
+  arguments. A name after `FUNCTION`, `INTO`, an alias and the like is no call.
+  A parameter typed in full is Soft: it may be a column.
+- **`CALL` offers procedures on the path, and schemas** (2026-12-23); after
+  `CALL s.`, that schema's.
 - **Statements end at `;` only** (`sqltext.StatementSpan`, psql's rule):
   goSSMS's verb-based narrowing for statements stacked without one is not
   ported — PostgreSQL reads them as one statement too.

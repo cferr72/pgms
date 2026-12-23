@@ -189,6 +189,7 @@ var helpLines = []string{
 	"              when nothing is typed yet or the name is already typed in full).",
 	"              A name is quoted when it needs it or you typed the opening \"",
 	"  JOIN ... ON The conditions its foreign keys give come first",
+	"  f( / CALL p( The parameters still to give come first, as name =>",
 	"  Up/Down, PgUp/PgDn  Move the selection",
 	"  Escape      Dismiss",
 	"  Ctrl+R      Refresh the cached catalog for this database",

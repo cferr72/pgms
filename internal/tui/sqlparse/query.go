@@ -172,6 +172,9 @@ func ScopeAt(tokens []Token, upTo int) Scope {
 	if s.TargetColumns || s.Using != nil || q.inArgs(upTo) {
 		s.Clause = ClauseColumn
 	}
+	if IsCall(before) && openParen(before) >= 0 {
+		s.Clause = ClauseColumn // a CALL's arguments
+	}
 	return s
 }
 

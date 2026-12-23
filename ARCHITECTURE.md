@@ -186,6 +186,7 @@ pgms/
 │       ├── backup_dialog_input.go # the Backup dialog's keys and mouse: FormDialog's, then the format's rules
 │       ├── cell_value.go    # Show Value by column type OID: json/jsonb pretty-printed and xml in a highlighted value panel, a bytea picture in a PicturePanel, text sniffed by shape; setLanguage (format.Language → highlighter)
 │       ├── clipboard.go     # Copy/Cut/Paste/Select All over the active target (dialog field or panel host), the text-field right-click menu
+│       ├── completion_arguments.go # a call's parameters as `name => ` where an argument starts (the overloads that fit what is given), procedures after CALL
 │       ├── completion_candidates.go # IntelliSense's popup rows: relations, schemas, routines, types, columns, references (pgsql.QuoteIdent on every insert; a typed `"` is kept by completion_provider.go's finishItems), nameMatch, sortItems, softenExactMatches
 │       ├── completion_inventory.go # IntelliSense's metadata: one pgmo.Catalog per identity and database (completionKey), loaded on first use (latest, repair on panic), indexed by schema and name, search_path lookups, the editors waiting on a load
 │       ├── completion_joins.go # a join's condition where its ON starts, from the foreign keys between its two sides (either direction, composite, a partition through its parents)

@@ -377,7 +377,8 @@ func FuzzScope(f *testing.F) {
 	for _, s := range []string{"SELECT * FROM a WHERE |", "WITH x AS (SELECT", "((((", "INSERT INTO t (", `"a"."`, "SELECT a::",
 		"INSERT INTO t (id, ", "INSERT INTO t ((SELECT 1 UNION SELECT 2) ON CONFLICT (a) DO UPDATE SET (a, b) = (1, 2), c[1] = 2 RETURNING",
 		"SELECT * FROM a, ROWS FROM (f(1), g(", "SELECT * FROM (a JOIN (b JOIN c USING (", "DELETE FROM t USING a, b JOIN c USING (id",
-		"SELECT * FROM a JOIN b JOIN (c CROSS JOIN d ON ", "SELECT * FROM a JOIN b ON ((", "SELECT * FROM a JOIN b ON x[1], c JOIN d ON e"} {
+		"SELECT * FROM a JOIN b JOIN (c CROSS JOIN d ON ", "SELECT * FROM a JOIN b ON ((", "SELECT * FROM a JOIN b ON x[1], c JOIN d ON e",
+		"CALL s.p(a => 1, ", "SELECT f(VARIADIC b := ARRAY[1, 2], ", "=>", "WITH a AS (SELECT f(), g("} {
 		f.Add(s, 3)
 	}
 	f.Fuzz(func(t *testing.T, s string, at int) {
@@ -392,6 +393,8 @@ func FuzzScope(f *testing.F) {
 		if prefix.State == sqltext.ModeNormal {
 			whole := append(prefix.Tokens, Tokenize(buf, upTo, end).Tokens...)
 			ScopeAt(whole, upTo)
+			CallAt(prefix.Tokens, Tokenize(buf, upTo, end).Tokens)
+			NamesProcedure(prefix.Tokens)
 		}
 	})
 }

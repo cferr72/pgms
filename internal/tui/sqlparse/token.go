@@ -1,6 +1,7 @@
 package sqlparse
 
 import (
+	"strings"
 	"unicode/utf8"
 
 	"github.com/radix29/pgmo/pgsql"
@@ -27,6 +28,9 @@ const (
 	TokenStar
 	// TokenCast is "::", PostgreSQL's cast operator: what follows names a type.
 	TokenCast
+	// TokenArrow is "=>" or its older spelling ":=": what precedes names an
+	// argument.
+	TokenArrow
 	// TokenLiteral is a string or numeric literal or a $n parameter: "1 b"
 	// may alias it.
 	TokenLiteral
@@ -158,6 +162,12 @@ func Tokenize(buf []rune, from, upTo int) Scan {
 					tokens[n-1] = Token{Kind: TokenCast, Start: tokens[n-1].Start, End: t.End}
 					continue
 				}
+			case '>', '=':
+				// "=>" and ":=", but not the end of a longer operator ("<=>").
+				if n := len(tokens); n > 0 && tokens[n-1].Kind == TokenOther && tokens[n-1].End == t.Start && arrowEnds(buf, from, t.Start) {
+					tokens[n-1] = Token{Kind: TokenArrow, Start: tokens[n-1].Start, End: t.End}
+					continue
+				}
 			case ';':
 				continue // a statement's own ';' bounds it; nothing to parse
 			}
@@ -168,6 +178,14 @@ func Tokenize(buf []rune, from, upTo int) Scan {
 		}
 	}
 	return Scan{Tokens: tokens, State: st.Mode, QuoteStart: quoteStart}
+}
+
+// arrowEnds reports whether buf[at] is the second rune of a "=>" or ":=".
+func arrowEnds(buf []rune, from, at int) bool {
+	if buf[at] == '=' {
+		return buf[at-1] == ':'
+	}
+	return buf[at-1] == '=' && (at-2 < from || !strings.ContainsRune("+-*/<>=~!@#%^&|`?", buf[at-2]))
 }
 
 // quotedName is a "quoted" or U&"quoted" identifier's stored name: the

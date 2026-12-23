@@ -532,7 +532,9 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   `SEARCH`/`CYCLE`; temporary
   tables (another session's schema; the query panel's own temp schema
   could be read with its session).
-- **Not offered**: routine signatures/argument hints; DDL-specific lists
+- **Not offered**: `CALL`'s procedures inside a PL/pgSQL body, and a call's
+  parameters after a word the tokenizer leaves an identifier (`PERFORM f(|`,
+  `RETURN f(|`), both S5; DDL-specific lists
   (`ALTER TABLE t ALTER COLUMN |`, `DROP FUNCTION |`, `CREATE INDEX … ON
   t (|`); option words inside `WITH (…)`; sequences as FROM items.
 - **A comma after a join's condition** (`FROM a JOIN b ON …, |`) still offers

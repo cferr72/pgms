@@ -17,7 +17,9 @@ import (
 // cursor against the database's completionInventory (completion_inventory.go)
 // through the search_path: relations and CTEs where a relation goes, the
 // columns of the statement's relations where an expression goes, a join's
-// condition after its ON (completion_joins.go), a qualifier's members after a dot, types after "::", keywords for the rest
+// condition after its ON (completion_joins.go), a call's parameters where an
+// argument starts and procedures after CALL (completion_arguments.go), a
+// qualifier's members after a dot, types after "::", keywords for the rest
 // (completion_keywords.go).
 //
 // A lexical approximation over sqlparse, not a parser: anything genuinely
@@ -79,6 +81,8 @@ type completionPosition struct {
 	scope sqlparse.Scope
 	// before is the statement's tokens ahead of the name being typed.
 	before []sqlparse.Token
+	// after is its tokens past that name.
+	after []sqlparse.Token
 	// next is the first character after the cursor (and after a quoted
 	// name's closing quote), 0 at the end.
 	next rune
@@ -206,7 +210,8 @@ func (c *sqlCompletion) positionAt(req editor.CompletionRequest) (*completionPos
 	if forward > end {
 		forward = end
 	}
-	whole := append(append([]sqlparse.Token{}, pre.Tokens...), sqlparse.Tokenize(buf, forward, end).Tokens...)
+	pos.after = sqlparse.Tokenize(buf, forward, end).Tokens
+	whole := append(append([]sqlparse.Token{}, pre.Tokens...), pos.after...)
 	pos.scope = sqlparse.ScopeAt(whole, upTo)
 	return pos, true
 }
@@ -233,6 +238,21 @@ func (c *sqlCompletion) candidates(pos *completionPosition, inv *completionInven
 		return []editor.CompletionItem{loadingCompletionItem}
 	}
 	path := c.searchPath(inv)
+	if !cur.MemberAccess && !cur.AfterCast {
+		if call, ok := sqlparse.CallAt(pos.before, pos.after); ok {
+			items, only := c.argumentItems(inv, path, call, cur.Prefix, pos.inQuote)
+			if only {
+				return items
+			}
+			return mergeArgumentItems(items, c.nameItems(pos, inv, path))
+		}
+	}
+	return c.nameItems(pos, inv, path)
+}
+
+// nameItems is candidates by the clause the cursor is in.
+func (c *sqlCompletion) nameItems(pos *completionPosition, inv *completionInventory, path []string) []editor.CompletionItem {
+	cur := pos.cur
 	switch {
 	case cur.AfterCast:
 		return c.typeItems(inv, path, nil, cur.Prefix, pos.inQuote)
@@ -241,6 +261,8 @@ func (c *sqlCompletion) candidates(pos *completionPosition, inv *completionInven
 			return nil
 		}
 		return c.memberItems(pos, inv, path)
+	case sqlparse.NamesProcedure(pos.before):
+		return sortItems(c.schemaItems(inv, cur.Prefix), c.procedureItems(inv, path, "", cur.Prefix, pos.next, pos.inQuote)...)
 	case pos.scope.TargetColumns:
 		q := pos.scope.Query
 		if q.Target < 0 {
@@ -270,7 +292,7 @@ func (c *sqlCompletion) candidates(pos *completionPosition, inv *completionInven
 		}
 		return items
 	default:
-		if cur.Prefix == "" {
+		if cur.Prefix == "" || sqlparse.IsCall(pos.before) {
 			return nil
 		}
 		return c.keywordItems(clauseKeywords, cur.Prefix, false)
@@ -299,6 +321,9 @@ func (c *sqlCompletion) memberItems(pos *completionPosition, inv *completionInve
 		}
 		if !inv.schemas[q] {
 			return nil
+		}
+		if sqlparse.NamesProcedure(pos.before) {
+			return sortItems(nil, c.procedureItems(inv, path, q, prefix, pos.next, pos.inQuote)...)
 		}
 		var routines []editor.CompletionItem
 		if table {
