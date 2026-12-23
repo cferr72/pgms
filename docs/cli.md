@@ -20,16 +20,16 @@ classify/run/parse`,
 `plan estimated/actual`, `script object/db`, `data
 top/sample/profile/count/export`, `monitor
 sessions/blocking/waits/top-queries/kill` and `security roles
-list/role-members/permissions/grant/revoke/role add-member/role remove-member`; the formats `text`, `json`,
+list/role-members/permissions/grant/revoke/role add-member/role remove-member`, `maint
+backup/backup-history/restore/vacuum/update-stats/index-rebuild`; the formats `text`, `json`,
 `jsonl`, `csv`, `tsv` and `markdown`. `profile test`, the `server`, `db`,
-`object`, `script`, `data`, `monitor` and `security` commands, `query run`, `query parse`, the `plan` commands,
+`object`, `script`, `data`, `monitor`, `security` and `maint` commands, `query run`, `query parse`, the `plan` commands,
 `agent context` and `agent guide` given a connection connect; nothing else
-does. gossms's other groups
-(`job`, `maint`), the writing
-`db` commands (`db set`, `db create/drop`, scoped
-configurations), `agent context`'s
-`--target-database` are later work
-(`docs/open-threads.md`); gossms's `--continue-on-error`, `--statistics`,
+does. gossms's `job`
+group, `maint`'s check commands, scoped configurations'
+counterparts beyond `db set --parameter` and `agent context`'s
+`--target-database` are later work (`docs/open-threads.md`); gossms's
+`--continue-on-error`, `--statistics`,
 `plan cached`, `server memory`, `server volumes`, `db files`, `db
 log-usage`, `monitor querystore`, `monitor deadlocks` and `security
 logins list/users list` are not ported.
@@ -673,6 +673,11 @@ second Ctrl+C kills the process.
 | `security permissions <role>` | read | Record: `role`, `type`, `superuser`, `scope`, `mode`, `memberOf`; set `permissions` (§ Security) |
 | `security grant <privilege>… --on <object> --to <role>` / `security revoke <privilege>… --on <object> --from <role>` | admin | Record: `verb`, `permission`, `class`, `object`, `owner`, `columns`, `principal`, `principalType`, `modifier`, `dryRun`, `sql` (dry run); set `permissions` (§ Security) |
 | `security role add-member <role> <member>` / `security role remove-member <role> <member>` | admin | Record: `role`, `member`, `memberType`, `wasMember`, `dryRun`, `sql` (dry run), `isMember` (real run); set `grants` (§ Security) |
+| `maint backup <database>` | admin | § Maintenance |
+| `maint backup-history [<database>]` | read | § Maintenance |
+| `maint restore <database> --from <path>` | admin | § Maintenance |
+| `maint vacuum [<object>]` / `maint update-stats [<object>]` | ddl | § Maintenance |
+| `maint index-rebuild <object>` | ddl | § Maintenance |
 | `query classify` | read | Classifies a script without connecting (§ Safety) |
 | `query run` | read | Runs a script, gated by `--allow` on what it does (§ Running SQL); `--param` binds `$n` (§ Parameters) |
 | `query parse` | read | Record: `valid`, `statementCount` (statements the server checked), `detectedClass`; each error a `SQL_ERROR` with its script line (§ Checking SQL) |
@@ -1789,6 +1794,70 @@ against `query run`, whose class is its script's:
   the real run takes) without sending it. `dryRun` is in the record either
   way.
 - A change that cannot be audited is not made (§ Audit log).
+
+## Maintenance
+
+### Backup and restore
+
+`pg_dump` and `pg_restore`, run as the TUI's Back Up and Restore Database run
+them (`internal/dump`): on **this** machine, so every path is local. The
+programs are found in `client_tools_dir`, else on `PATH`; none found, or one
+older than the server, is `UNSUPPORTED` (exit 11). Passwords never reach a
+command line. No Microsoft Entra sign-in. Gated as § Writing commands.
+
+| Command | Does |
+|---|---|
+| `maint backup <database> [--to <path>] [--format custom\|directory\|tar\|plain] [--contents all\|schema\|data] [--compression …] [--jobs n] [--schema\|--exclude-schema\|--table\|--exclude-table <pattern>]…` | Dumps the database |
+| `maint backup-history [<database>\|--all] [--last] [--since <time>] [--top n]` | Reads the local backup history |
+| `maint restore <database> --from <path> [--create] [--clean] [--if-exists] [--single-transaction] [--jobs n] [--no-owner] [--no-privileges]` | Restores an archive |
+
+- `backup` without `--to` writes `<database>_<yyyymmdd_hhmmss>.<ext>` in the
+  current directory. An existing file is exit 2 unless `--init --confirm
+  <database>`, the one `--confirm` checked before connecting. A directory dump
+  takes an absent or empty folder. Record: `database`, `to`, `format`,
+  `contents`, `client`, `dryRun`, then `command` (dry run) or `sizeBytes`,
+  `start`, `finish`. Globals (`pg_dumpall`) are the TUI's only.
+- `backup-history`: PostgreSQL records no backup, so this is
+  `backup_history.json`, which the TUI and `maint backup` write, filtered to
+  the cluster connected to. Set `backups`: `database`, `kind`, `format`,
+  `contents`, `start`, `finish`, `size_bytes`, `path`, `exists`, `client`,
+  `user`; `--last` is one row per database, NULL and warned when it has none.
+- `restore` creates `<database>` from `template0` when the server has none.
+  With `--create` `pg_restore` creates the archive's own database, which
+  `<database>` must name. **A database that exists needs `--confirm
+  <database>`** (exit 7), dry run included. Record: `database`, `from`,
+  `format`, `sourceDatabase`, `entries`, `createsDatabase`, `client`,
+  `dryRun`, and on a dry run `sql` (the `CREATE DATABASE`) and `command`.
+  A failed run keeps what was restored, unless `--single-transaction`.
+
+### Vacuum, analyze and reindex
+
+These run what the TUI's Maintenance menu runs (`internal/maintenance`), on a
+session of its own in the connection's database. All three are class `ddl`,
+gated as § Writing commands, without `--confirm`.
+
+| Command | Runs |
+|---|---|
+| `maint vacuum <object>\|--all [--full] [--freeze] [--analyze]` | `VACUUM` of a table or materialized view, or the database |
+| `maint update-stats <object>\|--all` | `ANALYZE` of a table, materialized view or foreign table, or the database |
+| `maint index-rebuild <object> [--index <name>] [--concurrently]` | `REINDEX TABLE`, or `REINDEX INDEX` of the exact name |
+
+- One of `<object>` or `--all` (exit 2). `<object>` as `object describe`'s;
+  another kind is `NOT_FOUND`.
+- The server's `WARNING` and `NOTICE` messages are the result's warnings. A
+  relation the role may not vacuum or analyze is **skipped with a warning, not
+  an error** (exit 0): read them.
+- `vacuum`, `update-stats`: record `schema`, `name`, `type`, `identity`,
+  `operation` (`--all`: `database`, `operation`), `dryRun`, `sql` (dry run);
+  set `statistics`: `phase` (`before`, and `after` on a real run),
+  `live_tuples`, `dead_tuples`, `modified_since_analyze`, `last_vacuum`,
+  `last_analyze`, `data_bytes`, `index_bytes`. None for a foreign table or
+  `--all`. `VACUUM FULL` reports nothing to the statistics, so after it only
+  the sizes change.
+- `index-rebuild`: record adds `index` (null: all); set `indexes`: `name`,
+  `valid`, `size_bytes_before`, `size_bytes_after` (real run). No index is
+  exit 2; `--index` not on the relation is `NOT_FOUND`, listing them. A failed
+  `--concurrently` may leave an invalid `…_ccnew` index, which the hint names.
 
 ## Audit log
 

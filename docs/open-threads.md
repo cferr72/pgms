@@ -49,12 +49,13 @@ delete an item here when done. Order is a suggestion.
   list/role-members/permissions`; (2026-12-22) the write gate
   (`internal/cli/cmd/write.go`), `monitor kill`, `security role
   add-member/remove-member` and `security grant/revoke`; (2026-12-23)
-  `server config set/reset`, `data import` and `db set/create/drop`.
+  `server config set/reset`, `data import`, `db set/create/drop` and `maint
+  vacuum/update-stats/index-rebuild/backup/backup-history/restore`.
   Still to port
   from gossms's `internal/cli`: `agent context`'s `--target-database`, with
   the first command that needs a privilege in a database it names;
-  the writing groups (`maint`, cron jobs)
-  over that gate; `security grant/revoke` on parameters (pgmo reads no
+  the rest of `maint` (`checkdb` over amcheck; `index-fragmentation` over
+  pgstattuple; globals in `maint backup`, `pg_dumpall`, the TUI's only) and the cron jobs group, the writes over that gate; `security grant/revoke` on parameters (pgmo reads no
   parameter's ACL by name), large objects and `ALL … IN SCHEMA`, and default
   privileges.
   Each command that needs a privilege beyond CONNECT adds its row to

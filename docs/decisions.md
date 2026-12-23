@@ -2262,6 +2262,36 @@ W15 (`docs/cli.md` § Server).
 - **No `--confirm`, no `RESET ALL`, no `missing_permissions` row** (ALTER
   SYSTEM is granted per parameter; `server config get` shows it).
 
+## Command line: maint vacuum, update-stats and index-rebuild (2026-12-23)
+
+W15 (`docs/cli.md` § Maintenance).
+
+- **gossms's names where it has the command** (`update-stats` is ANALYZE,
+  `index-rebuild` REINDEX); `vacuum` is new, PostgreSQL's own.
+- **`internal/maintenance` runs them**, as the TUI, for its session and its
+  notices; `--dry-run` collects the same pgmo statement.
+- **A skipped relation is a warning, not exit 9**: the server reports success,
+  and its message is in the server's language, not to be matched.
+- **`--concurrently` for `--online`**; no `--reorganize`, `--maxdop`,
+  `--fill-factor` or sampling options: PostgreSQL has no counterpart here.
+- **No `--confirm`, no `missing_permissions` row**: nothing is lost, and the
+  need is ownership of, or MAINTAIN on, the one relation named.
+
+## Command line: maint backup, backup-history and restore (2026-12-23)
+
+W15 (`docs/cli.md` § Maintenance).
+
+- **`pg_dump`/`pg_restore` through `internal/dump`**, on the client: paths are
+  local, so no server default directory, URL, credential or checksum option.
+- **gossms's `--to`, `--init`, `--confirm`, `--last`, `--since`, `--top`,
+  `--all`**; `--from` for RESTORE's device. An existing file is refused
+  rather than appended to: a dump file holds one backup.
+- **History is the TUI's `backup_history.json`**, kept by cluster; the
+  command line records its backups there, the one config file it writes.
+- **Restore into an existing database needs `--confirm`** whatever the
+  switches (the TUI asks the same); a missing one is created, since the
+  caller named it.
+
 ## Command line: data import (2026-12-23)
 
 W15 (`docs/cli.md` § Data).

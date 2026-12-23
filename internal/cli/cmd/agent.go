@@ -287,8 +287,9 @@ var permissionNeeds = []permissionNeed{
 	{
 		permission: "CREATEDB (role attribute)",
 		held:       createsDatabases,
-		commands:   []string{"db create"},
-		effect:     "PERMISSION_DENIED: the role may create no database",
+		commands:   []string{"db create", "maint restore"},
+		effect: "PERMISSION_DENIED: the role may create no database (maint restore into one that does not " +
+			"exist, or with --create)",
 	},
 }
 

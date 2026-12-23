@@ -194,6 +194,13 @@ func (o Op) write(ctx context.Context, srv *pgmo.Server) error {
 	return fmt.Errorf("%s on %s: %w", o.Statement(), t.Object(), errNotOffered)
 }
 
+// Exec sends the op through pgmo's write method on srv, on whatever
+// connection srv uses: under pgmo.WithScript it is collected, not sent. Run
+// is the form with a session, notices and progress.
+func Exec(ctx context.Context, srv *pgmo.Server, o Op) error {
+	return o.write(ctx, srv)
+}
+
 // Script is the statement Run would send, collected through pgmo.WithScript
 // on srv (no session is opened and nothing is sent).
 func Script(ctx context.Context, srv *pgmo.Server, o Op) (string, error) {
