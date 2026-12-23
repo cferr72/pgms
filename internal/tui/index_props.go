@@ -216,29 +216,6 @@ func pageIndexStorage(r indexRelation, name string) propPage {
 	}
 }
 
-// Index Properties' Fragmentation thresholds: a B-tree's leaf pages are
-// built fillfactor full (90 by default), so a density below half is mostly
-// dead space a REINDEX gives back; fragmentation is the share of leaf pages
-// out of physical order, which turns a range scan's reads into seeks.
-const (
-	reindexLeafDensityPct   = 50
-	reindexFragmentationPct = 30
-)
-
-// indexRecommendation is the Fragmentation page's recommendation for s and
-// its reason, by the thresholds above.
-func indexRecommendation(s *pgmo.BTreeIndexStats) (recommendation, reason string) {
-	switch {
-	case s.LeafPages == 0 || math.IsNaN(s.AvgLeafDensity):
-		return "None", "The index has no leaf pages"
-	case s.AvgLeafDensity < reindexLeafDensityPct:
-		return "Reindex", fmt.Sprintf("Leaf density < %d%%", reindexLeafDensityPct)
-	case s.LeafFragmentation > reindexFragmentationPct:
-		return "Reindex", fmt.Sprintf("Leaf fragmentation > %d%%", reindexFragmentationPct)
-	}
-	return "None", "Leaf pages are dense and in order"
-}
-
 // pctText is a pgstatindex percentage: "—" for its NaN (no leaf page).
 func pctText(v float64) string {
 	if math.IsNaN(v) {
@@ -267,7 +244,11 @@ func indexStatsRows(ctx context.Context, r indexRelation, i *pgmo.Index, partiti
 	case err != nil:
 		return nil, err
 	}
-	recommendation, reason := indexRecommendation(s)
+	recommendation := "None"
+	reindex, reason := maintenance.ReindexAdvice(s)
+	if reindex {
+		recommendation = "Reindex"
+	}
 	return []propsheet.Row{
 		propsheet.Section("Current fragmentation"),
 		propsheet.Static("Avg leaf density", pctText(s.AvgLeafDensity)),

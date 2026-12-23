@@ -14,7 +14,7 @@ import (
 	"github.com/radix29/pgms/internal/sqltext"
 )
 
-// server config's own options.
+// server config's own options. set and reset are in server_config_write.go.
 const (
 	optName           = "name"
 	optCategory       = "category"
@@ -39,10 +39,10 @@ const configValueText = "value is the value in this session, in unit (shared_buf
 	": a warning says so."
 
 func serverConfigCommands(d Deps) []*spec.Command {
-	return []*spec.Command{
+	return append([]*spec.Command{
 		{
 			Path:    []string{"server", "config"},
-			Summary: "List and show the configuration parameters (pg_settings)",
+			Summary: "List, show and change the configuration parameters (pg_settings, ALTER SYSTEM)",
 			Class:   spec.ClassRead,
 		},
 		{
@@ -88,7 +88,7 @@ func serverConfigCommands(d Deps) []*spec.Command {
 				"pgms server config get work_mem maintenance_work_mem -p dev -o json",
 			},
 		},
-	}
+	}, serverConfigWriteCommands(d)...)
 }
 
 // containsFolded reports whether s contains sub, A–Z folded and nothing else,

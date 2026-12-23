@@ -2246,3 +2246,153 @@ the author's call there).
 - **An editor without SQL keeps every tab**: JSON, XML, comments, a new
   routine's body, Results To Text. A kept tab is drawn as a fixed indent width
   of blanks, not to a tab stop. The Tab key types spaces.
+
+## Command line: server config set and reset (2026-12-23)
+
+W15 (`docs/cli.md` § Server).
+
+- **ALTER SYSTEM and a reload, as the Settings page**, the reload always: a
+  value left in the file unapplied is what nobody expects of `set`.
+- **Checks from `pg_settings` come before the first write**; values are left
+  to the server, which checks type and range. The statements are not atomic,
+  so a refused value leaves the earlier ones, reloaded and reported.
+- **No `--accept-risk`.** gossms's blocks are memory and CPU figures the
+  server takes and suffers from; here the range check covers them, and the
+  one value that stops a start (`shared_preload_libraries`) is warned about.
+- **No `--confirm`, no `RESET ALL`, no `missing_permissions` row** (ALTER
+  SYSTEM is granted per parameter; `server config get` shows it).
+
+## Command line: maint vacuum, update-stats and index-rebuild (2026-12-23)
+
+W15 (`docs/cli.md` § Maintenance).
+
+- **gossms's names where it has the command** (`update-stats` is ANALYZE,
+  `index-rebuild` REINDEX); `vacuum` is new, PostgreSQL's own.
+- **`internal/maintenance` runs them**, as the TUI, for its session and its
+  notices; `--dry-run` collects the same pgmo statement.
+- **A skipped relation is a warning, not exit 9**: the server reports success,
+  and its message is in the server's language, not to be matched.
+- **`--concurrently` for `--online`**; no `--reorganize`, `--maxdop`,
+  `--fill-factor` or sampling options: PostgreSQL has no counterpart here.
+- **No `--confirm`, no `missing_permissions` row**: nothing is lost, and the
+  need is ownership of, or MAINTAIN on, the one relation named.
+
+## Command line: maint backup, backup-history and restore (2026-12-23)
+
+W15 (`docs/cli.md` § Maintenance).
+
+- **`pg_dump`/`pg_restore` through `internal/dump`**, on the client: paths are
+  local, so no server default directory, URL, credential or checksum option.
+- **gossms's `--to`, `--init`, `--confirm`, `--last`, `--since`, `--top`,
+  `--all`**; `--from` for RESTORE's device. An existing file is refused
+  rather than appended to: a dump file holds one backup.
+- **History is the TUI's `backup_history.json`**, kept by cluster; the
+  command line records its backups there, the one config file it writes.
+- **Restore into an existing database needs `--confirm`** whatever the
+  switches (the TUI asks the same); a missing one is created, since the
+  caller named it.
+
+## Command line: data import (2026-12-23)
+
+W15 (`docs/cli.md` § Data).
+
+- **gossms's command and file readers over `COPY`** (pgmo `CopyFrom`).
+- **No cell parsers.** Values go as text and the server parses them; it
+  names the row and column, mapped back to the file's line. So `--dry-run`
+  checks the file's shape, not its values: the only server-side check is a
+  load, whose triggers and sequences a rollback does not wholly undo.
+- **`--truncate-first` is one transaction with the load**, unlike gossms's:
+  TRUNCATE is transactional, so a failed load keeps the rows. Still `ddl`
+  with `--confirm`. No CASCADE; identities are not restarted.
+- **No `--no-check-constraints`, `--fire-triggers`, `--tablock`**: COPY
+  always checks and fires, and locks as an INSERT does.
+- **Exact column names**, no case-insensitive fallback.
+- **A warning, not a `setval`, for identity values**: moving a sequence is a
+  second change the command was not asked for.
+- **A `.jsonl` `null` is SQL NULL** in a json column too: the export writes
+  both alike.
+- **No `missing_permissions` row**: the need is on the one table named.
+
+## Command line: db set, create and drop (2026-12-23)
+
+W15 (`docs/cli.md` § Databases).
+
+- **`db set` takes what Database Properties writes**: five `--option` keys,
+  and `--parameter`/`--reset` for ALTER DATABASE … SET, PostgreSQL's
+  counterpart of gossms's scoped configurations. No rename (the dialogs'
+  own action).
+- **No `--rollback-immediate`, so no `--confirm`**: ALTER DATABASE ends no
+  sessions, and each change is undone by another.
+- **`db drop --close-connections` is `WITH (FORCE)`**; a template is refused
+  rather than cleared, and there is no last-backup warning (the server
+  records none; pgMS's history is per TUI connection).
+- **`db create` takes New Database's options** bar strategy, ALLOW_CONNECTIONS
+  and IS_TEMPLATE (`db set` has the last two).
+
+## Command line: maint checkdb and index-fragmentation (2026-12-23)
+
+W15 (`docs/cli.md` § Corruption and fragmentation).
+
+- **A loop over pgmo's `StorageRelations`**, as `pg_amcheck`: PostgreSQL has
+  no whole-database statement for either, and one relation's error must not
+  lose the others' answers. `pg_amcheck` itself is not run: its report is
+  text, and it is one more client program to find.
+- **`checkdb` keeps gossms's class, `admin`**, though it changes nothing: it
+  reads the whole database, for hours on a large one. Corruption stays exit
+  0; `PARTIAL` is for what could not be checked.
+- **`pg_amcheck`'s option names** for what CHECKDB has no counterpart of;
+  gossms's `--no-index`. No `--physical-only`, `--data-purity`, `--maxdop`.
+- **The connection's database, no `<database>` argument** (gossms has one):
+  as `maint vacuum` beside it.
+- **`--min-percent` compares the worse of fragmentation and free leaf
+  space**, default 30 for gossms's 10: a new B-tree is 10% free by its
+  fillfactor, and bloat is what a REINDEX mostly cures. No `--mode`
+  (`pgstatindex` has one scan) and no `reorganize`.
+- **The advice is `maintenance.ReindexAdvice`**, moved out of Index
+  Properties so the two agree.
+
+## Command line: the job group (2026-12-23)
+
+W15 (`docs/cli.md` § Jobs).
+
+- **No `job start`**: pg_cron has no call that runs a job now, and running its
+  command in the CLI's own session would be another role, another session and
+  no recorded run. `query run` does that openly.
+- **`job stop` cancels the run's process** (`pg_cancel_backend`; probed on pg15
+  and pg18: the run is recorded failed). It is its own command, since `monitor
+  kill` refuses pg_cron's background workers as server processes. The pid is
+  signalled only while its session is the run's database and user.
+- **`create`, `set` and `delete` are additions to gossms's group**: the TUI has
+  them, and a pg_cron job is small enough to give as options.
+- **`admin`, not the `write` `query run` gives `cron.schedule`** (a function
+  whose body the classifier does not see): gossms's class for the group.
+- **A whole number is always a job id**, and `create` refuses such a name;
+  `create` also refuses the replacement pg_cron would make, as New Job does.
+- **Zoneless times are UTC**, as printed; gossms's server local time is msdb's.
+
+## Command line: the last of W15 (2026-12-23)
+
+P16.1 is complete with these (`docs/cli.md` § Security, § Maintenance, § Agent
+context).
+
+- **Wide grants are `--on` classes**, not commands or switches: `PARAMETER::`,
+  `LARGE OBJECT::`, `'ALL TABLES IN SCHEMA::s'`, `'DEFAULT TABLES IN
+  SCHEMA::s'`, the words GRANT and ALTER DEFAULT PRIVILEGES use. `--for-role`
+  is the one option added.
+- **`ALL … IN SCHEMA` reads every object before and after**, so that a grant
+  the server skipped is named; its columns' own grants are left out (a read
+  per table).
+- **Default privileges with no entry read as the server's own default**
+  (`acldefault`): without it, revoking EXECUTE from PUBLIC would look like a
+  change of nothing.
+- **`maint backup-globals` is a command of its own**: `maint backup` takes a
+  database. No `--init`: there is no database name to confirm.
+- **`--target-database` answers for ownership and CONNECT only**; whether a
+  dump may read every table is not probed.
+- **Not ported from gossms**: `--continue-on-error` and `--statistics` (pgms
+  stops at the first error, § Query execution; no STATISTICS IO), `plan
+  cached` (no plan is readable by handle; pg_stat_statements has none),
+  `server memory` and `server volumes` (SQL shows neither), `db files` and
+  `db log-usage` (no per-database files or log), `monitor querystore`,
+  `monitor deadlocks` (only in the server log), `server traceflag`, `xevent`,
+  and `security logins list/users list` (one kind of principal).

@@ -2,11 +2,14 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/radix29/pgmo"
+	"github.com/radix29/pgmo/pgsql"
+
 	"github.com/radix29/pgms/internal/cli/connect"
 	"github.com/radix29/pgms/internal/cli/output"
 	"github.com/radix29/pgms/internal/cli/spec"
@@ -15,11 +18,8 @@ import (
 
 // AgentContextCommand is `agent context`: the live facts an agent grounds
 // itself in. `agent guide` takes the same connection options and, given one,
-// adds this command's answer as its last section.
-//
-// Ported from gossms's agent.go. gossms's --target-database waits for the
-// first pgms command that needs a privilege in a database it names
-// (docs/open-threads.md W15): every need so far is cluster-wide.
+// adds this command's answer as its last section. Ported from gossms's
+// agent.go.
 func AgentContextCommand(d Deps) *spec.Command {
 	return &spec.Command{
 		Path:    []string{"agent", "context"},
@@ -30,16 +30,51 @@ func AgentContextCommand(d Deps) *spec.Command {
 			"it holds, the connection's database and the role's privileges there, the default --allow and the " +
 			"profile's ceiling (max_allow) that caps it, every database with whether the role may connect to " +
 			"it, the privileges commands need that the role is known to lack (missing_permissions), and the " +
-			"profiles saved on this machine. A read that fails is a warning, and what it would have said is null.",
-		Options: ConnectOptions(),
-		Class:   spec.ClassRead,
-		Run:     d.agentContext,
+			"profiles saved on this machine. The rows of the commands that act on a <database> argument (db set, db " +
+			"drop, maint backup) answer for --target-database, else for the connection's database: scope names it. A read that fails is a warning, and what it would have said is null.",
+		Options: append(ConnectOptions(), spec.Option{Name: optTargetDatabase, Type: spec.TypeString,
+			Help: "The database a later db set, db drop or maint backup will act on, its name exact: their rows answer " +
+				"for it (default: the connection's)"}),
+		Class: spec.ClassRead,
+		Run:   d.agentContext,
 		Examples: []string{
 			"pgms agent context -p dev",
 			"pgms agent context -p dev -o json",
 			"pgms agent context --service pg18",
+			"pgms agent context -p dev --target-database sales",
 		},
 	}
+}
+
+const optTargetDatabase = "target-database"
+
+// contextTarget is the database missing_permissions' database rows answer
+// for. An owner or privileges that were not read are "" and nil: unknown.
+type contextTarget struct {
+	name, owner string
+	privs       *pgmo.DatabasePrivileges
+}
+
+// targetOf is --target-database, or the connection's database when it is
+// not given, from the reads made. A listing that failed (dbs nil) leaves the
+// owner unknown; one without the name is NOT_FOUND.
+func targetOf(inv *spec.Invocation, database string, dbs []*pgmo.Database, privs map[string]pgmo.DatabasePrivileges) (contextTarget, error) {
+	t := contextTarget{name: database}
+	if name, _ := inv.Values[optTargetDatabase].(string); name != "" {
+		t.name = name
+	}
+	if p, ok := privs[t.name]; ok {
+		t.privs = &p
+	}
+	i := slices.IndexFunc(dbs, func(d *pgmo.Database) bool { return d.Name == t.name })
+	switch {
+	case i >= 0:
+		t.owner = dbs[i].Owner
+	case dbs != nil && t.name != database:
+		return t, output.NewError(output.CodeNotFound, fmt.Sprintf("--target-database: no database %s on the server", pgsql.QuoteIdent(t.name)),
+			"Run `pgms db list --include-templates` for the databases. The name is matched exactly, case included.")
+	}
+	return t, nil
 }
 
 func (d Deps) agentContext(ctx context.Context, inv *spec.Invocation) (*output.Result, error) {
@@ -78,6 +113,15 @@ func (d Deps) agentContext(ctx context.Context, inv *spec.Invocation) (*output.R
 		res.Warnings = append(res.Warnings, "Database privileges were not read: "+err.Error())
 	}
 
+	dbs, err := srv.Databases(ctx, pgmo.ObjectFilter{})
+	if err != nil {
+		res.Warnings = append(res.Warnings, "Databases were not read: "+err.Error())
+	}
+	target, err := targetOf(inv, srv.CurrentDatabase(), dbs, privs)
+	if err != nil {
+		return res, err
+	}
+
 	role := sc.User()
 	if caps.Probed() {
 		role = caps.Role
@@ -96,12 +140,13 @@ func (d Deps) agentContext(ctx context.Context, inv *spec.Invocation) (*output.R
 	}, capabilityFields(caps), []output.Field{
 		{Key: "database", Value: database},
 		dbPrivs,
+		{Key: "targetDatabase", Value: target.name},
 		{Key: "defaultAllow", Value: string(spec.ClassRead)},
 		{Key: "maxAllow", Value: maxAllow},
 		{Key: "maxAllowSource", Value: source},
 	})
 
-	res.Sets = append(res.Sets, contextDatabases(ctx, srv, privs, res), missingPermissions(caps))
+	res.Sets = append(res.Sets, contextDatabases(dbs, privs), missingPermissions(caps, target))
 	profiles, err := d.contextProfiles(cfg, profile)
 	if err != nil {
 		res.Warnings = append(res.Warnings, "Profiles were not read: "+err.Error())
@@ -172,18 +217,12 @@ func heldPrivileges(p pgmo.DatabasePrivileges) []string {
 // do with it: accessible is DatabasePrivileges.CanConnect (CONNECT held, and
 // the database takes connections), create and temporary its privileges —
 // NULL when the privileges were not read.
-func contextDatabases(ctx context.Context, srv *pgmo.Server, privs map[string]pgmo.DatabasePrivileges,
-	res *output.Result) output.Set {
+func contextDatabases(dbs []*pgmo.Database, privs map[string]pgmo.DatabasePrivileges) output.Set {
 	set := output.Set{Name: "databases", Columns: []output.Column{
 		{Name: "name", Type: "name"}, {Name: "accessible", Type: "bool", Nullable: true},
 		{Name: "create", Type: "bool", Nullable: true}, {Name: "temporary", Type: "bool", Nullable: true},
 		{Name: "is_template", Type: "bool"},
 	}}
-	dbs, err := srv.Databases(ctx, pgmo.ObjectFilter{})
-	if err != nil {
-		res.Warnings = append(res.Warnings, "Databases were not read: "+err.Error())
-		return set
-	}
 	for _, db := range dbs {
 		var accessible, create, temporary *string
 		if p, ok := privs[db.Name]; ok {
@@ -231,7 +270,10 @@ type permissionNeed struct {
 	roles      []string // predefined roles, holding any: not missing
 	// held, when set, answers in place of roles: a need no predefined role
 	// covers.
-	held     func(*pgmo.Capabilities) bool
+	held func(*pgmo.Capabilities) bool
+	// target, when set, answers instead for a need on the database a command
+	// acts on; known is false when it was not read.
+	target   func(*pgmo.Capabilities, contextTarget) (held, known bool)
 	commands []string // the command paths it affects, as typed
 	effect   string
 }
@@ -266,14 +308,14 @@ var permissionNeeds = []permissionNeed{
 	{
 		permission: pgStatScanTables + " (role)",
 		roles:      []string{pgStatScanTables},
-		commands:   []string{"object indexes"},
-		effect: "PERMISSION_DENIED: --fragmentation (pgstatindex, which also needs the pgstattuple extension " +
-			"in the database)",
+		commands:   []string{"object indexes", "maint index-fragmentation"},
+		effect: "PERMISSION_DENIED: pgstatindex (object indexes only with --fragmentation), which also needs the " +
+			"pgstattuple extension in the database",
 	},
 	{
 		permission: signalBackend + " (role)",
 		roles:      []string{signalBackend},
-		commands:   []string{"monitor kill"},
+		commands:   []string{"monitor kill", "job stop"},
 		effect: "PERMISSION_DENIED: the sessions of roles whose privileges the role does not hold (a superuser's " +
 			"need a superuser whatever is granted)",
 	},
@@ -284,7 +326,37 @@ var permissionNeeds = []permissionNeed{
 		effect: "PERMISSION_DENIED: the role may grant and revoke no role. Holding it for one role is not holding " +
 			"it for another",
 	},
+	{
+		permission: "CREATEDB (role attribute)",
+		held:       createsDatabases,
+		commands:   []string{"db create", "maint restore"},
+		effect: "PERMISSION_DENIED: the role may create no database (maint restore into one that does not " +
+			"exist, or with --create)",
+	},
+	{
+		permission: "ownership of the database",
+		target: func(caps *pgmo.Capabilities, t contextTarget) (held, known bool) {
+			if t.owner == "" {
+				return false, false
+			}
+			return caps.HoldsPrivilegesOf(t.owner)
+		},
+		commands: []string{"db set", "db drop"},
+		effect:   "PERMISSION_DENIED: only its owner, a member of the owner or a superuser alters or drops a database",
+	},
+	{
+		permission: "CONNECT on the database",
+		target: func(_ *pgmo.Capabilities, t contextTarget) (held, known bool) {
+			return t.privs != nil && t.privs.Connect, t.privs != nil
+		},
+		commands: []string{"maint backup", "script db", "db space", "db table-sizes"},
+		effect: "PERMISSION_DENIED: it cannot be opened. With it, maint backup also needs to read every table " +
+			"(pg_read_all_data, or owning them), which is not probed here",
+	},
 }
+
+// createsDatabases reports whether the role may CREATE DATABASE.
+func createsDatabases(caps *pgmo.Capabilities) bool { return caps.IsSuperuser() || caps.CreateDB }
 
 // administersRoles reports whether the role may change some role's members:
 // a superuser, CREATEROLE (from 16 it still administers the roles it
@@ -302,9 +374,13 @@ func administersRoles(caps *pgmo.Capabilities) bool {
 }
 
 // missing reports whether the need is known to be unmet by caps.
-func (n permissionNeed) missing(caps *pgmo.Capabilities) bool {
+func (n permissionNeed) missing(caps *pgmo.Capabilities, target contextTarget) bool {
 	if !caps.Probed() {
 		return false
+	}
+	if n.target != nil {
+		held, known := n.target(caps, target)
+		return known && !held
 	}
 	if n.held != nil {
 		return !n.held(caps)
@@ -323,13 +399,17 @@ func (n permissionNeed) missing(caps *pgmo.Capabilities) bool {
 
 // missingPermissions is permissionNeeds the role is known to lack. Unprobed
 // capabilities answer nothing, so list nothing.
-func missingPermissions(caps *pgmo.Capabilities) output.Set {
+func missingPermissions(caps *pgmo.Capabilities, target contextTarget) output.Set {
 	set := output.Set{Name: "missing_permissions", Columns: []output.Column{
 		{Name: "permission"}, {Name: "scope"}, {Name: "commands"}, {Name: "effect"},
 	}}
 	for _, n := range permissionNeeds {
-		if n.missing(caps) {
-			set.Rows = append(set.Rows, []*string{ptr(n.permission), ptr("cluster"),
+		if n.missing(caps, target) {
+			scope := "cluster"
+			if n.target != nil {
+				scope = "database " + pgsql.QuoteIdent(target.name)
+			}
+			set.Rows = append(set.Rows, []*string{ptr(n.permission), ptr(scope),
 				ptr(strings.Join(n.commands, ", ")), ptr(n.effect)})
 		}
 	}

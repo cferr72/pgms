@@ -1,0 +1,139 @@
+package cli
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/radix29/pgmo/pgmotest"
+
+	"github.com/radix29/pgms/internal/config"
+	"github.com/radix29/pgms/internal/db"
+)
+
+// configFake is a cluster whose ALTER SYSTEM takes at the next reload.
+// refuse is the parameter whose ALTER SYSTEM the server refuses.
+type configFake struct {
+	refuse string
+	sent   []string
+	loads  int
+}
+
+func (m *configFake) rows() [][]any {
+	row := func(name, value, context string, can bool) []any {
+		r := settingRow(name, value, "", "Cat", "default", false)
+		r[6], r[17] = context, can
+		return r
+	}
+	return [][]any{
+		row("block_size", "8192", "internal", true),
+		row("max_connections", "100", "postmaster", true),
+		row("search_path", `"$user", public`, "user", true),
+		row("work_mem", "4096", "user", true),
+		row("log_lock_waits", "off", "superuser", false),
+	}
+}
+
+func runConfig(t *testing.T, m *configFake, argv ...string) (int, map[string]any) {
+	t.Helper()
+	d := newQueryHarness(t).deps(t)
+	d.Connect = func(context.Context, config.Connection, db.Role) (*db.ServerConn, error) {
+		f := pgmotest.New(t)
+		// unknownSetting's capability probe, unprobed here.
+		f.On("pg_has_role", func(pgmotest.Query) pgmotest.Result {
+			return pgmotest.Result{Err: &pgconn.PgError{Code: "42501"}}
+		})
+		f.On("FROM pg_catalog.pg_settings s\nWHERE true", func(q pgmotest.Query) pgmotest.Result {
+			var rows [][]any
+			for _, r := range m.rows() {
+				if name, ok := q.Arg(0).(string); !ok || strings.EqualFold(r[0].(string), name) {
+					rows = append(rows, r)
+				}
+			}
+			return pgmotest.Result{Types: settingTypes, Rows: rows}
+		})
+		f.OnExec("ALTER SYSTEM", func(q pgmotest.Query) pgmotest.Result {
+			if m.refuse != "" && strings.Contains(q.Text, m.refuse) {
+				return pgmotest.Result{Err: &pgconn.PgError{Code: "22023", Message: "invalid value"}}
+			}
+			m.sent = append(m.sent, q.Text)
+			return pgmotest.Result{Tag: "ALTER SYSTEM"}
+		})
+		f.On("pg_reload_conf", func(q pgmotest.Query) pgmotest.Result {
+			m.sent = append(m.sent, "reload")
+			return pgmotest.Result{Types: []uint32{pgtype.BoolOID}, Rows: [][]any{{true}}}
+		})
+		f.On("pg_conf_load_time", func(pgmotest.Query) pgmotest.Result {
+			m.loads++
+			return pgmotest.Result{Types: []uint32{pgtype.TimestamptzOID},
+				Rows: [][]any{{time.Unix(int64(m.loads), 0)}}}
+		})
+		return &db.ServerConn{Server: f.Server()}, nil
+	}
+	args := append([]string{"server", "config"}, argv...)
+	r := runTree(t, context.Background(), newCommandTree(d), append(args, "--server", "db1", "-o", "json")...)
+	return r.exit, envelope(t, r.stdout)
+}
+
+func TestServerConfigWrite(t *testing.T) {
+	m := &configFake{}
+	exit, env := runConfig(t, m, "set", "WORK_MEM", "64MB", "search_path", `"$user", app`, "--allow", "admin")
+	want := []string{`ALTER SYSTEM SET work_mem = '64MB'`, `ALTER SYSTEM SET search_path = '$user', 'app'`, "reload"}
+	if exit != 0 || !slices.Equal(m.sent, want) {
+		t.Errorf("exit %d, sent %q, want %q\n%v", exit, m.sent, want, env)
+	}
+	if w := warnings(env); len(w) != 0 {
+		t.Errorf("warnings %v", w)
+	}
+
+	m = &configFake{}
+	exit, env = runConfig(t, m, "reset", "max_connections", "MAX_connections", "--allow", "admin")
+	if want := []string{"ALTER SYSTEM RESET max_connections", "reload"}; exit != 0 || !slices.Equal(m.sent, want) {
+		t.Errorf("exit %d, sent %q, want %q\n%v", exit, m.sent, want, env)
+	}
+
+	m = &configFake{}
+	exit, env = runConfig(t, m, "set", "work_mem", "64MB", "--allow", "admin", "--dry-run")
+	sql, _ := env["data"].(map[string]any)["sql"].(string)
+	if exit != 0 || len(m.sent) != 0 || !strings.Contains(sql, "ALTER SYSTEM SET work_mem = '64MB'") ||
+		!strings.Contains(sql, "pg_reload_conf") {
+		t.Errorf("dry run: exit %d, sent %q, sql %q", exit, m.sent, sql)
+	}
+}
+
+// Refusals known from the read send nothing, whichever pair they are in.
+func TestServerConfigWriteRefusals(t *testing.T) {
+	for _, c := range []struct {
+		argv []string
+		exit int
+	}{
+		{[]string{"set", "work_mem", "1MB"}, 7},
+		{[]string{"set", "work_mem", "1MB", "nope", "1", "--allow", "admin"}, 8},
+		{[]string{"set", "work_mem", "1MB", "block_size", "1", "--allow", "admin"}, 11},
+		{[]string{"set", "work_mem", "1MB", "log_lock_waits", "on", "--allow", "admin"}, 9},
+		{[]string{"set", "work_mem", "1MB", "WORK_MEM", "2MB", "--allow", "admin"}, 2},
+		{[]string{"set", "work_mem", "1MB", "max_connections", "--allow", "admin"}, 2},
+	} {
+		m := &configFake{}
+		exit, env := runConfig(t, m, c.argv...)
+		if exit != c.exit || len(m.sent) != 0 {
+			t.Errorf("%v: exit %d (want %d), sent %q\n%v", c.argv, exit, c.exit, m.sent, env)
+		}
+	}
+}
+
+// A value the server refuses leaves the earlier ones written and reloaded.
+func TestServerConfigWriteHalfWay(t *testing.T) {
+	m := &configFake{refuse: "max_connections"}
+	exit, env := runConfig(t, m, "set", "work_mem", "64MB", "max_connections", "x", "--allow", "admin")
+	if want := []string{"ALTER SYSTEM SET work_mem = '64MB'", "reload"}; exit != 5 || !slices.Equal(m.sent, want) {
+		t.Errorf("exit %d, sent %q\n%v", exit, m.sent, env)
+	}
+	if got := setRows(t, env); len(got) != 2 {
+		t.Errorf("change set %v", got)
+	}
+}

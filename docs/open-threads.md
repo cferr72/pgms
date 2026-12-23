@@ -36,38 +36,6 @@ Items that need nothing the lab lacks (four superuser clusters pg15–pg18, tmux
 `scripts/wintest.sh`). Each is verified in the built binary (`verification.md`);
 delete an item here when done. Order is a suggestion.
 
-- **W15 P16 command line, the rest** (P16.1). Landed 2026-12-16: the
-  framework (`cli.Main`, spec, args, output, audit, help, `agent
-  guide/schema`), `version`, `profile list/show/test`, `query
-  classify/run/parse` (`--allow`, `--dry-run`, `--transaction`, `--timeout`,
-  `--param`), `plan estimated/actual`, the PostgreSQL classifier, `agent
-  context` with the guide's environment section and `missing_permissions`,
-  `server info`, `server log`, `server config list/get`, `db
-  list/info/space/table-sizes` and (2026-12-17) the `object` and `script`
-  groups whole, `data top/sample/profile/count/export`, `monitor
-  sessions/blocking/waits/top-queries` and `security roles
-  list/role-members/permissions`; (2026-12-22) the write gate
-  (`internal/cli/cmd/write.go`), `monitor kill`, `security role
-  add-member/remove-member` and `security grant/revoke`.
-  Still to port
-  from gossms's `internal/cli`: `agent context`'s `--target-database`, with
-  the first command that needs a privilege in a database it names;
-  the writing groups (`data import`, `db set`, `db
-  create/drop`, `server
-  config set/reset` over ALTER SYSTEM and a reload, `maint`, cron jobs)
-  over that gate; `security grant/revoke` on parameters (pgmo reads no
-  parameter's ACL by name), large objects and `ALL … IN SCHEMA`, and default
-  privileges.
-  Each command that needs a privilege beyond CONNECT adds its row to
-  `permissionNeeds` (`internal/cli/cmd/agent.go`). gossms's
-  `--continue-on-error` and `--statistics` are dropped (pgms stops at the
-  first error, `docs/decisions.md` § Query execution; no STATISTICS IO),
-  and `plan cached` (PostgreSQL keeps no plan readable by handle;
-  pg_stat_statements has no plans), `server memory` and `server volumes`
-  (SQL Server DMVs; PostgreSQL shows neither through SQL), `db files` and
-  `db log-usage` (no per-database files or log), `monitor querystore` (no
-  Query Store), `monitor deadlocks` (only in the server log) and `security
-  logins list/users list` (one kind of principal: `security roles list`).
 - **W17 Smaller known gaps**: Windows-safe Validate command line quoting
   (§ P13.4); Backup/Restore extra switches (§ P13.3/P13.4); Max fetch rows inside a
   transaction (§ P9.5); user type names in `ColumnTypes` (§ P9.5); a psql meta-command

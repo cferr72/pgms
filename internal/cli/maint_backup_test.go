@@ -1,0 +1,176 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/radix29/pgmo"
+	"github.com/radix29/pgmo/pgmotest"
+
+	"github.com/radix29/pgms/internal/config"
+	"github.com/radix29/pgms/internal/db"
+	"github.com/radix29/pgms/internal/dump"
+)
+
+// runDumpTool runs a maint command over a server holding the database app,
+// with fake client tools: Dump writes its destination, List answers an
+// archive of app, Restore records the database it connects to in *ran.
+func runDumpTool(t *testing.T, ran *[]string, argv ...string) (int, map[string]any) {
+	t.Helper()
+	h := newQueryHarness(t)
+	f := pgmotest.New(t)
+	f.On("JOIN pg_catalog.pg_tablespace t", func(q pgmotest.Query) pgmotest.Result {
+		if name, ok := q.Arg(0).(string); ok && name != "app" {
+			return pgmotest.Result{Types: databaseTypes}
+		}
+		return pgmotest.Result{Types: databaseTypes, Rows: [][]any{databaseRow("app", false, true)}}
+	})
+	d := h.deps(t)
+	d.Connect = func(context.Context, config.Connection, db.Role) (*db.ServerConn, error) {
+		return &db.ServerConn{Server: f.Server()}, nil
+	}
+	d.Tools.Find = func(_ context.Context, tool dump.Tool, _ string) (*dump.Client, error) {
+		return &dump.Client{Tool: tool, Path: "/bin/" + string(tool), Major: 18}, nil
+	}
+	d.Tools.Dump = func(_ *dump.Client, _ context.Context, _ pgmo.ConnectionOptions, _ pgmo.ServerVersion,
+		name string, o dump.DumpOptions) (*dump.DumpResult, error) {
+		*ran = append(*ran, "dump "+name)
+		return &dump.DumpResult{Bytes: 4}, os.WriteFile(o.Path, []byte("dump"), 0o600)
+	}
+	d.Tools.Globals = func(_ *dump.Client, _ context.Context, _ pgmo.ConnectionOptions, _ pgmo.ServerVersion,
+		o dump.GlobalsOptions) (*dump.DumpResult, error) {
+		if !o.NoRolePasswords {
+			return nil, errors.New("pg_dumpall: error: permission denied for table pg_authid")
+		}
+		*ran = append(*ran, "globals")
+		return &dump.DumpResult{Bytes: 7}, os.WriteFile(o.Path, []byte("globals"), 0o600)
+	}
+	d.Tools.List = func(_ *dump.Client, _ context.Context, path string) (*dump.Archive, error) {
+		return &dump.Archive{Path: path, Database: "app", Entries: make([]dump.TOCEntry, 2)}, nil
+	}
+	d.Tools.Restore = func(_ *dump.Client, _ context.Context, _ pgmo.ConnectionOptions, _ pgmo.ServerVersion,
+		name string, _ dump.RestoreOptions) (*dump.RestoreResult, error) {
+		*ran = append(*ran, "restore "+name)
+		return &dump.RestoreResult{}, nil
+	}
+	argv = append(append([]string{"maint"}, argv...), "--server", "db1", "-o", "json")
+	r := runTree(t, context.Background(), newCommandTree(d), argv...)
+	return r.exit, envelope(t, r.stdout)
+}
+
+// useHistory gives the test a backup history of its own.
+func useHistory(t *testing.T) {
+	old := config.Backups()
+	config.UseBackupHistory(config.LoadBackupHistoryFrom(filepath.Join(t.TempDir(), "h.json")))
+	t.Cleanup(func() { config.UseBackupHistory(old) })
+}
+
+func TestMaintBackupAndHistory(t *testing.T) {
+	useHistory(t)
+	file := filepath.Join(t.TempDir(), "app.dump")
+	for _, c := range []struct {
+		argv []string
+		exit int
+		ran  []string
+	}{
+		{[]string{"backup", "app", "--to", file}, 7, nil},
+		{[]string{"backup", "app", "--to", file, "--allow", "admin", "--init"}, 7, nil},
+		{[]string{"backup", "app", "--to", file, "--allow", "admin", "--confirm", "app"}, 2, nil},
+		{[]string{"backup", "app", "--jobs", "2", "--allow", "admin"}, 2, nil},
+		{[]string{"backup", "nope", "--allow", "admin"}, 8, nil},
+		{[]string{"backup", "app", "--to", file, "--allow", "admin", "--dry-run"}, 0, nil},
+		{[]string{"backup", "app", "--to", file, "--allow", "admin"}, 0, []string{"dump app"}},
+		// The file now exists.
+		{[]string{"backup", "app", "--to", file, "--allow", "admin"}, 2, nil},
+		{[]string{"backup", "app", "--to", file, "--allow", "admin", "--init", "--confirm", "app"}, 0, []string{"dump app"}},
+	} {
+		var ran []string
+		exit, env := runDumpTool(t, &ran, c.argv...)
+		if exit != c.exit || !slices.Equal(ran, c.ran) {
+			t.Errorf("%q: exit %d, ran %q; want %d, %q\n%v", c.argv, exit, ran, c.exit, c.ran, env["errors"])
+		}
+	}
+	for _, c := range []struct {
+		argv []string
+		rows int
+	}{
+		{[]string{"backup-history", "app"}, 2},
+		{[]string{"backup-history", "--all", "--top", "1"}, 1},
+		{[]string{"backup-history", "app", "--last"}, 1},
+		{[]string{"backup-history", "app", "--since", "2999-01-01"}, 0},
+	} {
+		var ran []string
+		exit, env := runDumpTool(t, &ran, c.argv...)
+		if exit != 0 {
+			t.Fatalf("%q: exit %d, %v", c.argv, exit, env["errors"])
+		}
+		if rows := contextSet(t, env, "backups"); len(rows) != c.rows {
+			t.Errorf("%q: %d rows, want %d", c.argv, len(rows), c.rows)
+		}
+	}
+}
+
+func TestMaintBackupGlobals(t *testing.T) {
+	useHistory(t)
+	file := filepath.Join(t.TempDir(), "globals.sql")
+	const noPasswords = "--no-role-passwords"
+	for _, c := range []struct {
+		argv []string
+		exit int
+		ran  []string
+	}{
+		{[]string{noPasswords, "--to", file}, 7, nil},
+		{[]string{noPasswords, "--to", file, "--allow", "admin", "--contents", "tablespaces"}, 2, nil},
+		{[]string{noPasswords, "--to", file, "--allow", "admin", "--dry-run"}, 0, nil},
+		{[]string{"--to", file, "--allow", "admin"}, 9, nil}, // the hashes are a superuser's
+		{[]string{noPasswords, "--to", file, "--allow", "admin", "--contents", "roles"}, 0, []string{"globals"}},
+		{[]string{noPasswords, "--to", file, "--allow", "admin"}, 2, nil}, // the file now exists
+	} {
+		var ran []string
+		exit, env := runDumpTool(t, &ran, append([]string{"backup-globals"}, c.argv...)...)
+		if exit != c.exit || !slices.Equal(ran, c.ran) {
+			t.Errorf("%q: exit %d, ran %q; want %d, %q\n%v", c.argv, exit, ran, c.exit, c.ran, env["errors"])
+		}
+	}
+	var ran []string
+	_, env := runDumpTool(t, &ran, "backup-history", "--all")
+	if rows := contextSet(t, env, "backups"); len(rows) != 1 || rows[0][0] != nil || rows[0][1] != "globals" || rows[0][3] != "roles only" {
+		t.Errorf("history %v", rows)
+	}
+}
+
+func TestMaintRestore(t *testing.T) {
+	for _, c := range []struct {
+		argv []string
+		exit int
+		ran  []string
+	}{
+		{[]string{"restore", "app", "--from", "a.dump"}, 7, nil},
+		{[]string{"restore", "app", "--allow", "admin"}, 2, nil},
+		{[]string{"restore", "app", "--from", "a.dump", "--allow", "admin", "--if-exists"}, 2, nil},
+		// An existing database needs its name again.
+		{[]string{"restore", "app", "--from", "a.dump", "--allow", "admin"}, 7, nil},
+		{[]string{"restore", "app", "--from", "a.dump", "--allow", "admin", "--confirm", "App"}, 7, nil},
+		{[]string{"restore", "app", "--from", "a.dump", "--allow", "admin", "--confirm", "app"}, 0, []string{"restore app"}},
+		{[]string{"restore", "app", "--from", "a.dump", "--allow", "admin", "--confirm", "app", "--create"}, 2, nil},
+		{[]string{"restore", "other", "--from", "a.dump", "--allow", "admin", "--create"}, 2, nil},
+		{[]string{"restore", "new", "--from", "a.dump", "--allow", "admin", "--confirm", "new"}, 2, nil},
+		{[]string{"restore", "new", "--from", "a.dump", "--allow", "admin", "--dry-run"}, 0, nil},
+	} {
+		var ran []string
+		exit, env := runDumpTool(t, &ran, c.argv...)
+		if exit != c.exit || !slices.Equal(ran, c.ran) {
+			t.Errorf("%q: exit %d, ran %q; want %d, %q\n%v", c.argv, exit, ran, c.exit, c.ran, env["errors"])
+		}
+		if slices.Contains(c.argv, "--dry-run") {
+			data, _ := env["data"].(map[string]any)
+			if data["sql"] != "CREATE DATABASE new WITH TEMPLATE = template0;\n" {
+				t.Errorf("sql %q", data["sql"])
+			}
+		}
+	}
+}

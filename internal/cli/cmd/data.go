@@ -21,10 +21,10 @@ import (
 	"github.com/radix29/pgms/internal/sqltext"
 )
 
-// data.go is the data group's reads: gossms's data.go over PostgreSQL.
+// data.go is the data group and its reads: gossms's data.go over PostgreSQL.
 // SQL Server's TOP is LIMIT, NEWID() is random(), COUNT_BIG(*) is count(*)
 // and partition statistics are the planner's reltuples. data import, which
-// writes, is not ported yet.
+// writes, is data_import.go.
 
 // The data commands' options.
 const (
@@ -69,8 +69,8 @@ func DataCommands(d Deps) []*spec.Command {
 	return []*spec.Command{
 		{
 			Path:    []string{"data"},
-			Summary: "Read a table's or view's rows, profile its columns, export them to a file",
-			Description: "Every command composes a SELECT over a table, view, materialized view or foreign table and runs " +
+			Summary: "Read a table's or view's rows, profile its columns, export and import them",
+			Description: "data import loads a file into a table (class write). Every other command composes a SELECT over a table, view, materialized view or foreign table and runs " +
 				"it as query run would, so cells are the grid's text, JSON types them, and --max-rows and --out-file " +
 				"apply. --where and --order-by are SQL fragments spliced into that SELECT: the composed statement must " +
 				"still be one read SELECT, or the call is BLOCKED (exit 7) before connecting — a ';', a second " +
@@ -151,6 +151,7 @@ func DataCommands(d Deps) []*spec.Command {
 			},
 		},
 		dataExportCommand(d),
+		dataImportCommand(d),
 	}
 }
 

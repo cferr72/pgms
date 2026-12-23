@@ -14,24 +14,22 @@ transaction wrapper are PostgreSQL's.
 **This document grows per phase.** It states only what is implemented. Today
 (P16.1, W15) the commands are `version`, `help`, `agent guide/schema/context`,
 `profile list/show/test`, `server info`, `server log`, `server config
-list/get`, `db list/info/space/table-sizes`, `object
+list/get/set/reset`, `db list/info/space/table-sizes`, `object
 list/search/describe/definition/dependencies/indexes/stats`, `query
 classify/run/parse`,
 `plan estimated/actual`, `script object/db`, `data
 top/sample/profile/count/export`, `monitor
 sessions/blocking/waits/top-queries/kill` and `security roles
-list/role-members/permissions/grant/revoke/role add-member/role remove-member`; the formats `text`, `json`,
+list/role-members/permissions/grant/revoke/role add-member/role remove-member`, `maint
+backup/backup-globals/backup-history/restore/checkdb/vacuum/update-stats/index-rebuild/index-fragmentation` and `job
+list/show/history/create/set/stop/delete`; the formats `text`, `json`,
 `jsonl`, `csv`, `tsv` and `markdown`. `profile test`, the `server`, `db`,
-`object`, `script`, `data`, `monitor` and `security` commands, `query run`, `query parse`, the `plan` commands,
+`object`, `script`, `data`, `monitor`, `security`, `maint` and `job` commands, `query run`, `query parse`, the `plan` commands,
 `agent context` and `agent guide` given a connection connect; nothing else
-does. gossms's other groups
-(`job`, `maint`), `data import`, the writing
-`db` commands (`db set`, `db create/drop`, scoped
-configurations), `server config set/reset`, `agent context`'s
-`--target-database` are later work
-(`docs/open-threads.md`); gossms's `--continue-on-error`, `--statistics`,
+does. gossms's
+`--continue-on-error`, `--statistics`,
 `plan cached`, `server memory`, `server volumes`, `db files`, `db
-log-usage`, `monitor querystore`, `monitor deadlocks` and `security
+log-usage`, `monitor querystore`, `monitor deadlocks`, `job start` and `security
 logins list/users list` are not ported.
 
 Code: `cmd/pgms/main.go` (mode switch), `internal/cli` (`Main`, help),
@@ -215,7 +213,7 @@ commands.
 
 ### Agent context
 
-`pgms agent context [-p <profile>] [connection options]` connects as every
+`pgms agent context [--target-database <name>] [-p <profile>] [connection options]` connects as every
 command will and answers what an agent should know before it acts. Header
 `DATABASE` is the connection's.
 
@@ -234,6 +232,7 @@ Record:
 | `predefinedRoles` | The predefined roles whose privileges the role holds (`pg_monitor`, `pg_read_all_settings`, `pg_read_all_stats`, `pg_signal_backend`, `pg_read_server_files`, `pg_checkpoint`, `pg_stat_scan_tables`, `pg_maintain` from 17): membership inherited, so a NOINHERIT member reads as not holding it |
 | `database` | The connection's database |
 | `databasePrivileges` | Those of `CREATE`, `CONNECT`, `TEMPORARY` the role holds there |
+| `targetDatabase` | The database `missing_permissions`' database rows answer for: `--target-database`, else the connection's |
 | `defaultAllow` | `read` |
 | `maxAllow`, `maxAllowSource` | The ceiling `--allow` cannot pass, and where it comes from: `profile`, `default` (the profile sets none), or ad hoc (`admin`) |
 
@@ -246,20 +245,27 @@ Named sets:
   `create`, `temporary`, `is_template`. Every database is listed, whatever the
   role's privileges; the three privilege columns are NULL when the privileges
   were not read, or for a database created since.
-- `missing_permissions` — `permission`, `scope` (`cluster`), `commands`,
+- `missing_permissions` — `permission`, `scope` (`cluster`, or `database
+  <name>`), `commands`,
   `effect`: each privilege a command needs beyond connecting that the role
-  is known to lack. Today six rows: `pg_read_all_settings (role)`, for
+  is known to lack. Today nine rows, seven of them the cluster's: `pg_read_all_settings (role)`, for
   `server info` (the file paths) and `server config list/get` (the
   superuser-only parameters); `pg_read_all_stats (role)`, for `db list`
   and `db info` (the size of a database the role holds no CONNECT on) and
   the four `monitor` commands (other roles' sessions and statements);
   `pg_monitor (role)`, for `server log` (listing the log directory; the
   EXECUTE grants reading a file also needs are not probed);
-  `pg_stat_scan_tables (role)`, for `object indexes` (`--fragmentation`);
-  `pg_signal_backend (role)`, for `monitor kill`; `ADMIN OPTION on a role, or
+  `pg_stat_scan_tables (role)`, for `object indexes` (`--fragmentation`)
+  and `maint index-fragmentation`;
+  `pg_signal_backend (role)`, for `monitor kill` and `job stop`; `ADMIN OPTION on a role, or
   CREATEROLE`, for `security role add-member/remove-member` — listed when the
-  role administers no other role, since the need is per role.
-  A superuser holds all six; a role whose
+  role administers no other role, since the need is per role; `CREATEDB (role
+  attribute)`, for `db create` and `maint restore`. Two answer for
+  `--target-database <name>` (exact; unknown: exit 8), else the connection's
+  database: `ownership of the database`, for `db set` and `db drop`, and
+  `CONNECT on the database`, for `maint backup`, `script db`, `db space` and
+  `db table-sizes`; an owner or privilege not read lists nothing.
+  A superuser holds all nine; a role whose
   capabilities were not probed lists nothing, since "not probed" is not "not
   held".
 - `profiles` — `name`, `server`, `database`, `max_allow`: the saved profiles,
@@ -635,9 +641,10 @@ and `outFile` naming the path.
 | 130 | `CANCELLED` | Ctrl+C or SIGINT |
 
 All are defined now so a caller's handling never depends on the phase it met;
-today's commands never produce 10 (`PARTIAL`: no `--continue-on-error`);
-11 (`UNSUPPORTED`) is `server log` without the logging collector and `object
-indexes --fragmentation` without pgstattuple. The table is `output.ExitCodes`, the one
+10 (`PARTIAL`) is `maint checkdb` with a relation it could not check (there is
+no `--continue-on-error`); 11 (`UNSUPPORTED`) is, among others, `server log`
+without the logging collector, and `object indexes --fragmentation`, `maint
+index-fragmentation` and `maint checkdb` without their extension. The table is `output.ExitCodes`, the one
 place a code's number is spelled.
 
 **Ctrl+C** (also on Windows) cancels the running command's context: the result
@@ -657,19 +664,33 @@ second Ctrl+C kills the process.
 | `server config list` / `server config get <name>...` | read | § Server |
 | `db list` / `db info <name>` | read | § Databases |
 | `db space <name>\|--all` / `db table-sizes <name>` | read | § Databases |
+| `db set <name>` / `db create <name>` | admin | § Databases |
+| `db drop <name> --confirm <name>` | admin | § Databases |
 | `object list` / `object search <text>` | read | § Objects |
 | `object describe <object>` / `object definition <object>` | read | § Objects |
 | `object dependencies <object>` / `object indexes <object>` / `object stats <object>` | read | § Objects |
 | `data top <object>` / `data sample <object>` | read | Record: `object`, `type`, `sql`; then the rows (§ Data) |
 | `data profile <object>` / `data count <object>` | read | § Data |
 | `data export [<object>]` | read | Every row to `--out-file`, which it requires (§ Data) |
+| `data import <table>` | write | Load a file with COPY; `--truncate-first` is ddl (§ Data) |
 | `monitor sessions` / `monitor blocking` | read | § Monitoring |
 | `monitor waits` / `monitor top-queries` | read | Record, then the sets (§ Monitoring) |
 | `monitor kill <pid> --confirm <pid>` | admin | Record: `action`, `dryRun`, `sql` (dry run), `signalled`, `ended` (after a real terminate); set `session` (§ Monitoring) |
 | `security roles list` / `security role-members <role>` | read | § Security |
 | `security permissions <role>` | read | Record: `role`, `type`, `superuser`, `scope`, `mode`, `memberOf`; set `permissions` (§ Security) |
-| `security grant <privilege>… --on <object> --to <role>` / `security revoke <privilege>… --on <object> --from <role>` | admin | Record: `verb`, `permission`, `class`, `object`, `owner`, `columns`, `principal`, `principalType`, `modifier`, `dryRun`, `sql` (dry run); set `permissions` (§ Security) |
+| `security grant <privilege>… --on <object> --to <role>` / `security revoke <privilege>… --on <object> --from <role>` | admin | Record: `verb`, `permission`, `class`, `object`, `objectCount`, `owner`, `columns`, `principal`, `principalType`, `modifier`, `dryRun`, `sql` (dry run); set `permissions` (§ Security) |
 | `security role add-member <role> <member>` / `security role remove-member <role> <member>` | admin | Record: `role`, `member`, `memberType`, `wasMember`, `dryRun`, `sql` (dry run), `isMember` (real run); set `grants` (§ Security) |
+| `maint backup <database>` | admin | § Maintenance |
+| `maint backup-globals` | admin | § Maintenance |
+| `maint backup-history [<database>]` | read | § Maintenance |
+| `maint restore <database> --from <path>` | admin | § Maintenance |
+| `maint vacuum [<object>]` / `maint update-stats [<object>]` | ddl | § Maintenance |
+| `maint index-rebuild <object>` | ddl | § Maintenance |
+| `maint checkdb` | admin | Record: the options, `tablesChecked`, `indexesChecked`, `corruptRelations`, `corruptionErrors`; set `errors` (§ Maintenance) |
+| `maint index-fragmentation` | read | Record, then the set `indexes` (§ Maintenance) |
+| `job list` / `job show <job>` / `job history <job>` | read | § Jobs |
+| `job create <name>` / `job set <job>` / `job stop <job>` | admin | § Jobs |
+| `job delete <job> --confirm <job>` | admin | § Jobs |
 | `query classify` | read | Classifies a script without connecting (§ Safety) |
 | `query run` | read | Runs a script, gated by `--allow` on what it does (§ Running SQL); `--param` binds `$n` (§ Parameters) |
 | `query parse` | read | Record: `valid`, `statementCount` (statements the server checked), `detectedClass`; each error a `SQL_ERROR` with its script line (§ Checking SQL) |
@@ -733,6 +754,28 @@ matches one (`timezone` is `TimeZone`). An unknown one is `NOT_FOUND` (exit
 role that cannot see the superuser-only ones, that it may be one of them.
 gossms's aliases (`maxdop`) and CPU/memory context are SQL Server's and are
 not ported: PostgreSQL's names are already the short ones.
+
+`server config set <name> <value>...` and `server config reset <name>...` are
+`ALTER SYSTEM SET`/`RESET` and `pg_reload_conf`, as Server Properties'
+Settings page applies its edits; class `admin`, `--dry-run` (§ Writing
+commands), no `--confirm` (each undoes the other). A value is the server's
+own text (`64MB`, `5min`); a list parameter takes its elements
+comma-separated in one value. Every name is read first, and nothing is sent
+for: an odd argument count or a name set twice (exit `2`), an unknown name
+(`8`), a `context` `internal` parameter (`11`), one the role may not
+`ALTER SYSTEM` (`9`). The statements cannot share a transaction: a value the
+server refuses is `SQL_ERROR` (exit `5`) with the earlier ones written and
+reloaded. The `change` set: `name`, `before`, `requested` (null for
+`reset`), `after` (this session's value, read back), `unit`, `source`,
+`context`, `pending_restart`; `--dry-run` has `planned_change` (`name`,
+`current`, `new`, `unit`, `context`) and the `sql`. Warnings: waits for a
+restart (for `shared_preload_libraries`, that a library that cannot load
+stops the server starting), taken by new sessions only, masked in this
+session by a database, role or connection value, the reload not seen within
+2 s. A role without `EXECUTE` on `pg_reload_conf` gets exit `9`, the file
+written but not reloaded. The reload applies every changed line of the
+configuration files, others' edits included. There is no `RESET ALL`, and
+gossms's `--accept-risk` and `--override` are SQL Server's.
 
 ### Server log
 
@@ -833,6 +876,36 @@ the server on each call.
   (exit `9`) without CONNECT, `NOT_FOUND` (exit `8`) for one closed by
   `ALLOW_CONNECTIONS false` or left invalid (gossms's not-`ONLINE`).
   `db info` stands with those fields NULL and a warning.
+- **`db set <name>`** (§ Writing commands), one `ALTER DATABASE` per
+  `--option`, `--parameter` and `--reset`, in that order. `--option
+  KEY=VALUE`: `OWNER`, `TABLESPACE` (exact names), `ALLOW_CONNECTIONS`,
+  `IS_TEMPLATE` (`ON|OFF`), `CONNECTION_LIMIT` (`-1` or more).
+  `--parameter NAME=VALUE` and `--reset NAME` are the stored per-database
+  defaults; a list value is comma-separated. Checked before the first
+  statement: an unknown parameter is exit `8` (a dotted, extension name is
+  let through), one with context internal, postmaster or sighup exit `11`,
+  `TABLESPACE` or `ALLOW_CONNECTIONS=OFF` on the connection's own database
+  exit `2`. Not one transaction: a refused statement leaves the earlier
+  ones (exit `5`), and a database in use is `BLOCKED`. `--timeout` (default
+  60, `0` none). Sets `planned_change` (`option`, `current`, `new`; dry
+  run) or `change` (`option`, `before`, `requested`, `after`); NULL is a
+  parameter not stored.
+- **`db create <name>`**: `--owner`, `--template`, `--tablespace`,
+  `--encoding`, `--locale-provider libc|icu|builtin`, `--locale`,
+  `--lc-collate`, `--lc-ctype`, `--icu-locale`, `--icu-rules` (16+),
+  `--builtin-locale` (17+), `--connection-limit`; one not given is the
+  server's default. A name taken or over 63 bytes is exit `2`, a missing
+  template exit `8`. Record: `name`, `owner`, `encoding`, `localeProvider`,
+  `collate`, `ctype`, `locale`, `tablespace`, `connectionLimit`, `dryRun` —
+  read back, or on `--dry-run` worked out from the template, with `sql`.
+  Needs CREATEDB.
+- **`db drop <name> --confirm <name>`**: a template database is `BLOCKED`,
+  the connection's own exit `2`, and one in use `BLOCKED` unless
+  `--close-connections` (`WITH (FORCE)`). Record, read before the drop:
+  `name`, `oid`, `owner`, `tablespace`, `sizeMb`, `invalid`,
+  `closeConnections`, `dryRun` (and `sql`), then `dropped`. gossms's
+  snapshot, availability-group and last-backup checks have no counterpart
+  (PostgreSQL records no backups).
 - Not ported: gossms's `db files` (PostgreSQL keeps a directory per
   tablespace, not files a database lists) and `db log-usage` (the WAL is
   the cluster's, not a database's).
@@ -1298,7 +1371,7 @@ for the same object. Nothing is run; both are class `read`.
 ## Data
 
 `data top`, `data sample`, `data count`, `data profile` and `data export`
-compose SELECTs over a table, view, materialized view or foreign table
+(the reads; `data import` is below) compose SELECTs over a table, view, materialized view or foreign table
 (partitions and partitioned tables are tables) and run them on a query
 session, as `query run` would: cells are the grid's text, JSON types them,
 `--max-rows` and `--out-file` apply. They are class `read`; the role needs
@@ -1358,6 +1431,44 @@ a sequence, function or other kind is exit 2 naming its kind, anything else
   file. An object together with SQL, or `--columns`/`--where`/`--order-by`
   without an object, is exit 2. A failed export leaves an existing file as
   it was.
+- **`data import <table>`** loads `--in-file` into a table through `COPY …
+  FROM STDIN` (pgmo `Database.CopyFrom`). It is class `write` (§ Writing
+  commands); `--truncate-first` makes it `ddl`. The file is what `data
+  export` writes, one result set: `.csv`/`.tsv` with a header row, read with
+  the writer's NULL convention (an empty field NULL, `""` the empty string),
+  or pgms's `.jsonl`. A UTF-8 byte order mark is dropped. `.json` is
+  refused: export to `.jsonl`. `--in-format` names the format for
+  `--in-file -` (stdin, not with `--password-stdin`) or another extension. A
+  second result set, a wrong field count or a malformed field is exit 2
+  naming the line. Only a table (partitioned included) is loaded.
+  - **Columns.** Matched by name, exactly; a name the table lacks, or given
+    twice, is exit 2. Generated columns in the file are skipped with a
+    warning, so an export loads back; columns the file lacks take their
+    defaults. An identity column in the file keeps the file's values,
+    `GENERATED ALWAYS` too, and a warning says its sequence did not move.
+    Set `columns`: `file_column`, `column`, `type`, `action` (`load`,
+    `skipped (generated)`, `default`).
+  - **Values** go as text and the server parses each as its column's type.
+    A refused one (SQLSTATE class 22) is exit 2, `line n, column c: …`, `n`
+    the file's line. A constraint violation is `SQL_ERROR`, its hint naming
+    the line when the server names the row. In `.jsonl`, a `json`/`jsonb`
+    column takes its cell's JSON as written — except `null`, which is SQL
+    NULL: the export writes a jsonb `null` and NULL alike. A one-column CSV
+    writes NULL as `""`, so its `""` cells load as empty strings, with a
+    warning.
+  - **The load** is one statement, all or nothing (`rows` `0` on failure).
+    Constraints are checked and triggers fire. It needs INSERT on the columns
+    loaded; a table with row-level security takes no `COPY FROM` from a role
+    subject to it. `--timeout` (default 60 s) bounds the load, not the
+    catalog reads before it.
+  - **`--truncate-first`** runs `TRUNCATE TABLE` in the load's transaction,
+    so a failed load keeps the old rows. It needs `--allow ddl`, TRUNCATE on
+    the table and `--confirm` with the table exactly as given (`BLOCKED`,
+    exit 7, before connecting). There is no CASCADE: a table referenced by a
+    foreign key is refused by the server.
+  - **`--dry-run`** reads the whole file, counts `rows` and loads nothing;
+    `sql` is the TRUNCATE (if any) and the COPY statement. Values are not
+    checked: only the server parses them, on a load.
 - **Fragments.** `--where` is spliced as `WHERE (<expr>` + line break +
   `)`, `--order-by` (top, export) as `ORDER BY <list>` with the next clause
   on a new line, so a trailing `--` comment ends at its line. A fragment
@@ -1532,8 +1643,25 @@ add-member` and `role remove-member`, `admin`.
     too), `DOMAIN`, `OBJECT` (any of these), `SCHEMA`, `LANGUAGE`, `FOREIGN
     DATA WRAPPER`, `FOREIGN SERVER`, and any `DATABASE` or `TABLESPACE` of
     the cluster; `DATABASE` alone is the connection's. Names fold as
-    identifiers. Parameters, large objects and `ALL … IN SCHEMA` go through
-    `query run`.
+    identifiers.
+  - `PARAMETER::<name>` (`SET`, `ALTER SYSTEM`; any ASCII case, not folded or
+    split at dots) and `LARGE OBJECT::<oid>` name the rest. A dotted
+    parameter no library defines is granted on with a warning, as the server
+    does, and so is `SET` on one that is not a superuser's to set.
+  - `'ALL TABLES IN SCHEMA::<schema>'` — or `SEQUENCES`, `FUNCTIONS`
+    (aggregates too), `PROCEDURES`, `ROUTINES` — is every such object the
+    schema holds now, `TABLES` its views and foreign tables too.
+    `objectCount` says how many; none is a warning. Grants on columns are
+    not read.
+  - `'DEFAULT TABLES'` — or `SEQUENCES`, `FUNCTIONS` (every routine), `TYPES`,
+    `SCHEMAS`, `LARGE OBJECTS` (18; exit 11 before) — is `ALTER DEFAULT
+    PRIVILEGES`: what objects created later start with, anywhere in the
+    database, or with ` IN SCHEMA::<schema>` (not the last two) there.
+    `--for-role` is the role creating them (exact; default the connected
+    role), the record's `owner`. While nothing is set the entries are the
+    server's own default, `PUBLIC`'s `EXECUTE` on functions among them. A
+    schema's entry only adds to the database-wide one, so a `revoke` there of
+    what that gives changes nothing, warned.
   - `--to`/`--from`: a role exactly as stored, or `PUBLIC`, every role.
   - `--columns a,b` narrows to a table's or view's columns. `--with-grant-option`
     on `grant`; `--cascade` and `--grant-option-only` on `revoke`. A grant
@@ -1543,7 +1671,8 @@ add-member` and `role remove-member`, `admin`.
     before 17 exit 11; dependent grants without `--cascade` exit 5; not
     allowed to grant exit 9.
   - Set `permissions`: the role's own entries on the object and its columns
-    (`column`, `privilege`, `grantor`, `grantable`), after the change or,
+    (`object`, `column`, `privilege`, `grantor`, `grantable`; `object` is
+    NULL but with `ALL … IN SCHEMA`), after the change or,
     dry, as they stand. Warned: a change that changes nothing; a privilege
     not there after a GRANT (the server grants what it may and only warns);
     after a REVOKE, an entry of another grantor, and what the role still
@@ -1689,13 +1818,170 @@ against `query run`, whose class is its script's:
   profile's ceiling it is `BLOCKED`, exit 7, before connecting, the record
   naming `detectedClass` and `allowedClass`. `--dry-run` is refused alike.
 - **`--confirm <target>`**, where no opposite command undoes the change
-  (`monitor kill`): the target exactly as given, checked before `--allow`;
+  (`monitor kill`, `db drop`, `job delete`, `data import --truncate-first`): the target exactly as given, checked before `--allow`;
   missing or different is exit 7.
 - **`--dry-run`** connects and reads what the change needs, then prints the
   SQL pgmo would send as the `sql` section (pgmo `WithScript`: the same code
   the real run takes) without sending it. `dryRun` is in the record either
   way.
 - A change that cannot be audited is not made (§ Audit log).
+
+## Maintenance
+
+### Backup and restore
+
+`pg_dump`, `pg_restore` and `pg_dumpall`, run as the TUI's dialogs run
+them (`internal/dump`): on **this** machine, so every path is local. The
+programs are found in `client_tools_dir`, else on `PATH`; none found, or one
+older than the server, is `UNSUPPORTED` (exit 11). Passwords never reach a
+command line. No Microsoft Entra sign-in. Gated as § Writing commands.
+
+| Command | Does |
+|---|---|
+| `maint backup <database> [--to <path>] [--format custom\|directory\|tar\|plain] [--contents all\|schema\|data] [--compression …] [--jobs n] [--schema\|--exclude-schema\|--table\|--exclude-table <pattern>]…` | Dumps the database |
+| `maint backup-globals [--to <path>] [--contents all\|roles\|tablespaces] [--no-role-passwords] [--no-privileges]` | Dumps the cluster's roles and tablespaces |
+| `maint backup-history [<database>\|--all] [--last] [--since <time>] [--top n]` | Reads the local backup history |
+| `maint restore <database> --from <path> [--create] [--clean] [--if-exists] [--single-transaction] [--jobs n] [--no-owner] [--no-privileges]` | Restores an archive |
+
+- `backup` without `--to` writes `<database>_<yyyymmdd_hhmmss>.<ext>` in the
+  current directory. An existing file is exit 2 unless `--init --confirm
+  <database>`, the one `--confirm` checked before connecting. A directory dump
+  takes an absent or empty folder. Record: `database`, `to`, `format`,
+  `contents`, `client`, `dryRun`, then `command` (dry run) or `sizeBytes`,
+  `start`, `finish`.
+- `backup-globals` writes an SQL script for `psql -f`, by default
+  `<server>_globals_<yyyymmdd_hhmmss>.sql` in the current directory; an
+  existing file is exit 2, with no `--init`. The roles' password hashes are in
+  it, which only a superuser reads: another role needs `--no-role-passwords`
+  (exit 9). Record: `to`, `contents`, `rolePasswords`, `client`, `dryRun`,
+  then as `backup`'s.
+- `backup-history`: PostgreSQL records no backup, so this is
+  `backup_history.json`, which the TUI, `maint backup` and `maint backup-globals` write, filtered to
+  the cluster connected to. Set `backups`: `database`, `kind`, `format`,
+  `contents`, `start`, `finish`, `size_bytes`, `path`, `exists`, `client`,
+  `user`; `--last` is one row per database, NULL and warned when it has none.
+- `restore` creates `<database>` from `template0` when the server has none.
+  With `--create` `pg_restore` creates the archive's own database, which
+  `<database>` must name. **A database that exists needs `--confirm
+  <database>`** (exit 7), dry run included. Record: `database`, `from`,
+  `format`, `sourceDatabase`, `entries`, `createsDatabase`, `client`,
+  `dryRun`, and on a dry run `sql` (the `CREATE DATABASE`) and `command`.
+  A failed run keeps what was restored, unless `--single-transaction`.
+
+### Vacuum, analyze and reindex
+
+These run what the TUI's Maintenance menu runs (`internal/maintenance`), on a
+session of its own in the connection's database. All three are class `ddl`,
+gated as § Writing commands, without `--confirm`.
+
+| Command | Runs |
+|---|---|
+| `maint vacuum <object>\|--all [--full] [--freeze] [--analyze]` | `VACUUM` of a table or materialized view, or the database |
+| `maint update-stats <object>\|--all` | `ANALYZE` of a table, materialized view or foreign table, or the database |
+| `maint index-rebuild <object> [--index <name>] [--concurrently]` | `REINDEX TABLE`, or `REINDEX INDEX` of the exact name |
+
+- One of `<object>` or `--all` (exit 2). `<object>` as `object describe`'s;
+  another kind is `NOT_FOUND`.
+- The server's `WARNING` and `NOTICE` messages are the result's warnings. A
+  relation the role may not vacuum or analyze is **skipped with a warning, not
+  an error** (exit 0): read them.
+- `vacuum`, `update-stats`: record `schema`, `name`, `type`, `identity`,
+  `operation` (`--all`: `database`, `operation`), `dryRun`, `sql` (dry run);
+  set `statistics`: `phase` (`before`, and `after` on a real run),
+  `live_tuples`, `dead_tuples`, `modified_since_analyze`, `last_vacuum`,
+  `last_analyze`, `data_bytes`, `index_bytes`. None for a foreign table or
+  `--all`. `VACUUM FULL` reports nothing to the statistics, so after it only
+  the sizes change.
+- `index-rebuild`: record adds `index` (null: all); set `indexes`: `name`,
+  `valid`, `size_bytes_before`, `size_bytes_after` (real run). No index is
+  exit 2; `--index` not on the relation is `NOT_FOUND`, listing them. A failed
+  `--concurrently` may leave an invalid `…_ccnew` index, which the hint names.
+
+### Corruption and fragmentation
+
+Both work in the connection's database (`-d`), change nothing, and read one
+relation after another; one dropped meanwhile is passed over.
+
+- **`maint checkdb [--no-index] [--skip none|all-visible|all-frozen]
+  [--heapallindexed] [--parent-check [--rootdescend]] [--checkunique]`** —
+  `amcheck`, as `pg_amcheck` runs it: `verify_heapam` (TOAST pointers
+  included) on every table, materialized view and TOAST table,
+  `bt_index_check` on every valid B-tree, the system catalogs' too. Class
+  `admin`, since it reads the whole database; no `--confirm`. `--parent-check`
+  blocks writes to each table meanwhile and is refused on a standby (exit
+  11), as is `--checkunique` before amcheck 1.4. Without the extension exit
+  11; without a superuser or EXECUTE on its functions exit 9 (not probed for
+  `missing_permissions`).
+  Record: `database`, `amcheckVersion`, the options, `dryRun`,
+  `tablesChecked`, `indexesChecked`, `corruptRelations`, `corruptionErrors`.
+  Set `errors`: `schema`, `name`, `type` (`table`, `materialized_view`,
+  `toast_table`, `index`), `table` (an index's), `block`, `offset`,
+  `attribute`, `message`, `detail`; an index's check stops at its first
+  problem. **Corruption is an answer, not a failure**: exit 0, with a
+  warning; test `corruptionErrors`. A relation the server would not check (a
+  lock timeout, a missing file) is in the set `unchecked` (`sqlstate`,
+  `message`), the rest are still checked, and the command ends `PARTIAL`,
+  exit 10. An error every relation would meet ends it at once, what was found
+  kept. `--dry-run` answers the set `relations` (`estimated_pages`: `relpages`) instead: there
+  is no one statement to print. It never repairs.
+- **`maint index-fragmentation [--min-percent 30] [--min-pages 1000]
+  [--schema <name>] [--top 50]`** — `pgstatindex` on each valid B-tree outside
+  the system schemas. Listed: those with `--min-pages` leaf pages or more
+  whose leaf fragmentation, or whose free leaf space (100 less the density),
+  is at least `--min-percent`, ordered by the greater. Record: `database`,
+  `minPercent`, `minPages`, `indexesMeasured`; set `indexes`: `schema`,
+  `table`, `index`, `avg_leaf_density_pct`, `leaf_fragmentation_pct`,
+  `leaf_pages`, `deleted_pages`, `size_bytes`, `suggestion` (`rebuild` below
+  50 % density or above 30 % fragmentation, as Index Properties; else
+  `none`). An index that could not be measured is a warning. Needs
+  `pgstattuple` (exit 11) and a superuser or `pg_stat_scan_tables` (exit 9).
+
+## Jobs
+
+pg_cron's jobs (1.4 or later), as the TUI's pg_cron folder shows and changes
+them — gossms's `job` group over the scheduler PostgreSQL has as an extension.
+
+- **Where.** The database `cron.database_name` names, whichever `-d` reaches;
+  the envelope's `database` is that one. A role that may not read the setting
+  (`pg_read_all_settings`) must connect to it. No pg_cron, or one before 1.4,
+  is exit 11; no USAGE on its schema `cron` exit 9 (not probed for
+  `missing_permissions`). A role sees its own jobs and runs only, a superuser
+  every one: pg_cron's row-level security.
+- **`<job>`** is the name, exactly, or the job's id: a whole number is always
+  an id. Several users' jobs of one name are exit 2.
+- **Times** are printed, and `--since` and `--failed-since` without a zone
+  read, in UTC. Schedules are in `cron.timezone`.
+- With the module not preloaded (no job runs), or `cron.log_run` off (no run
+  recorded), a warning says so where the role may see the settings.
+
+| Command | Answers |
+|---|---|
+| `job list [--active] [--job-database <name>] [--failed-since <time>]` | Set `jobs`: `job_id`, `name` (NULL: unnamed), `active`, `schedule`, `database`, `username`, `last_run`, `last_status`, `last_duration_ms`, `command`; with `--failed-since` also `failed_runs`, `last_failure` |
+| `job show <job>` | Record: `jobId`, `name`, `active`, `schedule`, `jobDatabase`, `jobUser`, `command`, `lastRunId`, `lastStatus`, `lastRun`, `lastDurationMs`, `lastMessage` |
+| `job history <job> [--top 20] [--since <time>] [--failed]` | Set `history`, newest first: `run_id`, `status`, `start`, `end`, `duration_ms`, `pid`, `message` |
+
+The changes are `admin`, gated as § Writing commands: a job is SQL that runs
+again and again unattended.
+
+- **`job create <name> --schedule <s> --command <sql> [--job-database <name>]
+  [--job-user <role>] [--inactive]`** — `cron.schedule`; the last three need
+  `cron.schedule_in_database`, whose EXECUTE is not PUBLIC's (exit 9). A name
+  the same user's job has is exit 2: pg_cron would replace that job. So is a
+  name that is a number. A database or role that does not exist is exit 8. The
+  schedule is checked by pg_cron on the real run only (exit 5). Record: the
+  job, `jobId` null on a dry run.
+- **`job set <job>`** with `--schedule`, `--command`, `--job-database`,
+  `--job-user`, `--active` or `--no-active` — one `cron.alter_job` (EXECUTE
+  not PUBLIC's). Set `change` (`option`, `before`, `requested`, `after`), on a
+  dry run `planned_change` (`option`, `current`, `new`). pg_cron has no rename.
+- **`job stop <job>`** — `pg_cancel_backend` on the process of each unfinished
+  run, if it is still that run's. pg_cron records the run failed. `stopped` is
+  whether every run had ended within 5 s; nothing running is `stopped` false,
+  warned, exit 0. The job stays scheduled. Set `runs`.
+- **`job delete <job> --confirm <job>`** — `cron.unschedule`. Its runs stay in
+  `cron.job_run_details`, and one under way goes on, warned.
+
+gossms's `job start` is not ported: pg_cron runs a job on its schedule only.
 
 ## Audit log
 

@@ -16,11 +16,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/radix29/pgmo"
+
 	"github.com/radix29/pgms/internal/cli/connect"
 	"github.com/radix29/pgms/internal/cli/output"
 	"github.com/radix29/pgms/internal/cli/spec"
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
+	"github.com/radix29/pgms/internal/maintenance"
 )
 
 // Deps is what the handlers reach the outside world through, so tests run
@@ -33,6 +36,10 @@ type Deps struct {
 	// OpenSession opens the one query session a query command runs its
 	// script on (OpenQuerySession).
 	OpenSession func(ctx context.Context, sc *db.ServerConn, database string) (Session, error)
+	// Maintain runs a maint command's statement (RunMaintenance).
+	Maintain func(ctx context.Context, srv *pgmo.Server, op maintenance.Op) (maintenance.Result, error)
+	// Tools runs pg_dump, pg_restore and pg_dumpall (ClientTools).
+	Tools DumpTools
 }
 
 // ProfileCommands is the profile group: its node and its commands.

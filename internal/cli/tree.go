@@ -20,7 +20,8 @@ import (
 // every --help) itself, since help, the guide and the catalog are printed
 // outside the envelope.
 func commandTree() *spec.Tree {
-	return newCommandTree(cmd.Deps{LoadConfig: config.LoadReadOnly, Connect: db.Connect, OpenSession: cmd.OpenQuerySession})
+	return newCommandTree(cmd.Deps{LoadConfig: config.LoadReadOnly, Connect: db.Connect, OpenSession: cmd.OpenQuerySession,
+		Maintain: cmd.RunMaintenance, Tools: cmd.ClientTools()})
 }
 
 // newCommandTree is commandTree over d, so tests can stand in for the config
@@ -123,8 +124,6 @@ func newCommandTree(d cmd.Deps) *spec.Tree {
 		},
 	}
 	tree.Commands = append(tree.Commands, cmd.AgentContextCommand(d))
-	// gossms's other groups (job, maint) are pgms's later work
-	// (docs/open-threads.md).
 	tree.Commands = append(tree.Commands, cmd.ProfileCommands(d)...)
 	tree.Commands = append(tree.Commands, cmd.ServerCommands(d)...)
 	tree.Commands = append(tree.Commands, cmd.DBCommands(d)...)
@@ -135,6 +134,8 @@ func newCommandTree(d cmd.Deps) *spec.Tree {
 	tree.Commands = append(tree.Commands, cmd.DataCommands(d)...)
 	tree.Commands = append(tree.Commands, cmd.MonitorCommands(d)...)
 	tree.Commands = append(tree.Commands, cmd.SecurityCommands(d)...)
+	tree.Commands = append(tree.Commands, cmd.MaintCommands(d)...)
+	tree.Commands = append(tree.Commands, cmd.JobCommands(d)...)
 	guideCommand(tree).Options[1].Enum = agent.Topics(tree)
 	return tree
 }

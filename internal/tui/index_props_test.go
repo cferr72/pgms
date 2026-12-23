@@ -10,25 +10,6 @@ import (
 	"github.com/radix29/tuikit/propsheet"
 )
 
-func TestIndexRecommendation(t *testing.T) {
-	for _, tc := range []struct {
-		name            string
-		s               pgmo.BTreeIndexStats
-		rec, reasonPart string
-	}{
-		{"empty index", pgmo.BTreeIndexStats{AvgLeafDensity: math.NaN(), LeafFragmentation: math.NaN()}, "None", "no leaf pages"},
-		{"sparse leaves", pgmo.BTreeIndexStats{LeafPages: 547, AvgLeafDensity: 30.2}, "Reindex", "density < 50%"},
-		{"out of order", pgmo.BTreeIndexStats{LeafPages: 100, AvgLeafDensity: 88, LeafFragmentation: 45}, "Reindex", "fragmentation > 30%"},
-		{"at the thresholds", pgmo.BTreeIndexStats{LeafPages: 100, AvgLeafDensity: 50, LeafFragmentation: 30}, "None", "dense and in order"},
-		{"freshly built", pgmo.BTreeIndexStats{LeafPages: 100, AvgLeafDensity: 90}, "None", "dense and in order"},
-	} {
-		rec, reason := indexRecommendation(&tc.s)
-		if rec != tc.rec || !strings.Contains(reason, tc.reasonPart) {
-			t.Errorf("%s: %q, %q; want %q, …%q…", tc.name, rec, reason, tc.rec, tc.reasonPart)
-		}
-	}
-}
-
 func TestPctText(t *testing.T) {
 	if got := pctText(math.NaN()); got != "—" {
 		t.Errorf("NaN = %q, want —", got)

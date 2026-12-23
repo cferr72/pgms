@@ -117,6 +117,15 @@ summary; the file appears only when the run succeeded. `data export`
 requires it and runs reads only; `.jsonl` keeps types and tells NULL from
 an empty string in every case.
 
+```bash
+pgms data import -p dev sales.customers --in-file customers.csv --allow write --dry-run
+pgms data import -p dev sales.customers --in-file customers.csv --allow write
+```
+
+`data import` loads an exported `.csv`, `.tsv` or `.jsonl` with `COPY`, all
+or nothing. `--truncate-first` replaces the rows (`--allow ddl`, `--confirm
+<table>`); only do it when asked to.
+
 ### Find what uses disk
 
 ```bash
@@ -130,6 +139,17 @@ tables, indexes, TOAST and the rest; `db table-sizes` ranks the largest
 tables, `rows` being the planner's estimate, not a count. Sizes are in MB;
 `--unit kb` gives integers. A database the role cannot connect to is a
 warning under `--all`, and exit 9 (no CONNECT) or 8 (closed) when named.
+
+### Create, change or drop a database
+
+```bash
+pgms db create -p dev scratch --allow admin --dry-run
+pgms db set -p dev scratch --option OWNER=app --parameter work_mem=64MB --allow admin
+pgms db drop -p dev scratch --confirm scratch --allow admin
+```
+
+Only with the user's approval, `--dry-run` first. `db drop` cannot be
+undone; `--close-connections` also ends other sessions' work.
 
 ### Check what a role may do
 
@@ -151,5 +171,20 @@ them, with the user's approval, `--allow admin` and `--dry-run` first:
 `security role add-member` and `remove-member` for a membership, `security
 grant SELECT --on sales.orders --to report_reader` and `revoke` for a
 privilege — a table also needs USAGE on its schema (`--on SCHEMA::sales`).
+`--on 'ALL TABLES IN SCHEMA::sales'` covers those that exist, `--on 'DEFAULT
+TABLES IN SCHEMA::sales' --for-role owner` those that role creates later.
 Read the warnings: a REVOKE succeeds even when PUBLIC or another grantor's
 grant leaves the role its privilege.
+
+### Check and change scheduled jobs
+
+```bash
+pgms job list --failed-since 2026-12-20 -p dev
+pgms job history nightly-vacuum --failed --top 5 -p dev
+pgms job set nightly-vacuum --no-active -p dev --allow admin --dry-run
+```
+
+The jobs are pg_cron's (exit 11 without it); a role sees only its own, a
+superuser every one. `history`'s `message` is the server's error. Times are
+UTC. `job create`, `set`, `stop` and `delete` need the user's approval:
+`--dry-run` first. No command runs a job now.
