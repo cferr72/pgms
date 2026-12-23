@@ -534,8 +534,7 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   could be read with its session).
 - **Not offered**: routine signatures/argument hints; DDL-specific lists
   (`ALTER TABLE t ALTER COLUMN |`, `DROP FUNCTION |`, `CREATE INDEX … ON
-  t (|`); option words inside `WITH (…)`; sequences as FROM items; an
-  `INSERT … SELECT`'s select list still offers the target's columns.
+  t (|`); option words inside `WITH (…)`; sequences as FROM items.
 
 ## P9.4 query panel: what it leaves out
 

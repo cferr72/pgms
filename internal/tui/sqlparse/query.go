@@ -26,14 +26,24 @@ type Query struct {
 	// Target is the index in From of an INSERT's, UPDATE's, DELETE's or
 	// MERGE's target, or -1.
 	Target int
-	// InsertColumns bounds an INSERT's "(a, b)" column list, its parentheses
-	// included, or is {0, 0} when it has none.
-	InsertColumns [2]int
+	insert bool // an INSERT, whose Target is the relation inserted into
+
+	// Where its names mean something else than From (position.go).
+	insertColumns  span        // an INSERT's "(a, b)" column list
+	conflictUpdate span        // from an ON CONFLICT's SET to RETURNING
+	args           []argSpan   // argument lists of the functions in From
+	joinUsing      []usingSpan // its joins' USING lists
+
+	// itemStart and joinStart are parse state: the index in From of the
+	// first ref of the comma-separated FROM item, and of the last join's right
+	// side.
+	itemStart, joinStart int
 
 	// Subqueries holds parenthesised queries that bind no name into this one
-	// (an EXISTS or IN predicate, a scalar subquery) and the second and later
-	// branches of a UNION/EXCEPT/INTERSECT chain, whose result names come from
-	// the first branch. Kept so a cursor inside one finds its own scope.
+	// (an EXISTS or IN predicate, a scalar subquery), the query an INSERT
+	// inserts from, and the second and later branches of a
+	// UNION/EXCEPT/INTERSECT chain, whose result names come from the first
+	// branch. Kept so a cursor inside one finds its own scope.
 	Subqueries []*Query
 
 	// Values reports a VALUES list: its columns are column1, column2, …
@@ -51,7 +61,8 @@ type Query struct {
 	bounded bool
 
 	// branch marks the second or later branch of a set operation, hung off
-	// the first's Subqueries: a sibling, not a correlated subquery.
+	// the first's Subqueries, or an INSERT's source: not a correlated
+	// subquery, it reads nothing of the query it hangs off.
 	branch bool
 
 	// tokStart/tokEnd bound this query's own tokens in the stream ScopeAt
@@ -121,9 +132,16 @@ type Scope struct {
 	Clause Clause  // clause state within Query
 	Outer  []Scope // visible correlation scopes, nearest first
 
-	// InsertColumns reports the cursor inside an INSERT's column list, where
-	// only the target's columns belong.
-	InsertColumns bool
+	// Refs is the relations of Query readable at the offset: its From, less
+	// what is out of scope there, plus an ON CONFLICT's "excluded".
+	Refs []FromRef
+
+	// TargetColumns reports the cursor where only the target's columns
+	// belong: an INSERT's column list, the left of a SET's '='.
+	TargetColumns bool
+	// Using is set inside a join's USING list, which takes only the columns
+	// both sides have.
+	Using *JoinSides
 }
 
 // ScopeAt parses one statement's tokens into a Query tree and returns what is
@@ -131,8 +149,8 @@ type Scope struct {
 // typed below the cursor still defines the names the cursor completes
 // against.
 func ScopeAt(tokens []Token, upTo int) Scope {
-	p := &queryParser{toks: tokens}
-	root := p.parseChain()
+	p := &queryParser{toks: tokens, upTo: upTo}
+	root := p.parseChain(false)
 	if root == nil {
 		return Scope{}
 	}
@@ -141,9 +159,12 @@ func ScopeAt(tokens []Token, upTo int) Scope {
 	if f.best == nil {
 		return Scope{}
 	}
-	s := Scope{Query: f.best, CTEs: f.ctes, Clause: clauseWithin(tokens, f.best, upTo), Outer: f.outer}
-	if ic := f.best.InsertColumns; ic[1] > ic[0] && upTo > ic[0] && upTo <= ic[1] {
-		s.InsertColumns, s.Clause = true, ClauseColumn
+	q := f.best
+	before := tokensBefore(tokens, q, upTo)
+	s := Scope{Query: q, CTEs: f.ctes, Clause: CurrentClause(before), Outer: f.outer, Refs: q.refsAt(upTo), Using: q.joinAt(upTo)}
+	s.TargetColumns = q.insertColumns.contains(upTo) || q.Target >= 0 && assignsTo(before)
+	if s.TargetColumns || s.Using != nil || q.inArgs(upTo) {
+		s.Clause = ClauseColumn
 	}
 	return s
 }
@@ -176,9 +197,9 @@ func (f *scopeFinder) visit(q *Query, enclosing []CTE, outer []Scope, depth int)
 	}
 	for _, s := range q.Subqueries {
 		correlated := outer
-		// Set-operation branches are siblings, not correlation parents.
+		// Set-operation branches and an INSERT's source read nothing of q.
 		if !s.branch {
-			correlated = append([]Scope{{Query: q, CTEs: visible}}, outer...)
+			correlated = append([]Scope{{Query: q, CTEs: visible, Refs: q.refsAt(s.Start)}}, outer...)
 		}
 		f.visit(s, visible, correlated, depth+1)
 	}
@@ -191,8 +212,8 @@ func (q *Query) contains(off int) bool {
 	return !q.bounded || off <= q.End
 }
 
-// clauseWithin runs CurrentClause over q's own tokens up to the cursor.
-func clauseWithin(tokens []Token, q *Query, upTo int) Clause {
+// tokensBefore is q's own tokens up to the cursor, less the word being typed.
+func tokensBefore(tokens []Token, q *Query, upTo int) []Token {
 	lo, hi := q.tokStart, q.tokEnd
 	// The word being typed is no clause word yet: "FROM or|" is on its way
 	// to orders, not an OR.
@@ -200,15 +221,7 @@ func clauseWithin(tokens []Token, q *Query, upTo int) Clause {
 		tokens[hi-1].End >= upTo && (tokens[hi-1].Kind == TokenIdent || tokens[hi-1].Kind == TokenKeyword)) {
 		hi--
 	}
-	return CurrentClause(tokens[lo:hi])
-}
-
-// FromRefs is q's own refs, and nil for a nil q.
-func (q *Query) FromRefs() []FromRef {
-	if q == nil {
-		return nil
-	}
-	return q.From
+	return tokens[lo:hi]
 }
 
 // ---------------------------------------------------------------------------
@@ -218,6 +231,7 @@ func (q *Query) FromRefs() []FromRef {
 type queryParser struct {
 	toks []Token
 	i    int
+	upTo int // the cursor
 }
 
 func (p *queryParser) cur() (Token, bool) {
@@ -249,9 +263,10 @@ var setOperators = map[string]bool{"UNION": true, "EXCEPT": true, "INTERSECT": t
 var queryStarters = map[string]bool{"SELECT": true, "WITH": true, "VALUES": true, "TABLE": true}
 
 // parseChain parses one query and the UNION/EXCEPT/INTERSECT branches chained
-// onto it, returning the first with the rest hung off its Subqueries.
-func (p *queryParser) parseChain() *Query {
-	head := p.parseBranch()
+// onto it, returning the first with the rest hung off its Subqueries. source
+// is an INSERT's own query, which the INSERT's ON CONFLICT and RETURNING end.
+func (p *queryParser) parseChain(source bool) *Query {
+	head := p.parseBranch(source)
 	if head == nil {
 		return nil
 	}
@@ -264,7 +279,7 @@ func (p *queryParser) parseChain() *Query {
 		if p.atKeyword("ALL") || p.atKeyword("DISTINCT") {
 			p.i++
 		}
-		if next := p.parseBranch(); next != nil {
+		if next := p.parseBranch(source); next != nil {
 			next.branch = true
 			head.Subqueries = append(head.Subqueries, next)
 			head.End, head.bounded = next.End, next.bounded
@@ -275,7 +290,7 @@ func (p *queryParser) parseChain() *Query {
 
 // parseBranch parses one query up to its closing ')', a set operator, or the
 // end of the tokens, leaving that terminator unconsumed.
-func (p *queryParser) parseBranch() *Query {
+func (p *queryParser) parseBranch(source bool) *Query {
 	if p.i >= len(p.toks) {
 		return nil
 	}
@@ -283,11 +298,23 @@ func (p *queryParser) parseBranch() *Query {
 	if p.atKeyword("WITH") {
 		p.parseCTEs(q)
 	}
-	usingRefs := false // in a MERGE or DELETE, USING names relations
+	usingRefs := false // in a MERGE or DELETE, the first USING names relations
+	sourced := false   // an INSERT's source query was parsed
 	for p.i < len(p.toks) {
 		t := p.toks[p.i]
 		if t.Kind == TokenParenClose || (t.Kind == TokenKeyword && setOperators[t.Text]) {
 			break
+		}
+		if source && (p.atOnConflict() || t.Kind == TokenKeyword && t.Text == "RETURNING") {
+			break
+		}
+		if q.insert && !sourced && p.atSource() {
+			sourced = true
+			if src := p.parseChain(true); src != nil {
+				src.branch = true
+				q.Subqueries = append(q.Subqueries, src)
+			}
+			continue
 		}
 		if t.Kind != TokenKeyword {
 			if t.Kind == TokenParenOpen {
@@ -303,6 +330,9 @@ func (p *queryParser) parseBranch() *Query {
 			q.Select = p.parseSelectList(q, false)
 		case "RETURNING":
 			p.i++
+			if q.conflictUpdate.end == openEnd {
+				q.conflictUpdate.end = t.Start
+			}
 			q.Select = p.parseSelectList(q, true)
 		case "VALUES":
 			p.i++
@@ -323,13 +353,14 @@ func (p *queryParser) parseBranch() *Query {
 			p.parseFromRefs(q)
 		case "JOIN":
 			p.i++
-			p.parseFromRefs(q)
+			p.parseJoined(q)
 		case "USING":
 			p.i++
 			if usingRefs {
+				usingRefs = false
 				p.parseFromRefs(q)
-			} else if p.at(TokenParenOpen) {
-				p.skipParenGroup() // a join's USING (a, b)
+			} else {
+				p.parseJoinUsing(q)
 			}
 		case "UPDATE":
 			p.i++
@@ -341,13 +372,9 @@ func (p *queryParser) parseBranch() *Query {
 			switch {
 			case p.i >= 2 && p.toks[p.i-2].Kind == TokenKeyword && p.toks[p.i-2].Text == "INSERT":
 				p.parseTarget(q, false)
-				if p.at(TokenParenOpen) {
-					open := p.i
-					p.skipParenGroup()
-					q.InsertColumns = [2]int{p.toks[open].Start, p.toks[p.i-1].Start}
-					if p.toks[p.i-1].Kind != TokenParenClose {
-						q.InsertColumns[1] = p.toks[p.i-1].End
-					}
+				q.insert = q.Target >= 0
+				if p.at(TokenParenOpen) && !p.atSource() {
+					q.insertColumns = p.skipParenGroup()
 				}
 			case p.i >= 2 && p.toks[p.i-2].Kind == TokenKeyword && p.toks[p.i-2].Text == "MERGE":
 				p.parseTarget(q, true)
@@ -357,15 +384,15 @@ func (p *queryParser) parseBranch() *Query {
 			// "TABLE t" as a query of its own; CREATE TABLE and TRUNCATE TABLE
 			// name a relation too.
 			p.i++
+			calls := len(q.args)
 			p.parseFromRefs(q)
-		case "ON":
+			q.args = q.args[:calls] // "CREATE TABLE t (" calls nothing
+		case "SET":
 			p.i++
 			// INSERT ... ON CONFLICT ... DO UPDATE SET reads the row proposed
 			// for insertion as "excluded".
-			if p.atIdent("conflict") && q.Target >= 0 {
-				ex := q.From[q.Target]
-				ex.Alias, ex.ColumnAliases = "excluded", nil
-				q.From = append(q.From, ex)
+			if q.insert {
+				q.conflictUpdate = span{t.Start, openEnd}
 			}
 		default:
 			p.i++
@@ -446,7 +473,7 @@ func (p *queryParser) parseCTEs(q *Query) {
 			break
 		}
 		p.i++
-		cte.Body = p.parseChain()
+		cte.Body = p.parseChain(false)
 		if p.at(TokenParenClose) {
 			p.i++
 		}
@@ -596,7 +623,7 @@ func (p *queryParser) valuesWidth() int {
 // selectListEnders stop a select list.
 var selectListEnders = map[string]bool{
 	"FROM": true, "INTO": true, "WHERE": true, "GROUP": true, "ORDER": true, "HAVING": true,
-	"WINDOW": true, "LIMIT": true, "OFFSET": true, "FETCH": true, "FOR": true,
+	"WINDOW": true, "LIMIT": true, "OFFSET": true, "FETCH": true, "FOR": true, "RETURNING": true,
 }
 
 // parseSelectList parses from just past SELECT (or RETURNING) to the list's
@@ -622,7 +649,7 @@ func (p *queryParser) parseSelectList(q *Query, returning bool) []SelectItem {
 		case t.Kind == TokenKeyword && (selectListEnders[t.Text] || setOperators[t.Text]) && !returning:
 			flush()
 			return items
-		case t.Kind == TokenKeyword && setOperators[t.Text]:
+		case t.Kind == TokenKeyword && setOperators[t.Text] || p.atOnConflict():
 			flush()
 			return items
 		case t.Kind == TokenComma:
@@ -751,12 +778,50 @@ func dottedIdents(toks []Token) ([]string, bool) {
 // FROM/JOIN/USING keyword. A JOIN later in the same clause comes back
 // through the branch loop.
 func (p *queryParser) parseFromRefs(q *Query) {
+	q.itemStart = len(q.From)
+	p.parseJoined(q)
+}
+
+// parseJoined is parseFromRefs just past a JOIN: the first reference joins the
+// FROM item before it, one after a comma starts another.
+func (p *queryParser) parseJoined(q *Query) {
+	start := len(q.From)
 	for p.parseRef(q) {
+		q.joinStart = start
 		if !p.at(TokenComma) {
 			return
 		}
 		p.i++
+		start = len(q.From)
+		q.itemStart = start
 	}
+	q.joinStart = start
+}
+
+// parseJoinUsing parses a join's "(a, b)" just past its USING.
+func (p *queryParser) parseJoinUsing(q *Query) {
+	if !p.at(TokenParenOpen) {
+		return
+	}
+	item := min(q.itemStart, q.joinStart)
+	sides := JoinSides{Left: q.From[item:q.joinStart:q.joinStart], Right: q.From[q.joinStart:len(q.From):len(q.From)]}
+	q.joinUsing = append(q.joinUsing, usingSpan{p.skipParenGroup(), sides})
+}
+
+// atOnConflict reports an INSERT's ON CONFLICT at p.i.
+func (p *queryParser) atOnConflict() bool {
+	return p.atKeyword("ON") && p.i+1 < len(p.toks) && identFold(p.toks[p.i+1], "conflict")
+}
+
+// atSource reports that the query an INSERT inserts from starts at p.i, in
+// parentheses or not. A word still being typed starts none: "(select|" may be
+// on its way to a column.
+func (p *queryParser) atSource() bool {
+	j := p.i
+	for j < len(p.toks) && p.toks[j].Kind == TokenParenOpen {
+		j++
+	}
+	return j < len(p.toks) && p.toks[j].Kind == TokenKeyword && queryStarters[p.toks[j].Text] && p.toks[j].End != p.upTo
 }
 
 // parseRef parses one table reference:
@@ -780,7 +845,7 @@ func (p *queryParser) parseRef(q *Query) bool {
 	if t.Kind == TokenParenOpen {
 		p.i++
 		if n, ok := p.cur(); ok && n.Kind == TokenKeyword && queryStarters[n.Text] || p.at(TokenParenOpen) && p.parenStartsQuery() {
-			sub := p.parseChain()
+			sub := p.parseChain(false)
 			for p.at(TokenParenClose) && p.i+1 < len(p.toks) && p.toks[p.i+1].Kind == TokenParenClose && sub != nil && sub.Start > t.Start+1 {
 				p.i++ // "((SELECT ...))": the extra closing parentheses
 			}
@@ -796,11 +861,17 @@ func (p *queryParser) parseRef(q *Query) bool {
 			return true
 		}
 		// A parenthesised join: its refs are this query's.
+		item := q.itemStart
 		p.parseFromRefs(q)
 		for p.i < len(p.toks) && !p.at(TokenParenClose) {
 			if p.atKeyword("JOIN") {
 				p.i++
-				p.parseFromRefs(q)
+				p.parseJoined(q)
+				continue
+			}
+			if p.atKeyword("USING") {
+				p.i++
+				p.parseJoinUsing(q)
 				continue
 			}
 			if p.at(TokenParenOpen) {
@@ -812,14 +883,24 @@ func (p *queryParser) parseRef(q *Query) bool {
 		if p.at(TokenParenClose) {
 			p.i++
 		}
+		q.itemStart = item
 		alias := p.parseAlias()
 		_ = alias // a join's alias hides its refs' names; not tracked
 		return true
 	}
 	if identFold(t, "rows") && p.i+2 < len(p.toks) && p.toks[p.i+1].Kind == TokenKeyword && p.toks[p.i+1].Text == "FROM" &&
 		p.toks[p.i+2].Kind == TokenParenOpen {
-		p.i += 2
-		p.skipParenGroup()
+		p.i += 3
+		for p.i < len(p.toks) && !p.at(TokenParenClose) {
+			if p.at(TokenParenOpen) {
+				p.parseArgs(q)
+				continue
+			}
+			p.i++
+		}
+		if p.at(TokenParenClose) {
+			p.i++
+		}
 		ref := FromRef{Call: true}
 		p.skipOrdinality()
 		p.parseRefTail(&ref)
@@ -834,7 +915,7 @@ func (p *queryParser) parseRef(q *Query) bool {
 	p.i = next
 	switch {
 	case p.at(TokenParenOpen):
-		p.skipParenGroup()
+		p.parseArgs(q)
 		ref.Call = true
 		p.skipOrdinality()
 	case p.at(TokenStar):
@@ -846,7 +927,7 @@ func (p *queryParser) parseRef(q *Query) bool {
 			p.i++
 		}
 		if p.at(TokenParenOpen) {
-			p.skipParenGroup()
+			p.parseArgs(q)
 		}
 		if p.atIdent("repeatable") {
 			p.i++
@@ -858,6 +939,13 @@ func (p *queryParser) parseRef(q *Query) bool {
 	p.parseRefTail(&ref)
 	q.From = append(q.From, ref)
 	return true
+}
+
+// parseArgs parses the argument list at p.i of a function in FROM.
+func (p *queryParser) parseArgs(q *Query) {
+	at, refs := len(q.args), len(q.From)
+	q.args = append(q.args, argSpan{refs: refs})
+	q.args[at].span = p.parseParenGroup(q)
 }
 
 // parenStartsQuery reports whether the parentheses opening at p.i (nested
@@ -954,38 +1042,45 @@ func aliasText(t Token) string {
 	return t.Text
 }
 
-// parseParenGroup walks the group at p.i and leaves p.i past its ')'. A group
-// that opens a query is parsed as one and recorded on q.Subqueries; any other
-// group is walked for nested ones.
-func (p *queryParser) parseParenGroup(q *Query) {
+// parseParenGroup walks the group at p.i, leaves p.i past its ')' and returns
+// its span. A group that opens a query is parsed as one and recorded on
+// q.Subqueries; any other group is walked for nested ones.
+func (p *queryParser) parseParenGroup(q *Query) span {
+	group := span{p.toks[p.i].Start, openEnd}
 	p.i++ // '('
 	if t, ok := p.cur(); ok && t.Kind == TokenKeyword && queryStarters[t.Text] {
-		if sub := p.parseChain(); sub != nil {
+		if sub := p.parseChain(false); sub != nil {
 			q.Subqueries = append(q.Subqueries, sub)
 		}
 		if p.at(TokenParenClose) {
+			group.end = p.toks[p.i].Start
 			p.i++
 		}
-		return
+		return group
 	}
 	for p.i < len(p.toks) {
 		switch p.toks[p.i].Kind {
 		case TokenParenClose:
+			group.end = p.toks[p.i].Start
 			p.i++
-			return
+			return group
 		case TokenParenOpen:
 			p.parseParenGroup(q)
 		default:
 			p.i++
 		}
 	}
+	return group
 }
 
-// skipParenGroup walks the group at p.i without recording anything in it.
-func (p *queryParser) skipParenGroup() {
+// skipParenGroup walks the group at p.i without recording anything in it and
+// returns its span.
+func (p *queryParser) skipParenGroup() span {
+	group := span{p.toks[p.i].Start, openEnd}
 	depth := 0
 	for p.i < len(p.toks) {
-		switch p.toks[p.i].Kind {
+		t := p.toks[p.i]
+		switch t.Kind {
 		case TokenParenOpen:
 			depth++
 		case TokenParenClose:
@@ -993,7 +1088,9 @@ func (p *queryParser) skipParenGroup() {
 		}
 		p.i++
 		if depth == 0 {
-			return
+			group.end = t.Start
+			break
 		}
 	}
+	return group
 }

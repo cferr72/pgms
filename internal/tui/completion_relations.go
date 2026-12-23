@@ -44,6 +44,27 @@ func (r resolver) scopeRefs(refs []sqlparse.FromRef) []resolvedRef {
 	return out
 }
 
+// sharedColumns is the columns both sides of a join have, each once: what its
+// USING list can name.
+func (r resolver) sharedColumns(sides *sqlparse.JoinSides) []completionColumn {
+	right := map[string]bool{}
+	for _, ref := range r.scopeRefs(sides.Right) {
+		for _, col := range ref.cols {
+			right[col.name] = true
+		}
+	}
+	var cols []completionColumn
+	for _, ref := range r.scopeRefs(sides.Left) {
+		for _, col := range ref.cols {
+			if right[col.name] {
+				right[col.name] = false // offered
+				cols = append(cols, col)
+			}
+		}
+	}
+	return cols
+}
+
 // refColumns is the columns ref offers, renamed by its alias list.
 func (r resolver) refColumns(ref sqlparse.FromRef, depth int) []completionColumn {
 	if depth >= maxRelationDepth {

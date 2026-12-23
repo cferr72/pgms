@@ -232,6 +232,44 @@ func TestCompletionColumns(t *testing.T) {
 	}
 }
 
+// A relation of the statement is offered only where the server reads it.
+func TestCompletionColumnsByPosition(t *testing.T) {
+	itemCols := []string{"id|integer, not null", "order_id|integer", "sku|text"}
+	const upsert = "INSERT INTO app.items (id) VALUES (1) ON CONFLICT (id) DO UPDATE "
+	for _, c := range []struct {
+		text string
+		want []string
+	}{
+		{"INSERT INTO app.items (id, |", itemCols},
+		{"INSERT INTO app.items (id) SELECT | FROM sales.leads", []string{"id|integer, not null", "Source|text", "leads|reference"}},
+		{"INSERT INTO app.items (id) SELECT items.| FROM sales.leads", nil},
+		{"INSERT INTO app.items (id) VALUES (1) ON CONFLICT (|", append(itemCols[:3:3], "items|reference")},
+		{upsert + "SET |", itemCols},
+		{upsert + "SET sku = excluded.s|", []string{"sku|text"}},
+		{upsert + "SET sku = 'a' RETURNING excluded.|", nil},
+		{"SELECT * FROM order_totals(|", nil},
+		{"SELECT * FROM app.items, order_totals(|", append(itemCols[:3:3], "items|reference")},
+		{"SELECT * FROM orders o JOIN app.items i USING (|", []string{"id|integer, not null"}},
+		{"SELECT * FROM orders o JOIN app.items i USING (sk|", nil},
+		{"SELECT * FROM (SELECT 1 AS id) x JOIN orders o ON true JOIN app.items i USING (|", []string{"id|column"}},
+	} {
+		items, _ := complete(t, c.text)
+		if got := itemRows(items); !slices.Equal(got, c.want) {
+			t.Errorf("%s:\n got %q\nwant %q", c.text, got, c.want)
+		}
+	}
+	// An argument is an expression: functions, no relations.
+	items, _ := complete(t, "SELECT * FROM order_totals(no|")
+	if got := itemRows(items); !slices.Contains(got, "now|timestamp with time zone") {
+		t.Errorf("argument = %q", got)
+	}
+	// RETURNING * is the target's row alone.
+	items, _ = complete(t, "WITH w AS ("+upsert+"SET sku = 'a' RETURNING *) SELECT w.| FROM w")
+	if got := itemRows(items); !slices.Equal(got, itemCols) {
+		t.Errorf("upsert's RETURNING * = %q", got)
+	}
+}
+
 func TestCompletionRoutinesAndTypes(t *testing.T) {
 	items, _ := complete(t, "SELECT co| FROM orders")
 	it, ok := hasLabel(items, "count")

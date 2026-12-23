@@ -241,19 +241,22 @@ func (c *sqlCompletion) candidates(pos *completionPosition, inv *completionInven
 			return nil
 		}
 		return c.memberItems(pos, inv, path)
-	case pos.scope.InsertColumns:
+	case pos.scope.TargetColumns:
 		q := pos.scope.Query
 		if q.Target < 0 {
 			return nil
 		}
 		r := resolver{inv: inv, path: path, ctes: pos.scope.CTEs}
 		return c.columnItems([]resolvedRef{{name: q.From[q.Target].RefName(), cols: r.refColumns(q.From[q.Target], 0)}}, cur.Prefix, false)
+	case pos.scope.Using != nil:
+		r := resolver{inv: inv, path: path, ctes: pos.scope.CTEs}
+		return sortItems(c.columnItems([]resolvedRef{{cols: r.sharedColumns(pos.scope.Using)}}, cur.Prefix, false))
 	case pos.scope.Clause == sqlparse.ClauseTable:
 		items := c.relationItems(inv, path, pos.scope.CTEs, cur.Prefix, true)
 		return sortItems(items)
 	case pos.scope.Clause == sqlparse.ClauseColumn:
 		r := resolver{inv: inv, path: path, ctes: pos.scope.CTEs}
-		refs := r.scopeRefs(pos.scope.Query.FromRefs())
+		refs := r.scopeRefs(pos.scope.Refs)
 		var items, routines []editor.CompletionItem
 		items = append(items, c.columnItems(refs, cur.Prefix, len(refs) > 1)...)
 		items = append(items, c.refItems(refs, cur.Prefix)...)
@@ -276,7 +279,7 @@ func (c *sqlCompletion) candidates(pos *completionPosition, inv *completionInven
 func (c *sqlCompletion) memberItems(pos *completionPosition, inv *completionInventory, path []string) []editor.CompletionItem {
 	chain, prefix := pos.cur.Chain, pos.cur.Prefix
 	r := resolver{inv: inv, path: path, ctes: pos.scope.CTEs}
-	table := pos.scope.Clause == sqlparse.ClauseTable && !pos.scope.InsertColumns
+	table := pos.scope.Clause == sqlparse.ClauseTable
 	switch len(chain) {
 	case 1:
 		q := chain[0]
@@ -284,7 +287,7 @@ func (c *sqlCompletion) memberItems(pos *completionPosition, inv *completionInve
 			// A reference by alias or name, in this query or a correlated parent.
 			for _, s := range append([]sqlparse.Scope{pos.scope}, pos.scope.Outer...) {
 				rr := resolver{inv: inv, path: path, ctes: s.CTEs}
-				for _, ref := range s.Query.FromRefs() {
+				for _, ref := range s.Refs {
 					if ref.RefName() == q {
 						return sortItems(c.columnItems([]resolvedRef{{name: q, cols: rr.refColumns(ref, 0)}}, prefix, false))
 					}
@@ -306,7 +309,7 @@ func (c *sqlCompletion) memberItems(pos *completionPosition, inv *completionInve
 			return nil
 		}
 		// "s.t." names a FROM item by its relation's schema and name.
-		for _, ref := range pos.scope.Query.FromRefs() {
+		for _, ref := range pos.scope.Refs {
 			if ref.Alias == "" && ref.Name == chain[1] && (ref.Schema == chain[0] || ref.Schema == "" && r.schemaOf(ref) == chain[0]) {
 				return sortItems(c.columnItems([]resolvedRef{{name: ref.Name, cols: r.refColumns(ref, 0)}}, prefix, false))
 			}

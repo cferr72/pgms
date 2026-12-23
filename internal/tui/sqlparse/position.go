@@ -1,0 +1,128 @@
+package sqlparse
+
+import "math"
+
+// position.go answers what a query's names mean at one offset within it: a
+// relation of the statement is not readable everywhere in it. Checked on pg15
+// and pg18:
+//
+//   - an INSERT's target is out of scope in the query it inserts from;
+//   - "excluded" is in scope from DO UPDATE SET up to RETURNING, not in the
+//     conflict target nor in RETURNING;
+//   - a function's arguments in FROM see the items before it, never itself or
+//     an UPDATE's, DELETE's or MERGE's target;
+//   - the left of a SET's '=' and an INSERT's column list take the target's
+//     columns alone;
+//   - a join's USING list takes the names both its sides have.
+
+// span bounds a parenthesised group by the rune offsets of its '(' and ')',
+// or one part of a statement. The zero span holds nothing.
+type span struct{ start, end int }
+
+// openEnd is the end of a group no ')' closes yet: a cursor anywhere after its
+// '(' is inside it.
+const openEnd = math.MaxInt
+
+func (s span) contains(off int) bool { return off > s.start && off <= s.end }
+
+// argSpan is the argument list of a function in FROM.
+type argSpan struct {
+	span
+	refs int // how many of the query's From items precede the function
+}
+
+// JoinSides is what a join's USING list chooses from.
+type JoinSides struct {
+	Left, Right []FromRef
+}
+
+// usingSpan is a join's USING list.
+type usingSpan struct {
+	span
+	sides JoinSides
+}
+
+// refsAt is the relations an expression at off, in q's own text or a subquery
+// starting there, can read.
+func (q *Query) refsAt(off int) []FromRef {
+	for _, a := range q.args {
+		if !a.contains(off) {
+			continue
+		}
+		var refs []FromRef
+		for i, r := range q.From[:a.refs] {
+			if i != q.Target {
+				refs = append(refs, r)
+			}
+		}
+		return refs
+	}
+	if q.conflictUpdate.contains(off) && q.Target >= 0 {
+		ex := q.From[q.Target]
+		ex.Alias, ex.ColumnAliases = "excluded", nil
+		return append(append([]FromRef{}, q.From...), ex)
+	}
+	return q.From
+}
+
+func (q *Query) inArgs(off int) bool {
+	for _, a := range q.args {
+		if a.contains(off) {
+			return true
+		}
+	}
+	return false
+}
+
+// joinAt is the sides of the join whose USING list holds off, or nil.
+func (q *Query) joinAt(off int) *JoinSides {
+	for i := range q.joinUsing {
+		if q.joinUsing[i].contains(off) {
+			return &q.joinUsing[i].sides
+		}
+	}
+	return nil
+}
+
+// assignsTo reports whether tokens (a query's, up to the cursor) end where a
+// SET names the column to assign: after SET or a comma between assignments,
+// with no '=' yet, "SET (a, b" included.
+func assignsTo(tokens []Token) bool {
+	inSet, left := false, false
+	depth := 0 // of parentheses and of an array's or subscript's brackets
+	for i, t := range tokens {
+		switch t.Kind {
+		case TokenParenOpen:
+			depth++
+		case TokenParenClose:
+			depth = max(depth-1, 0)
+		case TokenComma:
+			if depth == 0 {
+				left = inSet
+			}
+		case TokenOther:
+			switch t.Text {
+			case "[":
+				depth++
+			case "]":
+				depth = max(depth-1, 0)
+			}
+			left = false
+		case TokenKeyword:
+			if depth != 0 {
+				continue
+			}
+			switch t.Text {
+			case "SET":
+				inSet, left = true, true
+			case "FROM":
+				if !IsDistinctFrom(tokens, i) {
+					inSet, left = false, false
+				}
+			case "WHERE", "RETURNING":
+				inSet, left = false, false
+			}
+		}
+	}
+	return left
+}

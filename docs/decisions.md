@@ -627,6 +627,12 @@ inventory) over one pgmo read, `Database.Catalog`.
 - **A CTE hides a relation of the same name**, as the server resolves it;
   a CTE body resolves against every visible CTE, itself included (WITH
   RECURSIVE), with a depth cap ending a self-reference.
+- **A relation is offered only where the server reads it** (2026-12-23,
+  `sqlparse/position.go`; checked on pg15 and pg18): an INSERT's target not in
+  the query it inserts from, `excluded` only from DO UPDATE SET up to
+  RETURNING, a function's arguments in FROM only the items before it. The left
+  of a SET's `=`, in UPDATE and MERGE too, takes the target's columns alone;
+  a join's USING list, each column both sides have, once.
 - **Statements end at `;` only** (`sqltext.StatementSpan`, psql's rule):
   goSSMS's verb-based narrowing for statements stacked without one is not
   ported — PostgreSQL reads them as one statement too.

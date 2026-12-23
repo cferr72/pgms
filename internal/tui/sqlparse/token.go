@@ -40,8 +40,8 @@ type Token struct {
 	Kind TokenKind
 	// Text is, for a TokenIdent, the name the server reads: a bare word
 	// folded (pgsql.FoldIdent: Orders is orders), a quoted one unquoted with
-	// its case kept. For a TokenKeyword it is the upper-cased keyword. Empty
-	// for punctuation.
+	// its case kept. For a TokenKeyword it is the upper-cased keyword. For
+	// punctuation it is empty, save an array's or subscript's "[" and "]".
 	Text string
 	// Start and End bound the token in the flattened buffer, in runes.
 	Start, End int
@@ -136,7 +136,7 @@ func Tokenize(buf []rune, from, upTo int) Scan {
 				tokens = append(tokens, Token{Kind: TokenIdent, Text: pgsql.FoldIdent(string(buf[t.Start:t.End])), Start: t.Start, End: t.End})
 			}
 		case sqltext.KindPunct:
-			k := TokenOther
+			k, text := TokenOther, ""
 			switch buf[t.Start] {
 			case '.':
 				k = TokenDot
@@ -148,6 +148,10 @@ func Tokenize(buf []rune, from, upTo int) Scan {
 				k = TokenParenClose
 			case '*':
 				k = TokenStar
+			case '[':
+				text = "["
+			case ']':
+				text = "]"
 			case ':':
 				// The lexer hands operators back one rune at a time; "::" is two.
 				if n := len(tokens); n > 0 && tokens[n-1].Kind == TokenOther && tokens[n-1].End == t.Start && buf[t.Start-1] == ':' {
@@ -157,7 +161,7 @@ func Tokenize(buf []rune, from, upTo int) Scan {
 			case ';':
 				continue // a statement's own ';' bounds it; nothing to parse
 			}
-			tokens = append(tokens, Token{Kind: k, Start: t.Start, End: t.End})
+			tokens = append(tokens, Token{Kind: k, Text: text, Start: t.Start, End: t.End})
 		case sqltext.KindComment, sqltext.KindNewline:
 		default:
 			tokens = append(tokens, Token{Kind: TokenLiteral, Start: t.Start, End: t.End})
