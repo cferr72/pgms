@@ -19,7 +19,8 @@ import (
 //
 // An unterminated literal, dollar quote, quoted identifier or block comment,
 // an unbalanced parenthesis or invalid UTF-8 is a *SyntaxError: the layout
-// would have to guess where the code resumes. Leading blank lines and
+// would have to guess where the code resumes. So is a psql script's
+// backslash (checkBackslash). Leading blank lines and
 // trailing whitespace are dropped and one final newline kept iff src ended
 // with one.
 func formatSQL(ctx context.Context, src string, o Options) (string, *sqlLexed, error) {
@@ -39,6 +40,9 @@ func formatSQL(ctx context.Context, src string, o Options) (string, *sqlLexed, e
 	}
 	lx, err := lexSQL(ctx, src)
 	if err != nil {
+		return "", nil, err
+	}
+	if err := checkBackslash(src, lx.toks); err != nil {
 		return "", nil, err
 	}
 	if err := checkParens(src, lx.toks); err != nil {
@@ -191,6 +195,21 @@ func unterminated(m sqltext.Mode) string {
 		return "unterminated quoted identifier"
 	}
 	return "unterminated block comment"
+}
+
+// checkBackslash rejects a psql script that is more than SQL: a meta-command
+// (\connect data, a dump's \restrict) or the rows after COPY … FROM STDIN,
+// which end at a "\." line. psql reads both as written, so a re-cased word or
+// a tab turned into a space would change them, and the guard, which sees
+// tokens, would not notice. No SQL has a backslash outside a literal.
+func checkBackslash(src string, toks []sqlTok) error {
+	for _, t := range toks {
+		if t.isPunct("\\") {
+			line, col := kit.Position(src, t.pos)
+			return &SyntaxError{Lang: LangSQL.String(), Line: line, Col: col, Msg: "psql meta-commands and COPY data are not SQL"}
+		}
+	}
+	return nil
 }
 
 // checkParens rejects an unbalanced script: the layout indents by paren

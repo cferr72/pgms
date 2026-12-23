@@ -63,6 +63,9 @@ func TestFormatErrors(t *testing.T) {
 		"select (1":              `SQL line 1 col 8: "(" is never closed`,
 		"select 1)":              `SQL line 1 col 9: ")" has no matching "("`,
 		"select 1;\nselect \xff": "SQL line 2 col 8: invalid UTF-8",
+		// psql reads these as written: re-cased or re-spaced they would differ.
+		"\\connect data\nselect 1;":                             "SQL line 1 col 1: psql meta-commands and COPY data are not SQL",
+		"copy t from stdin;\n1\tselect a  date\n\\.\nselect 1;": "SQL line 3 col 1: psql meta-commands and COPY data are not SQL",
 	} {
 		_, err := Format(t.Context(), LangSQL, src, Options{})
 		var se *SyntaxError
