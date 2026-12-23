@@ -81,6 +81,10 @@ func TestMaintBackupAndHistory(t *testing.T) {
 		{[]string{"backup", "app", "--to", file, "--allow", "admin", "--init"}, 7, nil},
 		{[]string{"backup", "app", "--to", file, "--allow", "admin", "--confirm", "app"}, 2, nil},
 		{[]string{"backup", "app", "--jobs", "2", "--allow", "admin"}, 2, nil},
+		{[]string{"backup", "app", "--no-owner", "--allow", "admin"}, 2, nil}, // an archive's is the restore's choice
+		{[]string{"backup", "app", "--format", "plain", "--if-exists", "--allow", "admin"}, 2, nil},
+		{[]string{"backup", "app", "--format", "plain", "--clean", "--if-exists", "--create", "--no-owner", "--no-privileges",
+			"--exclude-table-data", "log*", "--contents", "pre-data", "--allow", "admin", "--dry-run"}, 0, nil},
 		{[]string{"backup", "nope", "--allow", "admin"}, 8, nil},
 		{[]string{"backup", "app", "--to", file, "--allow", "admin", "--dry-run"}, 0, nil},
 		{[]string{"backup", "app", "--to", file, "--allow", "admin"}, 0, []string{"dump app"}},
@@ -159,6 +163,11 @@ func TestMaintRestore(t *testing.T) {
 		{[]string{"restore", "app", "--from", "a.dump", "--allow", "admin", "--confirm", "app", "--create"}, 2, nil},
 		{[]string{"restore", "other", "--from", "a.dump", "--allow", "admin", "--create"}, 2, nil},
 		{[]string{"restore", "new", "--from", "a.dump", "--allow", "admin", "--confirm", "new"}, 2, nil},
+		{[]string{"restore", "app", "--from", "a.dump", "--allow", "admin", "--disable-triggers"}, 2, nil},
+		{[]string{"restore", "app", "--from", "a.dump", "--allow", "admin", "--role", " "}, 2, nil},
+		{[]string{"restore", "new", "--from", "a.dump", "--allow", "admin", "--contents", "data"}, 8, nil},
+		{[]string{"restore", "app", "--from", "a.dump", "--allow", "admin", "--confirm", "app", "--contents", "data",
+			"--disable-triggers", "--role", "app_owner", "--no-comments", "--no-tablespaces"}, 0, []string{"restore app"}},
 		{[]string{"restore", "new", "--from", "a.dump", "--allow", "admin", "--dry-run"}, 0, nil},
 	} {
 		var ran []string

@@ -12,7 +12,8 @@ import "slices"
 // gossms there is no verb-based cut: PostgreSQL needs a ';' between
 // statements, so two with none between are one syntax error either way.
 // Next lexes the lines, so a ';' inside a literal, dollar quote, quoted
-// identifier or comment is none.
+// identifier or comment is none. A psql meta-command is one by itself, to the
+// end of its line.
 //
 // The span runs from the first non-space rune after the previous statement's
 // ';' (a comment before the statement included) through its own ';'. A
@@ -41,6 +42,14 @@ func StatementAt(lines [][]rune, row, col int) (startRow, startCol, endRow, endC
 				break
 			}
 			c = t.End
+			if fresh {
+				if end, ok := sp.metaEnd(line, t); ok {
+					c = end
+					segments = append(segments, span{cur, pos{r, end}})
+					cur = pos{r, end}
+					continue
+				}
+			}
 			if fresh && sp.feed(line, t) {
 				segments = append(segments, span{cur, pos{r, t.End}})
 				cur = pos{r, t.End}
@@ -169,6 +178,15 @@ func StatementSpan(buf []rune, at int) (start, end int) {
 			break
 		}
 		i = t.End
+		if fresh {
+			if end, ok := sp.metaEnd(buf, t); ok {
+				if at <= end {
+					return start, end
+				}
+				start, i = end+1, end+1 // past the line's end, which is the meta-command's
+				continue
+			}
+		}
 		if fresh && sp.feed(buf, t) {
 			if at <= t.Start {
 				return start, t.Start

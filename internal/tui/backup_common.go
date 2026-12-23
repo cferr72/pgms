@@ -62,12 +62,25 @@ func pathRow(path *widgets.InputField, buttons ...*widgets.Button) propsheet.Row
 	return propsheet.Columns(cols...)
 }
 
-// besideRow puts right gap columns after left, on one line.
-func besideRow(left propsheet.Field, gap int, right propsheet.Field) propsheet.Row {
-	return propsheet.Columns( // Columns leaves one column between them itself
-		propsheet.FormColumn{Width: left.Bounds().W + gap - 1, Rows: fieldRows(left)},
-		propsheet.FormColumn{Width: right.Bounds().W, Rows: fieldRows(right)},
-	)
+// besideRow puts fields on one line, each gap columns after the one before.
+func besideRow(left propsheet.Field, gap int, right ...propsheet.Field) propsheet.Row {
+	fields := append([]propsheet.Field{left}, right...)
+	cols := make([]propsheet.FormColumn, len(fields))
+	for i, f := range fields {
+		cols[i] = propsheet.FormColumn{Width: f.Bounds().W, Rows: fieldRows(f)}
+		if i < len(fields)-1 {
+			cols[i].Width += gap - 1 // Columns leaves one column between them itself
+		}
+	}
+	return propsheet.Columns(cols...)
+}
+
+// allowTick greys cb, unticked, unless ok.
+func allowTick(cb *widgets.CheckBox, ok bool) {
+	if !ok {
+		cb.SetChecked(false)
+	}
+	cb.SetEnabled(ok)
 }
 
 // taskProgressMessage is the progress views' wording

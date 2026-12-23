@@ -236,6 +236,14 @@ func TestLiveRefusals(t *testing.T) {
 	if res.Statements != 0 || !strings.HasPrefix(texts(res)[0], "psql meta-commands") {
 		t.Fatalf("%q", texts(res))
 	}
+	// Its line ends it: the statement after it is one of its own, not run.
+	res = s.Execute(context.Background(), "SELECT 1;\n\\d pg_class\nSELECT 2;")
+	if res.Statements != 1 || len(res.Sets) != 1 || !res.Stopped {
+		t.Fatalf("statements %d sets %d stopped %v", res.Statements, len(res.Sets), res.Stopped)
+	}
+	if res := s.Parse(context.Background(), "\\d pg_class\nSELECT nosuch;"); res.Statements != 1 || len(res.Messages) != 2 {
+		t.Fatalf("parse: %d %q", res.Statements, texts(res))
+	}
 	if res.Tx != TxIdle || res.SessionLost {
 		t.Fatalf("tx %v lost %v", res.Tx, res.SessionLost)
 	}

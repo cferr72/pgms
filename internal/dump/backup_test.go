@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -74,6 +75,17 @@ func TestDumpArgs(t *testing.T) {
 		{name: "tar none", c: c18, o: DumpOptions{Format: FormatTar, Path: "a", Compression: CompressNone},
 			want: []string{"--format=tar", "--file=F", "--compress=none", "--verbose"}},
 		{name: "jobs on custom", c: c18, o: DumpOptions{Path: "a", Jobs: 2}, err: "directory format"},
+		{name: "plain switches", c: c18, o: DumpOptions{Format: FormatPlain, Path: "a", Create: true, Clean: true, IfExists: true,
+			NoOwner: true, NoPrivileges: true, ExcludeTableData: []string{"log*", " "}},
+			want: []string{"--format=plain", "--file=F", "--create", "--clean", "--if-exists", "--no-owner", "--no-privileges",
+				"--exclude-table-data=log*", "--verbose"}},
+		{name: "sections", c: c18, o: DumpOptions{Path: "a", Contents: ContentsPostData, NoPrivileges: true},
+			want: []string{"--format=custom", "--file=F", "--section=post-data", "--no-privileges", "--verbose"}},
+		// pg_dump would leave them out without a word.
+		{name: "owner in an archive", c: c18, o: DumpOptions{Path: "a", NoOwner: true}, err: "plain format"},
+		{name: "if-exists alone", c: c18, o: DumpOptions{Format: FormatPlain, Path: "a", IfExists: true}, err: "needs --clean"},
+		{name: "clean data", c: c18, o: DumpOptions{Format: FormatPlain, Path: "a", Clean: true, Contents: ContentsData}, err: "data-only"},
+		{name: "unknown contents", c: c18, o: DumpOptions{Path: "a", Contents: 9}, err: "unknown contents"},
 		{name: "no path", c: c18, o: DumpOptions{Path: " "}, err: "destination is required"},
 		{name: "unknown compression", c: c18, o: DumpOptions{Path: "a", Compression: "brotli"}, err: "unknown compression"},
 	} {
@@ -109,8 +121,13 @@ func TestCommandLineHidesThePassword(t *testing.T) {
 	if strings.Contains(got, "s3cret") || strings.Contains(got, "passfile") {
 		t.Errorf("password shown: %s", got)
 	}
-	for _, want := range []string{"'/opt/pg 18/pg_dump' ", "dbname='\\''sales db'\\''", "'pgMS - pg_dump'",
-		"--no-password", "'--file=/tmp/my dump.dump'", "'--schema=app*'", "--verbose"} {
+	wants := []string{"'/opt/pg 18/pg_dump' ", "dbname='\\''sales db'\\''", "'pgMS - pg_dump'",
+		"--no-password", "'--file=/tmp/my dump.dump'", "'--schema=app*'", "--verbose"}
+	if runtime.GOOS == "windows" {
+		wants = []string{`"/opt/pg 18/pg_dump" `, "dbname='sales db'", "'pgMS - pg_dump'",
+			"--no-password", `"--file=/tmp/my dump.dump"`, "--schema=app*", "--verbose"}
+	}
+	for _, want := range wants {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s: %s", want, got)
 		}

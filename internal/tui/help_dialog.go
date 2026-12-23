@@ -154,7 +154,7 @@ var helpLines = []string{
 	"  Query menu  Results To Grid / Text (psql's aligned layout) / File",
 	"              (CSV, its name asked before the run; a NULL is an empty",
 	"              field). Options' Max fetch rows stops a set there and",
-	"              cancels its statement (inside a transaction: failed)",
+	"              stops its statement (an open transaction goes on)",
 	"  Query menu  Estimated Execution Plan (toolbar Est.Plan): EXPLAIN of",
 	"              each statement of the selection or script on this",
 	"              session, nothing run; the rest (CREATE, SET) skipped",

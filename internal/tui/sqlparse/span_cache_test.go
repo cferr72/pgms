@@ -32,8 +32,9 @@ BEGIN ATOMIC
   SELECT CASE WHEN true THEN 1 END;
   SELECT 2;
 END;
-SELECT f FROM six;
-SELECT g FROM seven`
+SELECT f FROM six; \d it's ; (
+SELECT g FROM seven;
+\echo "x`
 
 func splitLines(s string) [][]rune {
 	var lines [][]rune

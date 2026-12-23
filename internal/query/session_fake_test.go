@@ -15,7 +15,7 @@ import (
 
 // fakeBackend is an in-memory PostgreSQL peer for what a live server cannot
 // be made to do on cue: it answers each statement of the extended protocol
-// with rows one-column rows, a NOTIFY with a notification after its tag, or, for the settings read, with settingsErr. It
+// with rows one-column rows (Execute's row limit kept), a NOTIFY with a notification after its tag, or, for the settings read, with settingsErr. It
 // keeps a transaction status the way the server does.
 type fakeBackend struct {
 	rows        int
@@ -89,7 +89,7 @@ func (b *fakeBackend) serve(raw net.Conn) {
 			}
 			continue
 		case *pgproto3.Parse:
-			sql = m.Query
+			sql = strings.TrimSuffix(m.Query, ";")
 			if strings.HasPrefix(sql, "SELECT pg_catalog.current_setting") {
 				be.Send(b.settingsErr)
 				if b.tx == 'T' {
@@ -114,6 +114,8 @@ func (b *fakeBackend) serve(raw net.Conn) {
 		case *pgproto3.Execute:
 			switch {
 			case skip:
+			case sql == "":
+				be.Send(&pgproto3.EmptyQueryResponse{})
 			case sql == "BEGIN":
 				b.tx = 'T'
 				be.Send(&pgproto3.CommandComplete{CommandTag: []byte("BEGIN")})
@@ -121,10 +123,18 @@ func (b *fakeBackend) serve(raw net.Conn) {
 				be.Send(&pgproto3.CommandComplete{CommandTag: []byte("NOTIFY")})
 				be.Send(&pgproto3.NotificationResponse{PID: 7, Channel: "c"})
 			default:
-				for range b.rows {
+				n := b.rows
+				if m.MaxRows > 0 {
+					n = min(n, int(m.MaxRows))
+				}
+				for range n {
 					be.Send(&pgproto3.DataRow{Values: [][]byte{[]byte("x")}})
 				}
-				be.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT")})
+				if m.MaxRows > 0 && n == int(m.MaxRows) {
+					be.Send(&pgproto3.PortalSuspended{})
+				} else {
+					be.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT")})
+				}
 			}
 		}
 	}
@@ -188,6 +198,25 @@ func TestFetchCapSurvivesSinkFinalizerFailure(t *testing.T) {
 					res.HasErrors(), res.Statements, tc.cut, tc.cut > 0, tc.fail, tc.statements, res.Messages)
 			}
 		})
+	}
+}
+
+// Inside a transaction block the cap is the server's row limit: a set with
+// more rows is cut without its tag, one at the cap is not, and either leaves
+// the transaction open and the session at its next statement.
+func TestFetchCapInATransaction(t *testing.T) {
+	for _, tc := range []struct{ rows, kept, statements int }{{1, 1, 3}, {2, 2, 3}, {3, 2, 2}, {9, 2, 2}} {
+		s := fakeSession(t, &fakeBackend{rows: tc.rows, settingsErr: &pgproto3.ErrorResponse{Severity: "ERROR", Code: "XX000"}})
+		res := s.Execute(t.Context(), "BEGIN; SELECT n; SELECT m", WithMaxRows(2))
+		cut := tc.rows > 2
+		text := messageText(res)
+		if len(res.Sets) == 0 || len(res.Sets[0].Rows) != tc.kept || res.Sets[0].Truncated != cut || res.Statements != tc.statements ||
+			strings.Contains(text, "only the first 2 rows were fetched") != cut || strings.Contains(text, "SELECT\n") == cut {
+			t.Errorf("%d rows: %d statements, sets %+v, messages:\n%s", tc.rows, res.Statements, res.Sets, text)
+		}
+		if res.SessionLost || strings.Contains(text, "\n\n") { // a blank line is the cut set's missing tag
+			t.Errorf("%d rows: session lost %v, messages:\n%s", tc.rows, res.SessionLost, text)
+		}
 	}
 }
 

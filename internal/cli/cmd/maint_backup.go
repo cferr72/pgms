@@ -34,6 +34,7 @@ const (
 	optExcludeSchema   = "exclude-schema"
 	optTable           = "table"
 	optExcludeTable    = "exclude-table"
+	optExcludeTabData  = "exclude-table-data"
 	optInit            = "init"
 	optLast            = "last"
 	defaultHistoryTop  = 50
@@ -69,6 +70,27 @@ var dumpContents = []struct {
 	{"all", "schema and data", dump.ContentsAll},
 	{"schema", "schema only", dump.ContentsSchema},
 	{"data", "data only", dump.ContentsData},
+	{"pre-data", "pre-data section", dump.ContentsPreData},
+	{"post-data", "post-data section", dump.ContentsPostData},
+}
+
+// contentsOption is --contents, contentsValue its value.
+func contentsOption(help string) spec.Option {
+	o := spec.Option{Name: optContents, Type: spec.TypeEnum, Default: dumpContents[0].name, Help: help}
+	for _, c := range dumpContents {
+		o.Enum = append(o.Enum, c.name)
+	}
+	return o
+}
+
+func contentsValue(inv *spec.Invocation) dump.Contents {
+	name := inv.Values[optContents].(string)
+	for _, c := range dumpContents {
+		if c.name == name {
+			return c.c
+		}
+	}
+	return dump.ContentsAll
 }
 
 // jobsValue is --jobs, 1 when not given.
@@ -96,11 +118,12 @@ func backupRequest(inv *spec.Invocation) (dump.DumpOptions, error) {
 			o.Format = f
 		}
 	}
-	contents := inv.Values[optContents].(string)
-	for _, c := range dumpContents {
-		if c.name == contents {
-			o.Contents = c.c
-		}
+	o.Contents = contentsValue(inv)
+	flag := func(name string) bool { v, _ := inv.Values[name].(bool); return v }
+	o.NoOwner, o.NoPrivileges = flag(optNoOwner), flag(optNoPrivileges)
+	o.Create, o.Clean, o.IfExists = flag(optCreate), flag(optClean), flag(optIfExists)
+	if err := o.CheckSwitches(); err != nil {
+		return o, usageError(err.Error(), "")
 	}
 	o.Compression, _ = inv.Values[optCompression].(string)
 	var err error
@@ -115,7 +138,7 @@ func backupRequest(inv *spec.Invocation) (dump.DumpOptions, error) {
 		to  *[]string
 	}{
 		{optSchema, &o.Schemas}, {optExcludeSchema, &o.ExcludeSchemas},
-		{optTable, &o.Tables}, {optExcludeTable, &o.ExcludeTables},
+		{optTable, &o.Tables}, {optExcludeTable, &o.ExcludeTables}, {optExcludeTabData, &o.ExcludeTableData},
 	} {
 		*f.to, _ = inv.Values[f.opt].([]string)
 		if slices.ContainsFunc(*f.to, func(p string) bool { return strings.TrimSpace(p) == "" }) {

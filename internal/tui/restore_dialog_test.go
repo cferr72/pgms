@@ -158,6 +158,24 @@ func TestRestoreFormRules(t *testing.T) {
 		t.Errorf("typed target not given back: %q", d.fTarget.Value())
 	}
 
+	// Data alone needs the tables: nothing dropped or created, triggers off.
+	d.cbNoTrig.SetChecked(true)
+	tick(d.cbClean, true)
+	if d.cbNoTrig.Enabled() || d.cbNoTrig.Checked() {
+		t.Error("triggers disabled with definitions restored")
+	}
+	d.contentsChoice.Select(dump.ContentsData)
+	d.syncForm()
+	if d.cbClean.Enabled() || d.cbClean.Checked() || d.cbCreate.Enabled() || !d.cbNoTrig.Enabled() {
+		t.Error("data only: --clean or --create offered, or triggers not")
+	}
+	d.cbNoTrig.SetChecked(true)
+	d.fRole.SetValue("App_Owner")
+	d.validate()
+	if !strings.Contains(d.status, " --data-only --disable-triggers --role=app_owner ") {
+		t.Errorf("data only: %q", d.status)
+	}
+
 	// pg_restore 18 cannot hold one transaction on a server before 17.
 	fx = newRestoreFixture(t, pgmo.PostgreSQL16, "app")
 	if fx.d.cbSingleTx.Enabled() {
@@ -172,9 +190,9 @@ func TestRestoreValidateShowsTheCommand(t *testing.T) {
 	d := fx.d
 	d.cbNoOwner.SetChecked(true)
 	d.validate()
-	if d.statusErr || !strings.HasPrefix(d.status, backupValidPrefix+"/fake/pg_restore '--dbname=") ||
+	if d.statusErr || !strings.HasPrefix(d.status, backupValidPrefix+"/fake/pg_restore "+shellQuoted("--dbname=")) ||
 		!strings.Contains(d.status, "dbname=app") || !strings.Contains(d.status, "--no-owner --verbose ") ||
-		!strings.Contains(d.status, fx.archive) || // shell-quoted on Windows, where it holds backslashes
+		!strings.Contains(d.status, fx.archive) ||
 
 		strings.Contains(d.status, "s3cret") {
 		t.Errorf("status %q", d.status)
@@ -259,6 +277,7 @@ func TestPlanRestore(t *testing.T) {
 			want: restorePlan{target: "radu", connect: "radu", exists: true}},
 		{name: "into a missing one", target: "new",
 			want: restorePlan{target: "new", connect: "new", createFirst: true}},
+		{name: "data into a missing one", o: dump.RestoreOptions{Contents: dump.ContentsData}, target: "new", err: "does not exist"},
 		{name: "--create of a missing one", o: dump.RestoreOptions{Create: true},
 			archive: &dump.Archive{Database: "gone", Path: "/b/gone.dump"},
 			want:    restorePlan{target: "gone", connect: "postgres"}},

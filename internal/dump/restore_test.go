@@ -147,10 +147,19 @@ func TestRestoreArgs(t *testing.T) {
 	if !slices.Equal(got, []string{"--single-transaction", "--verbose", "a.dump"}) {
 		t.Errorf("args %q", got)
 	}
+	got, err = restoreArgs(RestoreOptions{Path: "a.dump", Contents: ContentsData, DisableTriggers: true, NoComments: true,
+		NoTablespaces: true, Role: "App Owner"})
+	if err != nil || !slices.Equal(got, []string{"--data-only", "--disable-triggers", "--no-comments", "--no-tablespaces",
+		"--role=App Owner", "--verbose", "a.dump"}) {
+		t.Errorf("args %q, %v", got, err)
+	}
 	for _, tc := range []struct {
 		o   RestoreOptions
 		err string
 	}{
+		{RestoreOptions{Path: "a", Clean: true, Contents: ContentsData}, "data-only"},
+		{RestoreOptions{Path: "a", Create: true, Contents: ContentsPostData}, "empty database"},
+		{RestoreOptions{Path: "a", DisableTriggers: true}, "data-only"},
 		{RestoreOptions{}, "required"},
 		{RestoreOptions{Path: "a", IfExists: true}, "needs --clean"},
 		{RestoreOptions{Path: "a", SingleTransaction: true, Create: true}, "--create"},
@@ -339,7 +348,7 @@ func TestRestoreCommandLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Contains(cl, "s3cret") || !strings.Contains(cl, "dbname=postgres") ||
-		!strings.HasSuffix(cl, "--no-password --create --verbose '/b/my db.dump'") {
+		!strings.HasSuffix(cl, "--no-password --create --verbose "+shellLine([]string{"/b/my db.dump"})) {
 		t.Errorf("command line %s", cl)
 	}
 }

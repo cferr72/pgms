@@ -90,6 +90,12 @@ func TestSplitStatements(t *testing.T) {
 			[]string{"create table t (a int);", "begin;", "select 1;"}},
 		{"quoted words are no keywords", `create "function" f begin; select 1;`,
 			[]string{`create "function" f begin;`, "select 1;"}},
+		// A psql meta-command ends with its line, whatever is on it.
+		{"meta-command", "\\d t\nselect 1;", []string{`\d t`, "select 1;"}},
+		{"meta-command after a statement", "select 1; \\d t; x \r\nselect 2;", []string{"select 1;", `\d t; x`, "select 2;"}},
+		{"quotes on a meta-command", "\\echo it's (\nselect 1;", []string{`\echo it's (`, "select 1;"}},
+		{"meta-command after comments", "-- a\n/* b */ \\i f.sql\nselect 1", []string{`/* b */ \i f.sql`, "select 1"}},
+		{"meta-command inside a statement", "select 1 \\gx\n; select 2;", []string{"select 1 \\gx\n;", "select 2;"}},
 		// Unterminated: the rest of the script is one statement.
 		{"unclosed parenthesis", "select (1; select 2;", []string{"select (1; select 2;"}},
 		{"unterminated literal", "select 'a;\nselect 2;", []string{"select 'a;\nselect 2;"}},

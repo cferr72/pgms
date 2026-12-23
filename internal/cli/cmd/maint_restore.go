@@ -27,13 +27,19 @@ const (
 	optSingleTransaction = "single-transaction"
 	optNoOwner           = "no-owner"
 	optNoPrivileges      = "no-privileges"
+	optNoComments        = "no-comments"
+	optNoTablespaces     = "no-tablespaces"
+	optDisableTriggers   = "disable-triggers"
 )
 
 // restoreRequest is maint restore's options, checked before connecting.
 func restoreRequest(inv *spec.Invocation) (dump.RestoreOptions, error) {
 	flag := func(name string) bool { v, _ := inv.Values[name].(bool); return v }
 	o := dump.RestoreOptions{Create: flag(optCreate), Clean: flag(optClean), IfExists: flag(optIfExists),
-		SingleTransaction: flag(optSingleTransaction), NoOwner: flag(optNoOwner), NoPrivileges: flag(optNoPrivileges)}
+		SingleTransaction: flag(optSingleTransaction), NoOwner: flag(optNoOwner), NoPrivileges: flag(optNoPrivileges),
+		Contents: contentsValue(inv), NoComments: flag(optNoComments), NoTablespaces: flag(optNoTablespaces),
+		DisableTriggers: flag(optDisableTriggers)}
+	o.Role, _ = inv.Values[optRole].(string)
 	from, _ := inv.Values[optFrom].(string)
 	o.Path = dump.ArchivePath(from)
 	var err error
@@ -45,12 +51,12 @@ func restoreRequest(inv *spec.Invocation) (dump.RestoreOptions, error) {
 		err = usageError("the database name is empty", "")
 	case o.Path == "":
 		err = usageError("--from: a backup file is required", "")
-	case o.IfExists && !o.Clean:
-		err = usageError("--if-exists needs --clean", "")
-	case o.SingleTransaction && o.Create:
-		err = usageError("--single-transaction cannot create the database (--create)", "")
-	case o.SingleTransaction && o.Jobs > 1:
-		err = usageError("--single-transaction cannot run parallel jobs", "")
+	case inv.Given[optRole] && strings.TrimSpace(o.Role) == "":
+		err = usageError("--role: empty name", "")
+	default:
+		if e := o.Check(); e != nil {
+			err = usageError(e.Error(), "")
+		}
 	}
 	return o, err
 }
@@ -109,6 +115,9 @@ func (d Deps) maintRestore(ctx context.Context, inv *spec.Invocation) (*output.R
 			msg += fmt.Sprintf("; --confirm %q is not its name as given", confirm)
 		}
 		return res, output.NewError(output.CodeBlocked, msg, "Add --confirm "+name+" to accept it, or restore into a new name.")
+	case !exists && o.Contents.NeedsTables():
+		return res, output.NewError(output.CodeNotFound, fmt.Sprintf("database %q does not exist", name),
+			"--contents "+inv.Values[optContents].(string)+" restores into tables that are there already: restore the rest first.")
 	case !exists && inv.Given[optConfirm]:
 		return res, usageError("--confirm is for a database that exists", "Leave --confirm out: nothing is overwritten.")
 	case exists && o.Create && !o.Clean:

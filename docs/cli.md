@@ -711,8 +711,8 @@ together.
 
 Statements end at `;` by psql's rule (`sqltext.SplitStatements`: outside
 parentheses and a `BEGIN ATOMIC` body); there is no `GO`. `COPY … FROM
-STDIN`, `COPY … TO STDOUT` and psql's meta-commands (`\d`) are refused by the
-executor, as in the query editor.
+STDIN`, `COPY … TO STDOUT` and psql's meta-commands (`\d`, each ended by its
+line) are refused by the executor, as in the query editor.
 
 ## Server
 
@@ -1841,15 +1841,17 @@ command line. No Microsoft Entra sign-in. Gated as § Writing commands.
 
 | Command | Does |
 |---|---|
-| `maint backup <database> [--to <path>] [--format custom\|directory\|tar\|plain] [--contents all\|schema\|data] [--compression …] [--jobs n] [--schema\|--exclude-schema\|--table\|--exclude-table <pattern>]…` | Dumps the database |
+| `maint backup <database> [--to <path>] [--format custom\|directory\|tar\|plain] [--contents all\|schema\|data\|pre-data\|post-data] [--compression …] [--jobs n] [--schema\|--exclude-schema\|--table\|--exclude-table\|--exclude-table-data <pattern>]… [--no-privileges] [--no-owner] [--create] [--clean] [--if-exists]` | Dumps the database |
 | `maint backup-globals [--to <path>] [--contents all\|roles\|tablespaces] [--no-role-passwords] [--no-privileges]` | Dumps the cluster's roles and tablespaces |
 | `maint backup-history [<database>\|--all] [--last] [--since <time>] [--top n]` | Reads the local backup history |
-| `maint restore <database> --from <path> [--create] [--clean] [--if-exists] [--single-transaction] [--jobs n] [--no-owner] [--no-privileges]` | Restores an archive |
+| `maint restore <database> --from <path> [--create] [--clean] [--if-exists] [--single-transaction] [--jobs n] [--contents …] [--disable-triggers] [--role <role>] [--no-owner] [--no-privileges] [--no-comments] [--no-tablespaces]` | Restores an archive |
 
 - `backup` without `--to` writes `<database>_<yyyymmdd_hhmmss>.<ext>` in the
   current directory. An existing file is exit 2 unless `--init --confirm
   <database>`, the one `--confirm` checked before connecting. A directory dump
-  takes an absent or empty folder. Record: `database`, `to`, `format`,
+  takes an absent or empty folder. `--no-owner`, `--create`, `--clean` and
+  `--if-exists` are for `--format plain` (exit 2): an archive's are
+  `restore`'s. Record: `database`, `to`, `format`,
   `contents`, `client`, `dryRun`, then `command` (dry run) or `sizeBytes`,
   `start`, `finish`.
 - `backup-globals` writes an SQL script for `psql -f`, by default
@@ -1870,6 +1872,9 @@ command line. No Microsoft Entra sign-in. Gated as § Writing commands.
   `format`, `sourceDatabase`, `entries`, `createsDatabase`, `client`,
   `dryRun`, and on a dry run `sql` (the `CREATE DATABASE`) and `command`.
   A failed run keeps what was restored, unless `--single-transaction`.
+  `--contents data` and `post-data` need the tables there: not with
+  `--create` (exit 2), and a missing database is `NOT_FOUND`.
+  `--disable-triggers` is for `--contents data` (exit 2) and needs a superuser.
 
 ### Vacuum, analyze and reindex
 

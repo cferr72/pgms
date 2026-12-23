@@ -9049,12 +9049,14 @@
           "enum": [
             "all",
             "schema",
-            "data"
+            "data",
+            "pre-data",
+            "post-data"
           ],
           "default": "all",
           "negation": null,
           "env": null,
-          "help": "Definitions and data, or one of them"
+          "help": "Definitions and data, or one of them; post-data is indexes, constraints, triggers and rules, pre-data the other definitions"
         },
         {
           "name": "--compression",
@@ -9120,6 +9122,66 @@
           "negation": null,
           "env": null,
           "help": "Leave these tables out (a pg_dump pattern; repeat for more)"
+        },
+        {
+          "name": "--exclude-table-data",
+          "short": null,
+          "type": "repeat",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Leave these tables' rows out (a pg_dump pattern; repeat for more)"
+        },
+        {
+          "name": "--no-privileges",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-no-privileges",
+          "env": null,
+          "help": "Leave GRANT and REVOKE out"
+        },
+        {
+          "name": "--no-owner",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-no-owner",
+          "env": null,
+          "help": "Leave ownership out (plain format; an archive's is maint restore's choice, as the next three)"
+        },
+        {
+          "name": "--clean",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-clean",
+          "env": null,
+          "help": "Drop each object before creating it (plain format)"
+        },
+        {
+          "name": "--if-exists",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-if-exists",
+          "env": null,
+          "help": "Drop with IF EXISTS (needs --clean)"
+        },
+        {
+          "name": "--create",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-create",
+          "env": null,
+          "help": "Create the database and connect to it (plain format)"
         },
         {
           "name": "--init",
@@ -9761,6 +9823,62 @@
           "negation": "--no-no-privileges",
           "env": null,
           "help": "Leave GRANT and REVOKE out"
+        },
+        {
+          "name": "--no-comments",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-no-comments",
+          "env": null,
+          "help": "Leave COMMENT ON out"
+        },
+        {
+          "name": "--no-tablespaces",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-no-tablespaces",
+          "env": null,
+          "help": "Leave tablespaces out: everything goes to the database's default one"
+        },
+        {
+          "name": "--contents",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "all",
+            "schema",
+            "data",
+            "pre-data",
+            "post-data"
+          ],
+          "default": "all",
+          "negation": null,
+          "env": null,
+          "help": "What of the archive to restore; data and post-data need its tables there already"
+        },
+        {
+          "name": "--disable-triggers",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-disable-triggers",
+          "env": null,
+          "help": "Disable the tables' triggers while their data loads (--contents data; needs a superuser)"
+        },
+        {
+          "name": "--role",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Restore as this role (SET ROLE), its name exact"
         },
         {
           "name": "--confirm",

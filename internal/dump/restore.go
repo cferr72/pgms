@@ -301,6 +301,20 @@ type RestoreOptions struct {
 	// connected role. NoPrivileges leaves out GRANT and REVOKE
 	// (--no-privileges).
 	NoOwner, NoPrivileges bool
+	// Contents is what of the archive is restored; one that NeedsTables
+	// restores into a database that has them.
+	Contents Contents
+	// NoComments leaves out COMMENT ON (--no-comments), NoTablespaces the
+	// tablespaces, everything going to the database's default one
+	// (--no-tablespaces).
+	NoComments, NoTablespaces bool
+	// DisableTriggers disables the tables' triggers while their data loads
+	// (--disable-triggers), foreign keys' included: ContentsData only, which
+	// alone loads into tables that have them. It needs a superuser.
+	DisableTriggers bool
+	// Role is the role restored as (--role: SET ROLE once connected), its
+	// exact name; "" is the connected one.
+	Role string
 	// Progress, when set, receives each --verbose line without its
 	// "pg_restore: " prefix, on the run's own goroutine.
 	Progress func(line string)
@@ -327,24 +341,36 @@ func restoreArgs(o RestoreOptions) ([]string, error) {
 		return nil, errors.New("a single transaction cannot create the database (--create)")
 	case o.SingleTransaction && o.Jobs > 1:
 		return nil, errors.New("a single transaction cannot run parallel jobs")
+	case o.Clean && o.Contents == ContentsData:
+		return nil, errCleanDataOnly
+	case o.Create && o.Contents.NeedsTables():
+		return nil, errors.New("--create makes an empty database, without the tables these contents need")
+	case o.DisableTriggers && o.Contents != ContentsData:
+		return nil, errors.New("--disable-triggers is for a data-only restore")
 	}
-	var args []string
-	for _, f := range []struct {
-		on   bool
-		flag string
-	}{
+	contents, err := o.Contents.arg()
+	if err != nil {
+		return nil, err
+	}
+	args := appendFlags(nil, []flagArg{
 		{o.Create, "--create"}, {o.Clean, "--clean"}, {o.IfExists, "--if-exists"},
 		{o.SingleTransaction, "--single-transaction"},
+		{contents != "", contents}, {o.DisableTriggers, "--disable-triggers"},
 		{o.NoOwner, "--no-owner"}, {o.NoPrivileges, "--no-privileges"},
-	} {
-		if f.on {
-			args = append(args, f.flag)
-		}
-	}
+		{o.NoComments, "--no-comments"}, {o.NoTablespaces, "--no-tablespaces"},
+		{o.Role != "", "--role=" + o.Role},
+	})
 	if o.Jobs > 1 {
 		args = append(args, "--jobs="+strconv.Itoa(o.Jobs))
 	}
 	return append(args, "--verbose", path), nil
+}
+
+// Check is why o cannot be run, whatever the archive and the server; nil when
+// it can.
+func (o RestoreOptions) Check() error {
+	_, err := restoreArgs(o)
+	return err
 }
 
 // SingleTransactionError is why this pg_restore cannot restore into a

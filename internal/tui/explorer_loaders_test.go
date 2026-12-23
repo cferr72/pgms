@@ -141,7 +141,7 @@ var tableTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.
 	pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID,
 	pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextOID, pgtype.TextArrayOID,
 	pgtype.BoolOID, pgtype.BoolOID, pgtype.Int8OID, pgtype.BoolOID,
-	pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.BoolArrayOID, pgtype.TextOID}
+	pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.BoolArrayOID, pgtype.TextOID, pgtype.TextOID}
 
 // tableRow is pg_class's row for a table in pgmo's SELECT order.
 func tableRow(schema, name, extension string, partition bool) []any {
@@ -149,7 +149,7 @@ func tableRow(schema, name, extension string, partition bool) []any {
 		"r", "p", partition, "", "",
 		nil, nil, "", nil,
 		false, false, int64(0), true,
-		nil, nil, nil, nil, ""}
+		nil, nil, nil, nil, "", "d"}
 }
 
 // The Tables folder is the System Tables folder, then schema.name for every

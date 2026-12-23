@@ -76,9 +76,10 @@ func WithOrigin(o Origin) Option {
 //
 // Reaching the cap stops reading and cancels the statement: no cursor, so a
 // statement runs exactly as typed (docs/decisions.md § Results). The cancel
-// is a cancel request, so the session survives; inside a transaction block
-// it fails the transaction, as any cancel does, and Messages says so. The
-// script's later statements are not sent, as after an error.
+// is a cancel request, so the session survives. Inside a transaction block,
+// which any cancel fails, the server is asked for no more rows than the cap
+// instead (execCapped) and the transaction goes on. The script's later
+// statements are not sent either way, as after an error.
 func WithMaxRows(n int) Option {
 	return func(o *runOptions) { o.maxRows = max(n, 0) }
 }
@@ -116,10 +117,6 @@ type run struct {
 
 	// plans are the statements explained so far (plan.go).
 	plans []planDoc
-
-	// cutCancelled is set once a Max fetch rows cancel stopped a statement
-	// on the server (57014), which inside a transaction block failed it.
-	cutCancelled bool
 }
 
 // stmtOutcome is how runStatement left the script.
@@ -219,17 +216,15 @@ func (s *Session) execute(ctx context.Context, script string, sink RowSink, opts
 	// Read back on every run but a failed transaction's: a script's own
 	// SET changes them as the toolbar does.
 	res.Settings, res.SettingsRead = s.readSettings()
+	s.nameTypes(res.Sets)
 	s.flushNotified()
 	res.SessionLost = s.lost.Load()
-	// After the read, not before: inside a transaction block a read that
+	// After the reads, not before: inside a transaction block one that
 	// fails (the script's own statement_timeout, a cancel landing late) fails
 	// the block, and closing the window would then offer to commit it.
 	res.Tx = TxStatus(pc.TxStatus())
 	if ran == TxActive && res.Tx == TxFailed && !res.SessionLost {
-		res.addError("Reading the session's settings after the run failed the open transaction: ROLLBACK to continue.")
-	}
-	if r.cutCancelled && res.Tx == TxFailed && ctx.Err() == nil {
-		res.addError("Cancelling the statement at Max fetch rows failed the open transaction: ROLLBACK to continue.")
+		res.addError("Reading the session's settings and column types after the run failed the open transaction: ROLLBACK to continue.")
 	}
 	return res
 }
@@ -243,7 +238,8 @@ func (s *Session) execute(ctx context.Context, script string, sink RowSink, opts
 //
 // The statement runs under a context of its own, so a set stopped at Max
 // fetch rows (or by a failing sink) cancels this statement alone: rr.Close
-// then reads off what the server sent before the cancel landed.
+// then reads off what the server sent before the cancel landed. Inside a
+// transaction block the server stops at Max fetch rows itself.
 func (s *Session) runStatement(r *run, st sqltext.Statement) stmtOutcome {
 	ctx, stop := context.WithCancel(r.ctx)
 	defer stop()
@@ -256,7 +252,15 @@ func (s *Session) runStatement(r *run, st sqltext.Statement) stmtOutcome {
 		}
 	}
 	values, oids := paramArgs(r.opts.params)
-	rr := s.conn.PgConn().ExecParams(ctx, st.Text, values, oids, nil, nil)
+	var rr *pgconn.ResultReader
+	capped := r.opts.maxRows > 0 && TxStatus(s.conn.PgConn().TxStatus()) == TxActive
+	if capped {
+		var done func()
+		rr, done = s.execCapped(ctx, st.Text, values, oids, r.opts.maxRows)
+		defer done()
+	} else {
+		rr = s.conn.PgConn().ExecParams(ctx, st.Text, values, oids, nil, nil)
+	}
 	cut := false
 	var sinkErr error
 	if fields := rr.FieldDescriptions(); len(fields) > 0 {
@@ -274,7 +278,7 @@ func (s *Session) runStatement(r *run, st sqltext.Statement) stmtOutcome {
 			res.Sets = append(res.Sets, set)
 		}
 	}
-	if cut || sinkErr != nil {
+	if (cut && !capped) || sinkErr != nil {
 		stop()
 	}
 	tag, err := rr.Close()
@@ -283,17 +287,17 @@ func (s *Session) runStatement(r *run, st sqltext.Statement) stmtOutcome {
 		if cut {
 			// The sink failed closing a set already stopped at the cap (its
 			// last flush): still a cut one (gossms 8a3071a).
-			r.cutCancelled = err != nil
 			r.noteCut()
 		}
 		res.Messages = append(res.Messages, Message{Text: sinkErr.Error(), IsError: true})
 		return stmtFailed
 	case err != nil && cut && r.ctx.Err() == nil && (pgmo.IsQueryCanceled(err) || errors.Is(err, context.Canceled)):
 		// The cancel the cut asked for: not a failure.
-		r.cutCancelled = true
 	case err != nil:
 		res.Messages = append(res.Messages, statementError(r.ctx, err, st, r.opts.origin)...)
 		return stmtFailed
+	case cut && capped:
+		// Stopped by the row limit: the server sends no tag.
 	default:
 		res.Messages = append(res.Messages, Message{Text: tag.String(), Tag: tag.String()})
 	}
@@ -309,7 +313,8 @@ func (r *run) noteCut() {
 	r.res.addNote(fmt.Sprintf("Result set %d: only the first %d rows were fetched (Max fetch rows).", r.sets, r.opts.maxRows))
 }
 
-// describe is a set's column names, type OIDs and pgx's names for the types.
+// describe is a set's column names, type OIDs and pgx's names for the types,
+// "" for one it does not know (nameTypes).
 func (s *Session) describe(fields []pgconn.FieldDescription) (names []string, oids []uint32, types []string) {
 	n := len(fields)
 	names, oids, types = make([]string, n), make([]uint32, n), make([]string, n)

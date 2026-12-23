@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -144,6 +145,28 @@ func TestBackupFormRules(t *testing.T) {
 		t.Errorf("plain zstd: dest %q", d.fDest.Value())
 	}
 
+	// What only a plain script holds, reaching pg_dump; gone with the format.
+	d.cbNoOwner.SetChecked(true)
+	d.cbCreate.SetChecked(true)
+	d.cbClean.SetChecked(true)
+	d.syncForm()
+	d.cbIfExists.SetChecked(true)
+	d.fExData.SetValue("log*")
+	d.validate()
+	if !strings.Contains(d.status, " --create --clean --if-exists --no-owner ") || !strings.Contains(d.status, "--exclude-table-data=") {
+		t.Errorf("plain switches: %q", d.status)
+	}
+	d.contentsChoice.Select(dump.ContentsData)
+	d.syncForm()
+	if d.cbClean.Enabled() || d.cbIfExists.Checked() || !d.cbNoOwner.Checked() {
+		t.Error("--clean offered for data only")
+	}
+	d.contentsChoice.Select(dump.ContentsAll)
+	format(dump.FormatCustom)
+	if d.cbNoOwner.Enabled() || d.cbNoOwner.Checked() || d.cbCreate.Checked() || d.cbClean.Enabled() || !d.cbNoPriv.Enabled() {
+		t.Error("a plain script's switches kept for an archive")
+	}
+
 	// A destination the user typed survives a change of format.
 	d.fDest.SetValue("/elsewhere/mine.sql")
 	format(dump.FormatCustom)
@@ -152,15 +175,28 @@ func TestBackupFormRules(t *testing.T) {
 	}
 }
 
+// shellQuoted is the start of an argument Validate quotes, for this platform's
+// shell.
+func shellQuoted(arg string) string {
+	if runtime.GOOS == "windows" {
+		return `"` + arg
+	}
+	return "'" + arg
+}
+
 // Validate shows the command line the run would use, without the password.
 func TestBackupValidateShowsTheCommand(t *testing.T) {
 	_, d, runs := backupFixture(t, nil)
 	d.fSchemas.SetValue(`public, "My,Schema"`)
 	d.validate()
-	if d.statusErr || !strings.HasPrefix(d.status, backupValidPrefix+"/fake/pg_dump '--dbname=") {
+	if d.statusErr || !strings.HasPrefix(d.status, backupValidPrefix+"/fake/pg_dump "+shellQuoted("--dbname=")) {
 		t.Fatalf("status %q", d.status)
 	}
-	for _, want := range []string{"--format=custom", "--schema=public", `'--schema="My,Schema"'`, "--verbose"} {
+	schema := `'--schema="My,Schema"'`
+	if runtime.GOOS == "windows" {
+		schema = `^"--schema=\^"My,Schema\^"^"`
+	}
+	for _, want := range []string{"--format=custom", "--schema=public", schema, "--verbose"} {
 		if !strings.Contains(d.status, want) {
 			t.Errorf("missing %s: %s", want, d.status)
 		}
