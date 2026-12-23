@@ -275,7 +275,7 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **Not ported until a sheet needs it**: the renaming General page
   (`propPage.renames`, `commitRename`, the header following a rename — no
   sheet renames, P8.5b's included: Rename is the tree's, P8.7), planned
-  dialogs, page actions, apply notes. `showReloading` came with P8.5b.
+  dialogs, page actions. `showReloading` came with P8.5b.
 - **Properties is on the tree's context menu only**: not on a Details row's
   menu, not on a key (gossms has neither key).
 - **REVOKE takes away only the connected role's grants** (a superuser's:
@@ -385,10 +385,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **The banner says "this role"**: it is `current_user`, which a `role=`
   custom property (SET ROLE at login) makes differ from the user the tree's
   root names.
-- **ALTER SYSTEM by a non-superuser**: a role granted ALTER SYSTEM on a
-  parameter may write it, but Apply's `pg_reload_conf()` needs EXECUTE on it
-  (revoked from PUBLIC), so the reload fails after the write landed; the
-  gate does not ask about the reload.
 - **Parameters pages are gated as a whole**: a database owner or a role's
   own defaults cover user-context parameters; a superuser-context one
   (`log_statement`) is refused by the server, not withheld.

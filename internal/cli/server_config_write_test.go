@@ -16,11 +16,13 @@ import (
 )
 
 // configFake is a cluster whose ALTER SYSTEM takes at the next reload.
-// refuse is the parameter whose ALTER SYSTEM the server refuses.
+// refuse is the parameter whose ALTER SYSTEM the server refuses; noReload is a
+// role without EXECUTE on pg_reload_conf.
 type configFake struct {
-	refuse string
-	sent   []string
-	loads  int
+	noReload bool
+	refuse   string
+	sent     []string
+	loads    int
 }
 
 func (m *configFake) rows() [][]any {
@@ -63,6 +65,7 @@ func runConfig(t *testing.T, m *configFake, argv ...string) (int, map[string]any
 			m.sent = append(m.sent, q.Text)
 			return pgmotest.Result{Tag: "ALTER SYSTEM"}
 		})
+		f.On("has_function_privilege('pg_catalog.pg_reload_conf()'", pgmotest.Rows([]any{!m.noReload}))
 		f.On("pg_reload_conf", func(q pgmotest.Query) pgmotest.Result {
 			m.sent = append(m.sent, "reload")
 			return pgmotest.Result{Types: []uint32{pgtype.BoolOID}, Rows: [][]any{{true}}}
@@ -135,5 +138,34 @@ func TestServerConfigWriteHalfWay(t *testing.T) {
 	}
 	if got := setRows(t, env); len(got) != 2 {
 		t.Errorf("change set %v", got)
+	}
+}
+
+// A role that may not reload writes, sends no reload and is warned, with exit
+// 0; a restart-only parameter, which no reload marked pending, still says so.
+func TestServerConfigWriteWithoutReload(t *testing.T) {
+	m := &configFake{noReload: true}
+	exit, env := runConfig(t, m, "set", "work_mem", "64MB", "max_connections", "200", "--allow", "admin")
+	want := []string{"ALTER SYSTEM SET work_mem = '64MB'", "ALTER SYSTEM SET max_connections = '200'"}
+	if exit != 0 || !slices.Equal(m.sent, want) {
+		t.Errorf("exit %d, sent %q, want %q\n%v", exit, m.sent, want, env)
+	}
+	if w := warnings(env); len(w) != 2 || !strings.Contains(w[0], "may not reload") ||
+		!strings.Contains(w[1], "max_connections runs 100 until the server restarts") {
+		t.Errorf("warnings %q", w)
+	}
+
+	m = &configFake{noReload: true}
+	exit, env = runConfig(t, m, "set", "work_mem", "64MB", "--allow", "admin", "--dry-run")
+	sql, _ := env["data"].(map[string]any)["sql"].(string)
+	if w := warnings(env); exit != 0 || len(m.sent) != 0 || strings.Contains(sql, "pg_reload_conf") ||
+		len(w) != 1 || !strings.Contains(w[0], "may not reload") {
+		t.Errorf("dry run: exit %d, sent %q, sql %q, warnings %q", exit, m.sent, sql, w)
+	}
+
+	m = &configFake{noReload: true, refuse: "max_connections"}
+	exit, env = runConfig(t, m, "set", "work_mem", "64MB", "max_connections", "x", "--allow", "admin")
+	if w := warnings(env); exit != 5 || len(m.sent) != 1 || len(w) != 1 || !strings.Contains(w[0], "may not reload") {
+		t.Errorf("half way: exit %d, sent %q, warnings %q", exit, m.sent, w)
 	}
 }

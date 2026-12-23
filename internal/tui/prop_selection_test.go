@@ -162,7 +162,7 @@ func TestPrivilegesFilterRepointsThePrivileges(t *testing.T) {
 // Revert puts the shown setting's editors back as well as the grid.
 func TestSettingsFormRevertRestoresTheEditors(t *testing.T) {
 	f := pgmotest.New(t)
-	form, _ := settingsForm(f.Server(), testSettings(f), &settingsPlace{name: "work_mem"})
+	form, _ := settingsForm(f.Server(), testSettings(f), &settingsPlace{name: "work_mem"}, true)
 	settingValueRow(t, form).Edit("64MB")
 	selectSetting(form, 1)
 	selectSetting(form, 3) // back: 64MB is now the row's own baseline
