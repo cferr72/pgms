@@ -40,16 +40,8 @@ func TestTitleFramedPanelsGiveBodiesNoNegativeSize(t *testing.T) {
 	a := newTestApp()
 	qp := NewQueryPanel(a, "Query")
 	t.Cleanup(qp.Close)
-	// The session toolbar is the body's first row, then the splitter.
 	t.Run("query", func(t *testing.T) {
-		checkTitledBodyBounds(t, qp, func() core.Rect {
-			r, s := qp.toolRect, qp.splitter.Bounds()
-			if s.Y != r.Y+r.H || s.W != r.W || s.H < 0 {
-				t.Errorf("query splitter %+v does not follow its toolbar %+v", s, r)
-			}
-			r.H += s.H
-			return r
-		})
+		checkTitledBodyBounds(t, qp, qp.splitter.Bounds)
 	})
 	pp := NewPlanPanel(a, "Plan", mustParsePlan(t, comparePlanJSON("orders_pkey", 1, 8)))
 	t.Run("plan", func(t *testing.T) { checkTitledBodyBounds(t, pp, pp.planView.Bounds) })

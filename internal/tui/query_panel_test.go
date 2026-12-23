@@ -46,7 +46,7 @@ func TestEntraMissingChildOwnerAndReconnectFailClosed(t *testing.T) {
 	if queryReconnectable(qp) || a.statusText != entraUnsupportedMessage {
 		t.Fatal("Entra query reconnect was available")
 	}
-	for _, guidance := range []string{qp.notConnectedMessage(), qp.lostSessionGuidance(), qp.lostConnectionGuidance(), qp.sessionToolReason(sessToolDatabase)} {
+	for _, guidance := range []string{qp.notConnectedMessage(), qp.lostSessionGuidance(), qp.lostConnectionGuidance(), qp.databaseReason()} {
 		if !strings.Contains(guidance, "server root") || strings.Contains(guidance, "Query > Reconnect") {
 			t.Fatalf("incorrect Entra recovery guidance: %s", guidance)
 		}
@@ -90,32 +90,40 @@ func TestEntraDisconnectPreservesQueryContentAndDetachesPendingTabs(t *testing.T
 	}
 }
 
-// The connection bar says where the panel runs and in what transaction
-// state its session is, a failed one with the way on.
-func TestQueryConnInfoText(t *testing.T) {
-	_, qp := newQueryApp(t)
-	if got := qp.connInfoText(); got != "(not connected)" {
-		t.Errorf("unconnected: %q", got)
-	}
-	qp.connectingTo, qp.connectingDB = "srv", "app"
-	if got := qp.connInfoText(); got != "Connecting to srv | app..." {
-		t.Errorf("connecting: %q", got)
-	}
-	qp.connectingTo, qp.connectingDB = "", ""
-	for tx, want := range map[query.TxStatus]string{
-		query.TxIdle:   "srv | alice (4242) | app | idle",
-		query.TxActive: "srv | alice (4242) | app | in transaction",
-		query.TxFailed: "srv | alice (4242) | app | in failed transaction — ROLLBACK to continue",
-	} {
-		fakeSession(qp, tx)
-		if got := qp.connInfoText(); got != want {
-			t.Errorf("%v: %q, want %q", tx, got, want)
+// The connection bar says where the panel runs, with the database as its
+// action, and in what transaction state the session is, a failed one with the
+// way on.
+func TestQueryConnectionHeader(t *testing.T) {
+	a, qp := newQueryApp(t)
+	check := func(name, left, action, state string) {
+		t.Helper()
+		a.draw()
+		h := qp.connectionHeader
+		if h.Left != left || h.ActionLabel != action {
+			t.Errorf("%s: %q, action %q; want %q, %q", name, h.Left, h.ActionLabel, left, action)
+		}
+		row := screenOf(a).Row(qp.frame.Bounds().Y)
+		if want := strings.TrimSpace(left + " " + action); !strings.Contains(row, want) || !strings.Contains(row, state) {
+			t.Errorf("%s: row %q lacks %q or %q", name, row, want, state)
+		}
+		if state == "" && strings.Contains(row, "idle") {
+			t.Errorf("%s: row %q shows a transaction state", name, row)
 		}
 	}
-	qp.conn.Close()
-	if got := qp.connInfoText(); !strings.HasSuffix(got, "(disconnected)") {
-		t.Errorf("closed: %q", got)
+	check("unconnected", "(not connected)", "", "")
+	qp.connectingTo, qp.connectingDB = "srv", "app"
+	check("connecting", "Connecting to srv | app...", "", "")
+	qp.connectingTo, qp.connectingDB = "", ""
+	for tx, want := range map[query.TxStatus]string{
+		query.TxIdle:   "idle",
+		query.TxActive: "in transaction",
+		query.TxFailed: "in failed transaction",
+	} {
+		fakeSession(qp, tx)
+		check(want, "srv | alice (4242) |", "app ▾", want)
 	}
+	qp.conn.Close()
+	check("closed", "srv | alice (4242) | app (disconnected)", "", "")
 }
 
 // F5 with nothing to run says so; on an unconnected panel it opens the

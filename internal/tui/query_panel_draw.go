@@ -22,20 +22,12 @@ func (p *QueryPanel) Draw(s tcell.Screen) {
 
 // DrawContent is Draw without the overlays (layout.LayeredPanel).
 func (p *QueryPanel) DrawContent(s tcell.Screen) {
-	// The connection bar marks where keys go: lit only while the editor, not
-	// the results, holds the panel's focus.
-	p.frame.SetActive(p.editorHasFocus())
-	p.frame.DrawContent(s, p.connInfoText())
+	p.updateConnectionHeader()
+	p.frame.DrawContent(s, "")
 }
 
-// drawBody draws the session toolbar, editor, splitter, results tab bar and
-// the active tab, clipped to the frame's body.
+// drawBody draws the editor, splitter, results tab bar and the active tab, clipped to the frame's body.
 func (p *QueryPanel) drawBody(s tcell.Screen) {
-	if p.toolRect.H == 1 {
-		p.layoutSessionTools()
-		p.sessionTools.Draw(s, p.toolRect, nil, false)
-	}
-
 	p.editor.Draw(s)
 	if !p.resultsShown {
 		return
@@ -70,20 +62,32 @@ func (p *QueryPanel) drawBodyOverlay(s tcell.Screen) {
 	p.editor.DrawOverlay(s)
 }
 
-// connInfoText is the connection bar above the editor: "server | user
-// (pid) | database | transaction state" — the one place in the panel that
-// says what this query runs against and in what state its session is
-// (docs/ui-rules.md: shown, not guessed). A failed transaction says how to
-// go on.
-func (p *QueryPanel) connInfoText() string {
+// updateConnectionHeader refreshes the connection bar from the panel's state;
+// DrawContent calls it, so the bar never shows a value the panel no longer
+// holds.
+func (p *QueryPanel) updateConnectionHeader() {
+	p.refreshSessionLabels()
+	h := p.connectionHeader
+	h.Left, h.ActionLabel = p.connInfoParts()
+	h.ActionDisabled = p.databaseReason() != ""
+	// The connection bar marks where keys go: lit only while the editor, not
+	// the results, holds the panel's focus.
+	h.Active = p.editorHasFocus()
+}
+
+// connInfoParts is the connection bar's text, "server | user (pid) |", and the
+// database that follows it as the picker's action (gossms b95c04e). Without a
+// usable session there is no action: the text says what the panel is
+// connecting to, or was connected to.
+func (p *QueryPanel) connInfoParts() (text, action string) {
 	if p.connectingTo != "" {
 		if p.connectingDB != "" {
-			return fmt.Sprintf("Connecting to %s | %s...", p.connectingTo, p.connectingDB)
+			return fmt.Sprintf("Connecting to %s | %s...", p.connectingTo, p.connectingDB), ""
 		}
-		return fmt.Sprintf("Connecting to %s...", p.connectingTo)
+		return fmt.Sprintf("Connecting to %s...", p.connectingTo), ""
 	}
 	if p.conn == nil {
-		return "(not connected)"
+		return "(not connected)", ""
 	}
 	user := cmp.Or(p.conn.User(), "(default user)")
 	if p.pid != 0 {
@@ -93,11 +97,21 @@ func (p *QueryPanel) connInfoText() string {
 	if strings.Contains(p.conn.Opts.Host, ",") {
 		target = p.conn.Address() // of several hosts, the one it is on
 	}
-	text := fmt.Sprintf("%s | %s | %s", cmp.Or(p.profile, target), user, p.database)
+	text = fmt.Sprintf("%s | %s |", cmp.Or(p.profile, target), user)
 	if !p.connected() {
-		return text + " (disconnected)"
+		return text + " " + p.database + " (disconnected)", ""
 	}
-	return text + " | " + txStateText(p.tx)
+	return text, core.Truncate(p.database, sessionLabelMax) + " ▾"
+}
+
+// txState is the session's transaction state for the connection bar: in full,
+// with a failed one's way on, and short for a narrow panel. Both are "" while
+// there is no session to have one.
+func (p *QueryPanel) txState() (full, short string) {
+	if p.connectingTo != "" || !p.connected() {
+		return "", ""
+	}
+	return txStateText(p.tx), p.tx.String()
 }
 
 // txStateText is the connection bar's transaction state.

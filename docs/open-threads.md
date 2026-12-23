@@ -586,7 +586,7 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **A statement that failed after describing its columns** (a cancelled
   `SELECT pg_sleep(…)`, a row-time error) leaves its set as a tab, with
   the rows read before the failure, as goSSMS keeps a partial grid.
-- **The database is the connection's**: the toolbar's picker (P9.8)
+- **The database is the connection's**: the title bar's picker (P9.8)
   opens a new connection; New Query on another database's node opens a tab
   there.
 - **The connection bar names the server as connected through**: a service

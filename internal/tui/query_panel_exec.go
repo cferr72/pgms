@@ -124,7 +124,7 @@ func (p *QueryPanel) Reconnect() {
 		p.app.connectForQueryPanel(p, old, p.database, func() {
 			gone := "temporary tables, settings and transaction"
 			if len(p.pins) > 0 {
-				gone = "temporary tables, transaction and settings but the toolbar's"
+				gone = "temporary tables, transaction and settings but those set in the title bar"
 			}
 			p.app.setStatus(fmt.Sprintf("Reconnected to %s — new session (PID %d); the previous session's %s are gone",
 				connectTarget(old.Opts), p.pid, gone))

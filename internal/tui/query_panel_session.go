@@ -8,57 +8,121 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/gdamore/tcell/v3"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/query"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
+	"github.com/radix29/tuikit/theme"
 )
 
-// query_panel_session.go is the query panel's session settings toolbar
-// (P9.8), the row under its connection bar: the database (a picker that
-// reconnects the tab — PostgreSQL has no USE), search_path,
-// statement_timeout and Autocommit. Database switching is gossms's
+// query_panel_session.go is the session half of the query panel's connection
+// bar (P9.8): the database (a picker that reconnects the tab — PostgreSQL has
+// no USE), the header's action as in gossms b95c04e, and at its right the
+// transaction state, search_path, statement_timeout and Autocommit
+// (sessionStrip). Database switching is gossms's
 // query_panel_database.go at 1613e24866d7 (Use Database on a database node,
 // the active window's database emphasised in Object Explorer), its USE
 // replaced by a new connection to the database.
 
-// Session toolbar cells, in buildSessionTools' order.
+// Session cells, in buildSessionTools' order.
 const (
-	sessToolDatabase = iota
-	sessToolSearchPath
+	sessToolSearchPath = iota
 	sessToolTimeout
 	sessToolAutocommit
 )
 
-// sessionLabelMax caps a value on a toolbar cell, so a long search_path
-// leaves room for the cells after it.
+// sessionLabelMax caps a value in the connection bar, so a long database name
+// or search_path leaves room for the cells after it.
 const sessionLabelMax = 32
 
-// sessionPin is a setting chosen on the toolbar: set again on the next
+// sessionPin is a setting chosen in the connection bar: set again on the next
 // session the tab opens (Reconnect, a database change), as SSMS re-issues a
 // window's query options on its new connection.
 type sessionPin struct{ name, value string }
 
-// buildSessionTools defines the toolbar, in sessTool* order.
+// sessionStrip is the connection bar's right-hand content
+// (controls.HeaderContent): the transaction state, then the session cells.
+type sessionStrip struct {
+	p     *QueryPanel
+	state string
+	rect  core.Rect
+}
+
+// PreferredWidth is what the state and the cells take of maxWidth, More
+// standing in for the cells that do not fit.
+func (st *sessionStrip) PreferredWidth(maxWidth int) int {
+	h := st.p.connectionHeader
+	maxWidth-- // a blank between the action and the state
+	if h.ActionRect().IsZero() {
+		// The row's text ends at the action; without one the header would cut
+		// the text to fit this strip.
+		maxWidth -= core.DisplayWidth(h.Left) + 1
+	}
+	return st.layout(core.Rect{W: max(maxWidth, 0), H: 1})
+}
+
+// SetBounds places the state and the cells.
+func (st *sessionStrip) SetBounds(x, y, w, h int) {
+	st.layout(core.Rect{X: x, Y: y, W: w, H: h})
+}
+
+// layout places the state and then the cells in r, and returns the columns
+// used. The state comes first: it shortens to leave More its place, but the
+// cells, which the Query menu also has, give way to it.
+func (st *sessionStrip) layout(r core.Rect) int {
+	p := st.p
+	full, short := p.txState()
+	more := core.DisplayWidth(controls.Strings.More) + 4 // its padding, the row's margin and the blank after the state
+	st.rect, st.state = r, full
+	if core.DisplayWidth(full)+more > r.W {
+		st.state = short
+	}
+	used := min(core.DisplayWidth(st.state), r.W)
+	stateW := used
+	if used > 0 {
+		used = min(used+1, r.W)
+	}
+	p.toolRect = core.Rect{X: r.X + used, Y: r.Y, W: r.W - used, H: min(r.H, 1)}
+	end := p.sessionTools.Layout(p.toolRect, "")
+	if !p.sessionTools.HasVisibleCells() {
+		p.toolRect.W = 0
+		return stateW
+	}
+	return end - controls.ToolRowGap - r.X
+}
+
+// Draw draws the state on the title row's own ground and the cells on the
+// database action's: raised, or the row's under a static title. The toolbar's
+// own chips would lose the selected one, whose ground is the active title's in
+// some themes.
+func (st *sessionStrip) Draw(s tcell.Screen) {
+	style := theme.StylePanelTitle(st.p.connectionHeader.Active)
+	core.DrawTextClipped(s, st.rect.X, st.rect.Y, st.rect.W, style, st.state)
+	if st.p.toolRect.W > 0 {
+		if !theme.PanelTitleIsStatic() {
+			style = theme.RaisedStyle(style)
+		}
+		st.p.sessionTools.DrawOnGround(s, st.p.toolRect, style, nil, false)
+	}
+}
+
+// buildSessionTools defines the session cells, in sessTool* order.
 func (p *QueryPanel) buildSessionTools() {
 	p.sessionTools = controls.ToolRow{ReasonOnly: true, Cells: []controls.ToolCell{
-		{Action: p.showDatabaseMenu, KeepVisible: true},
 		{Action: func() { p.promptSetting(query.SettingSearchPath) }},
 		{Action: func() { p.promptSetting(query.SettingStatementTimeout) }},
-		{Action: p.toggleAutocommit},
+		{Action: p.toggleAutocommit, KeepVisible: true},
 	}}
 	p.sessionTools.Disabled, p.sessionTools.Reason, p.sessionTools.Status = p.sessionToolDisabled, p.sessionToolReason, p.app.setStatus
 }
 
-// refreshSessionLabels writes the session's state onto the cells; Draw
-// calls it, so they never show a value the panel no longer holds.
+// refreshSessionLabels writes the session's settings onto the cells
+// (updateConnectionHeader).
 func (p *QueryPanel) refreshSessionLabels() {
 	c := p.sessionTools.Cells
-	database := cmp.Or(p.database, "(none)")
-	c[sessToolDatabase].Label = "Database: " + core.Truncate(database, sessionLabelMax) + " ▾"
-	c[sessToolDatabase].Shorts = []string{"DB: " + core.Truncate(database, 16) + " ▾"}
 	path := p.settings.SearchPath
 	if p.settings.SearchPath == "" && !p.connected() {
 		path = "—"
@@ -80,19 +144,32 @@ func (p *QueryPanel) refreshSessionLabels() {
 	c[sessToolAutocommit].Selected = p.manualCommit
 }
 
-// sessionToolDisabled is the toolbar's gate. Autocommit is the window's own
-// choice, taken by the next run, so it is never withheld; the rest need an
-// idle session, and the two settings one outside a transaction block (Set's
-// ErrTransactionOpen).
+// sessionToolDisabled is the session cells' gate. Autocommit is the window's
+// own choice, taken by the next run, so it is never withheld; the two settings
+// need an idle session outside a transaction block (Set's ErrTransactionOpen).
 func (p *QueryPanel) sessionToolDisabled(i int) bool {
 	return p.sessionToolReason(i) != ""
 }
 
 // sessionToolReason says why cell i is withheld, "" when it is not.
 func (p *QueryPanel) sessionToolReason(i int) string {
-	switch {
-	case i == sessToolAutocommit:
+	if i == sessToolAutocommit {
 		return ""
+	}
+	if reason := p.databaseReason(); reason != "" {
+		return reason
+	}
+	if p.tx.Open() {
+		return "Commit or roll back the open transaction first: a ROLLBACK would undo the setting"
+	}
+	return ""
+}
+
+// databaseReason says why the tab cannot change database now, "" when it can:
+// it needs an idle session. An open transaction is no reason: changeDatabase
+// asks to commit it.
+func (p *QueryPanel) databaseReason() string {
+	switch {
 	case p.connectingTo != "":
 		return "Still connecting"
 	case !p.connected():
@@ -102,8 +179,6 @@ func (p *QueryPanel) sessionToolReason(i int) string {
 		return "Not connected — use Query > Reconnect or Connect"
 	case p.executing:
 		return "A query is executing in this window"
-	case i != sessToolDatabase && p.tx.Open():
-		return "Commit or roll back the open transaction first: a ROLLBACK would undo the setting"
 	}
 	return ""
 }
@@ -191,10 +266,10 @@ func applyPins(ctx context.Context, sess *query.Session, pins []sessionPin, st q
 	return st, failed
 }
 
-// showDatabaseMenu reads the server's databases and drops the picker under
-// the Database cell: choosing one reconnects the tab there.
-func (p *QueryPanel) showDatabaseMenu() {
-	if reason := p.sessionToolReason(sessToolDatabase); reason != "" {
+// openDatabasePicker reads the server's databases and drops the picker under
+// the header's database: choosing one reconnects the tab there.
+func (p *QueryPanel) openDatabasePicker() {
+	if reason := p.databaseReason(); reason != "" {
 		p.app.setStatus(reason)
 		return
 	}
@@ -213,7 +288,11 @@ func (p *QueryPanel) showDatabaseMenu() {
 				return
 			}
 			p.app.setStatus("")
-			p.sessionTools.ShowMenu(p.app.contextMenu, sessToolDatabase, p.frame.Bounds(), p.databaseMenuItems(dbs))
+			anchor := p.connectionHeader.ActionRect()
+			if anchor.IsZero() { // the panel is too narrow for the action
+				anchor = p.frame.Bounds()
+			}
+			p.app.contextMenu.Show(anchor.X, anchor.Y+1, p.databaseMenuItems(dbs))
 		})
 	})
 }
@@ -247,7 +326,7 @@ func (p *QueryPanel) databaseMenuItems(dbs []*pgmo.Database) []controls.MenuItem
 
 // changeDatabase moves the tab to database: a new connection and session
 // there, PostgreSQL having no USE. An open transaction is offered for commit
-// first, as Reconnect does; the toolbar's settings are set again on the new
+// first, as Reconnect does; the pinned settings are set again on the new
 // session. A failed dial leaves the tab where it was.
 func (p *QueryPanel) changeDatabase(database string) {
 	switch {
@@ -256,8 +335,8 @@ func (p *QueryPanel) changeDatabase(database string) {
 		return
 	case database == p.database:
 		return
-	case p.sessionToolReason(sessToolDatabase) != "":
-		p.app.setStatus(p.sessionToolReason(sessToolDatabase))
+	case p.databaseReason() != "":
+		p.app.setStatus(p.databaseReason())
 		return
 	}
 	p.editor.CloseCompletion()
@@ -293,7 +372,7 @@ func activeDatabase(p *QueryPanel, sc *db.ServerConn, name string) bool {
 // is idle on sc's identity, and node is a database it may connect to other
 // than p's.
 func (p *QueryPanel) canUseDatabase(sc *db.ServerConn, node *explorerNode) bool {
-	return p.onExplorerConnection(sc) && sc.IsOpen() && p.sessionToolReason(sessToolDatabase) == "" &&
+	return p.onExplorerConnection(sc) && sc.IsOpen() && p.databaseReason() == "" &&
 		!node.data.Disabled && node.data.DBName != "" && p.database != node.data.DBName && p.supportsDatabase(node.data.DBName)
 }
 
@@ -317,8 +396,8 @@ func (a *App) useDatabaseMenuItem(sc *db.ServerConn, node *explorerNode) control
 	}
 }
 
-// sessionMenuItems are the Query menu's way to the toolbar from the
-// keyboard: each runs its cell through the toolbar's gate.
+// sessionMenuItems are the Query menu's way to the connection bar's controls
+// from the keyboard, each under its control's own gate.
 func (a *App) sessionMenuItems() []controls.MenuItem {
 	cell := func(label string, i int) controls.MenuItem {
 		return controls.MenuItem{Label: label,
@@ -331,7 +410,9 @@ func (a *App) sessionMenuItems() []controls.MenuItem {
 	autocommit := cell("Autocommit", sessToolAutocommit)
 	autocommit.Checked = func() bool { qp := a.activeQueryPanel(); return qp != nil && !qp.manualCommit }
 	return []controls.MenuItem{
-		cell("Change Database...", sessToolDatabase),
+		{Label: "Change Database...",
+			Action:  func() { a.withQueryPanel((*QueryPanel).openDatabasePicker) },
+			Enabled: func() bool { qp := a.activeQueryPanel(); return qp != nil && qp.databaseReason() == "" }},
 		cell("Set search_path...", sessToolSearchPath),
 		cell("Set statement_timeout...", sessToolTimeout),
 		autocommit,
