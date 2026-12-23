@@ -383,11 +383,62 @@ func (oe *ObjectExplorer) staleDetailFolders(match func(*explorerNode) bool) {
 // refreshes instead (gossms 7a4eea0).
 func (oe *ObjectExplorer) ReloadFolders(sc *db.ServerConn, match func(nodeData) bool) {
 	if !oe.reloadFolders(sc, match) {
-		oe.app.detailBrowser.InvalidateWhere(oe.app, func(n *explorerNode) bool {
-			return resolveConn(n) == sc && (match(n.data) ||
-				isSchemaDetailFolder(n) && match(schemaDetailTreeFolder(n.data)))
-		})
+		oe.staleFolderDetails(sc, match)
 	}
+}
+
+// staleFolderDetails drops Details' cached view of the folders match takes,
+// for a write whose folder the tree does not show.
+func (oe *ObjectExplorer) staleFolderDetails(sc *db.ServerConn, match func(nodeData) bool) {
+	oe.app.detailBrowser.InvalidateWhere(oe.app, func(n *explorerNode) bool {
+		return resolveConn(n) == sc && (match(n.data) ||
+			isSchemaDetailFolder(n) && match(schemaDetailTreeFolder(n.data)))
+	})
+}
+
+// ReloadListing reloads the folder that lists object, of those folder
+// matches: ReloadFolders for a write that leaves the object where it is and
+// changes only what its node carries (Owner, Grants). A partition is listed
+// under its parent, so its Tables folder, which matches too, is searched and
+// not reloaded: that would fold the partition away. A folder not loaded, or
+// loading, is reloaded: the listing on its way may predate the write.
+func (oe *ObjectExplorer) ReloadListing(sc *db.ServerConn, object nodeKey, folder func(nodeData) bool) {
+	var hits []*explorerNode
+	listed := false
+	var walk func(*explorerNode)
+	walk = func(n *explorerNode) {
+		if folder(n.data) {
+			lists := n.lists(object)
+			listed = listed || lists
+			if lists || !n.Loaded {
+				hits = append(hits, n)
+				return
+			}
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	for _, r := range oe.tree.Roots() {
+		if r.data.conn == sc {
+			walk(r)
+		}
+	}
+	for _, n := range hits {
+		oe.Reload(n)
+	}
+	if !listed {
+		// Details may be showing it all the same (ReloadFolders).
+		oe.staleFolderDetails(sc, folder)
+	}
+}
+
+// lists reports whether n's loader listed object: a child of n, or of one of
+// its schema groups (listingParent's inverse).
+func (n *explorerNode) lists(object nodeKey) bool {
+	return slices.ContainsFunc(n.Children, func(c *explorerNode) bool {
+		return c.data.key() == object || c.data.Type == NodeSchemaGroup && c.lists(object)
+	})
 }
 
 // reloadFolders is ReloadFolders' tree half: whether any folder was

@@ -37,6 +37,11 @@ type routineKey struct {
 	args string
 }
 
+// node is the key of the routine's node, of type t.
+func (k routineKey) node(t NodeType) nodeKey {
+	return nodeData{Type: t, DBName: k.dbName, Schema: k.schema, Name: k.name, Args: k.args}.key()
+}
+
 // filter narrows a listing to the routine's schema and name.
 func (k routineKey) filter() pgmo.ObjectFilter {
 	return pgmo.ObjectFilter{
@@ -543,12 +548,16 @@ func pageProcedureComment(k routineKey) propPage {
 
 // showFunctionPropertiesFor opens Function Properties.
 func (a *App) showFunctionPropertiesFor(k routineKey) {
-	a.propDialog().show(k.sc, k.dbName, "Function Properties", "Function: "+k.signature(), "Database: "+k.dbName,
-		func() []propPage { return functionPropPages(k) })
+	a.propDialog().showReloadingRights(k.sc, k.dbName, "Function Properties", "Function: "+k.signature(), "Database: "+k.dbName,
+		func() []propPage { return functionPropPages(k) },
+		k.node(NodeFunction),
+		NodeFunctions, NodeSystemFunctions)
 }
 
 // showProcedurePropertiesFor opens Procedure Properties.
 func (a *App) showProcedurePropertiesFor(k routineKey) {
-	a.propDialog().show(k.sc, k.dbName, "Procedure Properties", "Procedure: "+k.signature(), "Database: "+k.dbName,
-		func() []propPage { return procedurePropPages(k) })
+	a.propDialog().showReloadingRights(k.sc, k.dbName, "Procedure Properties", "Procedure: "+k.signature(), "Database: "+k.dbName,
+		func() []propPage { return procedurePropPages(k) },
+		k.node(NodeProcedure),
+		NodeProcedures)
 }

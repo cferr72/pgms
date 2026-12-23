@@ -84,6 +84,22 @@ func TestMergePlans(t *testing.T) {
 	}
 }
 
+// A utility statement's entry, a bare string, is kept in its place: before
+// the plan of the UPDATE whose rule adds it, or alone.
+func TestMergePlansKeepsUtility(t *testing.T) {
+	got := mergePlans([]planDoc{
+		{json: []byte(`["Notify", {"Plan": {"Node Type": "ModifyTable"}}]`), text: "UPDATE t SET a = 1"},
+		{json: []byte(`["CREATE TABLE AS"]`), text: "CREATE TABLE IF NOT EXISTS t AS SELECT 1"},
+	})
+	plans, err := pgmo.ParseExplainJSON(got)
+	if err != nil || len(plans) != 3 {
+		t.Fatalf("%d plans, %v\n%s", len(plans), err, got)
+	}
+	if plans[0].Utility != "Notify" || plans[1].QueryText != "UPDATE t SET a = 1" || plans[2].Utility != "CREATE TABLE AS" {
+		t.Errorf("plans:\n%s", got)
+	}
+}
+
 // An error's position moves from the EXPLAIN to the statement.
 func TestShiftPosition(t *testing.T) {
 	head := "EXPLAIN (FORMAT JSON)\n"

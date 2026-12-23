@@ -34,6 +34,9 @@ func Parse(data []byte) (*Plan, error) {
 // newStatement builds a statement's tree and derives its figures.
 func newStatement(qp *pgmo.QueryPlan) *Statement {
 	st := &Statement{QueryPlan: qp}
+	if qp.Plan == nil { // a utility statement
+		return st
+	}
 	id := 0
 	// procs is how many processes run pn (Node.Processes).
 	var build func(pn *pgmo.PlanNode, parent *Node, procs int) *Node

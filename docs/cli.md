@@ -1250,7 +1250,9 @@ it would need.
   `statements` — `n`, `leader` (the statement's first keyword), `cost` (the
   root's total cost), `est_rows` (the root's), `actual_rows` (over every
   loop), `planning_ms`, `execution_ms`, `warnings` (its nodes'), `text` (one
-  line, cut to 200 characters);
+  line, cut to 200 characters) — a utility statement (the `NOTIFY` a rule
+  adds, a `CREATE TABLE IF NOT EXISTS … AS` of a table that exists) has no
+  plan: `text` is its name, `cost` 0, `est_rows` NULL;
   `operators` — every node (`--top <n>` keeps the n costliest), highest own
   estimated cost first across all statements (the plan viewer's ranking,
   `explain.Plan.Rank`): `stmt`, `node` (its preorder id, the root 0),
@@ -1272,7 +1274,8 @@ it would need.
   — a column, since text keeps each row on one line.
 - **`json`**: the plan document as the verbatim field `planJson` — one
   `EXPLAIN (FORMAT JSON)` array, an entry per statement led by its `Query
-  Text`, as the plan viewer holds it. gossms's `xml`.
+  Text` (a utility statement's is its bare name), as the plan viewer holds
+  it. gossms's `xml`.
 - **`text`**: the verbatim field `planText`, the plan as `EXPLAIN`'s text
   format writes it, a statement after another.
 - **`--plan-file <path>`** writes the JSON document, UTF-8, exactly as the

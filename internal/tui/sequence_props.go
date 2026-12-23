@@ -300,6 +300,8 @@ func pageSequenceComment(sc *db.ServerConn, dbName, schema, name string) propPag
 
 // showSequencePropertiesFor opens Sequence Properties.
 func (a *App) showSequencePropertiesFor(sc *db.ServerConn, dbName, schema, name string) {
-	a.propDialog().show(sc, dbName, "Sequence Properties", "Sequence: "+pgsql.QualifiedName(schema, name), "Database: "+dbName,
-		func() []propPage { return sequencePropPages(sc, dbName, schema, name) })
+	a.propDialog().showReloadingRights(sc, dbName, "Sequence Properties", "Sequence: "+pgsql.QualifiedName(schema, name), "Database: "+dbName,
+		func() []propPage { return sequencePropPages(sc, dbName, schema, name) },
+		nodeData{Type: NodeSequence, DBName: dbName, Schema: schema, Name: name}.key(),
+		NodeSequences)
 }

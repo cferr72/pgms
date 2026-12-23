@@ -63,7 +63,7 @@ func (v *PlanView) rebuildGraphLayout() {
 
 func (v *PlanView) drawGraphTab(s tcell.Screen) {
 	if v.graphSt.layout == nil || len(v.graphSt.layout.tiles) == 0 {
-		v.drawMessage(s, "No plan tree for this statement")
+		v.drawMessage(s, v.noTreeMessage())
 		return
 	}
 	v.drawGraphCanvas(s)

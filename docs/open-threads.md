@@ -77,14 +77,6 @@ As of 2026-12-22 the baselines are gossms `19cf0d0`, gosmo `e8305ff`, tuikit
 `f900877` and gotuipic `f552036`. What was left unported from the reviewed
 ranges is under its feature's section below (§ P8.4c).
 
-## A changed owner or grant is not in the tree until a Refresh
-
-An object's node keeps the owner and grants its listing read
-(`nodeData.Owner`, `Grants`), which the menus are gated on. Properties
-writes both without reloading the folder, so a menu item may be offered or
-withheld by the old ones; the server still decides. Read in the source
-(W52), not driven.
-
 ## P7.2.4 leftovers: what the copied code waits for
 
 Copied from gossms `765e0891e2a3` ahead of its callers:
@@ -649,9 +641,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   ANALYZE of a foreign table, no VERBOSE, PARALLEL, SKIP_LOCKED,
   INDEX_CLEANUP or TABLESPACE: a script (Script on the confirmation, then
   edit).
-- **A partition's MAINTAIN grant is not read**: a partition listed under
-  its parent carries its own owner but no ACL, so on 17+ a non-owner holding
-  MAINTAIN on the partition alone sees its items greyed.
 - **Cluster on This Index is offered on every index**: the server refuses
   one whose access method cannot cluster (hash, GIN, BRIN), with its own
   message; the node does not carry the method.
@@ -720,11 +709,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   pgmo evicts it; those idle connections show on Processes with Idle
   Sessions on, as the monitor's own application name.
 
-## Found in W33 (2026-12-22)
-
-- **S in Topology keeps the graph's bounds for the list of servers** until the
-  next resize: two blank rows above it, and fewer rows than fit (seen in W62).
-
 ## P11.5 Top Queries: what it leaves out
 
 - **A window reaches back only as far as the panel has been open**: the
@@ -786,14 +770,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   not make one.
 - **The statement bar's text** is auto_explain's Query Text; EXPLAIN's own
   plan of several statements (a rule's rewrite) shows none.
-- **A rule that adds a NOTIFY loses the whole plan** (found in W42): EXPLAIN
-  (FORMAT JSON) writes a utility statement as a bare string (`"Notify"`,
-  pg15 and pg18), which pgmo's `ParseExplainJSON` refuses ("entry 1 is not
-  an object"). It should become a statement without a plan tree, which
-  planview already shows; `explain.newStatement` needs a nil-`Plan` guard.
-  The same string answers `CREATE TABLE IF NOT EXISTS … AS` of a table that
-  exists (`"CREATE TABLE AS"`, W60): a query window whose only plan it is
-  reports "the document holds no plan".
 
 ## P12.3 Query window plans: what they leave out
 

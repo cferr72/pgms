@@ -423,7 +423,7 @@ func TestTreePropertiesCommandTogglesOnlyProperties(t *testing.T) {
 // that only change their own color.
 func TestNoTreeStatementDisablesPropertiesAndFind(t *testing.T) {
 	plan := loadTestPlan(t)
-	plan.Statements = append([]*explain.Statement{{QueryPlan: &pgmo.QueryPlan{}}}, plan.Statements...)
+	plan.Statements = append([]*explain.Statement{{QueryPlan: &pgmo.QueryPlan{Utility: "Notify"}}}, plan.Statements...)
 	v := New()
 	v.SetBounds(0, 0, 100, 24)
 	tools := func() map[string]controls.ToolCell {
@@ -445,10 +445,22 @@ func TestNoTreeStatementDisablesPropertiesAndFind(t *testing.T) {
 	}
 	disabled("no plan")
 	v.SetPlan(plan)
+	if v.stmtIdx != 1 {
+		t.Fatalf("opened on statement %d, want the first with a tree", v.stmtIdx+1)
+	}
+	v.stepStatement(-1)
 	if st := v.currentStatement(); st == nil || st.Root != nil {
 		t.Fatalf("first statement must have no plan tree: %+v", st)
 	}
 	disabled("no tree")
+	for _, tab := range []Tab{TabPlan, TabTree} {
+		v.setActiveTab(tab)
+		s := tuikittest.NewScreen(100, 24)
+		v.Draw(s)
+		if s.RowOf("Notify: a utility statement") < 0 {
+			t.Errorf("tab %d does not say why there is no tree", tab)
+		}
+	}
 	v.stepStatement(1)
 	cells := tools()
 	p, ok := cells[propertiesOpenCommand]

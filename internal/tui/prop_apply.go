@@ -61,6 +61,9 @@ type applyProgress struct {
 	// wrote reports that the step at stopped executed at least one statement
 	// before it failed.
 	wrote bool
+	// rights reports that some statement that executed changed an owner or a
+	// grant (changesRights).
+	rights bool
 	// scripted is a Script Changes run, where a completed step only collected
 	// its statements and nothing reached the server.
 	scripted bool
@@ -80,8 +83,13 @@ func (p applyProgress) committed(i int) bool {
 // write on some other context is invisible to it. Under Script Changes nothing
 // executes and no step counts as committed.
 func runApplySteps(ctx context.Context, fns []propApply) (applyProgress, error) {
-	var wrote atomic.Bool
-	ctx = pgmo.WithStatementObserver(ctx, func(pgmo.ScriptEntry) { wrote.Store(true) })
+	var wrote, rights atomic.Bool
+	ctx = pgmo.WithStatementObserver(ctx, func(e pgmo.ScriptEntry) {
+		wrote.Store(true)
+		if changesRights(e.SQL) {
+			rights.Store(true)
+		}
+	})
 	p := applyProgress{scripted: pgmo.Scripting(ctx)}
 	for i, fn := range fns {
 		if fn == nil {
@@ -89,17 +97,26 @@ func runApplySteps(ctx context.Context, fns []propApply) (applyProgress, error) 
 		}
 		p.stopped = i
 		if err := ctx.Err(); err != nil {
+			p.rights = rights.Load()
 			return p, err
 		}
 		wrote.Store(false)
 		if err := fn(ctx); err != nil {
-			p.wrote = wrote.Load()
+			p.wrote, p.rights = wrote.Load(), rights.Load()
 			return p, err
 		}
 		p.completed++
 	}
-	p.stopped = len(fns)
+	p.stopped, p.rights = len(fns), rights.Load()
 	return p, nil
+}
+
+// changesRights reports whether sql, a statement as pgmo writes it, changes an
+// owner or a grant. A quoted name holding the words reads as one: it costs a
+// reload.
+func changesRights(sql string) bool {
+	return strings.HasPrefix(sql, "GRANT ") || strings.HasPrefix(sql, "REVOKE ") ||
+		strings.HasPrefix(sql, "ALTER ") && strings.Contains(sql, " OWNER TO ")
 }
 
 // validateDirty runs every dirty page's validator, reporting the first failure
@@ -144,6 +161,8 @@ func (d *PropDialog) runPipeline(runCtx context.Context, noChanges, onSuccess fu
 		work:     "applying property changes",
 		panicked: d.applyPanicked,
 	}, runCtx, fns, func(runCtx context.Context, progress applyProgress, runErr error) {
+		// A cancelled statement may have committed unobserved (applyFailed).
+		d.rightsWritten = progress.rights || d.run.cancelled
 		if runErr != nil {
 			d.applyFailed(runCtx, runErr, progress, pages)
 			return
@@ -290,7 +309,8 @@ func (d *PropDialog) applyNow(hideOnSuccess bool) {
 }
 
 // saved is what follows a write that reached the server: the Details pane's
-// stale view goes, and a showReloading dialog's folders reload.
+// stale view goes, and the folders of a showReloading or showReloadingRights
+// dialog reload.
 func (d *PropDialog) saved() {
 	d.staleDetails()
 	if d.onSaved != nil {

@@ -194,8 +194,10 @@ func pageViewComment(sc *db.ServerConn, dbName, schema, name string) propPage {
 
 // showViewPropertiesFor opens View Properties.
 func (a *App) showViewPropertiesFor(sc *db.ServerConn, dbName, schema, name string) {
-	a.propDialog().show(sc, dbName, "View Properties", "View: "+pgsql.QualifiedName(schema, name), "Database: "+dbName,
-		func() []propPage { return viewPropPages(sc, dbName, schema, name) })
+	a.propDialog().showReloadingRights(sc, dbName, "View Properties", "View: "+pgsql.QualifiedName(schema, name), "Database: "+dbName,
+		func() []propPage { return viewPropPages(sc, dbName, schema, name) },
+		nodeData{Type: NodeView, DBName: dbName, Schema: schema, Name: name}.key(),
+		NodeViews, NodeSystemViews)
 }
 
 // ------------------------------------------------------------
@@ -354,6 +356,8 @@ func pageMatviewComment(sc *db.ServerConn, dbName, schema, name string) propPage
 
 // showMatviewPropertiesFor opens Materialized View Properties.
 func (a *App) showMatviewPropertiesFor(sc *db.ServerConn, dbName, schema, name string) {
-	a.propDialog().show(sc, dbName, "Materialized View Properties", "Materialized view: "+pgsql.QualifiedName(schema, name),
-		"Database: "+dbName, func() []propPage { return matviewPropPages(sc, dbName, schema, name) })
+	a.propDialog().showReloadingRights(sc, dbName, "Materialized View Properties", "Materialized view: "+pgsql.QualifiedName(schema, name),
+		"Database: "+dbName, func() []propPage { return matviewPropPages(sc, dbName, schema, name) },
+		nodeData{Type: NodeMaterializedView, DBName: dbName, Schema: schema, Name: name}.key(),
+		NodeMaterializedViews)
 }

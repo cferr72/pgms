@@ -423,6 +423,31 @@ func TestParseUTF16(t *testing.T) {
 	}
 }
 
+// A utility statement (a NOTIFY a rule adds) is a statement without a tree,
+// which every figure of the plan leaves out.
+func TestParseUtility(t *testing.T) {
+	p, err := Parse([]byte(`["Notify", {"Query Text": "UPDATE t", "Plan": {"Node Type": "Result", "Total Cost": 2.0, "Actual Loops": 1}}]`))
+	if err != nil || len(p.Statements) != 2 {
+		t.Fatalf("%+v %v", p, err)
+	}
+	n, u := p.Statements[0], p.Statements[1]
+	if n.Root != nil || n.Title() != "Notify" || n.TotalCost() != 0 || len(n.Nodes()) != 0 || u.Title() != "UPDATE t" {
+		t.Errorf("titles %q %q, root %v", n.Title(), u.Title(), n.Root)
+	}
+	if _, ok := n.TimeShare(u.Root); ok || !p.HasActual() || len(p.Rank(RankByCost)) != 1 {
+		t.Error("the plan's figures count the utility statement")
+	}
+	if !strings.HasPrefix(p.Text(), "NOTIFY\n\nQuery Text: UPDATE t\nResult") {
+		t.Errorf("text:\n%s", p.Text())
+	}
+	if d := CompareStatements(n, u); len(d) != 1 || d[0].Kind != ChangeOnlyRight || len(CompareProperties(n, u)) == 0 {
+		t.Errorf("compare: %+v", d)
+	}
+	if p, err := Parse([]byte(`["CREATE TABLE AS"]`)); err != nil || len(p.Statements) != 1 || p.HasActual() || p.Text() != "" {
+		t.Errorf("a utility alone: %+v %v", p, err)
+	}
+}
+
 func TestParseRefused(t *testing.T) {
 	for _, doc := range []string{``, `{}`, `[{}]`, `QUERY PLAN`, `[{"Plan": {"Node Type": "Result"}}] x`} {
 		if _, err := Parse([]byte(doc)); !errors.Is(err, pgmo.ErrInvalidRequest) {

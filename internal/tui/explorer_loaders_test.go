@@ -338,9 +338,11 @@ func TestPartitionsLoader(t *testing.T) {
 	f, l := fakeLoader(t)
 	f.On("FROM pg_catalog.pg_class c\nJOIN", rowsOf(tableTypes, tableRow("app", "orders", "", false)))
 	f.On("FROM pg_catalog.pg_inherits i", rowsOf(
-		[]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID},
-		[]any{uint32(30002), "app", "orders_2025", "p", "o2025", "FOR VALUES FROM (2025) TO (2026)", false},
-		[]any{uint32(30003), "app", "orders_old", "f", "", "DEFAULT", true}))
+		[]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID,
+			pgtype.BoolOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.BoolArrayOID},
+		[]any{uint32(30002), "app", "orders_2025", "p", "o2025", "FOR VALUES FROM (2025) TO (2026)", false,
+			false, []string{"app"}, []string{"o2025"}, []string{"MAINTAIN"}, []bool{false}},
+		[]any{uint32(30003), "app", "orders_old", "f", "", "DEFAULT", true, true, nil, nil, nil, nil}))
 	folder := l.folder(NodePartitions, pgmotest.DefaultDatabase)
 	folder.data.Schema, folder.data.Name, folder.data.Relation = "app", "orders", NodeTable
 
@@ -354,6 +356,22 @@ func TestPartitionsLoader(t *testing.T) {
 	}
 	if d := got[0].data; d.Type != NodeTable || !d.Partitioned || d.Schema != "app" || d.Name != "orders_2025" || d.Owner != "o2025" {
 		t.Errorf("partitioned partition's data = %+v", d)
+	}
+	// Its own ACL too: MAINTAIN on the partition alone permits its
+	// maintenance on 17 and later (W78).
+	a := newTestApp()
+	for _, tc := range []struct {
+		v    pgmo.ServerVersion
+		want bool
+	}{{pgmo.PostgreSQL16, false}, {pgmo.PostgreSQL17, true}} {
+		n := &explorerNode{data: got[0].data}
+		n.Parent = &explorerNode{data: nodeData{Type: NodeDatabase, Owner: "other"}}
+		n.data.Owner, n.data.conn = "other", probedConn(t, tc.v)
+		for _, label := range []string{"Vacuum...", "Reindex..."} {
+			if on, note := itemState(t, maintenanceSub(a, n), label); on != tc.want {
+				t.Errorf("%v: %s on a partition granting MAINTAIN: enabled %v (%q), want %v", tc.v, label, on, note, tc.want)
+			}
+		}
 	}
 	// A partition keeps its own owner; one read as none takes its parent's.
 	if d := got[1].data; d.Owner == "" || d.Owner == "o2025" {

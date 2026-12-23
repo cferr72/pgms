@@ -222,10 +222,10 @@ type nodeData struct {
 	// What the gate (gate.Target) asks of the menus' writes.
 	Owner, RelationOwner   string
 	Superuser, Replication bool
-	// Grants is a table's or materialized view's ACL as the listing read
-	// it, and on a part taking its relation's owner (an index) the
+	// Grants is a table's (a partition's own) or materialized view's ACL as
+	// the listing read it, and on a part taking its relation's owner (an index) the
 	// relation's: what the Maintenance menu's gate reads for MAINTAIN (17
-	// and later). nil where none was read (a partition's).
+	// and later). nil where none was read.
 	Grants []pgmo.PrivilegeGrant
 
 	// Filter is a folder's folder filter (explorer_filter.go), nil when
