@@ -721,14 +721,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **S in Topology keeps the graph's bounds for the list of servers** until the
   next resize: two blank rows above it, and fewer rows than fit (seen in W62).
 
-## `TestLiveReindexAutocommit` needs a service on `postgres`
-
-It runs `REINDEX (VERBOSE) DATABASE postgres`, which PostgreSQL refuses from
-any other database: with the lab services, which connect to `radu`, it fails
-on every cluster (seen 2026-12-23 on pg15 and pg18). Naming
-`current_database()` instead would reindex the lab's own `radu`; a throwaway
-database is the fix.
-
 ## P11.5 Top Queries: what it leaves out
 
 - **A window reaches back only as far as the panel has been open**: the

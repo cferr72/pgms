@@ -4,14 +4,30 @@ package query
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/radix29/pgmo/pgsql"
 )
 
 func TestLiveReindexAutocommit(t *testing.T) {
-	s := liveSession(t)
-	observer := liveSession(t)
+	// REINDEX DATABASE takes only the session's own database, and rebuilds all
+	// of it: a throwaway one, dropped after the sessions on it are closed.
+	admin := liveSession(t)
 	ctx := context.Background()
+	name := fmt.Sprintf("pgms_test_reindex_%d", time.Now().UnixNano())
+	if r := admin.Execute(ctx, "CREATE DATABASE "+pgsql.QuoteIdent(name)); r.HasErrors() {
+		t.Fatal(texts(r))
+	}
+	t.Cleanup(func() {
+		if r := admin.Execute(ctx, "DROP DATABASE "+pgsql.QuoteIdent(name)+" WITH (FORCE)"); r.HasErrors() {
+			t.Errorf("drop %s: %v", name, texts(r))
+		}
+	})
+	s := liveSessionOn(t, name)
+	observer := liveSessionOn(t, name)
 	off := WithAutocommit(false)
 	check := func(sql string, tx TxStatus, wantError bool, opts ...Option) *Result {
 		t.Helper()
@@ -22,10 +38,9 @@ func TestLiveReindexAutocommit(t *testing.T) {
 		return r
 	}
 	check(`CREATE SCHEMA reindex_test; CREATE TABLE reindex_test.t (id int); CREATE INDEX i ON reindex_test.t(id)`, TxIdle, false)
-	t.Cleanup(func() { s.Execute(ctx, `ROLLBACK; DROP SCHEMA IF EXISTS reindex_test CASCADE`) })
 	for _, sql := range []string{
 		`REINDEX SCHEMA reindex_test`,
-		`REINDEX (VERBOSE) DATABASE postgres`,
+		`REINDEX (VERBOSE) DATABASE ` + pgsql.QuoteIdent(name),
 		`REINDEX (CONCURRENTLY) INDEX reindex_test.i`,
 		`REINDEX (VERBOSE, CONCURRENTLY) TABLE reindex_test.t`,
 		`REINDEX INDEX CONCURRENTLY reindex_test.i`,
@@ -56,7 +71,7 @@ func TestLiveReindexAutocommit(t *testing.T) {
 	if r.Sets[0].Rows[0][0] != "0" {
 		t.Fatal("uncommitted changes survived rollback")
 	}
-	r = check(`REINDEX (VERBOSE, ) DATABASE postgres`, TxFailed, true, off)
+	r = check(`REINDEX (VERBOSE, ) DATABASE `+pgsql.QuoteIdent(name), TxFailed, true, off)
 	if !strings.Contains(strings.Join(texts(r), " "), "syntax error") {
 		t.Fatalf("unexpected malformed SQL result: %v", texts(r))
 	}

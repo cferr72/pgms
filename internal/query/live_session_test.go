@@ -21,6 +21,12 @@ var livedb = flag.String("livedb", "", "libpq connection string of a live cluste
 // liveSession opens a Session on -livedb, closed with the test.
 func liveSession(t *testing.T) *Session {
 	t.Helper()
+	return liveSessionOn(t, "")
+}
+
+// liveSessionOn is liveSession on database, "" being -livedb's own.
+func liveSessionOn(t *testing.T, database string) *Session {
+	t.Helper()
 	if *livedb == "" {
 		t.Skip("no -livedb")
 	}
@@ -35,7 +41,7 @@ func liveSession(t *testing.T) *Session {
 		t.Fatal(err)
 	}
 	t.Cleanup(srv.Close)
-	s, st, err := Open(ctx, srv, "")
+	s, st, err := Open(ctx, srv, database)
 	if err != nil {
 		t.Fatal(err)
 	}
