@@ -458,7 +458,7 @@ func TestSQLHighlighterSystemFunctionRole(t *testing.T) {
 	}
 }
 
-// Classic colours the schema, the dot and the name of a pg_catalog or
+// A palette with the role (Classic, Default) colours the schema, the dot and the name of a pg_catalog or
 // information_schema object, whatever the name is otherwise, quoted included;
 // never a user schema's, nor a schema's name standing alone.
 func TestSQLHighlighterSystemObjects(t *testing.T) {
@@ -476,13 +476,23 @@ func TestSQLHighlighterSystemObjects(t *testing.T) {
 			t.Errorf("Classic colours %q as a system object", line[col:])
 		}
 	}
+	defSys := theme.On(theme.Default.EditorBg, theme.Default.EditorSystemObject)
+	for _, w := range []string{"pg_catalog.", ".count", "count", `"char"`, "information_schema"} {
+		if got, ok := runStyleAt(def, line, strings.Index(line, w)); !ok || got != defSys {
+			t.Errorf("Default %q: style = %v (run %v), want the system object's", w, got, ok)
+		}
+	}
+	// A palette without the role leaves them plain, a function its keyword's.
+	unset := theme.Default
+	unset.EditorSystemObject = tcell.ColorDefault
+	plain := Highlighter(&unset)
 	kw := theme.On(theme.Default.EditorBg, theme.Default.EditorKeyword).Bold(true)
-	if got, _ := runStyleAt(def, line, strings.Index(line, "count")); got != kw {
-		t.Errorf("Default count: style = %v, want the bold keyword's as before", got)
+	if got, _ := runStyleAt(plain, line, strings.Index(line, "count")); got != kw {
+		t.Errorf("unset count: style = %v, want the bold keyword's", got)
 	}
 	for _, w := range []string{"pg_catalog.", ".count", `"char"`, "information_schema"} {
-		if st, ok := runStyleAt(def, line, strings.Index(line, w)); ok {
-			t.Errorf("Default colours %q (%v), want plain text as before", w, st)
+		if st, ok := runStyleAt(plain, line, strings.Index(line, w)); ok {
+			t.Errorf("unset colours %q (%v), want plain text", w, st)
 		}
 	}
 }
