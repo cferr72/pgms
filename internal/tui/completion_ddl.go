@@ -12,7 +12,8 @@ import (
 
 // completion_ddl.go is what the statements that define, alter, drop and grant
 // take: the objects of the kind named, a table's columns, types, a routine's
-// argument types. sqlparse.DDLAt tells which.
+// argument types. sqlparse.DDLAt tells which. A table's constraints are also what
+// an INSERT's ON CONFLICT ON CONSTRAINT takes.
 
 // ddlItems is the answer for a position d of a DDL statement.
 func (c *sqlCompletion) ddlItems(pos *completionPosition, inv *completionInventory, d sqlparse.DDL) []editor.CompletionItem {
@@ -57,6 +58,12 @@ func (c *sqlCompletion) ddlItems(pos *completionPosition, inv *completionInvento
 		return append(items, sortItems(c.columnItems(ddlColumns(inv, path, d), cur.Prefix, false))...)
 	case sqlparse.DDLExpression:
 		return append(items, c.ddlExpressionItems(pos, inv, path, d)...)
+	case sqlparse.DDLConstraint:
+		table := d.Table
+		if table == nil {
+			table = sqlparse.ConstraintTable(pos.after)
+		}
+		return append(items, c.constraintItems(pos, inv, path, table, d.Constraints)...)
 	}
 	return items
 }
@@ -75,6 +82,61 @@ func ddlColumns(inv *completionInventory, path []string, d sqlparse.DDL) []resol
 		return []resolvedRef{{name: rel.Name, cols: catalogColumns(rel.Columns)}}
 	}
 	return nil
+}
+
+// constraintItems is the constraints of table that use takes.
+func (c *sqlCompletion) constraintItems(pos *completionPosition, inv *completionInventory, path []string, table *sqlparse.FromRef, use sqlparse.ConstraintUse) []editor.CompletionItem {
+	if pos.cur.MemberAccess || table == nil {
+		return nil
+	}
+	rel := inv.relation(path, table.Schema, table.Name)
+	if rel == nil {
+		return nil
+	}
+	pl := strings.ToLower(pos.cur.Prefix)
+	var items []editor.CompletionItem
+	for _, con := range inv.constraints[pgmo.ObjectName{Schema: rel.Schema, Name: rel.Name}] {
+		if !takesConstraint(use, con) {
+			continue
+		}
+		if ok, partial := nameMatch(con.Name, pl); ok {
+			items = append(items, editor.CompletionItem{Text: pgsql.QuoteIdent(con.Name), Label: con.Name,
+				Detail: constraintKindDetail(con.Kind), Icon: c.icon(NodeConstraint), Partial: partial})
+		}
+	}
+	return sortItems(items)
+}
+
+// takesConstraint reports whether the server lets a statement of that use name
+// con (checked on pg15 and pg18). A partition's copy of a key, an inherited
+// constraint too, may be renamed.
+func takesConstraint(use sqlparse.ConstraintUse, con pgmo.CatalogConstraint) bool {
+	kind := con.Kind
+	switch use {
+	case sqlparse.ConstraintDrop:
+		return !con.Inherited
+	case sqlparse.ConstraintRename:
+		return !con.Inherited || kind != pgmo.ConstraintCheck && kind != pgmo.ConstraintNotNull
+	case sqlparse.ConstraintValidate:
+		return kind == pgmo.ConstraintCheck || kind == pgmo.ConstraintForeignKey || kind == pgmo.ConstraintNotNull
+	case sqlparse.ConstraintAlter:
+		return !con.Inherited && (kind == pgmo.ConstraintForeignKey || kind == pgmo.ConstraintNotNull)
+	case sqlparse.ConstraintConflict:
+		return !con.Deferrable && (kind == pgmo.ConstraintPrimaryKey || kind == pgmo.ConstraintUnique || kind == pgmo.ConstraintExclusion)
+	}
+	return true
+}
+
+// constraintKindDetail is a constraint's popup detail: "primary key", "check
+// constraint".
+func constraintKindDetail(kind pgmo.ConstraintKind) string {
+	switch kind {
+	case pgmo.ConstraintPrimaryKey:
+		return "primary key"
+	case pgmo.ConstraintExclusion:
+		return "exclusion constraint"
+	}
+	return strings.ToLower(kind.String()) + " constraint"
 }
 
 // ddlExpressionItems is an expression over d's columns: a CHECK's, an index's,

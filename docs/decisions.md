@@ -695,6 +695,13 @@ inventory) over one pgmo read, `Database.Catalog`.
   under it is generated.
 - **A statement's target is a table even when a CTE has its name**
   (2026-12-23, `FromRef.IsTarget`; pg15 and pg18).
+- **A constraint is offered only where the server takes it** (2026-12-23,
+  `takesConstraint`; checked on pg15 and pg18), from its own table: no inherited
+  one after `DROP CONSTRAINT`, no inherited CHECK or NOT NULL after `RENAME` (a
+  partition's copy of a key may be renamed), CHECK, FOREIGN KEY and NOT NULL
+  after `VALIDATE`, FOREIGN KEY and NOT NULL of the table's own after `ALTER`,
+  keys, UNIQUE and EXCLUDE that are not deferrable after `ON CONFLICT ON
+  CONSTRAINT`. NOT NULL ones have rows from 18. A failed read is a status line.
 - **`CALL` offers procedures on the path, and schemas** (2026-12-23); after
   `CALL s.`, that schema's.
 - **Statements end at `;` only** (`sqltext.StatementSpan`, psql's rule) for

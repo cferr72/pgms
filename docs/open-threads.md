@@ -501,7 +501,9 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   a window's `ORDER BY`, the zone's and frame's words.
 - **In DDL** (`sqlparse/ddl.go`), what the snapshot has no names of: indexes,
   sequences, roles, databases, extensions, languages, access methods,
-  constraints, triggers, policies, a composite type's attributes. Nor the
+  triggers, policies, a composite type's attributes. A table's constraints are
+  offered, but not a domain's, nor after `SET CONSTRAINTS`; `COMMENT ON
+  CONSTRAINT` offers them only with its `ON t` already past the cursor. Nor the
   columns ahead of their table (`GRANT SELECT (|) ON t`, a trigger's `UPDATE OF
   |`), a `CREATE STATISTICS`' columns, a range type's `SUBTYPE`, or a routine
   argument's first word, which may be its name or its type. `COPY` offers no

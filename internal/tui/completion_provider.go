@@ -325,6 +325,9 @@ func (c *sqlCompletion) sqlItems(pos *completionPosition, inv *completionInvento
 	if ddl, ok := sqlparse.DDLAt(pos.before); ok {
 		return c.ddlItems(pos, inv, ddl)
 	}
+	if sqlparse.NamesConflictConstraint(pos.before) {
+		return c.conflictConstraintItems(pos, inv)
+	}
 	if !cur.MemberAccess && !cur.AfterCast {
 		words, ok := statementFollowChoices(pos.before, cur.Prefix, pos.pl != nil)
 		if !ok {
@@ -359,6 +362,19 @@ func (c *sqlCompletion) sqlItems(pos *completionPosition, inv *completionInvento
 		}
 	}
 	return c.nameItems(pos, inv, path)
+}
+
+// conflictConstraintItems is the constraints an INSERT's ON CONFLICT ON
+// CONSTRAINT can name: its target's.
+func (c *sqlCompletion) conflictConstraintItems(pos *completionPosition, inv *completionInventory) []editor.CompletionItem {
+	if !inv.ready() {
+		return c.loadingItems(inv)
+	}
+	q := pos.scope.Query
+	if q == nil || q.Target < 0 {
+		return nil
+	}
+	return c.constraintItems(pos, inv, c.searchPath(inv), &q.From[q.Target], sqlparse.ConstraintConflict)
 }
 
 // loadingItems stands in for names while inv is not ready.
