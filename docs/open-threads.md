@@ -518,9 +518,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   `anyelement` (`unnest` too), or a derived column named by an expression the
   parser does not know the name of. A MERGE's `INSERT (` offers no "all
   columns".
-- **A comma after a join's condition** (`FROM a JOIN b ON …, |`) still offers
-  columns, not relations: `sqlparse.CurrentClause` stays in the ON. The item
-  itself is read once typed.
 
 ## Paired tokens at the caret: what they leave out
 
