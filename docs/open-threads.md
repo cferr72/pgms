@@ -329,8 +329,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   grantor needs `SET ROLE`, which pgMS does not offer.
 - **The grantee list is every role**, PUBLIC first: on a cluster of
   thousands of roles the filter is the way in.
-- **The Comment editor expands tabs** (tuikit's editor normalises them), so
-  saving an edited comment that held a tab writes spaces.
 - **Rename and Move to Schema stay the tree's** (P8.7), as gossms's Schema
   and Sequence Properties.
 
@@ -617,6 +615,10 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **A BEGIN ATOMIC body is not laid out**: CREATE FUNCTION has no clause
   rules, so its body keeps the source's lines, as any routine header
   does. A dollar-quoted body is never formatted (one token).
+- **A psql script is refused whole** at its first meta-command or COPY
+  data's `\.` line; a selection of its SQL statements still formats. A
+  selection of COPY rows alone has no backslash to see, and is laid out as
+  SQL.
 - **CTE SEARCH/CYCLE clauses, MERGE's RETURNING (17+), TABLESAMPLE's
   REPEATABLE, OVERRIDING in odd places** are laid out inline and their
   unreserved words keep their case.

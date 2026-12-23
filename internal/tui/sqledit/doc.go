@@ -1,9 +1,10 @@
 // Package sqledit is what makes a tuikit editor.Editor a PostgreSQL editor:
 // the syntax highlighter, the line-state cache behind it, Ctrl+Enter's
 // select-the-statement-at-the-cursor, the smart-indent rule, the paired tokens
-// marked at the caret and the word rules completion uses. Each is plugged into the Editor through its generic hooks
-// (SetHighlighter, editor.LineStateAt, SelectRange, SetIndentRule,
-// SetPairFinder, SetWordStart, SetCompletionTrigger), so tuikit knows no SQL.
+// marked at the caret, the word rules completion uses and which tabs are data.
+// Each is plugged into the Editor through its generic hooks (SetHighlighter,
+// editor.LineStateAt, SelectRange, SetIndentRule, SetPairFinder, SetWordStart,
+// SetCompletionTrigger, SetTabExpansion), so tuikit knows no SQL.
 //
 // All of it lexes with internal/sqltext, pgms's one PostgreSQL lexer
 // (docs/decisions.md § PostgreSQL lexing), so a dollar-quoted body is one
@@ -25,4 +26,5 @@
 //     PL/pgSQL's keywords
 //   - editor.go      — Configure, CompletionTrigger, IndentRule,
 //     SelectStatementAtCursor, SelectStatementAt
+//   - tabs.go        — TabData: literals and COPY rows, whose tabs are kept
 package sqledit

@@ -63,6 +63,9 @@ func TestFormatErrors(t *testing.T) {
 		"select (1":              `SQL line 1 col 8: "(" is never closed`,
 		"select 1)":              `SQL line 1 col 9: ")" has no matching "("`,
 		"select 1;\nselect \xff": "SQL line 2 col 8: invalid UTF-8",
+		// psql reads these as written: re-cased or re-spaced they would differ.
+		"\\connect data\nselect 1;":                             "SQL line 1 col 1: psql meta-commands and COPY data are not SQL",
+		"copy t from stdin;\n1\tselect a  date\n\\.\nselect 1;": "SQL line 3 col 1: psql meta-commands and COPY data are not SQL",
 	} {
 		_, err := Format(t.Context(), LangSQL, src, Options{})
 		var se *SyntaxError
@@ -101,6 +104,7 @@ func FuzzFormatSQL(f *testing.F) {
 		"case when", "end else", "create table t (a int, b int) as select 1", "select $1::int[], x[1:2]",
 		"select 'a' 'b', e'x\\'y', u&\"x\", $f$ ; $f$", "insert into t values (1) on conflict do nothing",
 		"create function f() returns int begin atomic select 1; end; select 2",
+		"select 'a'\n'b' as x, e'c'\n -- d\n 'e', ('f'\n'g')",
 	} {
 		f.Add(s)
 	}
@@ -190,6 +194,28 @@ func TestFormatSQLOptions(t *testing.T) {
 	}
 }
 
+// Two string constants on separate lines are one constant to the server; on
+// one line they are a syntax error, so their line break is kept.
+func TestFormatSQLStringContinuation(t *testing.T) {
+	for src, want := range map[string]string{
+		"select 'a'\n'b' as x, 2":                     "SELECT\n    'a'\n        'b' AS x\n  , 2",
+		"select 'a'\n\n  'b'\n'c'":                    "SELECT 'a'\n    'b'\n    'c'",
+		"select e'a\\n'\n'b', x'1f'\n'2e'":            "SELECT\n    e'a\\n'\n        'b'\n  , x'1f'\n        '2e'",
+		"select 'a' -- c\n'b'":                        "SELECT 'a' -- c\n    'b'",
+		"select * from t where a in ('x',\n'y'\n'z')": "SELECT *\nFROM t\nWHERE a IN ('x', 'y'\n    'z')",
+		"insert into t values ('x'\n'y')":             "INSERT INTO t\nVALUES ('x'\n    'y')",
+		"create table t (a text default 'p'\n'q')":    "CREATE TABLE t (a text DEFAULT 'p'\n    'q')",
+	} {
+		got := formatSQLOrFail(t, src, Options{})
+		if got != want {
+			t.Errorf("%q:\ngot  %q\nwant %q", src, got, want)
+		}
+		if again := formatSQLOrFail(t, got, Options{}); again != got {
+			t.Errorf("not idempotent: %q -> %q", got, again)
+		}
+	}
+}
+
 // The guard refuses any change beyond whitespace and keyword case.
 func TestVerifySQL(t *testing.T) {
 	in := "select a <> b, name from t"
@@ -203,6 +229,12 @@ func TestVerifySQL(t *testing.T) {
 		err := Verify(t.Context(), LangSQL, in, out)
 		if (err == nil) != ok || (err != nil && !errors.Is(err, ErrGuard)) {
 			t.Errorf("Verify(%q) = %v, want ok %v", out, err, ok)
+		}
+	}
+	// The one whitespace that matters: the line break that joins two strings.
+	for _, c := range [][2]string{{"select 'a'\n'b'", "SELECT 'a' 'b'"}, {"select 'a' 'b'", "SELECT 'a'\n'b'"}} {
+		if err := Verify(t.Context(), LangSQL, c[0], c[1]); !errors.Is(err, ErrGuard) {
+			t.Errorf("Verify(%q, %q) = %v, want ErrGuard", c[0], c[1], err)
 		}
 	}
 }

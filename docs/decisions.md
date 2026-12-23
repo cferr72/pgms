@@ -1365,7 +1365,10 @@ viewer unchanged. What the package adds is what a viewer derives:
   without VERBOSE): the node it is listed under.
 - **Own cost is gossms's**: total less the children's. A SubPlan's cost is
   charged per call to its caller, so a caller keeps every call's cost but
-  the first; PostgreSQL's costs cannot separate them.
+  the first; PostgreSQL's costs cannot separate them. Where children cost
+  more than their parent, which did not read them to the end (a Limit, a
+  Merge Join), they count for the part its cost includes
+  (`Node.spreadCost`): a scan under a Limit showed thousands of percent.
 - **The estimate's error is per loop**, actual over planned, each at least
   one row (`EstimateRatio`; `EstimateFactor` either way). A node that ran
   zero times has none.
@@ -2225,3 +2228,20 @@ gossms's settled calls, taken over with the 2026-12-20 catch-up:
   dialog is more than one `Form`.
 - **Expanding or collapsing a group row stays the host's rebuild.**
 - **No App-level `layout.Shell` router.**
+
+## Tabs in the editor: expanded in code, kept in data (2026-12-23)
+
+Issue 32; gossms `79c3c67` over tuikit `d968cdf` (`Editor.SetTabExpansion`,
+the author's call there).
+
+- **`sqledit.TabData` says which tabs are data**: string literals, dollar
+  quotes and quoted identifiers. Elsewhere in SQL, comments included, a tab
+  becomes spaces on load, paste, Replace and completion.
+- **COPY … FROM STDIN's rows are data too** (pgms-only), up to `\.`, as psql
+  reads them; also after `\copy`. `TabData` keeps its own line states: a lone
+  quote in a row opens no literal.
+- **A routine's body keeps its tabs**, code or not: it is a string the server
+  stores as written, and in PL/Python a tab is syntax.
+- **An editor without SQL keeps every tab**: JSON, XML, comments, a new
+  routine's body, Results To Text. A kept tab is drawn as a fixed indent width
+  of blanks, not to a tab stop. The Tab key types spaces.

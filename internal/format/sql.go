@@ -19,7 +19,8 @@ import (
 //
 // An unterminated literal, dollar quote, quoted identifier or block comment,
 // an unbalanced parenthesis or invalid UTF-8 is a *SyntaxError: the layout
-// would have to guess where the code resumes. Leading blank lines and
+// would have to guess where the code resumes. So is a psql script's
+// backslash (checkBackslash). Leading blank lines and
 // trailing whitespace are dropped and one final newline kept iff src ended
 // with one.
 func formatSQL(ctx context.Context, src string, o Options) (string, *sqlLexed, error) {
@@ -39,6 +40,9 @@ func formatSQL(ctx context.Context, src string, o Options) (string, *sqlLexed, e
 	}
 	lx, err := lexSQL(ctx, src)
 	if err != nil {
+		return "", nil, err
+	}
+	if err := checkBackslash(src, lx.toks); err != nil {
 		return "", nil, err
 	}
 	if err := checkParens(src, lx.toks); err != nil {
@@ -193,6 +197,21 @@ func unterminated(m sqltext.Mode) string {
 	return "unterminated block comment"
 }
 
+// checkBackslash rejects a psql script that is more than SQL: a meta-command
+// (\connect data, a dump's \restrict) or the rows after COPY … FROM STDIN,
+// which end at a "\." line. psql reads both as written, so a re-cased word or
+// a tab turned into a space would change them, and the guard, which sees
+// tokens, would not notice. No SQL has a backslash outside a literal.
+func checkBackslash(src string, toks []sqlTok) error {
+	for _, t := range toks {
+		if t.isPunct("\\") {
+			line, col := kit.Position(src, t.pos)
+			return &SyntaxError{Lang: LangSQL.String(), Line: line, Col: col, Msg: "psql meta-commands and COPY data are not SQL"}
+		}
+	}
+	return nil
+}
+
 // checkParens rejects an unbalanced script: the layout indents by paren
 // depth, and a stray ")" or unclosed "(" has no right place to go. Brackets
 // are not checked: they never indent.
@@ -217,12 +236,20 @@ func checkParens(src string, toks []sqlTok) error {
 	return nil
 }
 
+// continued reports whether token i is a string constant on a later line than
+// the one right before it: the server reads the two as one constant, which it
+// does not when they share a line ('a' 'b' is a syntax error).
+func continued(toks []sqlTok, i int) bool {
+	return i > 0 && toks[i].nl > 0 && toks[i].kind == sqltext.KindString && toks[i-1].kind == sqltext.KindString
+}
+
 // sqlSameTokens is the SQL guard's comparison: in and out lexed, every
 // layout token compared by kind and spelling — a keyword case-insensitively,
 // so a re-cased keyword passes while a re-cased name does not, a "--"
 // comment without its trailing blanks (lexSQL trims them). Layout tokens
 // rather than the lexer's, so an operator split or merged ("<>" against
-// "< >") is a difference. It reports how many tokens agreed before the
+// "< >") is a difference, and so is a line break lost or gained between two
+// string constants (continued). It reports how many tokens agreed before the
 // first difference. a is in already lexed by lexSQL, or nil to lex it here.
 func sqlSameTokens(ctx context.Context, in string, a *sqlLexed, out string) (int, bool, error) {
 	if a == nil {
@@ -242,7 +269,7 @@ func sqlSameTokens(ctx context.Context, in string, a *sqlLexed, out string) (int
 				return n, false, err
 			}
 		}
-		if !sameTok(&a.toks[n], &b.toks[n]) {
+		if !sameTok(&a.toks[n], &b.toks[n]) || continued(a.toks, n) != continued(b.toks, n) {
 			return n, false, nil
 		}
 	}

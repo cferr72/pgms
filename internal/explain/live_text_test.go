@@ -71,6 +71,8 @@ var liveTextCases = []liveTextCase{
 	{"lock rows", "", "ANALYZE", `SELECT * FROM tt_cust WHERE id < 5 ORDER BY id FOR UPDATE`, 0},
 	{"estimated settings", "SET random_page_cost = 1.5", "SETTINGS, VERBOSE", `SELECT * FROM tt_part WHERE k = 7`, 0},
 	{"timing off", "", "ANALYZE, TIMING off, BUFFERS", `SELECT c.name, count(*) FROM tt_cust c JOIN tt_ord o ON o.cust = c.id GROUP BY c.name`, 0},
+	{"tablesample", "", "ANALYZE, VERBOSE", `SELECT * FROM tt_cust TABLESAMPLE bernoulli (10) REPEATABLE (1) WHERE region < 9
+	  UNION ALL SELECT * FROM tt_cust TABLESAMPLE system (50)`, 0},
 	{"subplans", "", "ANALYZE", `SELECT c.id, (SELECT max(amount) FROM tt_ord o WHERE o.cust = c.id) FROM tt_cust c
 	  WHERE c.region = (SELECT min(region) FROM tt_cust) AND EXISTS (SELECT 1 FROM tt_ord o2 WHERE o2.cust = c.id AND o2.amount > 990)`, 0},
 }

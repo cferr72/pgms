@@ -60,6 +60,7 @@ func TestParseCorpus(t *testing.T) {
 		for _, st := range plan.Statements {
 			var own time.Duration
 			var hit, temp int64
+			var cost float64
 			for i, n := range st.Nodes() {
 				if n.ID != i || n.Processes < 1 || len(n.Children) != len(n.Plans) ||
 					(n.Parent == nil) != (i == 0) || (n.Parent != nil && n.Depth != n.Parent.Depth+1) {
@@ -73,10 +74,14 @@ func TestParseCorpus(t *testing.T) {
 					t.Errorf("%s: %s: own cost %v, estimate factor %v", file, n.Label(), n.OwnCost(), n.EstimateFactor())
 				}
 				own += n.ExclusiveTime
+				cost += n.Cost(st.TotalCost())
 				hit += n.ExclusiveBuffers.SharedHit
 				temp += n.ExclusiveBuffers.TempWritten
 			}
 			root := st.Root
+			if cost > 1.000001 {
+				t.Errorf("%s: cost shares sum to %v", file, cost)
+			}
 			if own < root.InclusiveTime || own-root.InclusiveTime > root.InclusiveTime/50 {
 				t.Errorf("%s: own times sum to %v, the root took %v", file, own, root.InclusiveTime)
 			}

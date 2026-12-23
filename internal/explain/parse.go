@@ -82,8 +82,40 @@ func newStatement(qp *pgmo.QueryPlan) *Statement {
 	for _, n := range nodes {
 		n.deriveExclusive()
 	}
+	st.Root.spreadCost(st.Root.TotalCost)
 	st.deriveWarnings()
 	return st
+}
+
+// spreadCost sets the subtree's unspent costs, given what the statement
+// spends on n. EXPLAIN writes each node's cost as if it were read to the end,
+// but a parent that stops early costs less than that: a Limit of 1.93 over an
+// Index Scan of 3288.17. The share of a node's cost past its startup that its
+// parent pays for is the share its children's are paid for, as the planner
+// costs a Limit; a child used up by then (a Sort's input) is paid for in
+// full. Children that still cost more than their parent (a Merge Join that
+// ends with its shorter side, a Parallel Append) are scaled down to it.
+func (n *Node) spreadCost(run float64) {
+	n.unspent = n.TotalCost - run
+	part := 1.0
+	if run < n.TotalCost && n.TotalCost > n.StartupCost {
+		part = max(run-n.StartupCost, 0) / (n.TotalCost - n.StartupCost)
+	}
+	var sum float64
+	costs := make([]float64, len(n.Children))
+	for i, c := range n.Children {
+		costs[i] = c.TotalCost
+		if part < 1 && c.TotalCost > n.StartupCost {
+			costs[i] = c.StartupCost + part*(c.TotalCost-c.StartupCost)
+		}
+		sum += costs[i]
+	}
+	for i, c := range n.Children {
+		if sum > run {
+			costs[i] *= run / sum
+		}
+		c.spreadCost(costs[i])
+	}
 }
 
 // firstInput is the Gather's input: its first child that is not an
