@@ -73,8 +73,8 @@ TLSv1.3. Left for the author to update (that file is preserved as is).
 Code copied from gossms (`PLAN.md` P7.2.4) drifts from its source. The
 upstream check (`CLAUDE.md` § Upstream baseline) is how it is caught.
 
-As of 2026-12-23 the baselines are gossms `034000e`, gosmo `10f98a7`, tuikit
-`6314638` and gotuipic `f552036`. What was left unported from the reviewed
+As of 2026-12-23 the baselines are gossms `bb5e423`, gosmo `e4651f1`, tuikit
+`7118a28` and gotuipic `f552036`. What was left unported from the reviewed
 ranges is under its feature's section below (§ P8.4c).
 
 ## P7.2.4 leftovers: what the copied code waits for
@@ -946,14 +946,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   file names are `gossms.*`. The workflow never touches it; the author adds
   a pgms install section (`apt-get install pgms`, same key and source line —
   one source line serves both packages).
-- **gossms's `apt` job omits `dpkg-scanpackages --multiversion`** (gossms
-  bug, at the baseline and on `origin/main`): its comment says the index
-  lists every version, but it keeps only the newest per package — the live
-  index lists gossms 1.0.2 alone though the pool holds 15 versions. pgms's
-  job passes `--multiversion`, so a pgms release republishes every gossms
-  version; the next gossms release drops older versions again, of both
-  packages (`apt-get install pgms=<old>` breaks until pgms's next release).
-  Not ported as-is; report to gossms.
 - **Concurrent pushes to radix29/apt**: gossms and pgms both push there; if
   both release at once the second push is rejected (non-fast-forward) and
   its `apt` job fails — re-run it.
@@ -974,5 +966,3 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   needs a `_windows.go` file, which the existing comment rules out. Hiding
   the menu item has not been seen in a real MSIX install (no Store package
   yet).
-- **gossms has no install-channel check**: report to gossms (its Homebrew
-  and APT users are sent to the GitHub download).
