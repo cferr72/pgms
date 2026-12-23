@@ -244,7 +244,7 @@
     },
     {
       "name": "db",
-      "summary": "List databases, show one database's properties, its space by kind and its largest tables"
+      "summary": "List, create, change and drop databases; a database's properties, space and largest tables"
     },
     {
       "name": "object",
@@ -2407,6 +2407,681 @@
         "pgms db table-sizes -p dev appdb",
         "pgms db table-sizes -p dev appdb --top 10 --sort-by rows",
         "pgms db table-sizes -p dev appdb --schema sales --top 0 --unit kb -o json"
+      ]
+    },
+    {
+      "path": "db set",
+      "summary": "Change a database's owner, tablespace, connection settings, template flag or parameter defaults",
+      "description": "ALTER DATABASE, one statement per --option, --parameter and --reset: the options first, then the parameters, then the resets, each in the order given. Needs --allow admin, and ownership of the database or a superuser (without: exit 9). --option KEY=VALUE, the key in any case: OWNER a role, TABLESPACE a tablespace (both names exact), ALLOW_CONNECTIONS and IS_TEMPLATE ON or OFF, CONNECTION_LIMIT -1 (none) or more. --parameter NAME=VALUE stores the default every session of the database starts with (ALTER DATABASE … SET), a list parameter's elements comma-separated; --reset NAME removes one. A parameter the server does not know is exit 8 (an extension's dotted name is let through), one a database cannot set exit 11. The connection's own database takes neither TABLESPACE nor ALLOW_CONNECTIONS=OFF (exit 2: add -d postgres). All of this is checked before anything is sent. The statements are not one transaction: the first the server refuses stops the run, the ones before it stay, and the change set shows them (exit 5). TABLESPACE copies the database's files and is refused while other sessions are in it; --timeout bounds the run (exit 6). --dry-run prints the statements and a planned_change set (option, current, new); otherwise the change set holds before, requested and after, read from pg_database and pg_db_role_setting.",
+      "operationClass": "admin",
+      "arguments": [
+        {
+          "name": "name",
+          "help": "Database name, exactly as stored",
+          "format": null,
+          "required": true,
+          "repeat": false
+        }
+      ],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--allow",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "read",
+            "write",
+            "ddl",
+            "admin"
+          ],
+          "default": "read",
+          "negation": null,
+          "env": null,
+          "help": "Highest operation class the command may reach; the profile's ceiling (max_allow) caps it"
+        },
+        {
+          "name": "--dry-run",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-dry-run",
+          "env": null,
+          "help": "Read what the change needs and print the SQL it would run, without running it"
+        },
+        {
+          "name": "--option",
+          "short": null,
+          "type": "repeat",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "KEY=VALUE, such as CONNECTION_LIMIT=20; repeat for more"
+        },
+        {
+          "name": "--parameter",
+          "short": null,
+          "type": "repeat",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "NAME=VALUE, such as work_mem=64MB; repeat for more"
+        },
+        {
+          "name": "--reset",
+          "short": null,
+          "type": "repeat",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "A parameter whose stored default is removed; repeat for more"
+        },
+        {
+          "name": "--timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 60,
+          "negation": null,
+          "env": null,
+          "help": "Seconds the changes may take in all; 0 is no limit"
+        }
+      ],
+      "examples": [
+        "pgms db set appdb --option CONNECTION_LIMIT=50 -p dev --allow admin --dry-run",
+        "pgms db set appdb --option OWNER=app -p dev --allow admin",
+        "pgms db set appdb --parameter work_mem=64MB --parameter search_path=app,public -p dev --allow admin",
+        "pgms db set appdb --reset work_mem -p dev --allow admin"
+      ]
+    },
+    {
+      "path": "db create",
+      "summary": "Create a database",
+      "description": "CREATE DATABASE, as the New Database dialog sends it. Needs --allow admin, and CREATEDB or a superuser (without: exit 9). An option not given is left to the server: the connected role as owner, template1 copied, with its encoding, locale and tablespace. A locale or encoding other than the template's needs --template template0. --icu-rules needs PostgreSQL 16, --builtin-locale and --locale-provider builtin 17 (older: exit 11). A name already on the server, or over 63 bytes, is exit 2 and a template that is not there exit 8, before anything runs. --dry-run prints the statement and what the database would be, from the template read; otherwise the record is the database read back.",
+      "operationClass": "admin",
+      "arguments": [
+        {
+          "name": "name",
+          "help": "Database name, taken exactly as given",
+          "format": null,
+          "required": true,
+          "repeat": false
+        }
+      ],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--allow",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "read",
+            "write",
+            "ddl",
+            "admin"
+          ],
+          "default": "read",
+          "negation": null,
+          "env": null,
+          "help": "Highest operation class the command may reach; the profile's ceiling (max_allow) caps it"
+        },
+        {
+          "name": "--dry-run",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-dry-run",
+          "env": null,
+          "help": "Read what the change needs and print the SQL it would run, without running it"
+        },
+        {
+          "name": "--owner",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Owning role; default the connected one"
+        },
+        {
+          "name": "--template",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Database to copy; default template1"
+        },
+        {
+          "name": "--tablespace",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Default tablespace; default the template's"
+        },
+        {
+          "name": "--encoding",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Encoding, such as UTF8; default the template's"
+        },
+        {
+          "name": "--locale-provider",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "libc",
+            "icu",
+            "builtin"
+          ],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Locale provider; default the template's"
+        },
+        {
+          "name": "--locale",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Locale: LC_COLLATE and LC_CTYPE, and the provider's own"
+        },
+        {
+          "name": "--lc-collate",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "LC_COLLATE"
+        },
+        {
+          "name": "--lc-ctype",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "LC_CTYPE"
+        },
+        {
+          "name": "--icu-locale",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "ICU locale"
+        },
+        {
+          "name": "--icu-rules",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "ICU tailoring rules (16+)"
+        },
+        {
+          "name": "--builtin-locale",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Builtin provider's locale (17+)"
+        },
+        {
+          "name": "--connection-limit",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Most concurrent connections, -1 for no limit"
+        }
+      ],
+      "examples": [
+        "pgms db create scratch -p dev --allow admin --dry-run",
+        "pgms db create scratch --owner app --template template0 --locale C -p dev --allow admin"
+      ]
+    },
+    {
+      "path": "db drop",
+      "summary": "Drop a database, its files deleted",
+      "description": "DROP DATABASE. Needs --allow admin, --confirm with the database's name exactly as given (exit 7 without, before connecting), and ownership of the database or a superuser (without: exit 9). A template database is refused with exit 7 (db set --option IS_TEMPLATE=OFF first) and the connection's own database with exit 2 (connect elsewhere: -d postgres), before anything is sent. A database with other sessions is exit 7; --close-connections adds WITH (FORCE), which terminates them, rolling back their work, and does not get past a prepared transaction, an active replication slot or a subscription. The record is the database as it stands before the drop. --dry-run prints the statement; otherwise dropped says whether pg_database still holds the name afterwards.",
+      "operationClass": "admin",
+      "arguments": [
+        {
+          "name": "name",
+          "help": "Database name, taken exactly as given",
+          "format": null,
+          "required": true,
+          "repeat": false
+        }
+      ],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--allow",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "read",
+            "write",
+            "ddl",
+            "admin"
+          ],
+          "default": "read",
+          "negation": null,
+          "env": null,
+          "help": "Highest operation class the command may reach; the profile's ceiling (max_allow) caps it"
+        },
+        {
+          "name": "--dry-run",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-dry-run",
+          "env": null,
+          "help": "Read what the change needs and print the SQL it would run, without running it"
+        },
+        {
+          "name": "--confirm",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "The database's name again, exactly as given: accepts the drop"
+        },
+        {
+          "name": "--close-connections",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-close-connections",
+          "env": null,
+          "help": "Terminate the database's sessions (WITH (FORCE)) instead of failing while it is in use"
+        }
+      ],
+      "examples": [
+        "pgms db drop scratch --confirm scratch -p dev --allow admin --dry-run",
+        "pgms db drop scratch --confirm scratch --close-connections -p dev --allow admin"
       ]
     },
     {

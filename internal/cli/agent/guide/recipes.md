@@ -140,6 +140,17 @@ tables, `rows` being the planner's estimate, not a count. Sizes are in MB;
 `--unit kb` gives integers. A database the role cannot connect to is a
 warning under `--all`, and exit 9 (no CONNECT) or 8 (closed) when named.
 
+### Create, change or drop a database
+
+```bash
+pgms db create -p dev scratch --allow admin --dry-run
+pgms db set -p dev scratch --option OWNER=app --parameter work_mem=64MB --allow admin
+pgms db drop -p dev scratch --confirm scratch --allow admin
+```
+
+Only with the user's approval, `--dry-run` first. `db drop` cannot be
+undone; `--close-connections` also ends other sessions' work.
+
 ### Check what a role may do
 
 ```bash

@@ -2282,3 +2282,19 @@ W15 (`docs/cli.md` § Data).
 - **A `.jsonl` `null` is SQL NULL** in a json column too: the export writes
   both alike.
 - **No `missing_permissions` row**: the need is on the one table named.
+
+## Command line: db set, create and drop (2026-12-23)
+
+W15 (`docs/cli.md` § Databases).
+
+- **`db set` takes what Database Properties writes**: five `--option` keys,
+  and `--parameter`/`--reset` for ALTER DATABASE … SET, PostgreSQL's
+  counterpart of gossms's scoped configurations. No rename (the dialogs'
+  own action).
+- **No `--rollback-immediate`, so no `--confirm`**: ALTER DATABASE ends no
+  sessions, and each change is undone by another.
+- **`db drop --close-connections` is `WITH (FORCE)`**; a template is refused
+  rather than cleared, and there is no last-backup warning (the server
+  records none; pgMS's history is per TUI connection).
+- **`db create` takes New Database's options** bar strategy, ALLOW_CONNECTIONS
+  and IS_TEMPLATE (`db set` has the last two).

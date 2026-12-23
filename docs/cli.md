@@ -657,6 +657,8 @@ second Ctrl+C kills the process.
 | `server config list` / `server config get <name>...` | read | § Server |
 | `db list` / `db info <name>` | read | § Databases |
 | `db space <name>\|--all` / `db table-sizes <name>` | read | § Databases |
+| `db set <name>` / `db create <name>` | admin | § Databases |
+| `db drop <name> --confirm <name>` | admin | § Databases |
 | `object list` / `object search <text>` | read | § Objects |
 | `object describe <object>` / `object definition <object>` | read | § Objects |
 | `object dependencies <object>` / `object indexes <object>` / `object stats <object>` | read | § Objects |
@@ -856,6 +858,36 @@ the server on each call.
   (exit `9`) without CONNECT, `NOT_FOUND` (exit `8`) for one closed by
   `ALLOW_CONNECTIONS false` or left invalid (gossms's not-`ONLINE`).
   `db info` stands with those fields NULL and a warning.
+- **`db set <name>`** (§ Writing commands), one `ALTER DATABASE` per
+  `--option`, `--parameter` and `--reset`, in that order. `--option
+  KEY=VALUE`: `OWNER`, `TABLESPACE` (exact names), `ALLOW_CONNECTIONS`,
+  `IS_TEMPLATE` (`ON|OFF`), `CONNECTION_LIMIT` (`-1` or more).
+  `--parameter NAME=VALUE` and `--reset NAME` are the stored per-database
+  defaults; a list value is comma-separated. Checked before the first
+  statement: an unknown parameter is exit `8` (a dotted, extension name is
+  let through), one with context internal, postmaster or sighup exit `11`,
+  `TABLESPACE` or `ALLOW_CONNECTIONS=OFF` on the connection's own database
+  exit `2`. Not one transaction: a refused statement leaves the earlier
+  ones (exit `5`), and a database in use is `BLOCKED`. `--timeout` (default
+  60, `0` none). Sets `planned_change` (`option`, `current`, `new`; dry
+  run) or `change` (`option`, `before`, `requested`, `after`); NULL is a
+  parameter not stored.
+- **`db create <name>`**: `--owner`, `--template`, `--tablespace`,
+  `--encoding`, `--locale-provider libc|icu|builtin`, `--locale`,
+  `--lc-collate`, `--lc-ctype`, `--icu-locale`, `--icu-rules` (16+),
+  `--builtin-locale` (17+), `--connection-limit`; one not given is the
+  server's default. A name taken or over 63 bytes is exit `2`, a missing
+  template exit `8`. Record: `name`, `owner`, `encoding`, `localeProvider`,
+  `collate`, `ctype`, `locale`, `tablespace`, `connectionLimit`, `dryRun` —
+  read back, or on `--dry-run` worked out from the template, with `sql`.
+  Needs CREATEDB.
+- **`db drop <name> --confirm <name>`**: a template database is `BLOCKED`,
+  the connection's own exit `2`, and one in use `BLOCKED` unless
+  `--close-connections` (`WITH (FORCE)`). Record, read before the drop:
+  `name`, `oid`, `owner`, `tablespace`, `sizeMb`, `invalid`,
+  `closeConnections`, `dryRun` (and `sql`), then `dropped`. gossms's
+  snapshot, availability-group and last-backup checks have no counterpart
+  (PostgreSQL records no backups).
 - Not ported: gossms's `db files` (PostgreSQL keeps a directory per
   tablespace, not files a database lists) and `db log-usage` (the WAL is
   the cluster's, not a database's).
@@ -1750,7 +1782,7 @@ against `query run`, whose class is its script's:
   profile's ceiling it is `BLOCKED`, exit 7, before connecting, the record
   naming `detectedClass` and `allowedClass`. `--dry-run` is refused alike.
 - **`--confirm <target>`**, where no opposite command undoes the change
-  (`monitor kill`, `data import --truncate-first`): the target exactly as given, checked before `--allow`;
+  (`monitor kill`, `db drop`, `data import --truncate-first`): the target exactly as given, checked before `--allow`;
   missing or different is exit 7.
 - **`--dry-run`** connects and reads what the change needs, then prints the
   SQL pgmo would send as the `sql` section (pgmo `WithScript`: the same code

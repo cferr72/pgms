@@ -284,7 +284,16 @@ var permissionNeeds = []permissionNeed{
 		effect: "PERMISSION_DENIED: the role may grant and revoke no role. Holding it for one role is not holding " +
 			"it for another",
 	},
+	{
+		permission: "CREATEDB (role attribute)",
+		held:       createsDatabases,
+		commands:   []string{"db create"},
+		effect:     "PERMISSION_DENIED: the role may create no database",
+	},
 }
+
+// createsDatabases reports whether the role may CREATE DATABASE.
+func createsDatabases(caps *pgmo.Capabilities) bool { return caps.IsSuperuser() || caps.CreateDB }
 
 // administersRoles reports whether the role may change some role's members:
 // a superuser, CREATEROLE (from 16 it still administers the roles it

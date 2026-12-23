@@ -22,14 +22,13 @@ const optIncludeTemplates = "include-templates"
 // --state and --include-system have no PostgreSQL meaning (a database has
 // no state; template databases are what it leaves out instead), db files
 // (PostgreSQL has a directory per tablespace, not files a database lists)
-// and db log-usage (the WAL is the cluster's) are not ported; db set, db
-// create/drop and the scoped configurations are the writing groups' later
-// work (docs/open-threads.md W15).
+// and db log-usage (the WAL is the cluster's) are not ported, nor the
+// scoped configurations (db set --parameter is what PostgreSQL has of them).
 func DBCommands(d Deps) []*spec.Command {
-	return []*spec.Command{
+	return append([]*spec.Command{
 		{
 			Path:    []string{"db"},
-			Summary: "List databases, show one database's properties, its space by kind and its largest tables",
+			Summary: "List, create, change and drop databases; a database's properties, space and largest tables",
 			Class:   spec.ClassRead,
 		},
 		{
@@ -75,7 +74,8 @@ func DBCommands(d Deps) []*spec.Command {
 		},
 		dbSpaceCommand(d),
 		dbTableSizesCommand(d),
-	}
+		dbSetCommand(d),
+	}, dbCreateCommands(d)...)
 }
 
 // readAllStats is the predefined role that lets a role read the size of a
