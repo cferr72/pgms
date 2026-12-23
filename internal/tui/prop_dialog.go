@@ -100,7 +100,7 @@ type PropDialog struct {
 	// detailNode is the node the Details pane was showing when the dialog opened:
 	// the object it edits, or the folder listing it. A saved change stales that
 	// node's cached view (staleDetails). Nil when the pane showed nothing.
-	detailNode *explorerNode
+	detailNode   *explorerNode
 	detailTarget *explorerNode
 
 	ctx    context.Context
