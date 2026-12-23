@@ -903,13 +903,14 @@ P9.7.
   it has one); reopening one is File > Open, as in goSSMS. No automatic
   restore at the next start.
 
-## Session settings: a toolbar row, set_config, psql's AUTOCOMMIT off (2026-12-10)
+## Session settings: in the connection bar, set_config, psql's AUTOCOMMIT off (2026-12-10)
 
 P9.8.
 
-- **A toolbar row of its own** under the connection bar, a `ToolRow` as
-  gossms's Plan Compare pickers are: Database ▾, search_path, Timeout,
-  Autocommit, each a value on its cell; the Query menu reaches each cell
+- **In the connection bar** (the author, 2026-12-23; until then a toolbar
+  row of its own under it): the database is the header's action, as in gossms
+  `b95c04e`; the transaction state, search_path, Timeout and Autocommit are at
+  its right, each a value on its cell. The Query menu reaches each control
   through the same gate, for the keyboard. The app's icon Toolbar holds no
   values.
 - **The database picker is a new connection**: PostgreSQL has no USE.
@@ -926,7 +927,7 @@ P9.8.
   ROLLBACK would undo the shown setting. A value set there is pinned and set
   again on the tab's next session (Reconnect, a database change), as SSMS
   re-issues a window's query options.
-- **What the toolbar shows is read, not remembered**: `current_setting`
+- **What the bar shows is read, not remembered**: `current_setting`
   for both and `current_schemas(true)` after every run (a script's own SET
   shows) and after a close/reconnect prompt's COMMIT or ROLLBACK — except
   in a failed transaction, which answers only ROLLBACK; the last reading

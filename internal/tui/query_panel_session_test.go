@@ -11,6 +11,7 @@ import (
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/query"
 	"github.com/radix29/tuikit/controls"
+	"github.com/radix29/tuikit/core"
 )
 
 func TestEntraProfileLabelsAndDatabasePicker(t *testing.T) {
@@ -41,27 +42,55 @@ func TestEntraProfileLabelsAndDatabasePicker(t *testing.T) {
 	}
 }
 
-// The toolbar sits on the row under the connection bar, and the editor
-// starts under it.
-func TestSessionToolbarLayout(t *testing.T) {
-	_, qp := newQueryApp(t)
-	if qp.toolRect.Y != qp.frame.Bounds().Y+1 || qp.toolRect.H != 1 {
-		t.Fatalf("toolbar rect %+v under panel %+v", qp.toolRect, qp.frame.Bounds())
+// clickApp presses and releases Button1 at (x, y) through the app.
+func clickApp(a *App, x, y int) {
+	a.handleEvent(tcell.NewEventMouse(x, y, tcell.Button1, tcell.ModNone))
+	a.handleEvent(tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone))
+}
+
+// The database, the transaction state and the session cells share the title
+// row without overlapping, whatever the width, and the editor starts under
+// it. The state outlasts the cells, which fold behind More.
+func TestSessionControlsShareTheHeaderRow(t *testing.T) {
+	a, qp := newQueryApp(t)
+	fakeSession(qp, query.TxFailed)
+	qp.settings = query.Settings{SearchPath: `"$user", public`, StatementTimeout: "0"}
+	folded, whole, shortened := false, false, false
+	for w := 160; w >= 0; w-- {
+		qp.SetBounds(2, 3, w, 12)
+		qp.Draw(a.screen)
+		if r := qp.editor.Bounds(); r.Y != 4 || r.H != 11 {
+			t.Fatalf("width %d: editor %+v, want it from row 4", w, r)
+		}
+		action := qp.connectionHeader.ActionRect()
+		prev := action.Right()
+		if r := qp.toolRect; r.W > 0 {
+			strip := qp.connectionHeader.RightContent.(*sessionStrip)
+			if strip.rect.X <= prev || r.X <= strip.rect.X+core.DisplayWidth(strip.state) || r.Right() > 2+w {
+				t.Fatalf("width %d: cells %+v overlap the state %+v %q or the action %+v", w, r, strip.rect, strip.state, action)
+			}
+			folded = folded || !qp.sessionTools.More.Rect.IsZero()
+			whole = whole || len(qp.sessionTools.Hidden) == 0
+			shortened = shortened || strip.state == qp.tx.String()
+		}
+		if w >= 60 && !strings.Contains(screenOf(a).Row(3), "in failed transaction") {
+			t.Fatalf("width %d: row %q lost the transaction state", w, screenOf(a).Row(3))
+		}
 	}
-	if r := qp.editor.Bounds(); r.Y != qp.frame.Bounds().Y+2 {
-		t.Errorf("editor at row %d, want %d", r.Y, qp.frame.Bounds().Y+2)
-	}
-	if r := qp.sessionTools.Cells[sessToolDatabase].Rect; r.W == 0 {
-		t.Error("the Database cell was not placed")
+	if !folded || !whole || !shortened {
+		t.Errorf("cells folded behind More: %v, all shown: %v, state shortened for them: %v; want each at some width", folded, whole, shortened)
 	}
 }
 
-// The labels carry the session's values; the gate withholds what needs an
+// The cells carry the session's values; the gate withholds what needs an
 // idle session, and the two settings inside a transaction block, saying
 // why. Autocommit is the window's own and never withheld.
-func TestSessionToolbarGate(t *testing.T) {
+func TestSessionToolGate(t *testing.T) {
 	_, qp := newQueryApp(t)
-	for _, i := range []int{sessToolDatabase, sessToolSearchPath, sessToolTimeout} {
+	if !strings.Contains(qp.databaseReason(), "Not connected") {
+		t.Errorf("unconnected database: %q", qp.databaseReason())
+	}
+	for _, i := range []int{sessToolSearchPath, sessToolTimeout} {
 		if !qp.sessionToolDisabled(i) || !strings.Contains(qp.sessionToolReason(i), "Not connected") {
 			t.Errorf("unconnected cell %d: %q", i, qp.sessionToolReason(i))
 		}
@@ -74,7 +103,7 @@ func TestSessionToolbarGate(t *testing.T) {
 	qp.settings = query.Settings{SearchPath: `"$user", public`, StatementTimeout: "0"}
 	qp.refreshSessionLabels()
 	c := qp.sessionTools.Cells
-	for i, want := range []string{"Database: app ▾", `search_path: "$user", public`, "Timeout: none", "Autocommit: On"} {
+	for i, want := range []string{`search_path: "$user", public`, "Timeout: none", "Autocommit: On"} {
 		if c[i].Label != want {
 			t.Errorf("cell %d = %q, want %q", i, c[i].Label, want)
 		}
@@ -84,7 +113,7 @@ func TestSessionToolbarGate(t *testing.T) {
 	}
 
 	qp.tx = query.TxActive
-	if qp.sessionToolDisabled(sessToolDatabase) {
+	if qp.databaseReason() != "" {
 		t.Error("the database picker is withheld in a transaction (it asks to commit instead)")
 	}
 	for _, i := range []int{sessToolSearchPath, sessToolTimeout} {
@@ -94,25 +123,46 @@ func TestSessionToolbarGate(t *testing.T) {
 	}
 	qp.tx = query.TxIdle
 	qp.executing = true
-	if !qp.sessionToolDisabled(sessToolDatabase) {
+	if qp.databaseReason() == "" {
 		t.Error("the picker is live while a query executes")
 	}
 }
 
-// A click on Autocommit flips it; the next run is sent with it off.
-func TestSessionToolbarAutocommitClick(t *testing.T) {
+// A click on the header's database runs the picker, and while a query runs
+// says why it cannot.
+func TestHeaderDatabaseClick(t *testing.T) {
 	a, qp := newQueryApp(t)
-	a.layoutAll()
-	r := qp.sessionTools.Cells[sessToolAutocommit].Rect
-	if r.W == 0 {
-		t.Fatal("Autocommit cell not placed")
+	fakeSession(qp, query.TxIdle)
+	ran := 0
+	qp.connectionHeader.OnAction = func() { ran++ }
+	a.draw()
+	r := qp.connectionHeader.ActionRect()
+	clickApp(a, r.X, r.Y)
+	if ran != 1 {
+		t.Fatalf("the click ran the picker %d times, want once", ran)
 	}
-	a.handleEvent(tcell.NewEventMouse(r.X+1, r.Y, tcell.Button1, tcell.ModNone))
-	a.handleEvent(tcell.NewEventMouse(r.X+1, r.Y, tcell.ButtonNone, tcell.ModNone))
+	qp.executing = true
+	defer func() { qp.executing = false }()
+	a.draw()
+	clickApp(a, r.X, r.Y)
+	if ran != 1 || a.statusText != qp.databaseReason() {
+		t.Errorf("a click while executing: ran %d, status %q, want the reason", ran, a.statusText)
+	}
+}
+
+// A click on Autocommit flips it; the next run is sent with it off.
+func TestSessionAutocommitClick(t *testing.T) {
+	a, qp := newQueryApp(t)
+	a.draw()
+	r := qp.sessionTools.Cells[sessToolAutocommit].Rect
+	if r.W == 0 || r.Y != qp.frame.Bounds().Y {
+		t.Fatalf("Autocommit cell at %+v, want it on the title row", r)
+	}
+	clickApp(a, r.X+1, r.Y)
 	if !qp.manualCommit {
 		t.Fatal("the click did not turn Autocommit off")
 	}
-	qp.refreshSessionLabels()
+	a.draw()
 	if got := qp.sessionTools.Cells[sessToolAutocommit].Label; got != "Autocommit: Off" {
 		t.Errorf("label %q", got)
 	}

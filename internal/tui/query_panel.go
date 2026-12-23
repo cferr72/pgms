@@ -44,12 +44,15 @@ const (
 // QueryPanel holds a SQL editor and its results, on a session of its own.
 // It implements layout.Panel.
 type QueryPanel struct {
-	// frame draws the connection bar above the body (queryPanelBody).
-	frame    *layout.TitleFrame
-	title    string
-	editor   *editor.Editor
-	results  *controls.DataGrid
-	messages *editor.Editor // read-only; backs the Messages tab
+	// frame draws connectionHeader above the body (queryPanelBody).
+	frame *layout.TitleFrame
+	// connectionHeader is the connection bar: the server and user, the
+	// database as the picker's action, and sessionStrip at its right.
+	connectionHeader *controls.HeaderBar
+	title            string
+	editor           *editor.Editor
+	results          *controls.DataGrid
+	messages         *editor.Editor // read-only; backs the Messages tab
 	// resultsText is read-only and backs a result set's tab under Results To
 	// Text (textTabActive).
 	resultsText *editor.Editor
@@ -81,21 +84,21 @@ type QueryPanel struct {
 	session *query.Session
 	// database is the session's current_database(). Fixed by the
 	// connection: PostgreSQL has no USE (docs/ui-rules.md), so the
-	// toolbar's picker opens a new one (changeDatabase).
+	// header's picker opens a new one (changeDatabase).
 	database string
 	// pid is the session's backend process id, shown in the connection bar.
 	pid uint32
 	// settings is the session's search_path, statement_timeout and
-	// current_schemas as last read (after every run), shown on the session
-	// toolbar; pins are the settings chosen there, set again on the tab's
+	// current_schemas as last read (after every run), shown in the
+	// connection bar; pins are the settings chosen there, set again on the tab's
 	// next session (query_panel_session.go).
 	settings query.Settings
 	pins     []sessionPin
-	// manualCommit is the toolbar's Autocommit off: each run opens a
+	// manualCommit is the session tools' Autocommit off: each run opens a
 	// transaction block as psql's AUTOCOMMIT off does.
 	manualCommit bool
-	// sessionTools is the session settings toolbar, on row toolRect under
-	// the connection bar.
+	// sessionTools is the session settings' cells in the connection bar, on
+	// toolRect, where sessionStrip last placed them.
 	sessionTools controls.ToolRow
 	toolRect     core.Rect
 	// tx is the session's transaction state after its last statement,
@@ -208,7 +211,7 @@ type queryDragZone int
 
 const (
 	qZoneSplitter queryDragZone = iota
-	qZoneTools
+	qZoneHeader
 	qZoneEditor
 	qZoneResults
 	qZoneUnclaimed
@@ -235,6 +238,9 @@ func NewQueryPanel(app *App, title string) *QueryPanel {
 	p.splitter.SetInner(true)
 	p.frame = layout.NewTitleFrame(queryPanelBody{p})
 	p.buildSessionTools()
+	p.connectionHeader = &controls.HeaderBar{Title: true, ActionAfterLeft: true,
+		OnAction: p.openDatabasePicker, RightContent: &sessionStrip{p: p}}
+	p.frame.SetHeader(p.connectionHeader)
 	p.editor.SetIndentWidth(app.cfg.IndentWidth)
 	p.editor.SetIndentRule(sqledit.IndentRule)
 	sqledit.Configure(p.editor)
@@ -345,27 +351,17 @@ func docEquals(doc *editor.Document, s string) bool {
 // results.
 func (p *QueryPanel) SetBounds(x, y, w, h int) { p.frame.SetBounds(x, y, w, h) }
 
-// queryPanelBody is the panel below its connection bar: the session toolbar,
-// then the editor and, once shown, the splitter and results.
+// queryPanelBody is the panel below its connection bar: the editor and, once
+// shown, the splitter and results.
 type queryPanelBody struct{ p *QueryPanel }
 
 func (b queryPanelBody) SetBounds(x, y, w, h int) {
-	p := b.p
-	rows := min(h, 1)
-	p.toolRect = core.Rect{X: x, Y: y, W: w, H: rows}
-	p.splitter.SetBounds(x, y+rows, w, h-rows)
-	p.layoutChildren()
-	p.layoutSessionTools()
+	b.p.splitter.SetBounds(x, y, w, h)
+	b.p.layoutChildren()
 }
 
 func (b queryPanelBody) Draw(s tcell.Screen)        { b.p.drawBody(s) }
 func (b queryPanelBody) DrawOverlay(s tcell.Screen) { b.p.drawBodyOverlay(s) }
-
-// layoutSessionTools places the toolbar's cells for their current labels.
-func (p *QueryPanel) layoutSessionTools() {
-	p.refreshSessionLabels()
-	p.sessionTools.Layout(p.toolRect, "")
-}
 
 func (p *QueryPanel) layoutChildren() {
 	if !p.resultsShown {

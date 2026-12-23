@@ -73,8 +73,22 @@ func (p *QueryPanel) OverlayActive() bool {
 	return p.resultsShown && p.tabs.OverlayActive() || p.editor.OverlayActive()
 }
 
-// HandleMouse routes mouse events to the splitter, the result tabs, the
-// editor or the results area.
+// pressHeader gives a fresh Button1 press to the connection bar: the database
+// action, else the session cells. HeaderBar swallows a press on a greyed
+// action, so why it is withheld is said here.
+func (p *QueryPanel) pressHeader(ev *tcell.EventMouse) bool {
+	if p.frame.HandleHeaderMouse(ev, true) {
+		if p.connectionHeader.ActionDisabled {
+			p.app.setStatus(p.databaseReason())
+		}
+		return true
+	}
+	mx, my := ev.Position()
+	return p.sessionTools.Press(p.toolRect, mx, my, p.app.contextMenu, p.frame.Bounds())
+}
+
+// HandleMouse routes mouse events to the connection bar, the splitter, the
+// result tabs, the editor or the results area.
 func (p *QueryPanel) HandleMouse(ev *tcell.EventMouse) bool {
 	// A release goes to every latch owner wherever it lands, so a drag that
 	// left its widget still ends; the group passes it to its active page
@@ -129,9 +143,9 @@ func (p *QueryPanel) HandleMouse(ev *tcell.EventMouse) bool {
 		p.dragZone.Arm(ev, qZoneSplitter)
 		return true
 	}
-	// The toolbar acts on the press; qZoneTools swallows the drag.
-	if ev.Buttons() == tcell.Button1 && p.sessionTools.Press(p.toolRect, mx, my, p.app.contextMenu, p.frame.Bounds()) {
-		p.dragZone.Arm(ev, qZoneTools)
+	// The connection bar acts on the press; qZoneHeader swallows the drag.
+	if ev.Buttons() == tcell.Button1 && p.pressHeader(ev) {
+		p.dragZone.Arm(ev, qZoneHeader)
 		return true
 	}
 	// A left or right click decides which sub-region has the keyboard.

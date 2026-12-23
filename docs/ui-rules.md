@@ -35,8 +35,18 @@ Added as code lands.
 - **A query tab's database is fixed by its connection.** Changing it
   reconnects the tab; the status bar shows the database from the session
   (`current_database()`), never from what the picker last asked for.
-- **Transaction state is shown, not guessed**: the status bar reads it from
+- **Transaction state is shown, not guessed**: the connection bar reads it from
   pgconn's `TxStatus` after each statement (`I`, `T`, `E`).
+- **A query tab's connection bar is one persistent `controls.HeaderBar`**
+  (gossms `b95c04e`): the database is its action, `sessionStrip` its
+  `RightContent` (the transaction state, then the session cells). Give it
+  presses through `pressHeader`, which also says why a greyed database is
+  withheld. The strip measures itself: when the row is short the cells fold
+  behind More before the state shortens to `TxStatus`' own words, and the
+  Query menu has every control. Its cells are drawn `DrawOnGround`, not as
+  toolbar chips: a selected chip has the active title's ground in Dark. Tests:
+  `TestQueryConnectionHeader`, `TestSessionControlsShareTheHeaderRow`,
+  `TestHeaderDatabaseClick`.
 
 ### Keys and the event loop
 

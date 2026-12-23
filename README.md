@@ -35,7 +35,7 @@ installer, client libraries or separate drivers.
   New, Rename, Move to Schema and Delete on every family that has them
   (CASCADE only when ticked), each gated on what the connected role may do.
 - **Query editor** with PostgreSQL highlighting (function, procedure and `DO` bodies included),
-  completion that follows `search_path`, a session toolbar (database,
+  completion that follows `search_path`, session controls in the title row (database,
   `search_path`, `statement_timeout`, Autocommit off; the active tab's
   database drawn bold in Object Explorer, Use Database on a database node
   to move it there), Format Document,
