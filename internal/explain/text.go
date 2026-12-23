@@ -180,6 +180,7 @@ var (
 	memoizeKeys    = []string{"Cache Hits", "Cache Misses", "Cache Evictions", "Cache Overflows", "Peak Memory Usage"}
 	heapBlockKeys  = []string{"Exact Heap Blocks", "Lossy Heap Blocks"}
 	storageKeys    = []string{"Storage", "Maximum Storage"}
+	samplingKeys   = []string{"Sampling Method", "Sampling Parameters", "Repeatable Seed"}
 	mergeTupleKeys = []string{"Tuples Inserted", "Tuples Updated", "Tuples Deleted", "Tuples Skipped"}
 )
 
@@ -248,6 +249,8 @@ func (w *textWriter) nodeProps(n *Node, props pgmo.PlanProperties, indent int) {
 					w.line(indent, "Tuples:"+s)
 				}
 			})
+		case in(kv.Key, samplingKeys):
+			group(samplingKeys, func() { w.sampling(props, indent) })
 		case kv.Key == "Full-sort Groups" || kv.Key == "Pre-sorted Groups":
 			w.sortGroups(strings.TrimSuffix(kv.Key, " Groups"), kv.Value, indent)
 		case kv.Key == "Grouping Sets":
@@ -295,6 +298,16 @@ func counts(props pgmo.PlanProperties, keys [][2]string) string {
 		}
 	}
 	return s
+}
+
+// sampling writes a Sample Scan's "Sampling: system ('10'::real) REPEATABLE
+// ('0'::double precision)" (show_tablesample).
+func (w *textWriter) sampling(props pgmo.PlanProperties, indent int) {
+	s := "Sampling: " + strText(props, "Sampling Method") + " (" + numText(props, "Sampling Parameters") + ")"
+	if seed, ok := props.Get("Repeatable Seed"); ok {
+		s += " REPEATABLE (" + valueText(seed) + ")"
+	}
+	w.line(indent, s)
 }
 
 // buffers writes "Buffers: shared hit=… read=…, local …, temp …", the
