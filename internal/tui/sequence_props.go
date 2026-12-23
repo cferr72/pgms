@@ -287,19 +287,15 @@ func pageSequencePrivileges(sc *db.ServerConn, dbName, schema, name string) prop
 }
 
 func pageSequenceComment(sc *db.ServerConn, dbName, schema, name string) propPage {
-	return propPage{
-		title: "Comment",
-		load: func(ctx context.Context) (*propsheet.Form, propApply, error) {
-			s, err := findSequence(ctx, sc, dbName, schema, name)
-			if err != nil {
-				return nil, nil, err
-			}
-			f, apply := commentForm(s.Comment, func(ctx context.Context, text string) error {
-				return sc.Server.DatabaseRef(dbName).SequenceRef(schema, name).SetComment(ctx, text)
-			})
-			return ownerGated(sc, f, apply, s.Owner)
-		},
-	}
+	return commentPage(sc, func(ctx context.Context) (text, owner string, err error) {
+		s, err := findSequence(ctx, sc, dbName, schema, name)
+		if err != nil {
+			return "", "", err
+		}
+		return s.Comment, s.Owner, nil
+	}, func(ctx context.Context, text string) error {
+		return sc.Server.DatabaseRef(dbName).SequenceRef(schema, name).SetComment(ctx, text)
+	})
 }
 
 // showSequencePropertiesFor opens Sequence Properties.

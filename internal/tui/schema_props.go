@@ -192,19 +192,15 @@ func pageSchemaDefaultPrivileges(sc *db.ServerConn, dbName, schema string) propP
 }
 
 func pageSchemaComment(sc *db.ServerConn, dbName, schema string) propPage {
-	return propPage{
-		title: "Comment",
-		load: func(ctx context.Context) (*propsheet.Form, propApply, error) {
-			s, err := findSchema(ctx, sc, dbName, schema)
-			if err != nil {
-				return nil, nil, err
-			}
-			f, apply := commentForm(s.Comment, func(ctx context.Context, text string) error {
-				return sc.Server.DatabaseRef(dbName).SchemaRef(schema).SetComment(ctx, text)
-			})
-			return ownerGated(sc, f, apply, s.Owner)
-		},
-	}
+	return commentPage(sc, func(ctx context.Context) (text, owner string, err error) {
+		s, err := findSchema(ctx, sc, dbName, schema)
+		if err != nil {
+			return "", "", err
+		}
+		return s.Comment, s.Owner, nil
+	}, func(ctx context.Context, text string) error {
+		return sc.Server.DatabaseRef(dbName).SchemaRef(schema).SetComment(ctx, text)
+	})
 }
 
 // showSchemaPropertiesFor opens Schema Properties.

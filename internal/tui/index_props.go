@@ -381,20 +381,15 @@ func indexActionRows(d *PropDialog, r indexRelation, name string, t gate.Target)
 }
 
 func pageIndexComment(r indexRelation, name string) propPage {
-	return propPage{
-		title: "Comment",
-		load: func(ctx context.Context) (*propsheet.Form, propApply, error) {
-			i, parent, err := r.find(ctx, name)
-			if err != nil {
-				return nil, nil, err
-			}
-			w := r.writes()
-			f, apply := commentForm(i.Comment, func(ctx context.Context, text string) error {
-				return w.SetIndexComment(ctx, name, text)
-			})
-			return ownerGated(r.sc, f, apply, parent.owner)
-		},
-	}
+	return commentPage(r.sc, func(ctx context.Context) (text, owner string, err error) {
+		i, parent, err := r.find(ctx, name)
+		if err != nil {
+			return "", "", err
+		}
+		return i.Comment, parent.owner, nil
+	}, func(ctx context.Context, text string) error {
+		return r.writes().SetIndexComment(ctx, name, text)
+	})
 }
 
 // showIndexPropertiesFor opens Index Properties for the index name on r.

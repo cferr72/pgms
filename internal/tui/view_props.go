@@ -181,19 +181,15 @@ func pageViewPrivileges(sc *db.ServerConn, dbName, schema, name string) propPage
 }
 
 func pageViewComment(sc *db.ServerConn, dbName, schema, name string) propPage {
-	return propPage{
-		title: "Comment",
-		load: func(ctx context.Context) (*propsheet.Form, propApply, error) {
-			v, err := findView(ctx, sc, dbName, schema, name)
-			if err != nil {
-				return nil, nil, err
-			}
-			f, apply := commentForm(v.Comment, func(ctx context.Context, text string) error {
-				return sc.Server.DatabaseRef(dbName).ViewRef(schema, name).SetComment(ctx, text)
-			})
-			return ownerGated(sc, f, apply, v.Owner)
-		},
-	}
+	return commentPage(sc, func(ctx context.Context) (text, owner string, err error) {
+		v, err := findView(ctx, sc, dbName, schema, name)
+		if err != nil {
+			return "", "", err
+		}
+		return v.Comment, v.Owner, nil
+	}, func(ctx context.Context, text string) error {
+		return sc.Server.DatabaseRef(dbName).ViewRef(schema, name).SetComment(ctx, text)
+	})
 }
 
 // showViewPropertiesFor opens View Properties.
@@ -345,19 +341,15 @@ func pageMatviewPrivileges(sc *db.ServerConn, dbName, schema, name string) propP
 }
 
 func pageMatviewComment(sc *db.ServerConn, dbName, schema, name string) propPage {
-	return propPage{
-		title: "Comment",
-		load: func(ctx context.Context) (*propsheet.Form, propApply, error) {
-			m, err := findMatview(ctx, sc, dbName, schema, name)
-			if err != nil {
-				return nil, nil, err
-			}
-			f, apply := commentForm(m.Comment, func(ctx context.Context, text string) error {
-				return sc.Server.DatabaseRef(dbName).MaterializedViewRef(schema, name).SetComment(ctx, text)
-			})
-			return ownerGated(sc, f, apply, m.Owner)
-		},
-	}
+	return commentPage(sc, func(ctx context.Context) (text, owner string, err error) {
+		m, err := findMatview(ctx, sc, dbName, schema, name)
+		if err != nil {
+			return "", "", err
+		}
+		return m.Comment, m.Owner, nil
+	}, func(ctx context.Context, text string) error {
+		return sc.Server.DatabaseRef(dbName).MaterializedViewRef(schema, name).SetComment(ctx, text)
+	})
 }
 
 // showMatviewPropertiesFor opens Materialized View Properties.

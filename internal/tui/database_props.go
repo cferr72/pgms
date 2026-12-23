@@ -237,23 +237,14 @@ func pageDatabaseParameters(sc *db.ServerConn, name string) propPage {
 }
 
 func pageDatabasePrivileges(sc *db.ServerConn, name string) propPage {
-	return propPage{
-		title: "Privileges",
-		load: func(ctx context.Context) (*propsheet.Form, propApply, error) {
-			d, err := findDatabase(ctx, sc, name)
-			if err != nil {
-				return nil, nil, err
-			}
-			roles, err := sc.Server.Roles(ctx, pgmo.ObjectFilter{})
-			if err != nil {
-				return nil, nil, err
-			}
-			sec := sc.Server.DatabaseRef(name).Securable()
-			f, apply := buildPrivilegesForm(roles, pgmo.SecurableDatabase.Privileges(), d.Privileges, d.PrivilegesDefault,
-				func(ctx context.Context, c pgmo.PrivilegeChange) error { return sc.Server.ApplyPrivileges(ctx, sec, c) })
-			return privilegesGated(sc, f, apply, d.Owner, d.Privileges)
-		},
-	}
+	sec := sc.Server.DatabaseRef(name).Securable()
+	return clusterPrivilegesPage(sc, pgmo.SecurableDatabase, sec, func(ctx context.Context) (string, []pgmo.PrivilegeGrant, bool, error) {
+		d, err := findDatabase(ctx, sc, name)
+		if err != nil {
+			return "", nil, false, err
+		}
+		return d.Owner, d.Privileges, d.PrivilegesDefault, nil
+	})
 }
 
 // databaseDefaultPrivilegeColumns are the database's Default Privileges grid's
@@ -300,19 +291,15 @@ func pageDatabaseDefaultPrivileges(sc *db.ServerConn, name string) propPage {
 }
 
 func pageDatabaseComment(sc *db.ServerConn, name string) propPage {
-	return propPage{
-		title: "Comment",
-		load: func(ctx context.Context) (*propsheet.Form, propApply, error) {
-			d, err := findDatabase(ctx, sc, name)
-			if err != nil {
-				return nil, nil, err
-			}
-			f, apply := commentForm(d.Comment, func(ctx context.Context, text string) error {
-				return sc.Server.DatabaseRef(name).SetComment(ctx, text)
-			})
-			return ownerGated(sc, f, apply, d.Owner)
-		},
-	}
+	return commentPage(sc, func(ctx context.Context) (text, owner string, err error) {
+		d, err := findDatabase(ctx, sc, name)
+		if err != nil {
+			return "", "", err
+		}
+		return d.Comment, d.Owner, nil
+	}, func(ctx context.Context, text string) error {
+		return sc.Server.DatabaseRef(name).SetComment(ctx, text)
+	})
 }
 
 // showDatabasePropertiesFor opens Database Properties. The Databases and
