@@ -29,5 +29,13 @@ decision taken; what could not be decided is under § Needs the author.
    of the entry without the password, rather than having its keywords expanded
    on the command line, which would show them in a process list. Live-tested on
    pg15 and pg18; the unfixed code fails the same test.
+6. **The Connect dialog showed no fields on an 80x12 terminal** (pgms). Custom
+   Properties kept its full height there; it now gives rows to the tab, as
+   gossms `3fc8ac5` (on its unmerged `fix/open_threads`). The Entra note in the
+   same place is cut with it. A service list longer than the room beside its
+   field scrolls. Driven at 80x12.
+7. **F1 help was wrong about Ctrl+Up/Down in a query window** (pgms): it gave
+   the directions the wrong way round, and did not say that the keys move the
+   bar only while the results have the focus.
 
 ## Needs the author
