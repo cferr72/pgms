@@ -113,7 +113,7 @@ func relationFacts(rel any) (owner string, grants []pgmo.PrivilegeGrant, system 
 // ownedPart gives a part its relation's owner, ACL and system flag, which the
 // gate and the menus' writes read: a part's writes are its relation's
 // owner's. A part with an owner of its own (a partition, a statistics
-// object) keeps it; a statistics object's table's owner is RelationOwner,
+// object) keeps it, and a partition its own ACL; a statistics object's table's owner is RelationOwner,
 // who may drop it too. nil stays nil.
 func ownedPart(n *explorerNode, owner string, grants []pgmo.PrivilegeGrant, system bool) *explorerNode {
 	if n == nil {
@@ -286,7 +286,7 @@ var loadPartitionsChildren = partsLoader((*pgmo.Table).Children,
 		}
 		n := l.node(partitionLabel(c), t, c.Schema, c.Name, folder.data.DBName)
 		n.data.Partitioned = c.Kind == pgmo.RelationPartitionedTable
-		n.data.Owner = c.Owner
+		n.data.Owner, n.data.Grants = c.Owner, c.Privileges
 		n.detail = partitionDetail(c)
 		return n
 	})

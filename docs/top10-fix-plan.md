@@ -22,7 +22,7 @@ hold it.
 | W75 | pgmo | Generated scripts silently lose column and table properties | **done** |
 | W76 | pgmo, pgms | A plan with a NOTIFY or other utility entry is refused whole | **done** |
 | W77 | pgms | Menus are gated on the old owner and grants after Apply | **done** |
-| W78 | pgmo, pgms | A partition's own MAINTAIN grant is ignored (17+) | read |
+| W78 | pgmo, pgms | A partition's own MAINTAIN grant is ignored (17+) | **done** |
 | W79 | tuikit | A row-cursor `DataGrid` loses its column scroll on refresh | reproduced |
 | W80 | pgms | Topology's `S` leaves the server list in the graph's bounds | read |
 
@@ -76,13 +76,13 @@ ones along. Checked in the built TUI on pg15 and pg18 on a partition and on a
 grouped table: the old build (pg18, the partition) still offers Rename and
 Delete after the owner changed, the new one greys them.
 
-### W78 [pgmo, pgms] MAINTAIN on a partition
-- **Cause:** `ChildTable` has an owner but no ACL, so `loadPartitionsChildren`
-  leaves `Grants` empty and a holder of MAINTAIN sees the items greyed.
-- **Fix:** add `Privileges` to `ChildTable`, in both the children and
-  descendants queries and `scanChildTable`; set `n.data.Grants`.
-- **Test:** pgmo's fake, golden and live tests; a gate test in pgms.
-- W77 (done) reloads the partition's node after its grants change.
+### Done: W78 [pgmo, pgms] MAINTAIN on a partition
+Uncommitted. pgmo's `ChildTable` has its own ACL (`Privileges`,
+`PrivilegesDefault`), read by `Children` and `Descendants`; pgms sets the
+partition node's `Grants` from it. No golden: the read has no version gate.
+Live tests pass on pg15–pg18. Checked in the built TUI on pg18 as a role
+holding MAINTAIN on one of two partitions: the old build greys Vacuum,
+Analyze and Reindex on both, the new one offers them on the granted one alone.
 
 ### W79 [tuikit] Column scroll lost on refresh
 - **Cause:** `setSourcePreserving` restores the scroll, then `SetSelectedCell`
@@ -107,7 +107,6 @@ Delete after the owner changed, the new one greys them.
 1. W80 — one line.
 2. The W72 and W74 notes in `docs/cli.md`.
 3. W79 — announce first.
-4. W78
 
 ## Closing each step
 

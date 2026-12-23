@@ -641,9 +641,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   ANALYZE of a foreign table, no VERBOSE, PARALLEL, SKIP_LOCKED,
   INDEX_CLEANUP or TABLESPACE: a script (Script on the confirmation, then
   edit).
-- **A partition's MAINTAIN grant is not read**: a partition listed under
-  its parent carries its own owner but no ACL, so on 17+ a non-owner holding
-  MAINTAIN on the partition alone sees its items greyed.
 - **Cluster on This Index is offered on every index**: the server refuses
   one whose access method cannot cluster (hash, GIN, BRIN), with its own
   message; the node does not carry the method.
