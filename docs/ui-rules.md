@@ -156,7 +156,8 @@ Added as code lands.
   `PanelManager.SetFramed`), and
   Object Explorer's frame and theirs share the splitter bar as one border
   (`newVerticalSplitter`, `Splitter.SetJoinedFrames`), drawn after both
-  frames so it joins their lines. The explorer's scrollbar is inset
+  frames so it joins their lines. Its ends are the focused frame's corners
+  (`Splitter.SetActiveSide`): a focused `┬` would colour the other's border. The explorer's scrollbar is inset
   (`TreeView.SetInsetScrollbar`): a press on the bar is a resize. A grid
   flush against the frame calls `SetFrameEdges` for each side touching it
   and `SetFrameBottom` when a frame or splitter line is the next row down

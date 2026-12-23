@@ -79,8 +79,9 @@ func TestFrameDrawsEveryRegion(t *testing.T) {
 }
 
 // The panels share one frame (PanelManager.SetFramed), whose left edge is the
-// splitter bar it shares with Object Explorer's (SetJoinedFrames): ┬/┴ drawn
-// active, since it belongs to whichever side has focus. The rest of the
+// splitter bar it shares with Object Explorer's (SetJoinedFrames), drawn
+// active, since it belongs to whichever side has focus: its ends are that
+// side's corners, so the other frame's border is not drawn focused. The rest of the
 // frame follows the real focus, in every built-in theme and size, and with
 // no panel open; a hidden explorer leaves the panels a frame of their own at
 // column 0.
@@ -105,7 +106,10 @@ func TestWorkspaceFrameTracksLayoutAndFocus(t *testing.T) {
 			ch    rune
 			style tcell.Style
 		}
-		left := []point{{r.X, r.Y, '┬', theme.StyleActiveBorder()}, {r.X, r.Bottom() - 1, '┴', theme.StyleActiveBorder()}}
+		left := []point{{r.X, r.Y, '┐', theme.StyleActiveBorder()}, {r.X, r.Bottom() - 1, '┘', theme.StyleActiveBorder()}}
+		if focused {
+			left = []point{{r.X, r.Y, '┌', theme.StyleActiveBorder()}, {r.X, r.Bottom() - 1, '└', theme.StyleActiveBorder()}}
+		}
 		if a.explorerHidden() {
 			left = []point{{r.X, r.Y, '┌', style}, {r.X, r.Bottom() - 1, '└', style}}
 		}
