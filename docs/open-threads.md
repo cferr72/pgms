@@ -496,7 +496,9 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   `t%ROWTYPE` are not offered. A PL/pgSQL statement is found by lexing the body
   from its start: 0.22 ms per keystroke 500 statements in, 2.2 ms 5000 in; 30
   declarations in scope add 0.04 ms.
-- **Not offered**: option words inside `WITH (…)`; sequences as FROM items.
+- **Not offered**: option words inside `WITH (…)` and `EXPLAIN (…)`; sequences
+  as FROM items; the modes after `BEGIN`; after a sort item's `AT TIME ZONE` or
+  a window's `ORDER BY`, the zone's and frame's words.
 - **In DDL** (`sqlparse/ddl.go`), what the snapshot has no names of: indexes,
   sequences, roles, databases, extensions, languages, access methods,
   constraints, triggers, policies, a composite type's attributes. Nor the

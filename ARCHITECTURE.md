@@ -190,6 +190,7 @@ pgms/
 │       ├── completion_candidates.go # IntelliSense's popup rows: relations, schemas, routines, types, columns, references (pgsql.QuoteIdent on every insert; a typed `"` is kept by completion_provider.go's finishItems), nameMatch, sortItems, softenExactMatches
 │       ├── completion_ddl.go # what DDL, GRANT, COPY and the maintenance statements take (sqlparse.DDLAt): objects of the kind named, routines with their argument types, a table's columns, types
 │       ├── completion_expand.go # a `*`'s or `o.*`'s columns written out, all columns of an INSERT's empty list; all of them or nothing
+│       ├── completion_follow.go # the fixed words after a statement's leading keyword, a set operator, a WITH's list or a sort item; statementFinalWords, Soft once typed in full
 │       ├── completion_inventory.go # IntelliSense's metadata: one pgmo.Catalog per identity and database (completionKey), loaded on first use (latest, repair on panic), indexed by schema and name, search_path lookups, the editors waiting on a load
 │       ├── completion_joins.go # a join's condition where its ON starts, from the foreign keys between its two sides (either direction, composite, a partition through its parents)
 │       ├── completion_keywords.go # IntelliSense's keyword lists per position: a statement's first word, after a FROM item, beside an expression's columns

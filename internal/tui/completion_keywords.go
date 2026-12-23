@@ -80,7 +80,8 @@ func (c *sqlCompletion) keywordItems(list []string, prefix string, all bool) []e
 			// the end of a line is a line break. A started word commits on Enter
 			// even where it could be a new alias ("FROM orders wh"): decisions.md,
 			// Enter commits a keyword at an alias position (gossms d6a56a3).
-			Soft: prefix == ""})
+			// A word that ends a statement is Soft once typed in full.
+			Soft: prefix == "" || statementFinalWords[kw] && up == kw})
 	}
 	return items
 }
