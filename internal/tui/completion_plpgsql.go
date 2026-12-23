@@ -85,7 +85,7 @@ func (c *sqlCompletion) plpgsqlItems(pos *completionPosition, inv *completionInv
 			if !inv.ready() {
 				return c.loadingItems(inv)
 			}
-			return c.typeItems(inv, c.searchPath(inv), nil, cur.Prefix, pos.inQuote)
+			return c.typeItems(inv, c.searchPath(inv), "", cur.Prefix, pos.inQuote)
 		case sqlparse.PLSQL:
 			if pos.pl.Loop {
 				afterRef := pos.scope.Clause == sqlparse.ClauseTable && afterReference(pos.before)

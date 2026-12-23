@@ -31,12 +31,15 @@ var followRefKeywords = []string{
 }
 
 // expressionKeywords are offered beside columns once a prefix is typed.
-var expressionKeywords = []string{
+var expressionKeywords = append(append([]string{}, valueKeywords...),
+	"FROM", "WHERE", "GROUP BY", "HAVING", "ORDER BY", "LIMIT", "OFFSET", "RETURNING")
+
+// valueKeywords are the words of an expression itself.
+var valueKeywords = []string{
 	"AND", "OR", "NOT", "IS NULL", "IS NOT NULL", "IS DISTINCT FROM", "IN", "LIKE", "ILIKE",
 	"BETWEEN", "EXISTS", "CASE", "WHEN", "THEN", "ELSE", "END", "AS", "DISTINCT", "NULL",
 	"TRUE", "FALSE", "CAST", "COALESCE", "NULLIF", "ANY", "ALL", "ASC", "DESC", "NULLS FIRST",
 	"NULLS LAST", "FILTER", "OVER", "PARTITION BY",
-	"FROM", "WHERE", "GROUP BY", "HAVING", "ORDER BY", "LIMIT", "OFFSET", "RETURNING",
 }
 
 // clauseKeywords are offered where the clause is unknown and a word is being

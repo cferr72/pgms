@@ -20,7 +20,8 @@ import (
 // condition after its ON (completion_joins.go), a call's parameters where an
 // argument starts and procedures after CALL (completion_arguments.go), the
 // columns a "*" or an INSERT's list stands for (completion_expand.go), a
-// qualifier's members after a dot, types after "::", keywords for the rest
+// qualifier's members after a dot, types where a cast names one, what a DDL
+// statement or a GRANT takes (completion_ddl.go), keywords for the rest
 // (completion_keywords.go). A routine's body between its dollar quotes completes
 // as its own language, PL/pgSQL's statements read as the SQL they run
 // (completion_plpgsql.go).
@@ -310,12 +311,18 @@ func (c *sqlCompletion) sqlItems(pos *completionPosition, inv *completionInvento
 	if pos.star != nil && !pos.star.Item {
 		return nil // count(*|)
 	}
+	if sqlparse.NamesType(pos.before) {
+		if !inv.ready() {
+			return c.loadingItems(inv)
+		}
+		return c.typePlaceItems(pos, inv, c.searchPath(inv))
+	}
+	if ddl, ok := sqlparse.DDLAt(pos.before); ok {
+		return c.ddlItems(pos, inv, ddl)
+	}
 	// Right after a complete relation reference: an alias or a clause
 	// keyword, never another relation.
 	if !cur.MemberAccess && !cur.AfterCast && pos.scope.Clause == sqlparse.ClauseTable && afterReference(pos.before) {
-		if ddlStatement(pos.before) {
-			return nil // "DROP TABLE t |": nothing this list knows follows
-		}
 		return c.keywordItems(followRefKeywords, cur.Prefix, true)
 	}
 	if !cur.MemberAccess && !cur.AfterCast && len(pos.before) == 0 {
@@ -352,8 +359,6 @@ func (c *sqlCompletion) loadingItems(inv *completionInventory) []editor.Completi
 func (c *sqlCompletion) nameItems(pos *completionPosition, inv *completionInventory, path []string) []editor.CompletionItem {
 	cur := pos.cur
 	switch {
-	case cur.AfterCast:
-		return c.typeItems(inv, path, nil, cur.Prefix, pos.inQuote)
 	case cur.MemberAccess:
 		if len(cur.Chain) == 0 {
 			return nil
@@ -456,22 +461,6 @@ func (c *sqlCompletion) memberItems(pos *completionPosition, inv *completionInve
 		}
 	}
 	return nil
-}
-
-// ddlStatement reports a statement that names relations without querying
-// them: ALTER, DROP, TRUNCATE, GRANT, COMMENT, LOCK.
-func ddlStatement(before []sqlparse.Token) bool {
-	if len(before) == 0 {
-		return false
-	}
-	switch t := before[0]; {
-	case t.Kind == sqlparse.TokenKeyword:
-		return t.Text == "ALTER" || t.Text == "DROP" || t.Text == "TRUNCATE" || t.Text == "GRANT"
-	case t.Kind == sqlparse.TokenIdent && !t.Quoted:
-		return t.Text == "comment" || t.Text == "lock" || t.Text == "revoke" || t.Text == "vacuum" ||
-			t.Text == "analyze" || t.Text == "cluster" || t.Text == "reindex"
-	}
-	return false
 }
 
 // afterReference reports whether before (a table clause's tokens up to the

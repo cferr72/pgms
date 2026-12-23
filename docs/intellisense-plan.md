@@ -1,6 +1,6 @@
 # IntelliSense and syntax coloring plan
 
-Status: proposed 2026-12-23; S1 to S6 done. It answers gossms's
+Status: proposed 2026-12-23; S1 to S7 done. It answers gossms's
 `docs/intellisense-plan.md` (uncommitted there on 2026-12-23; its W1 is in the
 working tree) for PostgreSQL. What completion does today is in
 [decisions.md](decisions.md) § Highlighting and § Completion.
@@ -46,17 +46,11 @@ The gaps were reproduced against the provider (its test fixture, cursor at
   a trigger function's `NEW`, `OLD` and `TG_*`, and a row variable's columns
   after its dot (`sqlparse/plpgsql_names.go`, `completion_plpgsql.go`);
   `decisions.md` § Completion has the rules.
-- **S7. DDL positions.** Known in `open-threads.md`; the snapshot already
-  holds what most of them need.
-  - `CREATE INDEX ON |`, `GRANT SELECT ON |`, `REFRESH MATERIALIZED VIEW |`,
-    `DROP VIEW |`, `DROP FUNCTION |` and `COPY |` offer stray keywords or
-    functions: offer the objects of that kind. `DROP TABLE |` offers views
-    and functions too.
-  - Columns: `ALTER TABLE t ALTER|DROP|RENAME COLUMN |`, `CREATE INDEX … ON
-    t (|`.
-  - Types, today only after `::`: `CAST(x AS |`, `ADD COLUMN x |`, `CREATE
-    TABLE t (a |`, `DROP TYPE |`, a routine's arguments and `RETURNS |`.
-  - `DROP FUNCTION` needs argument types when overloaded: use S3's.
+- **S7. DDL positions. Done 2026-12-23.** DDL, `GRANT`, `COPY` and the
+  maintenance statements offer the objects of the kind named, a table's
+  columns, types, and the argument types an overloaded routine needs
+  (`sqlparse/ddl.go`, `completion_ddl.go`); `decisions.md` § Completion has the
+  rules, `open-threads.md` what is left out.
 - **S8. Configuration parameters.** `SET |`, `SHOW |`, `RESET |` and `ALTER
   SYSTEM|DATABASE|ROLE … SET |` offer nothing. Offer `pg_settings` names (372
   on pg15, 416 on pg18), and after `=`/`TO` an enum's or boolean's values.

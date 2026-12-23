@@ -701,6 +701,19 @@ inventory) over one pgmo read, `Database.Catalog`.
   relation's row (`t%ROWTYPE`, or the type `t`) has its columns after the dot; a
   query's own alias of that name comes first. A `record`'s and `NEW`'s fields
   are not known, so nothing is offered.
+- **DDL offers the kind of object it names** (2026-12-23, `sqlparse/ddl.go`,
+  `completion_ddl.go`; rules checked on pg15 and pg18): `DROP TABLE` no view,
+  `TYPE` domains too, an index's table a materialized view too, a foreign key's
+  a table only. The server's own objects are offered where they can be meant
+  (`GRANT`, `COPY`, `LOCK`, `ANALYZE`, `LIKE`), elsewhere only after `pg_catalog.`.
+  A routine is written with its argument types when its name alone is several
+  of that kind on the path, an aggregate after `DROP AGGREGATE` always; a
+  procedure's `OUT` ones are marked, and no arguments is `(*)` after `AGGREGATE`
+  alone. A `CHECK` or `PRIMARY KEY` in a `CREATE TABLE` offers the columns typed
+  above it, a `DEFAULT` none. A new name, and a kind completion has no names of,
+  offers nothing. A query inside DDL completes as any other.
+- **`ALTER TABLE t DROP type` is an action, `DROP TYPE x` after it a new
+  statement** (2026-12-23, `sqlparse.actsInAlter`): the next word tells.
 - **Keywords are positional and short**: a statement's first word, what
   follows a FROM item, an expression's operators (only once a prefix is
   typed); not the server's whole list. Functions in FROM are the

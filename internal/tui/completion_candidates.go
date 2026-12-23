@@ -259,10 +259,13 @@ func routineDetail(r *pgmo.CatalogRoutine) string {
 // typeItems is the types a cast or column definition can name: those a bare
 // name finds through path, or schema's after "schema.". After a typed '"'
 // (quoted) the grammar's own spellings are left out: "integer" is no type.
-func (c *sqlCompletion) typeItems(inv *completionInventory, path []string, schema []string, prefix string, quoted bool) []editor.CompletionItem {
+func (c *sqlCompletion) typeItems(inv *completionInventory, path []string, schema, prefix string, quoted bool) []editor.CompletionItem {
 	pl := strings.ToLower(prefix)
 	var items []editor.CompletionItem
 	seen := map[string]bool{}
+	if schema != "" {
+		path, quoted = []string{schema}, true // the grammar's spellings take no schema
+	}
 	for _, s := range path {
 		for name, t := range inv.types[s] {
 			if seen[name] {
