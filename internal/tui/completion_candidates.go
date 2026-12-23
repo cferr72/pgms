@@ -62,6 +62,9 @@ const (
 	detailCTE       = "CTE"
 	detailReference = "reference"
 	detailKeyword   = "keyword"
+	detailValue     = "value"     // a configuration parameter's
+	detailVariable  = "variable"  // its type after a colon
+	detailParameter = "parameter" // its type after a colon
 )
 
 func (c *sqlCompletion) icon(t NodeType) rune { return objectIcon(t, c.app.cfg.IconStyle) }
@@ -257,10 +260,13 @@ func routineDetail(r *pgmo.CatalogRoutine) string {
 // typeItems is the types a cast or column definition can name: those a bare
 // name finds through path, or schema's after "schema.". After a typed '"'
 // (quoted) the grammar's own spellings are left out: "integer" is no type.
-func (c *sqlCompletion) typeItems(inv *completionInventory, path []string, schema []string, prefix string, quoted bool) []editor.CompletionItem {
+func (c *sqlCompletion) typeItems(inv *completionInventory, path []string, schema, prefix string, quoted bool) []editor.CompletionItem {
 	pl := strings.ToLower(prefix)
 	var items []editor.CompletionItem
 	seen := map[string]bool{}
+	if schema != "" {
+		path, quoted = []string{schema}, true // the grammar's spellings take no schema
+	}
 	for _, s := range path {
 		for name, t := range inv.types[s] {
 			if seen[name] {
@@ -377,7 +383,7 @@ func (c *sqlCompletion) refItems(refs []resolvedRef, prefix string) []editor.Com
 }
 
 // sortItems orders a popup of items and routines: full matches before partial
-// ones, then columns, references, relations and CTEs, routines and types,
+// ones, then columns, a PL/pgSQL body's variables, references, relations and CTEs, routines and types,
 // schemas; by label within each. Duplicate rows (the same text and detail)
 // are dropped.
 //
@@ -385,23 +391,25 @@ func (c *sqlCompletion) refItems(refs []resolvedRef, prefix string) []editor.Com
 // it inserts no parentheses (a '(' already follows, or current_user): its
 // detail is a type name too, and "su|(x)" then led with sum_all, not sum.
 func sortItems(items []editor.CompletionItem, routines ...editor.CompletionItem) []editor.CompletionItem {
-	const routineGroup = 5
+	const routineGroup = 6
 	group := func(it editor.CompletionItem) int {
 		switch {
 		case it.Placeholder:
 			return 9
 		case it.Detail == detailKeyword:
 			return 0
-		case it.Detail == detailReference:
+		case strings.HasPrefix(it.Detail, detailVariable), strings.HasPrefix(it.Detail, detailParameter):
 			return 2
+		case it.Detail == detailReference:
+			return 3
 		case it.Detail == detailCTE, it.Detail == "table", it.Detail == "partitioned table", it.Detail == "view",
 			it.Detail == "materialized view", it.Detail == "foreign table":
 			if strings.Contains(it.Label, ".") {
-				return 4
+				return 5
 			}
-			return 3
+			return 4
 		case it.Detail == detailSchema:
-			return 6
+			return 7
 		case it.CursorOffset != 0 || it.Detail == "type" || it.Detail == "domain" || strings.HasSuffix(it.Detail, "function") ||
 			it.Detail == "aggregate":
 			return routineGroup

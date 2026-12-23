@@ -13,12 +13,14 @@ package sqlparse
 //     an INSERT, or a CREATE ... AS;
 //   - FOR UPDATE, ON DELETE, DO UPDATE, a MERGE's THEN DELETE;
 //   - a WITH that binds no name: WITH ORDINALITY, WITH TIES, WITH (...);
-//   - a privilege, an event or a name: GRANT SELECT, FOR SELECT, t.update.
+//   - a privilege, an event or a name: GRANT SELECT, FOR SELECT, t.update;
+//   - an ALTER's own actions: ALTER TABLE t DROP c, ALTER DEFAULT PRIVILEGES GRANT.
 func DMLStatementStarts(tokens []Token) []int {
 	var starts []int
 	depth := 0
 	query := false   // in a SELECT, INSERT, UPDATE, DELETE or MERGE, not DDL
 	pending := false // a WITH's or INSERT's main query is still to come
+	lead := 0        // the index of the statement's first token
 	for i, t := range tokens {
 		var prev Token
 		if i > 0 {
@@ -47,6 +49,9 @@ func DMLStatementStarts(tokens []Token) []int {
 		if !dml && !leadsDDL(tokens, i) {
 			continue
 		}
+		if actsInAlter(tokens, lead, i) {
+			continue
+		}
 		starting := i == 0
 		switch {
 		case starting:
@@ -60,13 +65,14 @@ func DMLStatementStarts(tokens []Token) []int {
 		default:
 			// After DDL: SELECT may be a privilege or an event there.
 			starting = prev.Kind == TokenIdent && !identFold(prev, "revoke") || prev.Kind == TokenParenClose ||
-				prev.Kind == TokenLiteral || prev.Kind == TokenStar
+				prev.Kind == TokenLiteral || prev.Kind == TokenStar || leadsSetting(tokens[lead:i])
 			if !starting {
 				continue
 			}
 		}
 		if starting && i > 0 {
 			starts = append(starts, t.Start)
+			lead = i
 		}
 		query = dml
 		pending = t.Text == "WITH" || t.Text == "INSERT"
@@ -110,7 +116,40 @@ func leadsDDL(toks []Token, i int) bool {
 		return true
 	case "ALTER", "DROP", "TRUNCATE":
 		return i+1 < len(toks) && !namesColumn(toks, i) &&
-			(toks[i+1].Kind == TokenIdent || toks[i+1].Kind == TokenKeyword && toks[i+1].Text == "TABLE")
+			(toks[i+1].Kind == TokenIdent || toks[i+1].Kind == TokenKeyword && (toks[i+1].Text == "TABLE" || toks[i+1].Text == "FOREIGN"))
+	}
+	return false
+}
+
+// actsInAlter reports whether the keyword at toks[i] is an action of the ALTER
+// at toks[lead] rather than the next statement. "DROP type" may be either: it is
+// the statement when a name, or nothing yet, follows the kind of object.
+func actsInAlter(toks []Token, lead, i int) bool {
+	if i <= lead || toks[lead].Kind != TokenKeyword || toks[lead].Text != "ALTER" {
+		return false
+	}
+	if leadsSetting(toks[lead:]) {
+		return false // SET and RESET are all it takes
+	}
+	switch toks[i].Text {
+	case "GRANT":
+		return startsWith(toks[lead+1:], "default", "privileges") && topLevel(toks[lead:i], "on") < 0
+	case "ALTER", "DROP":
+		r := &ddlReader{toks: toks, i: i + 1}
+		if _, ok := r.object(); !ok || ddlWord(toks[i+1]) == "constraint" {
+			return true
+		}
+		if r.done() {
+			return false
+		}
+		switch t := toks[r.i]; ddlWord(t) {
+		case "type", "cascade", "restrict":
+			return true
+		case "if", "only":
+			return false
+		default:
+			return t.Kind != TokenIdent
+		}
 	}
 	return false
 }

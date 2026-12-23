@@ -20,7 +20,7 @@ var (
 	triggerTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID,
 		pgtype.TextOID, pgtype.TextOID, pgtype.Int4OID, pgtype.TextArrayOID,
 		pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID,
-		pgtype.TextOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID,
+		pgtype.TextOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.TextOID,
 		pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID}
 	functionTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.OIDArrayOID, pgtype.TextOID,
 		pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID,
@@ -42,7 +42,7 @@ func triggerRow(name, def string) []any {
 	return []any{uint32(60001), "app", "orders", "r", false, "",
 		name, def, int32(5), nil,
 		"app", "touch", nil,
-		"O", false, false, false, false,
+		"O", false, false, false, false, "",
 		"", "", false, ""}
 }
 

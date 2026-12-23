@@ -382,7 +382,13 @@ func FuzzScope(f *testing.F) {
 		"CALL s.p(a => 1, ", "SELECT f(VARIADIC b := ARRAY[1, 2], ", "=>", "WITH a AS (SELECT f(), g(",
 		"SELECT a.b.*", "SELECT DISTINCT ON (a) *", "SELECT ) *", "SELECT * FROM (a NATURAL JOIN b JOIN c USING (", "RETURNING x, *",
 		"DO $$ DECLARE a int := 1; c CURSOR FOR SELECT 1; BEGIN <<l>> FOR i IN 1..2 LOOP a[i] := f(", "DO $$ BEGIN IF a THEN SELECT 1 INTO STRICT a, b.c FROM t; ELSE RAISE NOTICE 'x', 1 USING hint = ",
-		"BEGIN CASE a WHEN CASE b WHEN 1 THEN 2 END THEN RETURN QUERY EXECUTE a; END CASE; EXCEPTION WHEN x THEN OPEN c FOR "} {
+		"DECLARE a t%ROWTYPE; b ALIAS FOR $9; c CURSOR (d int) IS SELECT 1; e ALIAS FOR; BEGIN FOR x IN c(1) LOOP FOR y IN 1..2 LOOP GET DIAGNOSTICS a = ROW_COUNT, ",
+		"CREATE FUNCTION f(IN a int DEFAULT (1), double precision, b OUT numeric(1,2)) RETURNS TABLE (c t, ", "FETCH NEXT FROM a INTO b, c.",
+		"BEGIN CASE a WHEN CASE b WHEN 1 THEN 2 END THEN RETURN QUERY EXECUTE a; END CASE; EXCEPTION WHEN x THEN OPEN c FOR ",
+		"DROP FUNCTION IF EXISTS s.f(int, ", "GRANT SELECT ON ALL TABLES IN SCHEMA ", "CREATE UNIQUE INDEX i ON ONLY t USING gin (a, lower(b)) INCLUDE (",
+		"ALTER TABLE ONLY t ADD COLUMN a int DEFAULT (1) REFERENCES u (b), ALTER c SET DATA TYPE ", "CREATE TABLE t (a int, LIKE b, UNIQUE (a, ",
+		"CREATE TABLE t (a int) PARTITION BY RANGE (", "CREATE TRIGGER g BEFORE INSERT ON t EXECUTE FUNCTION ", "VACUUM (FULL", "SELECT CAST(a AS s.",
+		"SET LOCAL a.b = ", "SET TIME ZONE ", "ALTER ROLE ALL IN DATABASE d SET a TO ", "ALTER DATABASE", "ALTER SYSTEM RESET a."} {
 		f.Add(s, 3)
 	}
 	f.Fuzz(func(t *testing.T, s string, at int) {
@@ -407,7 +413,10 @@ func FuzzScope(f *testing.F) {
 				t.Fatalf("%q at %d: tokens out of order", s, upTo)
 			}
 			ScopeAt(r.Tokens, upTo)
+			TakesValue(r.Tokens)
+			ReadsVariables(r.Tokens)
 		}
+		pl.Variables(buf, PLRoutineAt(buf, 0, upTo))
 		prefix := Tokenize(buf, start, upTo)
 		CursorAt(buf, prefix, upTo)
 		if prefix.State == sqltext.ModeNormal {
@@ -415,6 +424,9 @@ func FuzzScope(f *testing.F) {
 			ScopeAt(whole, upTo)
 			CallAt(prefix.Tokens, Tokenize(buf, upTo, end).Tokens)
 			NamesProcedure(prefix.Tokens)
+			NamesType(prefix.Tokens)
+			DDLAt(prefix.Tokens)
+			SettingAt(prefix.Tokens)
 			NarrowToDMLStatement(whole, upTo)
 			StarAt(prefix.Tokens, Tokenize(buf, upTo, end).Tokens, upTo)
 		}

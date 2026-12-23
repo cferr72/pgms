@@ -30,6 +30,7 @@ func queryEditorRow(label string) *propsheet.EditorRow {
 	ed := editor.NewEditor(sqledit.Highlighter(theme.Active()))
 	ed.SetIndentRule(sqledit.IndentRule)
 	sqledit.Configure(ed)
+	ed.SetPairFinder(sqledit.PairAt)
 	ed.SetGutterVisible(false)
 	return propsheet.NewEditorRow(label, ed, queryEditorHeight)
 }
@@ -37,9 +38,11 @@ func queryEditorRow(label string) *propsheet.EditorRow {
 // completeIn gives row's editor IntelliSense over the dialog's database
 // (P9.3): the names a view's query or a routine's body reads. language names a
 // body's language on each call, and is nil for a query.
-func (d *dbFolderDialog[P]) completeIn(row *propsheet.EditorRow, language func() string) {
+func (d *dbFolderDialog[P]) completeIn(row *propsheet.EditorRow, language func() string) *sqlCompletion {
 	sc, dbName := d.sc, d.dbName
-	d.app.installCompletion(row.Editor(), func() (*db.ServerConn, string) { return sc, dbName }).language = language
+	c := d.app.installCompletion(row.Editor(), func() (*db.ServerConn, string) { return sc, dbName })
+	c.language = language
+	return c
 }
 
 // queryText is a query row's text, trailing semicolons and white space

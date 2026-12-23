@@ -36,6 +36,23 @@ type PLStatement struct {
 	// END or ELSE with no ';' ahead of it) is left out.
 	Start, End int
 	Block      PLBlock
+
+	// What Variables reads: the declarations in scope, outermost first, and
+	// whether an exception handler is around the cursor.
+	declared []plDeclared
+	handler  bool
+}
+
+// plDeclared is a DECLARE section's declaration, or a loop's header.
+type plDeclared struct {
+	start, end int
+	loop       bool
+}
+
+// plOpen is an open block. from is how many declarations are outside it.
+type plOpen struct {
+	kind PLBlock
+	from int
 }
 
 // plLead is what the first word of a statement makes of the rest.
@@ -56,8 +73,9 @@ const (
 // text up to the statement's end is lexed.
 func PLStatementAt(buf []rune, from, to, at int) PLStatement {
 	s := PLStatement{Start: from, End: to}
-	var blocks []PLBlock
+	var blocks []plOpen
 	declaring := false
+	declaredFrom := 0 // plOpen.from of the block a DECLARE leads
 	lead := leadNone
 	opens := PLNoBlock // the block a condition's THEN opens
 	cases := 0         // CASE expressions open
@@ -70,7 +88,14 @@ func PLStatementAt(buf []rune, from, to, at int) PLStatement {
 		case len(blocks) == 0:
 			return PLNoBlock
 		}
-		return blocks[len(blocks)-1]
+		return blocks[len(blocks)-1].kind
+	}
+	open := func(kind PLBlock) { blocks = append(blocks, plOpen{kind, len(s.declared)}) }
+	// found ends the search at the offset the statement does.
+	found := func(end int) PLStatement {
+		s.End, s.Block = end, block()
+		s.handler = slices.ContainsFunc(blocks, func(b plOpen) bool { return b.kind == PLHandlers })
+		return s
 	}
 	next := func(at int) { s.Start, lead, opens, cases, named = at, leadNone, PLNoBlock, 0, false }
 
@@ -82,15 +107,13 @@ func PLStatementAt(buf []rune, from, to, at int) PLStatement {
 		past := t.Start >= at
 		switch t.Kind {
 		case sqltext.KindEnd:
-			s.Block = block()
-			return s
+			return found(to)
 		case sqltext.KindComment:
 			continue
 		case sqltext.KindNewline:
 			if lead == leadDirective {
 				if past {
-					s.End, s.Block = t.Start, block()
-					return s
+					return found(t.Start)
 				}
 				next(t.End)
 			}
@@ -143,20 +166,23 @@ func PLStatementAt(buf []rune, from, to, at int) PLStatement {
 		case lead == leadCondition && sqltext.WordIs(word, "THEN"):
 			ends, after = true, true
 			if opens != PLNoBlock && !past {
-				blocks = append(blocks, opens)
+				open(opens)
 			}
 		case lead == leadLoop && sqltext.WordIs(word, "LOOP"):
 			ends, after = true, true
 			if !past {
-				blocks = append(blocks, PLLoop)
+				open(PLLoop)
+				s.declared = append(s.declared, plDeclared{s.Start, t.Start, true})
 			}
 		}
 
 		if past && (ends || after || lead == leadNone) {
 			// With nothing ahead of the cursor what follows is a statement of
 			// its own, not the rest of this one.
-			s.End, s.Block = t.Start, block()
-			return s
+			return found(t.Start)
+		}
+		if declaring && ends && lead != leadNone {
+			s.declared = append(s.declared, plDeclared{s.Start, t.Start, false})
 		}
 		if after {
 			next(t.End)
@@ -177,20 +203,25 @@ func PLStatementAt(buf []rune, from, to, at int) PLStatement {
 		is := func(w string) bool { return sqltext.WordIs(word, w) }
 		switch {
 		case is("BEGIN"):
+			open(PLBegin)
+			if declaring {
+				blocks[len(blocks)-1].from = declaredFrom
+			}
 			declaring = false
-			blocks = append(blocks, PLBegin)
+			next(t.End)
+		case is("DECLARE"): // once more in a section too
+			if !declaring {
+				declaring, declaredFrom = true, len(s.declared)
+			}
 			next(t.End)
 		case declaring:
-		case is("DECLARE"):
-			declaring = true
-			next(t.End)
 		case is("LOOP"):
-			blocks = append(blocks, PLLoop)
+			open(PLLoop)
 			next(t.End)
 		case is("ELSE"):
 			next(t.End)
 		case is("EXCEPTION") && block() == PLBegin:
-			blocks[len(blocks)-1] = PLHandlers
+			blocks[len(blocks)-1].kind = PLHandlers
 			next(t.End)
 		case is("IF"):
 			lead, opens = leadCondition, PLIf
@@ -202,7 +233,9 @@ func PLStatementAt(buf []rune, from, to, at int) PLStatement {
 			lead = leadLoop
 		case is("END"):
 			lead = leadEnd
-			blocks = blocks[:max(len(blocks)-1, 0)]
+			if n := len(blocks) - 1; n >= 0 {
+				s.declared, blocks = s.declared[:blocks[n].from], blocks[:n]
+			}
 		}
 	}
 }
@@ -213,7 +246,10 @@ type PLPlace uint8
 const (
 	// PLSQL is a place in SQL: PLReading.Tokens says which.
 	PLSQL           PLPlace = iota
-	PLNothing               // a name being declared, a cursor, a target: nothing known here
+	PLNothing               // a name being declared, an option: nothing known here
+	PLTarget                // a variable to write: an assignment's, an INTO's, GET DIAGNOSTICS'
+	PLLoopTarget            // a FOR's variable, or a new one's name
+	PLCursor                // a cursor's name
 	PLStart                 // a statement's or declaration's first word
 	PLType                  // a declared variable's type
 	PLQuery                 // a query, or EXECUTE
@@ -253,7 +289,7 @@ func (s PLStatement) Read(buf []rune, toks []Token, typed int) PLReading {
 	sql := func(i int) PLReading {
 		out, inTargets := dropTargets(toks[i:], typed)
 		if inTargets {
-			return place(PLNothing)
+			return place(PLTarget)
 		}
 		return PLReading{Tokens: out}
 	}
@@ -327,7 +363,7 @@ func (s PLStatement) Read(buf []rune, toks []Token, typed int) PLReading {
 	if lead.Kind == TokenIdent {
 		end := targetEnd(toks[:n], 0)
 		if end == n && toks[n-1].Kind == TokenDot {
-			return place(PLNothing) // "rec.|": a variable's field
+			return place(PLTarget) // "rec.|": a variable's field
 		}
 		if subscript := end < n && toks[end].Text == "["; subscript || end < n && assigns(toks[end]) {
 			if i := find(end, assigns); i >= 0 {
@@ -359,8 +395,11 @@ func (s PLStatement) Read(buf []rune, toks []Token, typed int) PLReading {
 			in = find(in, keyword("ARRAY"))
 		}
 		switch {
-		case in < 0 && toks[n-1].Kind != TokenIdent && toks[n-1].Kind != TokenLiteral:
-			return place(PLNothing)
+		case in < 0 && (n == 1 || toks[n-1].Kind != TokenIdent && toks[n-1].Kind != TokenLiteral):
+			if word == "foreach" {
+				return place(PLTarget)
+			}
+			return place(PLLoopTarget)
 		case in < 0 && word == "foreach":
 			return place(PLArrayVariable)
 		case in < 0:
@@ -402,6 +441,9 @@ func (s PLStatement) Read(buf []rune, toks []Token, typed int) PLReading {
 		if openParen(toks[:n]) >= 0 {
 			return expr(0) // a bound cursor's arguments
 		}
+		if n == 1 {
+			return place(PLCursor)
+		}
 		return place(PLNothing)
 	case "raise":
 		if n == 1 {
@@ -432,11 +474,36 @@ func (s PLStatement) Read(buf []rune, toks []Token, typed int) PLReading {
 			return place(PLEnd)
 		}
 		return place(PLNothing)
-	case "get", "FETCH", "move", "close", "NULL":
+	case "get":
+		if last := toks[n-1]; last.Kind == TokenComma || last.Kind == TokenDot || identFold(last, "diagnostics") {
+			return place(PLTarget)
+		}
+		return place(PLNothing)
+	case "close":
+		if n == 1 {
+			return place(PLCursor)
+		}
+		return place(PLNothing)
+	case "FETCH", "move":
+		last := toks[n-1]
+		if find(1, keyword("INTO")) >= 0 {
+			if last.Kind == TokenComma || last.Kind == TokenDot || last.Kind == TokenKeyword {
+				return place(PLTarget)
+			}
+			return place(PLNothing)
+		}
+		if n == 1 || last.Kind == TokenKeyword || last.Kind == TokenLiteral || last.Kind == TokenIdent && fetchDirections[last.Text] {
+			return place(PLCursor)
+		}
+		return place(PLNothing)
+	case "NULL":
 		return place(PLNothing)
 	}
 	return sql(0)
 }
+
+// fetchDirections are the words of a FETCH or MOVE the cursor's name may follow.
+var fetchDirections = map[string]bool{"next": true, "prior": true, "first": true, "last": true, "forward": true, "backward": true}
 
 // startsQuery are the words a FOR's query starts with; EXECUTE is no keyword of
 // the tokenizer's.

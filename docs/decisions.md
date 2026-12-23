@@ -589,6 +589,24 @@ lexes.
 - **The body's language is a LANGUAGE clause before it**, as
   `pg_get_functiondef` writes; with none it is taken for `plpgsql`. A body in
   another language stays a string (`docs/open-threads.md` for one after it).
+- **The token at the caret is marked with its partner** (2026-12-23,
+  `pairs.go`, gossms `73465d4`'s mechanism over tuikit's `SetPairFinder`;
+  syntax checked on pg15 and pg18): `()`, `[]`, `CASE`/`END`, a dollar quote's
+  two delimiters, `BEGIN ATOMIC`/`END`, and in PL/pgSQL `BEGIN`, `IF`, `LOOP`
+  and the `CASE` statement with their `END`. A closer left of the caret wins,
+  then an opener right of it. An unpaired token marks nothing, any other
+  `BEGIN` of a script included: it is a transaction's.
+  - A PL/pgSQL word opens a block only at the start of its statement, so the
+    `IF` of `DROP TABLE IF EXISTS` does not. A word after `.` or `AS` is a name.
+  - Brackets and a `CASE` expression end at a `;`: one left open must not take
+    a later statement's closer. Nothing pairs into or out of a body.
+  - The search starts at the caret's statement, found from the cached line
+    states, not at the top of the script. The states count the open
+    `BEGIN ATOMIC` bodies, the one thing outside a dollar quote that reaches
+    over a `;`.
+  - In the query panel (SQL only), the New View/Materialized View query, New
+    Function/Procedure body and pg_cron Command editors; not the read-only
+    definitions, as in gossms.
 - **`"` is the only sigil that opens completion**: `#` and `@` are
   operators in PostgreSQL, and `$` starts a parameter, not a name.
 
@@ -686,8 +704,45 @@ inventory) over one pgmo read, `Database.Catalog`.
   the scope parser knows nothing of PL/pgSQL. A statement starts after `;`,
   `BEGIN`, `THEN`, `ELSE`, `LOOP` and a label, not after the THEN or ELSE of a
   CASE expression or a MERGE; its first words are the block's (`END IF` only
-  directly in an IF). A declaration offers types. A position that takes one of
-  the body's own names (an INTO target, a loop variable) offers nothing.
+  directly in an IF). A declaration offers types.
+- **A PL/pgSQL body's own names are read from the text above the cursor**
+  (2026-12-23, `sqlparse/plpgsql_names.go`; rules checked on pg15 and pg18), New
+  Function's parameters from its Arguments page. A declaration sees those above
+  it, ends with its block's `END`, and hides an outer one of its name. A `FOR`
+  over a range or a bound cursor declares its variable, for the loop only; over
+  a query it does not. They follow the columns wherever the server evaluates an
+  expression, `VALUES`, `LIMIT` and a `CALL`'s arguments included, and in no
+  utility statement but `CREATE TABLE … AS SELECT`. A place that writes a
+  variable (an assignment, INTO, GET DIAGNOSTICS) offers no constant and, of
+  PL/pgSQL's own names, only `NEW` and `OLD`; OPEN, FETCH, MOVE and CLOSE offer
+  cursors. A FOR's variable is Soft: it may be a new name. A variable of a
+  relation's row (`t%ROWTYPE`, or the type `t`) has its columns after the dot; a
+  query's own alias of that name comes first. A `record`'s and `NEW`'s fields
+  are not known, so nothing is offered.
+- **DDL offers the kind of object it names** (2026-12-23, `sqlparse/ddl.go`,
+  `completion_ddl.go`; rules checked on pg15 and pg18): `DROP TABLE` no view,
+  `TYPE` domains too, an index's table a materialized view too, a foreign key's
+  a table only. The server's own objects are offered where they can be meant
+  (`GRANT`, `COPY`, `LOCK`, `ANALYZE`, `LIKE`), elsewhere only after `pg_catalog.`.
+  A routine is written with its argument types when its name alone is several
+  of that kind on the path, an aggregate after `DROP AGGREGATE` always; a
+  procedure's `OUT` ones are marked, and no arguments is `(*)` after `AGGREGATE`
+  alone. A `CHECK` or `PRIMARY KEY` in a `CREATE TABLE` offers the columns typed
+  above it, a `DEFAULT` none. A new name, and a kind completion has no names of,
+  offers nothing. A query inside DDL completes as any other.
+- **`SET`, `SHOW` and `RESET` offer the parameters the server lets them have**
+  (2026-12-23, `sqlparse/setting.go`, `completion_settings.go`; rules checked on
+  pg15 and pg18): `SHOW` all of them; `SET`, and `ALTER DATABASE` and `ROLE`'s,
+  those of context `user` and `superuser`, whatever the role's own rights;
+  `RESET` the same without `transaction_*` (refused from 16); `ALTER SYSTEM` all
+  but the internal ones, `transaction_*`, `data_directory`, `config_file` and
+  `allow_alter_system`. `pg_settings` is read once per server identity, the
+  first time a position needs it, and again on Ctrl+R. A value is bare only
+  where that means it: `log_statement = all` is a syntax error and
+  `log_error_verbosity = default` the default, so those are `'all'` and
+  `'default'`. `DateStyle` is written unquoted: the server ignores its case.
+- **`ALTER TABLE t DROP type` is an action, `DROP TYPE x` after it a new
+  statement** (2026-12-23, `sqlparse.actsInAlter`): the next word tells.
 - **Keywords are positional and short**: a statement's first word, what
   follows a FROM item, an expression's operators (only once a prefix is
   typed); not the server's whole list. Functions in FROM are the

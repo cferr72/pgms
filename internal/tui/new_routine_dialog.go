@@ -13,6 +13,7 @@ import (
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/tui/gate"
 	"github.com/radix29/pgms/internal/tui/sqledit"
+	"github.com/radix29/pgms/internal/tui/sqlparse"
 	"github.com/radix29/tuikit/propsheet"
 	"github.com/radix29/tuikit/theme"
 )
@@ -169,6 +170,24 @@ func routineArguments(items []*nargItem) ([]pgmo.RoutineArgumentSpec, []string, 
 	return args, inputs, nil
 }
 
+// completeBody gives the body's editor IntelliSense: args are the Arguments
+// page's, returns a function's result type as typed, nil for a procedure.
+func (d *dbFolderDialog[P]) completeBody(r nroutineRows, args *itemList[nargItem], returns func() string) {
+	d.completeIn(r.body, r.language.Value).routine = func() sqlparse.PLRoutine { return bodyRoutine(args, returns) }
+}
+
+func bodyRoutine(args *itemList[nargItem], returns func() string) sqlparse.PLRoutine {
+	args.list.Commit() // the selected argument's rows may hold an edit
+	var routine sqlparse.PLRoutine
+	for _, a := range args.items {
+		routine.AddParameter(a.name, a.dataType)
+	}
+	if returns != nil {
+		routine.SetReturns(returns())
+	}
+	return routine
+}
+
 // bodyNote is the Definition page's note.
 const bodyNote = "The routine's body, as the language takes it: BEGIN … END; for plpgsql, the statements for sql. " +
 	"It is written dollar-quoted, so type no quoting around it."
@@ -186,6 +205,9 @@ func newRoutineRows(pf *nroutinePrefetch, schema string) nroutineRows {
 	r := nroutineRows{inSchemaRows: newInSchemaRows(pf.schemas, schema), language: languageRow(pf.languages),
 		body: queryEditorRow("Body"), definer: propsheet.Check("Security definer", false)}
 	r.body.Editor().SetHighlighter(sqledit.BodyHighlighter(theme.Active(), r.language.Value))
+	pairs := func(string) { r.body.Editor().SetPairFinder(sqledit.BodyPairAt(r.language.Value)) }
+	pairs("")
+	r.language.SetOnChange(pairs) // the editor keeps the last language's answer
 	return r
 }
 
@@ -244,7 +266,6 @@ func estimate(row *propsheet.TextRow) (*float64, error) {
 func (d *NewFunctionDialog) build(pf *nroutinePrefetch) {
 	sc, dbName := d.sc, d.dbName
 	r := newRoutineRows(pf, d.schema)
-	d.completeIn(r.body, r.language.Value)
 	returns := propsheet.Text("Returns", "", 30)
 	setof := propsheet.Check("Returns a set (SETOF)", false)
 	d.forms[0] = propsheet.NewForm(
@@ -261,6 +282,7 @@ func (d *NewFunctionDialog) build(pf *nroutinePrefetch) {
 			"is RETURNS TABLE (…); blank with OUT arguments lets the server work it out."),
 	)
 	args, argForm := argumentsPage(true)
+	d.completeBody(r, args, returns.Value)
 	d.forms[1] = argForm
 	d.forms[2] = propsheet.NewForm(r.body, propsheet.Note(bodyNote))
 	volatility := propsheet.Select("Volatility", []string{"(default: VOLATILE)", "VOLATILE", "STABLE", "IMMUTABLE"}, 0)
@@ -363,7 +385,6 @@ func NewNewProcedureDialog(app *App) *NewProcedureDialog {
 func (d *NewProcedureDialog) build(pf *nroutinePrefetch) {
 	sc, dbName := d.sc, d.dbName
 	r := newRoutineRows(pf, d.schema)
-	d.completeIn(r.body, r.language.Value)
 	d.forms[0] = propsheet.NewForm(
 		propsheet.Section("Procedure"),
 		r.name,
@@ -374,6 +395,7 @@ func (d *NewProcedureDialog) build(pf *nroutinePrefetch) {
 		propsheet.Note(newNameNote+" A security definer procedure runs with its owner's privileges, and cannot COMMIT."),
 	)
 	args, argForm := argumentsPage(false)
+	d.completeBody(r, args, nil)
 	d.forms[1] = argForm
 	d.forms[2] = propsheet.NewForm(r.body, propsheet.Note(bodyNote))
 	var settings func() []pgmo.ParameterSetting

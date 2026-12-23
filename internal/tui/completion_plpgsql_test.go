@@ -20,9 +20,15 @@ func inBlock(text string) string { return inBody("DECLARE v int;\nBEGIN\n" + tex
 // (space-separated, '_' for a space) and none of not.
 func checkOffers(t *testing.T, text, want, not string) {
 	t.Helper()
+	checkLabels(t, text, want, not, "_")
+}
+
+// checkLabels is checkOffers with space standing for one.
+func checkLabels(t *testing.T, text, want, not, space string) {
+	t.Helper()
 	items, _ := complete(t, text)
 	for _, w := range strings.Fields(want) {
-		if _, ok := hasLabel(items, strings.ReplaceAll(w, "_", " ")); !ok {
+		if _, ok := hasLabel(items, strings.ReplaceAll(w, space, " ")); !ok {
 			t.Errorf("%s\nno %q in %q", text, w, itemRows(items))
 		}
 	}
@@ -30,7 +36,7 @@ func checkOffers(t *testing.T, text, want, not string) {
 		if w == "*" && len(items) > 0 {
 			t.Errorf("%s\noffers %q, want nothing", text, itemRows(items))
 		}
-		if _, ok := hasLabel(items, strings.ReplaceAll(w, "_", " ")); ok {
+		if _, ok := hasLabel(items, strings.ReplaceAll(w, space, " ")); ok {
 			t.Errorf("%s\noffers %q", text, w)
 		}
 	}
@@ -125,15 +131,15 @@ func TestCompletionPLpgSQLExpressions(t *testing.T) {
 		{"INSERT INTO |;", "orders", ""},
 		{"INSERT INTO orders (|", "customer", ""},
 		{"CALL |;", "app", "orders"},
-		{"SELECT id INTO |;", "", "*"},
+		{"SELECT id INTO |;", "v", "FOUND id"},
 		{"SELECT id INTO ord|;", "", "*"},
 		{"SELECT id INTO v, ord|;", "", "*"},
-		{"SELECT id INTO STRICT |;", "", "*"},
+		{"SELECT id INTO STRICT |;", "v", "FOUND id"},
 		{"SELECT id INTO STRICT ord|;", "", "*"},
 		{"SELECT id INTO v f|", "FROM", ""},
 		{"FETCH c INTO ord|;", "", "*"},
 		{"r.|", "", "*"},
-		{"FOR |", "", "*"},
+		{"FOR |", "v", "FOUND"},
 		{"FOR r |", "IN", ""},
 		{"FOR r IN |", "SELECT EXECUTE REVERSE", ""},
 		{"FOR r IN SELECT * FROM orders |", "LOOP WHERE", ""},

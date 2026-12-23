@@ -522,23 +522,38 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   5000-statement script against 2.4 ms lexing from the top. Still O(script):
   flattening the lines (`FlattenLinesInto`) on each call. A keystroke that
   bumps the version twice (typing over a selection) costs one cold scan.
+- **In a New dialog's editor Tab leaves the editor** with the popup open, Enter
+  commits: tuikit's `propsheet.EditorRow` takes Tab before the editor sees it.
 - **Ctrl+R reloads in the query panel only** (P9.4); a dialog opened after
   a change reloads on its own.
-- **Not resolved**: a PL/pgSQL body's own variables, parameters and `DECLARE`d
-  names (S6); `U&"…"` names (escapes undecoded);
+- **Not resolved**: `U&"…"` names (escapes undecoded);
   a parenthesised join's alias; columns added by a recursive CTE's
   `SEARCH`/`CYCLE`; temporary
   tables (another session's schema; the query panel's own temp schema
   could be read with its session).
 - **In a routine's body**: a `BEGIN ATOMIC` one is read as part of its CREATE;
   a single-quoted one, and a dollar quote inside a body (`EXECUTE $q$ … $q$`),
-  offer nothing. In PL/pgSQL a `RAISE … USING`'s
+  offer nothing. A `sql` body's parameters are not offered. In PL/pgSQL a name
+  qualified by its block's label or the function's name (`f.p_id`), a `record`'s
+  fields even when its query is known, and those of a standalone composite type
+  are not either. A `RAISE … USING`'s
   options, `GET DIAGNOSTICS`' items, condition names but `OTHERS`, and
   `t%ROWTYPE` are not offered. A PL/pgSQL statement is found by lexing the body
-  from its start: 0.22 ms per keystroke 500 statements in, 2.2 ms 5000 in.
-- **Not offered**: DDL-specific lists
-  (`ALTER TABLE t ALTER COLUMN |`, `DROP FUNCTION |`, `CREATE INDEX … ON
-  t (|`); option words inside `WITH (…)`; sequences as FROM items.
+  from its start: 0.22 ms per keystroke 500 statements in, 2.2 ms 5000 in; 30
+  declarations in scope add 0.04 ms.
+- **Not offered**: option words inside `WITH (…)`; sequences as FROM items.
+- **In DDL** (`sqlparse/ddl.go`), what the snapshot has no names of: indexes,
+  sequences, roles, databases, extensions, languages, access methods,
+  constraints, triggers, policies, a composite type's attributes. Nor the
+  columns ahead of their table (`GRANT SELECT (|) ON t`, a trigger's `UPDATE OF
+  |`), a `CREATE STATISTICS`' columns, a range type's `SUBTYPE`, or a routine
+  argument's first word, which may be its name or its type. `COPY` offers no
+  materialized view, though 18 copies one out.
+- **Of configuration parameters** (`completion_settings.go`): a routine's own
+  `SET` clause, `GRANT SET ON PARAMETER`, a string parameter's values (the
+  schemas of a `search_path`), `SET TRANSACTION`'s modes, and the parameters an
+  extension defines once its library is loaded in the tab's session but not in
+  the pool's. A read that failed is not retried until Ctrl+R or a reconnect.
 - **`*` is not written out** (`completion_expand.go`) over a `NATURAL` join, a
   parenthesised join with an alias, `ROWS FROM`, a function returning
   `anyelement` (`unnest` too), or a derived column named by an expression the
@@ -547,6 +562,18 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **A comma after a join's condition** (`FROM a JOIN b ON …, |`) still offers
   columns, not relations: `sqlparse.CurrentClause` stays in the ON. The item
   itself is read once typed.
+
+## Paired tokens at the caret: what they leave out
+
+- **Parentheses around a `;`**: a rule's `DO ALSO (SELECT 1; SELECT 2)` marks
+  nothing (`sqledit/pairs.go`): brackets end at a `;`.
+- **`THEN`, `ELSE`, `EXCEPTION` and the word after `END`** (`END IF`) are not
+  marked; the caret must touch the `END` or its opener.
+- **A body whose `LANGUAGE sql` follows it** pairs as PL/pgSQL, as it is
+  coloured.
+- **Cost**: 1 µs in a 20,000-statement script, but a body is read from its
+  start: 22 ms at the end of one of 20,000 lines, once per caret position on a
+  pairing token.
 
 ## P9.4 query panel: what it leaves out
 
