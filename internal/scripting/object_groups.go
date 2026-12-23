@@ -11,7 +11,8 @@ import (
 // ObjectGroup is one kind of object Generate Scripts can be limited to, in
 // Object Explorer's words, and the pgmo kinds it scripts. A group naming
 // several kinds is one choice to the reader: a base type and its shell, a
-// table and a default detached from it, the text search objects.
+// table and a default detached from it, a view and its dummy, the text search
+// objects.
 type ObjectGroup struct {
 	Label string
 	Kinds []pgmo.ScriptedKind
@@ -41,7 +42,7 @@ var ObjectGroups = []ObjectGroup{
 	{"Sequences", []pgmo.ScriptedKind{pgmo.ScriptedSequence}},
 	{"Tables", []pgmo.ScriptedKind{pgmo.ScriptedTable, pgmo.ScriptedDefault}},
 	{"Foreign Tables", []pgmo.ScriptedKind{pgmo.ScriptedForeignTable}},
-	{"Views", []pgmo.ScriptedKind{pgmo.ScriptedView}},
+	{"Views", []pgmo.ScriptedKind{pgmo.ScriptedDummyView, pgmo.ScriptedView}},
 	{"Materialized Views", []pgmo.ScriptedKind{pgmo.ScriptedMaterializedView}},
 	{"Constraints", []pgmo.ScriptedKind{pgmo.ScriptedConstraint}},
 	{"Indexes", []pgmo.ScriptedKind{pgmo.ScriptedIndex}},

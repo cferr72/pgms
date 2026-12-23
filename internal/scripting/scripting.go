@@ -505,8 +505,8 @@ type DatabaseObjectsResult struct {
 	// then the objects in creation order.
 	Text string
 	// Objects counts the objects scripted: not the entries that restate a
-	// part of another (a base type's shell, a sequence's OWNED BY, a
-	// detached default, the database-wide default privileges), nor those
+	// part of another (a base type's shell, a view's dummy, a sequence's
+	// OWNED BY, a detached default, the database-wide default privileges), nor those
 	// that could only be a comment, which Notes lists.
 	Objects int
 	Notes   []string
@@ -578,6 +578,7 @@ func (r *DatabaseObjectsResult) StatusSuffix() string {
 // rather than script one of their own.
 var partialKinds = []pgmo.ScriptedKind{
 	pgmo.ScriptedShellType,
+	pgmo.ScriptedDummyView,
 	pgmo.ScriptedSequenceOwnedBy,
 	pgmo.ScriptedDefault,
 	pgmo.ScriptedDefaultPrivileges,
