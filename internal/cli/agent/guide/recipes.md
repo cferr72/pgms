@@ -173,3 +173,16 @@ grant SELECT --on sales.orders --to report_reader` and `revoke` for a
 privilege — a table also needs USAGE on its schema (`--on SCHEMA::sales`).
 Read the warnings: a REVOKE succeeds even when PUBLIC or another grantor's
 grant leaves the role its privilege.
+
+### Check and change scheduled jobs
+
+```bash
+pgms job list --failed-since 2026-12-20 -p dev
+pgms job history nightly-vacuum --failed --top 5 -p dev
+pgms job set nightly-vacuum --no-active -p dev --allow admin --dry-run
+```
+
+The jobs are pg_cron's (exit 11 without it); a role sees only its own, a
+superuser every one. `history`'s `message` is the server's error. Times are
+UTC. `job create`, `set`, `stop` and `delete` need the user's approval:
+`--dry-run` first. No command runs a job now.

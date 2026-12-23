@@ -2328,3 +2328,44 @@ W15 (`docs/cli.md` § Databases).
   records none; pgMS's history is per TUI connection).
 - **`db create` takes New Database's options** bar strategy, ALLOW_CONNECTIONS
   and IS_TEMPLATE (`db set` has the last two).
+
+## Command line: maint checkdb and index-fragmentation (2026-12-23)
+
+W15 (`docs/cli.md` § Corruption and fragmentation).
+
+- **A loop over pgmo's `StorageRelations`**, as `pg_amcheck`: PostgreSQL has
+  no whole-database statement for either, and one relation's error must not
+  lose the others' answers. `pg_amcheck` itself is not run: its report is
+  text, and it is one more client program to find.
+- **`checkdb` keeps gossms's class, `admin`**, though it changes nothing: it
+  reads the whole database, for hours on a large one. Corruption stays exit
+  0; `PARTIAL` is for what could not be checked.
+- **`pg_amcheck`'s option names** for what CHECKDB has no counterpart of;
+  gossms's `--no-index`. No `--physical-only`, `--data-purity`, `--maxdop`.
+- **The connection's database, no `<database>` argument** (gossms has one):
+  as `maint vacuum` beside it.
+- **`--min-percent` compares the worse of fragmentation and free leaf
+  space**, default 30 for gossms's 10: a new B-tree is 10% free by its
+  fillfactor, and bloat is what a REINDEX mostly cures. No `--mode`
+  (`pgstatindex` has one scan) and no `reorganize`.
+- **The advice is `maintenance.ReindexAdvice`**, moved out of Index
+  Properties so the two agree.
+
+## Command line: the job group (2026-12-23)
+
+W15 (`docs/cli.md` § Jobs).
+
+- **No `job start`**: pg_cron has no call that runs a job now, and running its
+  command in the CLI's own session would be another role, another session and
+  no recorded run. `query run` does that openly.
+- **`job stop` cancels the run's process** (`pg_cancel_backend`; probed on pg15
+  and pg18: the run is recorded failed). It is its own command, since `monitor
+  kill` refuses pg_cron's background workers as server processes. The pid is
+  signalled only while its session is the run's database and user.
+- **`create`, `set` and `delete` are additions to gossms's group**: the TUI has
+  them, and a pg_cron job is small enough to give as options.
+- **`admin`, not the `write` `query run` gives `cron.schedule`** (a function
+  whose body the classifier does not see): gossms's class for the group.
+- **A whole number is always a job id**, and `create` refuses such a name;
+  `create` also refuses the replacement pg_cron would make, as New Job does.
+- **Zoneless times are UTC**, as printed; gossms's server local time is msdb's.

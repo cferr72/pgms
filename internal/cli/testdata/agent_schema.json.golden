@@ -284,7 +284,11 @@
     },
     {
       "name": "maint",
-      "summary": "Back up, restore, backup history, vacuum, analyze and reindex"
+      "summary": "Back up, restore, backup history, check for corruption, vacuum, analyze, reindex, index fragmentation"
+    },
+    {
+      "name": "job",
+      "summary": "List pg_cron's jobs, show one, read its run history; create, change, stop and delete a job"
     }
   ],
   "commands": [
@@ -367,7 +371,8 @@
             "data",
             "monitor",
             "security",
-            "maint"
+            "maint",
+            "job"
           ],
           "default": null,
           "negation": null,
@@ -9541,6 +9546,395 @@
       ]
     },
     {
+      "path": "maint checkdb",
+      "summary": "Check a database's tables and B-tree indexes for corruption (amcheck); never repairs",
+      "description": "amcheck over the connection's database (-d), as pg_amcheck runs it: verify_heapam on every table, materialized view and TOAST table, bt_index_check on every valid B-tree index, the system catalogs' included. Other index methods, sequences and temporary tables are not checked. Needs --allow admin, the amcheck extension in the database (exit 11 without) and a superuser or EXECUTE on its functions (exit 9). It reads every page: hours on a large database, with heavy I/O; the checks lock out no reads or writes unless --parent-check. The set errors has a row per problem; empty is a clean database. Finding corruption is not a failure of the command: the status stays ok (exit 0), corruptRelations and corruptionErrors count it, and a warning says so. A relation that could not be checked is in the set unchecked, and the command then ends PARTIAL (exit 10). There is no repair: an index is rebuilt with maint index-rebuild, a table restored from a backup. --dry-run lists the relations it would check, in the set relations.",
+      "operationClass": "admin",
+      "arguments": [],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--allow",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "read",
+            "write",
+            "ddl",
+            "admin"
+          ],
+          "default": "read",
+          "negation": null,
+          "env": null,
+          "help": "Highest operation class the command may reach; the profile's ceiling (max_allow) caps it"
+        },
+        {
+          "name": "--dry-run",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-dry-run",
+          "env": null,
+          "help": "Read what the change needs and print the SQL it would run, without running it"
+        },
+        {
+          "name": "--no-index",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-no-index",
+          "env": null,
+          "help": "Check the tables only"
+        },
+        {
+          "name": "--skip",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "none",
+            "all-visible",
+            "all-frozen"
+          ],
+          "default": "none",
+          "negation": null,
+          "env": null,
+          "help": "Table pages to skip, by the visibility map (faster)"
+        },
+        {
+          "name": "--heapallindexed",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-heapallindexed",
+          "env": null,
+          "help": "Also check that every table row is in each index (slower)"
+        },
+        {
+          "name": "--parent-check",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-parent-check",
+          "env": null,
+          "help": "Check the indexes' parent pages too; blocks writes to each table meanwhile, and not on a standby"
+        },
+        {
+          "name": "--rootdescend",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-rootdescend",
+          "env": null,
+          "help": "Find each index entry again from the root (needs --parent-check)"
+        },
+        {
+          "name": "--checkunique",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-checkunique",
+          "env": null,
+          "help": "Check unique indexes for duplicates (amcheck 1.4: PostgreSQL 17)"
+        }
+      ],
+      "examples": [
+        "pgms maint checkdb -p dev -d sales --allow admin",
+        "pgms maint checkdb -p dev -d sales --heapallindexed --allow admin --dry-run"
+      ]
+    },
+    {
+      "path": "maint index-fragmentation",
+      "summary": "List the sparse and fragmented B-tree indexes of the connection's database, the worst first",
+      "description": "pgstatindex on each valid B-tree index of the connection's database (-d), the system schemas' left out: avg_leaf_density_pct is how full its leaf pages are (90 when just built), leaf_fragmentation_pct the share of them out of physical order. Listed are the indexes with at least --min-pages leaf pages (default 1000: a small index's percentages mean nothing) whose fragmentation, or whose leaf pages' free space (100 less the density), is at least --min-percent (default 30), ordered by the greater of the two. suggestion is advice only: rebuild below 50 % density or above 30 % fragmentation (maint index-rebuild does it), else none. --schema keeps one schema, --top the worst rows (default 50, 0 for all). It reads every page of every index: slow on a large database. Needs the pgstattuple extension in the database (exit 11 without) and a superuser or pg_stat_scan_tables (exit 9).",
+      "operationClass": "read",
+      "arguments": [],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--min-percent",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 30,
+          "negation": null,
+          "env": null,
+          "help": "Only indexes at least this fragmented, or with this much free leaf space, in percent (0-100)"
+        },
+        {
+          "name": "--min-pages",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 1000,
+          "negation": null,
+          "env": null,
+          "help": "Only indexes with at least this many leaf pages"
+        },
+        {
+          "name": "--schema",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Only indexes in this schema (folded as an identifier)"
+        },
+        {
+          "name": "--top",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 50,
+          "negation": null,
+          "env": null,
+          "help": "Keep this many indexes, the worst first; 0 for all"
+        }
+      ],
+      "examples": [
+        "pgms maint index-fragmentation -p prod-ro -d sales",
+        "pgms maint index-fragmentation -p dev -d sales --schema app --min-pages 100 -o json"
+      ]
+    },
+    {
       "path": "maint vacuum",
       "summary": "Vacuum a table or materialized view, or the whole database",
       "description": "VACUUM of <object>, or with --all of every relation the role may vacuum. --full rewrites the table and gives its space back, holding an ACCESS EXCLUSIVE lock all the while; --freeze freezes every row; --analyze updates the planner's statistics too. The statement runs on a session of its own in the connection's database (-d). Needs --allow ddl; --dry-run prints the statement. PostgreSQL skips, with a warning and no error, a relation the role may not maintain: the warnings carry the server's messages. Set statistics: the relation's counters before and, on a real run, after (phase, live_tuples, dead_tuples, modified_since_analyze, last_vacuum, last_analyze, data_bytes, index_bytes); a foreign table has none.",
@@ -10098,6 +10492,1235 @@
       "examples": [
         "pgms maint index-rebuild sales.orders --concurrently -p dev --allow ddl",
         "pgms maint index-rebuild sales.orders --index orders_pkey -p dev --allow ddl --dry-run"
+      ]
+    },
+    {
+      "path": "job list",
+      "summary": "List the pg_cron jobs: active, schedule, database, user, last run and its status, command",
+      "description": "One row per job in cron.job, by job_id. last_status is pg_cron's own (succeeded, failed; starting, connecting, sending or running for a run not finished), NULL when no run is recorded: never run, cron.log_run off, or the rows deleted. pg_cron records no next run. --active keeps the jobs switched on, --job-database those of one database. --failed-since keeps the jobs with a failed run that started at or after the time, read from the run history — so a failure a later success hid is found — and adds failed_runs and last_failure. The jobs are read in the database cron.database_name names, whichever -d reaches; a role that may not read that setting (pg_read_all_settings) must connect to it. No pg_cron there: exit 11; no USAGE on its schema cron: exit 9. A role sees only its own jobs and runs, a superuser every one.",
+      "operationClass": "read",
+      "arguments": [],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--active",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-active",
+          "env": null,
+          "help": "Only active jobs"
+        },
+        {
+          "name": "--job-database",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Only jobs that run in this database (exact name)"
+        },
+        {
+          "name": "--failed-since",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Only jobs with a failed run since this time: YYYY-MM-DD[THH:MM[:SS]] in UTC, as the times are printed, or with an offset (+01:00)"
+        }
+      ],
+      "examples": [
+        "pgms job list -p prod-ro",
+        "pgms job list --failed-since 2026-12-20 -p prod-ro -o json",
+        "pgms job list --active --job-database sales -p prod-ro"
+      ]
+    },
+    {
+      "path": "job show",
+      "summary": "Show one job: its schedule, command, database, user and latest run",
+      "description": "The job's record, its latest run and the message pg_cron recorded for it included (a failed run's is the server's error). A job that does not exist, or that the role may not see, is exit 8; a name several users' jobs have is exit 2, listing their ids. The jobs are read in the database cron.database_name names, whichever -d reaches; a role that may not read that setting (pg_read_all_settings) must connect to it. No pg_cron there: exit 11; no USAGE on its schema cron: exit 9. A role sees only its own jobs and runs, a superuser every one.",
+      "operationClass": "read",
+      "arguments": [
+        {
+          "name": "job",
+          "help": "The job's name, exactly; a whole number is its job_id",
+          "format": null,
+          "required": true,
+          "repeat": false
+        }
+      ],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        }
+      ],
+      "examples": [
+        "pgms job show nightly-vacuum -p prod-ro",
+        "pgms job show 12 -p prod-ro -o json"
+      ]
+    },
+    {
+      "path": "job history",
+      "summary": "Read a job's run history: status, times and message",
+      "description": "The job's rows in cron.job_run_details, newest first: message is the command tag of a run that succeeded, the server's error of one that failed. --top caps the rows (default 20), --since keeps the runs that started at or after the time, --failed the failed ones. pg_cron keeps every row until someone deletes it, and records none with cron.log_run off (warned). A deleted job's runs are not reached here: the job must exist (exit 8). The jobs are read in the database cron.database_name names, whichever -d reaches; a role that may not read that setting (pg_read_all_settings) must connect to it. No pg_cron there: exit 11; no USAGE on its schema cron: exit 9. A role sees only its own jobs and runs, a superuser every one.",
+      "operationClass": "read",
+      "arguments": [
+        {
+          "name": "job",
+          "help": "The job's name, exactly; a whole number is its job_id",
+          "format": null,
+          "required": true,
+          "repeat": false
+        }
+      ],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--top",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 20,
+          "negation": null,
+          "env": null,
+          "help": "Keep this many runs, the newest first"
+        },
+        {
+          "name": "--since",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Only runs since this time: YYYY-MM-DD[THH:MM[:SS]] in UTC, as the times are printed, or with an offset (+01:00)"
+        },
+        {
+          "name": "--failed",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-failed",
+          "env": null,
+          "help": "Only failed runs"
+        }
+      ],
+      "examples": [
+        "pgms job history nightly-vacuum --top 5 -p prod-ro",
+        "pgms job history nightly-vacuum --failed --since 2026-12-01 -p prod-ro -o json"
+      ]
+    },
+    {
+      "path": "job create",
+      "summary": "Schedule a new pg_cron job",
+      "description": "cron.schedule, or cron.schedule_in_database when --job-database, --job-user or --inactive asks for it (EXECUTE on that function is not PUBLIC's: exit 9 without). Needs --allow admin. pg_cron would replace a job of the same name and user; here that is exit 2 (job set changes it). The database and the user must exist (exit 8); naming another user needs a superuser. The schedule is pg_cron's to check, on the real run only: a bad one is exit 5, and --dry-run does not see it. The record is the job as made; jobId is null on a dry run. The jobs are read in the database cron.database_name names, whichever -d reaches; a role that may not read that setting (pg_read_all_settings) must connect to it. No pg_cron there: exit 11; no USAGE on its schema cron: exit 9. A role sees only its own jobs and runs, a superuser every one.",
+      "operationClass": "admin",
+      "arguments": [
+        {
+          "name": "name",
+          "help": "The new job's name: free text, not only digits (job_id's form)",
+          "format": null,
+          "required": true,
+          "repeat": false
+        }
+      ],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--allow",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "read",
+            "write",
+            "ddl",
+            "admin"
+          ],
+          "default": "read",
+          "negation": null,
+          "env": null,
+          "help": "Highest operation class the command may reach; the profile's ceiling (max_allow) caps it"
+        },
+        {
+          "name": "--dry-run",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-dry-run",
+          "env": null,
+          "help": "Read what the change needs and print the SQL it would run, without running it"
+        },
+        {
+          "name": "--schedule",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Cron expression in the scheduler's time zone (\"5 4 * * *\", @daily, $ for the month's last day) or \"[1-59] seconds\"; required"
+        },
+        {
+          "name": "--command",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "The SQL the job runs; required"
+        },
+        {
+          "name": "--job-database",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Database the command runs in; default pg_cron's own"
+        },
+        {
+          "name": "--job-user",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Role the command runs as; default the connected one"
+        },
+        {
+          "name": "--inactive",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-inactive",
+          "env": null,
+          "help": "Create it switched off (job set --active starts it)"
+        }
+      ],
+      "examples": [
+        "pgms job create nightly-vacuum --schedule \"0 3 * * *\" --command \"VACUUM (ANALYZE)\" --job-database sales -p dev --allow admin --dry-run",
+        "pgms job create heartbeat --schedule \"30 seconds\" --command \"SELECT 1\" -p dev --allow admin"
+      ]
+    },
+    {
+      "path": "job set",
+      "summary": "Change a job's schedule, command, database or user, or switch it on or off",
+      "description": "One cron.alter_job call with every property given, at least one (exit 2). Needs --allow admin and EXECUTE on cron.alter_job, which PUBLIC lacks (exit 9); --job-user naming another user, a superuser. --no-active keeps the job but stops it running, --active starts it again. A run under way is not touched. pg_cron has no rename. --dry-run prints the statement and a planned_change set (option, current, new); otherwise the change set holds before, requested and after. The jobs are read in the database cron.database_name names, whichever -d reaches; a role that may not read that setting (pg_read_all_settings) must connect to it. No pg_cron there: exit 11; no USAGE on its schema cron: exit 9. A role sees only its own jobs and runs, a superuser every one.",
+      "operationClass": "admin",
+      "arguments": [
+        {
+          "name": "job",
+          "help": "The job's name, exactly; a whole number is its job_id",
+          "format": null,
+          "required": true,
+          "repeat": false
+        }
+      ],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--allow",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "read",
+            "write",
+            "ddl",
+            "admin"
+          ],
+          "default": "read",
+          "negation": null,
+          "env": null,
+          "help": "Highest operation class the command may reach; the profile's ceiling (max_allow) caps it"
+        },
+        {
+          "name": "--dry-run",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-dry-run",
+          "env": null,
+          "help": "Read what the change needs and print the SQL it would run, without running it"
+        },
+        {
+          "name": "--schedule",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Cron expression in the scheduler's time zone (\"5 4 * * *\", @daily, $ for the month's last day) or \"[1-59] seconds\""
+        },
+        {
+          "name": "--command",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "The SQL the job runs"
+        },
+        {
+          "name": "--job-database",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Database the command runs in"
+        },
+        {
+          "name": "--job-user",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Role the command runs as"
+        },
+        {
+          "name": "--active",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-active",
+          "env": null,
+          "help": "Run it on its schedule; --no-active switches it off"
+        }
+      ],
+      "examples": [
+        "pgms job set nightly-vacuum --no-active -p dev --allow admin",
+        "pgms job set nightly-vacuum --schedule \"30 2 * * *\" -p dev --allow admin --dry-run"
+      ]
+    },
+    {
+      "path": "job stop",
+      "summary": "Cancel a job's run under way; the job stays scheduled",
+      "description": "pg_cancel_backend on the process of each run cron.job_run_details shows unfinished: its statement fails, and pg_cron records the run failed. Needs --allow admin, and the job's user's privileges or pg_signal_backend (a superuser's job, a superuser; exit 9). A job that is not running is exit 0 with stopped false and a warning. The job itself is unchanged: an active one runs again at its next time (job set --no-active first to prevent it). The runs are watched for up to 5 seconds: stopped false, warned, when one has not ended by then. Set runs: them as last read. The jobs are read in the database cron.database_name names, whichever -d reaches; a role that may not read that setting (pg_read_all_settings) must connect to it. No pg_cron there: exit 11; no USAGE on its schema cron: exit 9. A role sees only its own jobs and runs, a superuser every one.",
+      "operationClass": "admin",
+      "arguments": [
+        {
+          "name": "job",
+          "help": "The job's name, exactly; a whole number is its job_id",
+          "format": null,
+          "required": true,
+          "repeat": false
+        }
+      ],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--allow",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "read",
+            "write",
+            "ddl",
+            "admin"
+          ],
+          "default": "read",
+          "negation": null,
+          "env": null,
+          "help": "Highest operation class the command may reach; the profile's ceiling (max_allow) caps it"
+        },
+        {
+          "name": "--dry-run",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-dry-run",
+          "env": null,
+          "help": "Read what the change needs and print the SQL it would run, without running it"
+        }
+      ],
+      "examples": [
+        "pgms job stop nightly-vacuum -p dev --allow admin --dry-run",
+        "pgms job stop nightly-vacuum -p dev --allow admin"
+      ]
+    },
+    {
+      "path": "job delete",
+      "summary": "Unschedule a job, deleting it",
+      "description": "cron.unschedule. Needs --allow admin and --confirm with the job exactly as given (missing or different: exit 7, before connecting). The record is the job as it was, to make it again from. Its runs stay in cron.job_run_details, and one under way goes on (warned). The jobs are read in the database cron.database_name names, whichever -d reaches; a role that may not read that setting (pg_read_all_settings) must connect to it. No pg_cron there: exit 11; no USAGE on its schema cron: exit 9. A role sees only its own jobs and runs, a superuser every one.",
+      "operationClass": "admin",
+      "arguments": [
+        {
+          "name": "job",
+          "help": "The job's name, exactly; a whole number is its job_id",
+          "format": null,
+          "required": true,
+          "repeat": false
+        }
+      ],
+      "options": [
+        {
+          "name": "--profile",
+          "short": "-p",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_PROFILE",
+          "help": "Saved connection profile (pgms profile list); connection options override its values"
+        },
+        {
+          "name": "--server",
+          "short": "-S",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVER",
+          "help": "Host: a name, an IP address, a Unix-socket directory, or a comma-separated list (libpq's host)"
+        },
+        {
+          "name": "--port",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Port (libpq's default, 5432, when neither this nor the profile, service or PGPORT gives one)"
+        },
+        {
+          "name": "--database",
+          "short": "-d",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_DATABASE",
+          "help": "Database to connect to"
+        },
+        {
+          "name": "--user",
+          "short": "-U",
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_USER",
+          "help": "Role to log in as"
+        },
+        {
+          "name": "--service",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SERVICE",
+          "help": "Entry in the connection service file (~/.pg_service.conf) supplying what is not given"
+        },
+        {
+          "name": "--password-env",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "Name of the environment variable holding the password"
+        },
+        {
+          "name": "--password-stdin",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-password-stdin",
+          "env": null,
+          "help": "Read the password from stdin"
+        },
+        {
+          "name": "--sslmode",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "default": null,
+          "negation": null,
+          "env": "PGMS_SSLMODE",
+          "help": "TLS mode (libpq's sslmode)"
+        },
+        {
+          "name": "--sslrootcert",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "CA file verify-ca and verify-full check the server certificate against"
+        },
+        {
+          "name": "--connect-timeout",
+          "short": null,
+          "type": "int",
+          "enum": [],
+          "default": 15,
+          "negation": null,
+          "env": null,
+          "help": "Connect timeout in seconds, 1 to 30"
+        },
+        {
+          "name": "--allow",
+          "short": null,
+          "type": "enum",
+          "enum": [
+            "read",
+            "write",
+            "ddl",
+            "admin"
+          ],
+          "default": "read",
+          "negation": null,
+          "env": null,
+          "help": "Highest operation class the command may reach; the profile's ceiling (max_allow) caps it"
+        },
+        {
+          "name": "--dry-run",
+          "short": null,
+          "type": "bool",
+          "enum": [],
+          "default": false,
+          "negation": "--no-dry-run",
+          "env": null,
+          "help": "Read what the change needs and print the SQL it would run, without running it"
+        },
+        {
+          "name": "--confirm",
+          "short": null,
+          "type": "string",
+          "enum": [],
+          "default": null,
+          "negation": null,
+          "env": null,
+          "help": "The job again, exactly as given: accepts the deletion"
+        }
+      ],
+      "examples": [
+        "pgms job delete nightly-vacuum --confirm nightly-vacuum -p dev --allow admin --dry-run",
+        "pgms job delete 12 --confirm 12 -p dev --allow admin"
       ]
     }
   ]

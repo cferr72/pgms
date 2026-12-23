@@ -266,14 +266,14 @@ var permissionNeeds = []permissionNeed{
 	{
 		permission: pgStatScanTables + " (role)",
 		roles:      []string{pgStatScanTables},
-		commands:   []string{"object indexes"},
-		effect: "PERMISSION_DENIED: --fragmentation (pgstatindex, which also needs the pgstattuple extension " +
-			"in the database)",
+		commands:   []string{"object indexes", "maint index-fragmentation"},
+		effect: "PERMISSION_DENIED: pgstatindex (object indexes only with --fragmentation), which also needs the " +
+			"pgstattuple extension in the database",
 	},
 	{
 		permission: signalBackend + " (role)",
 		roles:      []string{signalBackend},
-		commands:   []string{"monitor kill"},
+		commands:   []string{"monitor kill", "job stop"},
 		effect: "PERMISSION_DENIED: the sessions of roles whose privileges the role does not hold (a superuser's " +
 			"need a superuser whatever is granted)",
 	},

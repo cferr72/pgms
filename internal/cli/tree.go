@@ -124,8 +124,6 @@ func newCommandTree(d cmd.Deps) *spec.Tree {
 		},
 	}
 	tree.Commands = append(tree.Commands, cmd.AgentContextCommand(d))
-	// gossms's job group and maint's check commands are pgms's later work
-	// (docs/open-threads.md).
 	tree.Commands = append(tree.Commands, cmd.ProfileCommands(d)...)
 	tree.Commands = append(tree.Commands, cmd.ServerCommands(d)...)
 	tree.Commands = append(tree.Commands, cmd.DBCommands(d)...)
@@ -137,6 +135,7 @@ func newCommandTree(d cmd.Deps) *spec.Tree {
 	tree.Commands = append(tree.Commands, cmd.MonitorCommands(d)...)
 	tree.Commands = append(tree.Commands, cmd.SecurityCommands(d)...)
 	tree.Commands = append(tree.Commands, cmd.MaintCommands(d)...)
+	tree.Commands = append(tree.Commands, cmd.JobCommands(d)...)
 	guideCommand(tree).Options[1].Enum = agent.Topics(tree)
 	return tree
 }

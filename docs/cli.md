@@ -21,17 +21,17 @@ classify/run/parse`,
 top/sample/profile/count/export`, `monitor
 sessions/blocking/waits/top-queries/kill` and `security roles
 list/role-members/permissions/grant/revoke/role add-member/role remove-member`, `maint
-backup/backup-history/restore/vacuum/update-stats/index-rebuild`; the formats `text`, `json`,
+backup/backup-history/restore/checkdb/vacuum/update-stats/index-rebuild/index-fragmentation` and `job
+list/show/history/create/set/stop/delete`; the formats `text`, `json`,
 `jsonl`, `csv`, `tsv` and `markdown`. `profile test`, the `server`, `db`,
-`object`, `script`, `data`, `monitor`, `security` and `maint` commands, `query run`, `query parse`, the `plan` commands,
+`object`, `script`, `data`, `monitor`, `security`, `maint` and `job` commands, `query run`, `query parse`, the `plan` commands,
 `agent context` and `agent guide` given a connection connect; nothing else
-does. gossms's `job`
-group, `maint`'s check commands, scoped configurations'
+does. Scoped configurations'
 counterparts beyond `db set --parameter` and `agent context`'s
 `--target-database` are later work (`docs/open-threads.md`); gossms's
 `--continue-on-error`, `--statistics`,
 `plan cached`, `server memory`, `server volumes`, `db files`, `db
-log-usage`, `monitor querystore`, `monitor deadlocks` and `security
+log-usage`, `monitor querystore`, `monitor deadlocks`, `job start` and `security
 logins list/users list` are not ported.
 
 Code: `cmd/pgms/main.go` (mode switch), `internal/cli` (`Main`, help),
@@ -248,18 +248,20 @@ Named sets:
   were not read, or for a database created since.
 - `missing_permissions` — `permission`, `scope` (`cluster`), `commands`,
   `effect`: each privilege a command needs beyond connecting that the role
-  is known to lack. Today six rows: `pg_read_all_settings (role)`, for
+  is known to lack. Today seven rows: `pg_read_all_settings (role)`, for
   `server info` (the file paths) and `server config list/get` (the
   superuser-only parameters); `pg_read_all_stats (role)`, for `db list`
   and `db info` (the size of a database the role holds no CONNECT on) and
   the four `monitor` commands (other roles' sessions and statements);
   `pg_monitor (role)`, for `server log` (listing the log directory; the
   EXECUTE grants reading a file also needs are not probed);
-  `pg_stat_scan_tables (role)`, for `object indexes` (`--fragmentation`);
-  `pg_signal_backend (role)`, for `monitor kill`; `ADMIN OPTION on a role, or
+  `pg_stat_scan_tables (role)`, for `object indexes` (`--fragmentation`)
+  and `maint index-fragmentation`;
+  `pg_signal_backend (role)`, for `monitor kill` and `job stop`; `ADMIN OPTION on a role, or
   CREATEROLE`, for `security role add-member/remove-member` — listed when the
-  role administers no other role, since the need is per role.
-  A superuser holds all six; a role whose
+  role administers no other role, since the need is per role; `CREATEDB (role
+  attribute)`, for `db create` and `maint restore`.
+  A superuser holds all seven; a role whose
   capabilities were not probed lists nothing, since "not probed" is not "not
   held".
 - `profiles` — `name`, `server`, `database`, `max_allow`: the saved profiles,
@@ -635,9 +637,10 @@ and `outFile` naming the path.
 | 130 | `CANCELLED` | Ctrl+C or SIGINT |
 
 All are defined now so a caller's handling never depends on the phase it met;
-today's commands never produce 10 (`PARTIAL`: no `--continue-on-error`);
-11 (`UNSUPPORTED`) is `server log` without the logging collector and `object
-indexes --fragmentation` without pgstattuple. The table is `output.ExitCodes`, the one
+10 (`PARTIAL`) is `maint checkdb` with a relation it could not check (there is
+no `--continue-on-error`); 11 (`UNSUPPORTED`) is, among others, `server log`
+without the logging collector, and `object indexes --fragmentation`, `maint
+index-fragmentation` and `maint checkdb` without their extension. The table is `output.ExitCodes`, the one
 place a code's number is spelled.
 
 **Ctrl+C** (also on Windows) cancels the running command's context: the result
@@ -678,6 +681,11 @@ second Ctrl+C kills the process.
 | `maint restore <database> --from <path>` | admin | § Maintenance |
 | `maint vacuum [<object>]` / `maint update-stats [<object>]` | ddl | § Maintenance |
 | `maint index-rebuild <object>` | ddl | § Maintenance |
+| `maint checkdb` | admin | Record: the options, `tablesChecked`, `indexesChecked`, `corruptRelations`, `corruptionErrors`; set `errors` (§ Maintenance) |
+| `maint index-fragmentation` | read | Record, then the set `indexes` (§ Maintenance) |
+| `job list` / `job show <job>` / `job history <job>` | read | § Jobs |
+| `job create <name>` / `job set <job>` / `job stop <job>` | admin | § Jobs |
+| `job delete <job> --confirm <job>` | admin | § Jobs |
 | `query classify` | read | Classifies a script without connecting (§ Safety) |
 | `query run` | read | Runs a script, gated by `--allow` on what it does (§ Running SQL); `--param` binds `$n` (§ Parameters) |
 | `query parse` | read | Record: `valid`, `statementCount` (statements the server checked), `detectedClass`; each error a `SQL_ERROR` with its script line (§ Checking SQL) |
@@ -1787,7 +1795,7 @@ against `query run`, whose class is its script's:
   profile's ceiling it is `BLOCKED`, exit 7, before connecting, the record
   naming `detectedClass` and `allowedClass`. `--dry-run` is refused alike.
 - **`--confirm <target>`**, where no opposite command undoes the change
-  (`monitor kill`, `db drop`, `data import --truncate-first`): the target exactly as given, checked before `--allow`;
+  (`monitor kill`, `db drop`, `job delete`, `data import --truncate-first`): the target exactly as given, checked before `--allow`;
   missing or different is exit 7.
 - **`--dry-run`** connects and reads what the change needs, then prints the
   SQL pgmo would send as the `sql` section (pgmo `WithScript`: the same code
@@ -1858,6 +1866,92 @@ gated as § Writing commands, without `--confirm`.
   `valid`, `size_bytes_before`, `size_bytes_after` (real run). No index is
   exit 2; `--index` not on the relation is `NOT_FOUND`, listing them. A failed
   `--concurrently` may leave an invalid `…_ccnew` index, which the hint names.
+
+### Corruption and fragmentation
+
+Both work in the connection's database (`-d`), change nothing, and read one
+relation after another; one dropped meanwhile is passed over.
+
+- **`maint checkdb [--no-index] [--skip none|all-visible|all-frozen]
+  [--heapallindexed] [--parent-check [--rootdescend]] [--checkunique]`** —
+  `amcheck`, as `pg_amcheck` runs it: `verify_heapam` (TOAST pointers
+  included) on every table, materialized view and TOAST table,
+  `bt_index_check` on every valid B-tree, the system catalogs' too. Class
+  `admin`, since it reads the whole database; no `--confirm`. `--parent-check`
+  blocks writes to each table meanwhile and is refused on a standby (exit
+  11), as is `--checkunique` before amcheck 1.4. Without the extension exit
+  11; without a superuser or EXECUTE on its functions exit 9 (not probed for
+  `missing_permissions`).
+  Record: `database`, `amcheckVersion`, the options, `dryRun`,
+  `tablesChecked`, `indexesChecked`, `corruptRelations`, `corruptionErrors`.
+  Set `errors`: `schema`, `name`, `type` (`table`, `materialized_view`,
+  `toast_table`, `index`), `table` (an index's), `block`, `offset`,
+  `attribute`, `message`, `detail`; an index's check stops at its first
+  problem. **Corruption is an answer, not a failure**: exit 0, with a
+  warning; test `corruptionErrors`. A relation the server would not check (a
+  lock timeout, a missing file) is in the set `unchecked` (`sqlstate`,
+  `message`), the rest are still checked, and the command ends `PARTIAL`,
+  exit 10. An error every relation would meet ends it at once, what was found
+  kept. `--dry-run` answers the set `relations` (`estimated_pages`: `relpages`) instead: there
+  is no one statement to print. It never repairs.
+- **`maint index-fragmentation [--min-percent 30] [--min-pages 1000]
+  [--schema <name>] [--top 50]`** — `pgstatindex` on each valid B-tree outside
+  the system schemas. Listed: those with `--min-pages` leaf pages or more
+  whose leaf fragmentation, or whose free leaf space (100 less the density),
+  is at least `--min-percent`, ordered by the greater. Record: `database`,
+  `minPercent`, `minPages`, `indexesMeasured`; set `indexes`: `schema`,
+  `table`, `index`, `avg_leaf_density_pct`, `leaf_fragmentation_pct`,
+  `leaf_pages`, `deleted_pages`, `size_bytes`, `suggestion` (`rebuild` below
+  50 % density or above 30 % fragmentation, as Index Properties; else
+  `none`). An index that could not be measured is a warning. Needs
+  `pgstattuple` (exit 11) and a superuser or `pg_stat_scan_tables` (exit 9).
+
+## Jobs
+
+pg_cron's jobs (1.4 or later), as the TUI's pg_cron folder shows and changes
+them — gossms's `job` group over the scheduler PostgreSQL has as an extension.
+
+- **Where.** The database `cron.database_name` names, whichever `-d` reaches;
+  the envelope's `database` is that one. A role that may not read the setting
+  (`pg_read_all_settings`) must connect to it. No pg_cron, or one before 1.4,
+  is exit 11; no USAGE on its schema `cron` exit 9 (not probed for
+  `missing_permissions`). A role sees its own jobs and runs only, a superuser
+  every one: pg_cron's row-level security.
+- **`<job>`** is the name, exactly, or the job's id: a whole number is always
+  an id. Several users' jobs of one name are exit 2.
+- **Times** are printed, and `--since` and `--failed-since` without a zone
+  read, in UTC. Schedules are in `cron.timezone`.
+- With the module not preloaded (no job runs), or `cron.log_run` off (no run
+  recorded), a warning says so where the role may see the settings.
+
+| Command | Answers |
+|---|---|
+| `job list [--active] [--job-database <name>] [--failed-since <time>]` | Set `jobs`: `job_id`, `name` (NULL: unnamed), `active`, `schedule`, `database`, `username`, `last_run`, `last_status`, `last_duration_ms`, `command`; with `--failed-since` also `failed_runs`, `last_failure` |
+| `job show <job>` | Record: `jobId`, `name`, `active`, `schedule`, `jobDatabase`, `jobUser`, `command`, `lastRunId`, `lastStatus`, `lastRun`, `lastDurationMs`, `lastMessage` |
+| `job history <job> [--top 20] [--since <time>] [--failed]` | Set `history`, newest first: `run_id`, `status`, `start`, `end`, `duration_ms`, `pid`, `message` |
+
+The changes are `admin`, gated as § Writing commands: a job is SQL that runs
+again and again unattended.
+
+- **`job create <name> --schedule <s> --command <sql> [--job-database <name>]
+  [--job-user <role>] [--inactive]`** — `cron.schedule`; the last three need
+  `cron.schedule_in_database`, whose EXECUTE is not PUBLIC's (exit 9). A name
+  the same user's job has is exit 2: pg_cron would replace that job. So is a
+  name that is a number. A database or role that does not exist is exit 8. The
+  schedule is checked by pg_cron on the real run only (exit 5). Record: the
+  job, `jobId` null on a dry run.
+- **`job set <job>`** with `--schedule`, `--command`, `--job-database`,
+  `--job-user`, `--active` or `--no-active` — one `cron.alter_job` (EXECUTE
+  not PUBLIC's). Set `change` (`option`, `before`, `requested`, `after`), on a
+  dry run `planned_change` (`option`, `current`, `new`). pg_cron has no rename.
+- **`job stop <job>`** — `pg_cancel_backend` on the process of each unfinished
+  run, if it is still that run's. pg_cron records the run failed. `stopped` is
+  whether every run had ended within 5 s; nothing running is `stopped` false,
+  warned, exit 0. The job stays scheduled. Set `runs`.
+- **`job delete <job> --confirm <job>`** — `cron.unschedule`. Its runs stay in
+  `cron.job_run_details`, and one under way goes on, warned.
+
+gossms's `job start` is not ported: pg_cron runs a job on its schedule only.
 
 ## Audit log
 
