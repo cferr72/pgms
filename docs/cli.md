@@ -1978,11 +1978,16 @@ again and again unattended.
   not PUBLIC's). Set `change` (`option`, `before`, `requested`, `after`), on a
   dry run `planned_change` (`option`, `current`, `new`). pg_cron has no rename.
 - **`job stop <job>`** — `pg_cancel_backend` on the process of each unfinished
-  run, if it is still that run's. pg_cron records the run failed. `stopped` is
+  run, if it is still that run's. A background worker's run counts as
+  unfinished while the worker is there: pg_cron records it `succeeded` as each
+  of its statements ends. pg_cron records the run failed. `stopped` is
   whether every run had ended within 5 s; nothing running is `stopped` false,
   warned, exit 0. The job stays scheduled. Set `runs`.
 - **`job delete <job> --confirm <job>`** — `cron.unschedule`. Its runs stay in
-  `cron.job_run_details`, and one under way goes on, warned.
+  `cron.job_run_details`. pg_cron cancels one under way, warned: a background
+  worker is ended, its transaction rolled back; over libpq
+  (`cron.use_background_workers` off) only the connection is closed, and the
+  command may run to its end. `job set --no-active` does the same.
 
 gossms's `job start` is not ported: pg_cron runs a job on its schedule only.
 
