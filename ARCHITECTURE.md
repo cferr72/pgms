@@ -6,9 +6,6 @@ application-agnostic TUI library to PostgreSQL via `pgmo`. The TUI library is
 layout mirrors goSSMS (`~/go/gossms/ARCHITECTURE.md`); where a section below
 says "as goSSMS", goSSMS's text is the long-form *why* and applies unchanged.
 
-**Status: planning.** Packages below are the target layout from
-`docs/PLAN.md`; none has code yet. Each row gains detail as its phase lands.
-
 ## Why split this way
 
 As goSSMS: `tuikit` holds all rendering, focus, scrolling and drag/resize
@@ -17,8 +14,8 @@ string rows. `tui` never re-implements widget mechanics; it supplies data and
 callbacks.
 
 **Invariant: tuikit imports nothing of pgMS or `pgmo`.** A widget mechanic
-pgMS needs is *proposed* for tuikit (approval required — `CLAUDE.md`), never
-worked around silently.
+pgMS needs is added to tuikit, announced to the author first (`CLAUDE.md`),
+never worked around silently.
 
 **Invariant: `pgmo` knows nothing of pgMS.** pgMS-specific behaviour stays in
 `internal/`; a missing capability is added to pgmo as a library feature.
@@ -51,21 +48,22 @@ keyboard reference.
 
 ## How a query runs
 
-Target design (P9.4); differs from goSSMS where PostgreSQL does:
+Differs from goSSMS where PostgreSQL does:
 
 1. The editor's text is split into statements by `internal/sqltext`
    (`;` outside quotes, dollar quotes and comments). There is no `GO`.
-2. Each query tab owns one dedicated connection (`pgxpool` acquire, held for
-   the tab's life) so session state — transaction, `SET`, temp tables —
-   persists between runs, as a goSSMS query session does.
+2. Each query tab owns one dedicated connection, opened by pgmo's
+   `Server.OpenSession` outside its pools (`internal/query/session.go`), so
+   session state (transaction, `SET`, temp tables, `LISTEN`) persists between
+   runs, as a goSSMS query session does.
 3. Each statement is sent on its own; results stream row by row to the grid's
-   arena; the command tag, notices (`RAISE NOTICE`) and errors are appended
-   to Messages in arrival order through the session's notice hook.
+   arena; the command tag, notices (`RAISE NOTICE`), notifications and errors
+   are appended to Messages in order through the session's handlers.
 4. An error stops the script; a failed transaction is reported as such and
    left for the user to `ROLLBACK` (PostgreSQL rejects every statement until
    then). The error's `position` maps back to an editor offset.
-5. Cancel sends a pgconn cancel request for the running statement; the
-   context is cancelled when the tab closes.
+5. Cancel ends the run's context; the connection answers with a pgconn cancel
+   request and keeps the session (`pgmo.UseCancelRequests`).
 
 ## Threading model
 
@@ -141,6 +139,7 @@ pgms/
 │   ├── db/                  # pgmo connection wrapper: config.Connection → pgmo.ConnectionOptions, per-role application_name, Custom Properties, the Connect preview, PasswordSource (D7); capability probe cached per connection over a keyed single-flight (flight.go)
 │   ├── activity/            # Activity Monitor collection over pgmo's pg_stat_* readings: differencing, wait-event categories, 30-minute store, collectors
 │   ├── query/               # script executor: a Session per query tab (pgmo OpenSession), statements sent one by one (extended protocol), result sets, notices, command tags, psql-worded errors, transaction state, cancel; Max fetch rows (stop reading, cancel the statement), a RowSink for Results To File, column kinds per type OID (cells stay the server's text); plans on the session itself (plan.go: ExplainEstimated, WithActualPlan — EXPLAIN ANALYZE in a rolled-back block or savepoint — merged into one EXPLAIN JSON document with each statement's Query Text); parse.go: Parse, the syntax check through the protocol's Parse message
+│   ├── topology/            # Replication Topology without a screen: collects each monitored server's replication observations and correlates them into nodes and links (model.go, collector.go)
 │   ├── explain/             # parses EXPLAIN (FORMAT JSON) into an operator tree; derived figures and warnings; the plan as FORMAT TEXT; plan comparison. No TUI/DB deps
 │   ├── dump/                # pg_dump / pg_restore / pg_dumpall runner: tool discovery, version check, the run's own password file (dump.go: P10.3's pg_dump --schema-only); backup.go: Dump in any format through a staging path renamed over the destination, --verbose lines as progress (P13.3); restore.go: the archive's format by its first bytes, pg_restore --list read into an Archive, Restore with pg_restore's refusals said first and its benign transaction_timeout error on servers before 17 set apart (P13.4); globals.go: DumpGlobals, pg_dumpall --globals-only/--roles-only/--tablespaces-only through the same staging (P13.5); the rest P13; PLAN D12
 │   ├── maintenance/         # the Maintenance menu without a screen: VACUUM/ANALYZE/REINDEX/CLUSTER/REFRESH through pgmo's writes on a session of the run's own, its pg_stat_progress_* row (by PID) worded as one sentence, its notices kept
@@ -369,26 +368,28 @@ pgmo in place of gosmo. Rewritten here when the first instance of each lands.
 As goSSMS (§ The mouseDragging idiom, § Async result delivery: postAndWake,
 § Latest-only loads: latest) and tuikit's `ARCHITECTURE.md` § Mouse gestures.
 
-## Developing against local pgmo and tuikit checkouts
+## Developing against local pgmo, tuikit and gokit checkouts
 
 The `dev-with-local-pgmo` skill and `CLAUDE.md` own this. `go.mod`'s
-`replace github.com/radix29/pgmo => ../pgmo` and
-`replace github.com/radix29/tuikit => ../tuikit` are **active** in
-development; a clone without the siblings does not build. At release: tag and
+`replace` directives for `../pgmo`, `../tuikit` and `../gokit` are **active**
+in development; a clone without the siblings does not build. At release: tag and
 push each library, bump its `require`, comment out its `replace`, build and
 test clean, then tag pgms.
 
 ## Dependencies
 
-Planned direct requires:
+Direct requires:
 
 | Package | Purpose |
 |---------|---------|
 | [github.com/gdamore/tcell/v3](https://github.com/gdamore/tcell) | Terminal rendering, keyboard and mouse events |
 | [github.com/radix29/pgmo](https://github.com/radix29/pgmo) | PostgreSQL management objects |
 | [github.com/radix29/tuikit](https://github.com/radix29/tuikit) | Widgets, dialogs, layout, charts |
-| [github.com/radix29/gokit](https://github.com/radix29/gokit) | Shared stdlib-only helpers extracted from goSSMS (D11): fileutil (OpenLog included), secret (pgms.key and password sealing), textenc, textutil, export, JSON/XML formatting — created at P7 |
+| [github.com/radix29/gokit](https://github.com/radix29/gokit) | Shared stdlib-only helpers extracted from goSSMS (D11): fileutil (OpenLog included), secret (pgms.key and password sealing), textenc, textutil, export, JSON/XML formatting |
 | [github.com/radix29/gotuipic](https://github.com/radix29/gotuipic) | Picture viewer for `bytea` cells and image files |
 | [github.com/jackc/pgx/v5](https://github.com/jackc/pgx) | The driver pgmo connects through; `internal/query` uses `pgconn` for notices, command tags and cancel |
 | [github.com/clipperhouse/displaywidth](https://github.com/clipperhouse/displaywidth) | Terminal column width outside tcell (the CLI) |
-| [github.com/pkg/browser](https://github.com/pkg/browser) | Only if a browser sign-in flow returns (P16.2) |
+| [github.com/Azure/azure-sdk-for-go/sdk/azidentity](https://github.com/Azure/azure-sdk-for-go) (with `azcore`) | Microsoft Entra Browser and Device Code sign-in |
+| [github.com/jackc/pgservicefile](https://github.com/jackc/pgservicefile) | libpq service file lookups |
+| [golang.org/x/image](https://pkg.go.dev/golang.org/x/image) | Picture formats beyond the standard library's |
+| [golang.org/x/term](https://pkg.go.dev/golang.org/x/term) | Terminal detection and password prompts (the CLI) |

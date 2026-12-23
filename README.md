@@ -2,15 +2,15 @@
 PostgreSQL Management Studio
 
 **pgMS** is a terminal-based PostgreSQL management application, the
-PostgreSQL counterpart of [goSSMS](https://github.com/radix29/gossms). It will
-be distributed as a single executable for Linux, macOS and Windows, with no
+PostgreSQL counterpart of [goSSMS](https://github.com/radix29/gossms). It
+builds as a single executable for Linux, macOS and Windows, with no
 installer, client libraries or separate drivers.
 
-> **Status: planning.** No release exists yet. The plan, covering pgMS and its
-> library [pgmo](https://github.com/radix29/pgmo), is in
-> [`docs/PLAN.md`](docs/PLAN.md).
+> **Status: in development.** No release exists yet. What remains is in
+> [`docs/PLAN.md`](docs/PLAN.md), which covers pgMS and its library
+> [pgmo](https://github.com/radix29/pgmo).
 
-## What it will do (v1)
+## What it does
 
 - **Connect** to PostgreSQL 15 and later: saved connections with history and
   an encrypted password store, libpq service names, `~/.pgpass`, TLS modes
@@ -98,7 +98,7 @@ to connects it too. On Linux the desktop launcher declares `.sql` files, so
 pgMS is offered under *Open with*.
 
 Keybindings, menus and behaviour follow goSSMS wherever the feature exists in
-both. A command-line mode like goSSMS's is planned after v1.
+both. There is also a [command line](#command-line).
 
 ## Building from source
 
@@ -144,8 +144,8 @@ Recover from a lost Entra session with server-root Disconnect/Connect, then open
 and displayed query results but ends workspace sessions; old tabs are not reattached.
 Cancel is available during the five-minute sign-in and separate connection phase:
 two minutes for HorizonDB preview, 30 seconds for Azure PostgreSQL.
-Actual service acceptance remains tracked separately in the
-[validation quickstart](specs/001-entra-mfa/quickstart.md).
+Acceptance against the live services is still pending
+([`docs/open-threads.md`](docs/open-threads.md)).
 
 ## Command line
 

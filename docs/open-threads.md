@@ -7,9 +7,8 @@ is for what is *not* being done, or is blocked.
 ## Minimal Entra MFA: acceptance pending
 
 The Browser/Device Code implementation has controlled offline regressions, but live
-service acceptance and required environment-dependent verification remain open.
-The [feature quickstart](../specs/001-entra-mfa/quickstart.md) owns the exact evidence,
-blocked checks and approved-app/service prerequisites; offline tests are not live MFA.
+service acceptance and required environment-dependent verification remain open;
+offline tests are not live MFA.
 
 Native Browser application-path checks passed on Azure PostgreSQL and MSIT Fabric,
 including SQL, query/monitoring children and disconnect cleanup. The user reported
