@@ -838,9 +838,9 @@ func (db *DetailBrowser) drawBodyOverlay(s tcell.Screen) {
 	db.grid.DrawOverlay(s)
 }
 
-// HandleKey closes a pinned chart readout on Escape and otherwise delegates
-// to the data grid. Escape is claimed only while a box is showing: with none
-// it belongs to whatever the panel is inside.
+// HandleKey closes a pinned chart readout on Escape, refreshes on F5 and
+// otherwise delegates to the data grid. Escape is claimed only while a box is
+// showing: with none it belongs to whatever the panel is inside.
 func (db *DetailBrowser) HandleKey(ev *tcell.EventKey) bool {
 	if p := db.principalPane; p != nil {
 		db.syncPrincipalPane()
@@ -855,6 +855,11 @@ func (db *DetailBrowser) HandleKey(ev *tcell.EventKey) bool {
 	}
 	if ev.Key() == tcell.KeyEscape && db.tooltip != nil {
 		db.tooltip = nil
+		return true
+	}
+	// Before refusesHiddenRowKey: a refresh acts on the listing, not on a row.
+	if !db.grid.OverlayActive() && ev.Key() == tcell.KeyF5 && db.OnRefresh != nil {
+		db.OnRefresh()
 		return true
 	}
 	if db.refusesHiddenRowKey() {

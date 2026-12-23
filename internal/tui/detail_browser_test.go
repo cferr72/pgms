@@ -201,6 +201,40 @@ func TestRefreshButtonFiresOnceOnPress(t *testing.T) {
 	}
 }
 
+// F5 over a server, database or folder listing re-reads it, as the footer's
+// Refresh promises and as the object and principal panes do (gossms 575f1ba):
+// unclaimed, the app fell back to executing a query and a pinned chart readout
+// outlived it. A panel too short to show a row still refreshes; an open Show
+// Value viewer keeps the key.
+func TestRefreshKeyRefreshesPlainDetails(t *testing.T) {
+	db := NewDetailBrowser()
+	db.SetBounds(0, 0, 80, 20)
+	fired := 0
+	db.OnRefresh = func() { fired++ }
+	db.grid.SetData(propertyValueColumns, [][]string{{"Name", "a"}, {"Type", "b"}})
+
+	f5 := tcell.NewEventKey(tcell.KeyF5, "", 0)
+	if !db.HandleKey(f5) || fired != 1 {
+		t.Fatalf("F5 refreshed %d times, want claimed and 1", fired)
+	}
+	db.SetBounds(0, 0, 80, 4)
+	if !gridShowsNoRows(db.grid) {
+		t.Fatal("the grid still shows a row; the short panel is not tested")
+	}
+	if !db.HandleKey(f5) || fired != 2 {
+		t.Fatalf("F5 with no row showing: refreshed %d times, want claimed and 2", fired)
+	}
+	db.SetBounds(0, 0, 80, 20)
+	db.grid.ShowValue()
+	if !db.grid.OverlayActive() {
+		t.Fatal("Show Value did not open")
+	}
+	db.HandleKey(f5)
+	if fired != 2 {
+		t.Fatal("F5 refreshed under an open Show Value viewer")
+	}
+}
+
 // A press below the title bar reaches the grid.
 func TestRefreshButtonMissDelegatesToGrid(t *testing.T) {
 	db := NewDetailBrowser()
