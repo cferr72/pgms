@@ -51,8 +51,13 @@ type QueryPanel struct {
 	connectionHeader *controls.HeaderBar
 	title            string
 	editor           *editor.Editor
-	results          *controls.DataGrid
-	messages         *editor.Editor // read-only; backs the Messages tab
+	// completion is the editor's IntelliSense provider.
+	completion *sqlCompletion
+	// nameMarks are the script's table names, for underlining the unknown ones
+	// (query_panel_names.go).
+	nameMarks nameMarks
+	results   *controls.DataGrid
+	messages  *editor.Editor // read-only; backs the Messages tab
 	// resultsText is read-only and backs a result set's tab under Results To
 	// Text (textTabActive).
 	resultsText *editor.Editor
@@ -246,6 +251,7 @@ func NewQueryPanel(app *App, title string) *QueryPanel {
 	sqledit.Configure(p.editor)
 	p.editor.SetCurrentLineHighlight(true)
 	p.editor.SetPairFinder(sqledit.PairAt)
+	p.editor.SetUnderliner(p.unknownTableSpans)
 	p.messages = editor.NewEditor(p.messagesHighlighter)
 	p.messages.SetReadOnly(true)
 	p.messages.OnDoubleClick = p.goToMessageLine
@@ -280,7 +286,8 @@ func NewQueryPanel(app *App, title string) *QueryPanel {
 	p.tabs.ContentFocusOnly = true
 	p.tabs.SetSharedContent(results)
 	results.OnSourceChanging = func() { p.tabs.CancelPageInput(p.tabs.ActiveIndex()) }
-	app.installCompletion(p.editor, func() (*db.ServerConn, string) { return p.conn, p.database }).path = p.sessionPath
+	p.completion = app.installCompletion(p.editor, func() (*db.ServerConn, string) { return p.conn, p.database })
+	p.completion.path = p.sessionPath
 	return p
 }
 

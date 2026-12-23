@@ -26,6 +26,10 @@ type Settings struct {
 	// pg_catalog (and pg_temp, once the session has one) where the server
 	// puts them. IntelliSense resolves the window's bare names through it.
 	Schemas []string
+
+	// TempRelations is the session's own temporary relations: its catalog
+	// snapshot, read on another connection, cannot know them.
+	TempRelations []string
 }
 
 // Setting names Set accepts.
@@ -35,9 +39,18 @@ const (
 )
 
 // settingsQuery reads Settings. Schema-qualified, so a search_path the user
-// set cannot redirect it (docs/db-rules.md).
+// set cannot redirect it (docs/db-rules.md). pg_my_temp_schema() <> 0 spares a
+// session without temporary objects the scan of pg_class.
 const settingsQuery = "SELECT pg_catalog.current_setting('search_path'), " +
-	"pg_catalog.current_setting('statement_timeout'), pg_catalog.current_schemas(true)"
+	"pg_catalog.current_setting('statement_timeout'), pg_catalog.current_schemas(true), " +
+	"ARRAY(SELECT c.relname::pg_catalog.text FROM pg_catalog.pg_class c " +
+	"WHERE pg_catalog.pg_my_temp_schema() OPERATOR(pg_catalog.<>) 0::pg_catalog.oid " +
+	"AND c.relnamespace OPERATOR(pg_catalog.=) pg_catalog.pg_my_temp_schema())"
+
+// dests is where settingsQuery's columns go, in its order.
+func (st *Settings) dests() []any {
+	return []any{&st.SearchPath, &st.StatementTimeout, &st.Schemas, &st.TempRelations}
+}
 
 // settingsTimeout bounds a settings read or write: they touch no table.
 const settingsTimeout = 10 * time.Second
@@ -56,7 +69,7 @@ func (s *Session) readSettings() (st Settings, ok bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), settingsTimeout)
 	defer cancel()
-	if err := s.conn.QueryRow(ctx, settingsQuery).Scan(&st.SearchPath, &st.StatementTimeout, &st.Schemas); err != nil {
+	if err := s.conn.QueryRow(ctx, settingsQuery).Scan(st.dests()...); err != nil {
 		if s.conn.PgConn().IsClosed() {
 			s.lost.Store(true)
 		}

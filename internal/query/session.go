@@ -89,7 +89,7 @@ func Open(ctx context.Context, srv *pgmo.Server, database string) (*Session, Ses
 	s.pid = conn.PgConn().PID()
 	var set Settings
 	if err := conn.QueryRow(ctx, "SELECT pg_catalog.current_database(), "+settingsQuery[len("SELECT "):]).
-		Scan(&s.database, &set.SearchPath, &set.StatementTimeout, &set.Schemas); err != nil {
+		Scan(append([]any{&s.database}, set.dests()...)...); err != nil {
 		s.Close()
 		return nil, SessionState{}, err
 	}

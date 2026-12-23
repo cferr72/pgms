@@ -143,6 +143,7 @@ func (p *QueryPanel) Close() {
 	p.textRun.Cancel()
 	p.sortRun.Abandon()
 	p.formatRun.Abandon()
+	p.nameMarks.run.Abandon()
 	p.closeConnection()
 }
 

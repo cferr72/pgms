@@ -40,6 +40,14 @@ func TestLiveSettings(t *testing.T) {
 		!slices.Contains(res.Settings.Schemas, "public") || slices.Contains(res.Settings.Schemas, "Odd Schema") {
 		t.Errorf("after the script's SET: %+v (read %v)", res.Settings, res.SettingsRead)
 	}
+	if len(res.Settings.TempRelations) != 0 {
+		t.Errorf("TempRelations = %q before any", res.Settings.TempRelations)
+	}
+	res = s.Execute(ctx, `CREATE TEMP TABLE "Temp T" (a int); CREATE TEMP VIEW tv AS SELECT 1 a`)
+	slices.Sort(res.Settings.TempRelations)
+	if !slices.Equal(res.Settings.TempRelations, []string{"Temp T", "tv"}) {
+		t.Errorf("TempRelations = %q", res.Settings.TempRelations)
+	}
 	s.Execute(ctx, "BEGIN")
 	if _, err := s.Set(ctx, SettingStatementTimeout, "1s"); !errors.Is(err, ErrTransactionOpen) {
 		t.Errorf("Set in a transaction = %v", err)

@@ -30,6 +30,7 @@ type OptionsDialog struct {
 	fIndentWidth   *widgets.InputField
 	fMaxFetchRows  *widgets.InputField
 	cbIntelliSense *widgets.CheckBox
+	cbUnknown      *widgets.CheckBox
 	cbNeutralize   *widgets.CheckBox
 	fToolsDir      *widgets.InputField // config.ClientToolsDir
 
@@ -72,6 +73,7 @@ func NewOptionsDialog(app *App) *OptionsDialog {
 
 	d.fIndentWidth = widgets.NewInputField(optionsLabel("Indent size (spaces):"), optionsFieldWidth, false)
 	d.cbIntelliSense = widgets.NewCheckBox("Enable IntelliSense (autocomplete)")
+	d.cbUnknown = widgets.NewCheckBox("Underline unknown table names")
 	d.fMaxCellLen = widgets.NewInputField(optionsLabel("Max default cell length:"), optionsFieldWidth, false)
 	d.fMaxTextLen = widgets.NewInputField(optionsLabel("Max characters per column (text):"), optionsFieldWidth, false)
 	d.fMaxFetchRows = widgets.NewInputField(optionsLabel("Max fetch rows (0 = unlimited):"), optionsFieldWidth, false)
@@ -88,7 +90,7 @@ func NewOptionsDialog(app *App) *OptionsDialog {
 		fields []propsheet.Field
 	}{
 		{"Appearance", []propsheet.Field{d.ddTheme, d.ddTreeStyle, d.ddIconStyle}},
-		{"Query Editor", []propsheet.Field{d.fIndentWidth, d.cbIntelliSense}},
+		{"Query Editor", []propsheet.Field{d.fIndentWidth, d.cbIntelliSense, d.cbUnknown}},
 		{"Results", []propsheet.Field{d.fMaxCellLen, d.fMaxTextLen, d.fMaxFetchRows, d.cbNeutralize}},
 		{"Client Tools (pg_dump, pg_restore, pg_dumpall)", []propsheet.Field{d.fToolsDir}},
 	} {
@@ -129,6 +131,7 @@ func (d *OptionsDialog) Show() {
 	d.fIndentWidth.SetValue(strconv.Itoa(d.app.cfg.IndentWidth))
 	d.fMaxFetchRows.SetValue(strconv.Itoa(max(d.app.cfg.MaxFetchRows, 0)))
 	d.cbIntelliSense.SetChecked(!d.app.cfg.IntelliSenseDisabled)
+	d.cbUnknown.SetChecked(d.app.cfg.MarkUnknownTables)
 	d.cbNeutralize.SetChecked(!d.app.cfg.ExportKeepFormulas)
 	d.fToolsDir.SetValue(d.app.cfg.ClientToolsDir)
 	d.FormDialog.Show()
@@ -162,7 +165,7 @@ func (d *OptionsDialog) showTreeStyle() {
 // optionsLabelWidth, so the input boxes and dropdowns line up in one column.
 const (
 	optionsWidth         = 60
-	optionsHeight        = 23
+	optionsHeight        = 24
 	optionsLabelWidth    = 33 // "Max characters per column (text):", the longest
 	optionsDropDownWidth = 16
 	optionsFieldWidth    = 9
@@ -252,6 +255,7 @@ func (d *OptionsDialog) apply() {
 		d.app.cfg.MaxFetchRows = 0
 	}
 	d.app.cfg.IntelliSenseDisabled = !d.cbIntelliSense.Checked()
+	d.app.cfg.MarkUnknownTables = d.cbUnknown.Checked()
 	// Read when an export or a Results To File run starts.
 	d.app.cfg.ExportKeepFormulas = !d.cbNeutralize.Checked()
 	// Read when a dialog looks for a tool (dump.Find).
