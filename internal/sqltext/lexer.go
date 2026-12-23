@@ -177,9 +177,8 @@ func Next(buf []rune, i, limit int, st State) (Token, State) {
 }
 
 // LineEnd returns the state the line after line starts in, given the state
-// line starts in: Next over the whole line, then State.NextLine. The per-line
-// step of every line-by-line scan, and the one the highlighter's cache
-// replays.
+// line starts in: Next over the whole line, then State.NextLine. The
+// highlighter's own step (sqledit's lineState.scan) must agree with it.
 func LineEnd(line []rune, st State) State {
 	for i := 0; ; {
 		var t Token

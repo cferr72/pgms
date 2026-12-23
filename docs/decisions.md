@@ -558,7 +558,7 @@ and IntelliSense all walk text with it.
   server: `a<NBSP>b` is one name (live), and only `' ' \t \r \n \f \v` are
   white space.
 
-## Highlighting: the server's words, dollar quotes as strings (2026-12-08)
+## Highlighting: the server's words, routine bodies as code (2026-12-08, 2026-12-23)
 
 P9.2's `internal/tui/sqledit` is goSSMS's, colouring what `sqltext.Next`
 lexes.
@@ -575,10 +575,20 @@ lexes.
   operators and the operator words, the aggregate and window functions, and
   `pg_catalog.x`/`information_schema.x`. A role equal to `Text` emits no run,
   so the themes without them colour what they did.
-- **A dollar-quoted body is one string run** (`docs/ui-rules.md` §
-  pgMS-specific): the highlighter agrees with what the executor and
-  Ctrl+Enter treat as code. A `plpgsql` body therefore reads in the
-  string colour (`docs/open-threads.md`).
+- **A routine's body is coloured as code** (the author, 2026-12-23;
+  until then it was one string run). `sqltext.BodyHead` tells a body — the
+  dollar quote after `AS` in CREATE FUNCTION/PROCEDURE, or a DO's — from a
+  string, and lexes inside it with a second `sqltext.State` the line cache
+  carries. `sqltext.Next` is unchanged: to the executor, Ctrl+Enter and the
+  formatter a body is still one token. What a body is lives in
+  `sqltext/body.go` since completion reads it too. Any other dollar quote,
+  one inside a body included, stays a string.
+- **PL/pgSQL's own keywords** (LOOP, RAISE, PERFORM) colour only in a
+  `plpgsql` body; they are the keyword strings in the server's
+  `plpgsql.so`, as no catalog lists them.
+- **The body's language is a LANGUAGE clause before it**, as
+  `pg_get_functiondef` writes; with none it is taken for `plpgsql`. A body in
+  another language stays a string (`docs/open-threads.md` for one after it).
 - **`"` is the only sigil that opens completion**: `#` and `@` are
   operators in PostgreSQL, and `$` starts a parameter, not a name.
 
@@ -606,12 +616,78 @@ inventory) over one pgmo read, `Database.Catalog`.
   `pgsql.QuoteIdent`; keyword-named built-ins (`left`, `substring`,
   `current_user`) are written bare, and the SQL value functions without
   parentheses (`current_user()` is a syntax error on pg15 and pg18).
+- **Completion quotes a name when it needs it or the user typed `"`** (gossms
+  `61ed123`, its `[`). After an open `"` every part the commit inserts is
+  quoted (`"lea` gives `"sales"."leads"`, `quoteNameParts`); parts already
+  typed are left as they are. Inside a closed `"…"` no candidate is Soft:
+  Enter would split the name. pgms-only, as a quoted word is always a name:
+  no keyword or grammar-spelled type (`"integer"` does not exist) is offered
+  there, and `"current_user"()` takes its parentheses. A later `"` closes the
+  name only on the cursor's line and with no word touching it (`closesName`);
+  otherwise it opens the next name, and a commit must not eat what is between.
 - **A CTE hides a relation of the same name**, as the server resolves it;
   a CTE body resolves against every visible CTE, itself included (WITH
   RECURSIVE), with a depth cap ending a self-reference.
-- **Statements end at `;` only** (`sqltext.StatementSpan`, psql's rule):
-  goSSMS's verb-based narrowing for statements stacked without one is not
-  ported — PostgreSQL reads them as one statement too.
+- **A relation is offered only where the server reads it** (2026-12-23,
+  `sqlparse/position.go`; checked on pg15 and pg18): an INSERT's target not in
+  the query it inserts from, `excluded` only from DO UPDATE SET up to
+  RETURNING, a function's arguments in FROM only the items before it. The left
+  of a SET's `=`, in UPDATE and MERGE too, takes the target's columns alone;
+  a join's USING list, each column both sides have, once.
+- **A join's ON offers its foreign keys' conditions first** (2026-12-23,
+  `completion_joins.go`), right after the ON only (or a parenthesis opened
+  there): past `AND` or `i.` the user is writing their own. The joined relation
+  leads, `i.order_id = o.id`, unless what is typed starts only the other side.
+  A join relates its own two sides: in `a JOIN b JOIN c ON` a is out of reach.
+  A partition has the keys of the tables it is a partition of, on either side
+  (pgmo leaves the server's copies out). A `PERIOD` key's last pair (18) is
+  `&&`: equality would lose the rows it covers. A name both sides share offers
+  nothing. A failed key read is a status line; the snapshot stays.
+- **An argument's start offers the call's parameters first**, `name => `
+  (2026-12-23, `completion_arguments.go`, `sqlparse/call.go`; rules checked on
+  pg15 and pg18). The names are the union over the overloads that fit what is
+  given, on either side of the cursor, from every schema on the path. After a
+  named argument only names are offered, and before a positional one none: the
+  server refuses both orders. An overload whose unnamed parameter is still
+  missing offers nothing. A procedure's OUT argument is offered, a function's
+  not; `VARIADIC` is inserted with its name, last only. Aggregates refuse named
+  arguments. A name after `FUNCTION`, `INTO`, an alias and the like is no call.
+  A parameter typed in full is Soft: it may be a column.
+- **Ctrl+Space right after `*` or `o.*` writes the columns out**
+  (2026-12-23, `completion_expand.go`, `sqlparse/star.go`; rules checked on
+  pg15 and pg18), only as a whole item of a select or RETURNING list. All of
+  them or nothing: a name nothing finds, a `NATURAL` join, a parenthesised
+  join's alias, a column the server names its own way (`sum(x) OVER w`), a
+  function whose columns its arguments decide and a name that would be
+  ambiguous each end it. Several relations qualify every column; `o.*` repeats
+  the qualifier as typed. A `USING` list's columns come once, first and bare;
+  MERGE's `RETURNING *` (17+) has the source ahead of the target. The row is
+  Soft: Enter after a `*` typed with the popup open is still a line break.
+- **An INSERT's empty column list offers "all columns" first** (2026-12-23),
+  without generated columns and identities, `BY DEFAULT` ones too: their
+  default is the point. Tables only: a view's column does not say that the one
+  under it is generated.
+- **A statement's target is a table even when a CTE has its name**
+  (2026-12-23, `FromRef.IsTarget`; pg15 and pg18).
+- **`CALL` offers procedures on the path, and schemas** (2026-12-23); after
+  `CALL s.`, that schema's.
+- **Statements end at `;` only** (`sqltext.StatementSpan`, psql's rule) for
+  running, selecting and colouring; **completion also splits them at the next
+  statement's verb** (`sqlparse/statement.go`, gossms's
+  `NarrowToDMLStatement`; the author, 2026-12-23, reversing the first choice).
+  PostgreSQL refuses two statements with no `;` between, but a script being
+  written has them, and `SELECT *|` in one wrote out the other's columns.
+- **A routine's body completes in its own language** (2026-12-23,
+  `sqltext.BodyAt`, `sqlparse/plpgsql.go`, `completion_plpgsql.go`; rules
+  checked on pg15 and pg18): `sql` and `plpgsql`, nothing in any other. Unlike
+  the colouring it reads a LANGUAGE after the body too. A PL/pgSQL statement is
+  turned into the SQL the server runs for it (`IF a > |` is `SELECT a > |`, a
+  FOR's query stands alone, an INTO's targets go) and completes as any other, so
+  the scope parser knows nothing of PL/pgSQL. A statement starts after `;`,
+  `BEGIN`, `THEN`, `ELSE`, `LOOP` and a label, not after the THEN or ELSE of a
+  CASE expression or a MERGE; its first words are the block's (`END IF` only
+  directly in an IF). A declaration offers types. A position that takes one of
+  the body's own names (an INTO target, a loop variable) offers nothing.
 - **Keywords are positional and short**: a statement's first word, what
   follows a FROM item, an expression's operators (only once a prefix is
   typed); not the server's whole list. Functions in FROM are the

@@ -41,6 +41,8 @@ type completionInventory struct {
 	routines  map[string]map[string][]*pgmo.CatalogRoutine
 	types     map[string]map[string]*pgmo.CatalogType
 	schemas   map[string]bool
+	// foreignKeys index the catalog's by the table they are on.
+	foreignKeys map[pgmo.ObjectName][]*pgmo.CatalogForeignKey
 
 	// waiters are the editors whose popup showed the loading placeholder,
 	// re-asked (RefreshCompletion) when the load lands.
@@ -113,6 +115,9 @@ func (a *App) startCompletionLoad(key string, inv *completionInventory, sc *db.S
 			inv.err = nil
 			inv.loadedAt = started
 			inv.apply(cat)
+			if cat.ForeignKeysErr != nil {
+				a.setStatus("IntelliSense: no join conditions: " + cat.ForeignKeysErr.Error())
+			}
 		}
 		waiters := inv.waiters
 		inv.waiters = nil
@@ -208,6 +213,11 @@ func (inv *completionInventory) apply(cat *pgmo.Catalog) {
 			inv.types[t.Schema] = m
 		}
 		m[t.Name] = t
+	}
+	inv.foreignKeys = map[pgmo.ObjectName][]*pgmo.CatalogForeignKey{}
+	for i := range cat.ForeignKeys {
+		k := &cat.ForeignKeys[i]
+		inv.foreignKeys[k.Table] = append(inv.foreignKeys[k.Table], k)
 	}
 }
 

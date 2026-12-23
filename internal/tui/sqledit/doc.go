@@ -7,7 +7,8 @@
 //
 // All of it lexes with internal/sqltext, pgms's one PostgreSQL lexer
 // (docs/decisions.md § PostgreSQL lexing), so a dollar-quoted body is one
-// string token here as it is to the executor and Ctrl+Enter. Completion
+// string token here as it is to the executor and Ctrl+Enter; only the
+// highlighter looks inside, to colour a routine's body as code. Completion
 // itself — what to offer — is sqlparse plus the app's provider; this package
 // only says where a name starts.
 //
@@ -15,8 +16,11 @@
 // over; the keyword set (keywords.go) is the server's, and '"' is the only
 // sigil that opens completion.
 //
-//   - highlighter.go — Highlighter, LineState and the keyword test
-//   - keywords.go    — the keyword, type and aggregate names it colours
+//   - highlighter.go — Highlighter, BodyHighlighter, LineState and the keyword
+//     test
+//   - body.go        — the line state that lexes inside a routine's body
+//   - keywords.go    — the keyword, type and aggregate names it colours, and
+//     PL/pgSQL's keywords
 //   - editor.go      — Configure, CompletionTrigger, IndentRule,
 //     SelectStatementAtCursor, SelectStatementAt
 package sqledit

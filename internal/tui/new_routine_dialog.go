@@ -12,7 +12,9 @@ import (
 	"github.com/radix29/pgmo/pgsql"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/tui/gate"
+	"github.com/radix29/pgms/internal/tui/sqledit"
 	"github.com/radix29/tuikit/propsheet"
+	"github.com/radix29/tuikit/theme"
 )
 
 // new_routine_dialog.go is New Function and New Procedure (P8.7c, a
@@ -181,8 +183,10 @@ type nroutineRows struct {
 
 // newRoutineRows are the shared rows over pf, starting at schema.
 func newRoutineRows(pf *nroutinePrefetch, schema string) nroutineRows {
-	return nroutineRows{inSchemaRows: newInSchemaRows(pf.schemas, schema), language: languageRow(pf.languages),
+	r := nroutineRows{inSchemaRows: newInSchemaRows(pf.schemas, schema), language: languageRow(pf.languages),
 		body: queryEditorRow("Body"), definer: propsheet.Check("Security definer", false)}
+	r.body.Editor().SetHighlighter(sqledit.BodyHighlighter(theme.Active(), r.language.Value))
+	return r
 }
 
 // checkRoutine is preflight's part common to both: the name and schema (no
@@ -240,7 +244,7 @@ func estimate(row *propsheet.TextRow) (*float64, error) {
 func (d *NewFunctionDialog) build(pf *nroutinePrefetch) {
 	sc, dbName := d.sc, d.dbName
 	r := newRoutineRows(pf, d.schema)
-	d.completeIn(r.body)
+	d.completeIn(r.body, r.language.Value)
 	returns := propsheet.Text("Returns", "", 30)
 	setof := propsheet.Check("Returns a set (SETOF)", false)
 	d.forms[0] = propsheet.NewForm(
@@ -359,7 +363,7 @@ func NewNewProcedureDialog(app *App) *NewProcedureDialog {
 func (d *NewProcedureDialog) build(pf *nroutinePrefetch) {
 	sc, dbName := d.sc, d.dbName
 	r := newRoutineRows(pf, d.schema)
-	d.completeIn(r.body)
+	d.completeIn(r.body, r.language.Value)
 	d.forms[0] = propsheet.NewForm(
 		propsheet.Section("Procedure"),
 		r.name,

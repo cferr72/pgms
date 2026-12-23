@@ -1,6 +1,7 @@
 package sqlparse
 
 import (
+	"strings"
 	"unicode/utf8"
 
 	"github.com/radix29/pgmo/pgsql"
@@ -27,6 +28,9 @@ const (
 	TokenStar
 	// TokenCast is "::", PostgreSQL's cast operator: what follows names a type.
 	TokenCast
+	// TokenArrow is "=>" or its older spelling ":=": what precedes names an
+	// argument.
+	TokenArrow
 	// TokenLiteral is a string or numeric literal or a $n parameter: "1 b"
 	// may alias it.
 	TokenLiteral
@@ -40,8 +44,8 @@ type Token struct {
 	Kind TokenKind
 	// Text is, for a TokenIdent, the name the server reads: a bare word
 	// folded (pgsql.FoldIdent: Orders is orders), a quoted one unquoted with
-	// its case kept. For a TokenKeyword it is the upper-cased keyword. Empty
-	// for punctuation.
+	// its case kept. For a TokenKeyword it is the upper-cased keyword. For
+	// punctuation it is empty, save an array's or subscript's "[" and "]".
 	Text string
 	// Start and End bound the token in the flattened buffer, in runes.
 	Start, End int
@@ -136,7 +140,7 @@ func Tokenize(buf []rune, from, upTo int) Scan {
 				tokens = append(tokens, Token{Kind: TokenIdent, Text: pgsql.FoldIdent(string(buf[t.Start:t.End])), Start: t.Start, End: t.End})
 			}
 		case sqltext.KindPunct:
-			k := TokenOther
+			k, text := TokenOther, ""
 			switch buf[t.Start] {
 			case '.':
 				k = TokenDot
@@ -148,22 +152,40 @@ func Tokenize(buf []rune, from, upTo int) Scan {
 				k = TokenParenClose
 			case '*':
 				k = TokenStar
+			case '[':
+				text = "["
+			case ']':
+				text = "]"
 			case ':':
 				// The lexer hands operators back one rune at a time; "::" is two.
 				if n := len(tokens); n > 0 && tokens[n-1].Kind == TokenOther && tokens[n-1].End == t.Start && buf[t.Start-1] == ':' {
 					tokens[n-1] = Token{Kind: TokenCast, Start: tokens[n-1].Start, End: t.End}
 					continue
 				}
+			case '>', '=':
+				// "=>" and ":=", but not the end of a longer operator ("<=>").
+				if n := len(tokens); n > 0 && tokens[n-1].Kind == TokenOther && tokens[n-1].End == t.Start && arrowEnds(buf, from, t.Start) {
+					tokens[n-1] = Token{Kind: TokenArrow, Start: tokens[n-1].Start, End: t.End}
+					continue
+				}
 			case ';':
 				continue // a statement's own ';' bounds it; nothing to parse
 			}
-			tokens = append(tokens, Token{Kind: k, Start: t.Start, End: t.End})
+			tokens = append(tokens, Token{Kind: k, Text: text, Start: t.Start, End: t.End})
 		case sqltext.KindComment, sqltext.KindNewline:
 		default:
 			tokens = append(tokens, Token{Kind: TokenLiteral, Start: t.Start, End: t.End})
 		}
 	}
 	return Scan{Tokens: tokens, State: st.Mode, QuoteStart: quoteStart}
+}
+
+// arrowEnds reports whether buf[at] is the second rune of a "=>" or ":=".
+func arrowEnds(buf []rune, from, at int) bool {
+	if buf[at] == '=' {
+		return buf[at-1] == ':'
+	}
+	return buf[at-1] == '=' && (at-2 < from || !strings.ContainsRune("+-*/<>=~!@#%^&|`?", buf[at-2]))
 }
 
 // quotedName is a "quoted" or U&"quoted" identifier's stored name: the

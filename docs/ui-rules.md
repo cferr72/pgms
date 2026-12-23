@@ -27,9 +27,11 @@ Query Statistics, Extended Events) apply to the pgMS feature that replaces it
 
 Added as code lands.
 
-- **Dollar-quoted bodies are one token** to the highlighter, the
-  Ctrl+Enter statement finder and the completion scanner alike — all three go
-  through `internal/sqltext`; none lexes on its own.
+- **Dollar-quoted bodies are one token** to the Ctrl+Enter statement finder
+  and the script splitter; the highlighter and completion look inside a
+  routine's body (`sqltext/body.go` tells one from a string). All go through
+  `internal/sqltext`; none lexes on its own. `sqledit.LineState` is the
+  script's state: a line in a body is in a dollar quote.
 - **A query tab's database is fixed by its connection.** Changing it
   reconnects the tab; the status bar shows the database from the session
   (`current_database()`), never from what the picker last asked for.

@@ -2,6 +2,7 @@ package sqlparse
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -109,7 +110,23 @@ func TestScopeRefs(t *testing.T) {
 		{"DELETE FROM t x USING u, |", []string{"t x", "u"}, ClauseTable},
 		{"DELETE FROM t USING u WHERE |", []string{"t", "u"}, ClauseColumn},
 		{"INSERT INTO t AS x (a) VALUES (1) RETURNING |", []string{"t x"}, ClauseColumn},
-		{"INSERT INTO t OVERRIDING SYSTEM VALUE SELECT |", []string{"t"}, ClauseColumn},
+		{"INSERT INTO t OVERRIDING SYSTEM VALUE SELECT |", nil, ClauseColumn},
+		{"INSERT INTO t SELECT a FROM s ON CONFLICT (|", []string{"t"}, ClauseColumn},
+		{"INSERT INTO t SELECT a FROM s UNION SELECT b FROM u ON CONFLICT (a) DO UPDATE SET a = |", []string{"t", "t excluded"}, ClauseColumn},
+		{"INSERT INTO t SELECT 1 ON CONFLICT (|", []string{"t"}, ClauseColumn},
+		{"INSERT INTO t (SELECT | FROM s)", []string{"s"}, ClauseColumn},
+		{"INSERT INTO t SELECT a FROM s JOIN u ON |", []string{"s", "u"}, ClauseColumn},
+		{"INSERT INTO t SELECT 1 RETURNING |", []string{"t"}, ClauseColumn},
+		{"INSERT INTO t VALUES (1) ON CONFLICT (a) WHERE |", []string{"t"}, ClauseColumn},
+		{"INSERT INTO t VALUES (1) ON CONFLICT (a) DO UPDATE SET a = 1 WHERE |", []string{"t", "t excluded"}, ClauseColumn},
+		{"INSERT INTO t VALUES (1) ON CONFLICT (a) DO UPDATE SET a = 1 RETURNING |", []string{"t"}, ClauseColumn},
+		{"SELECT * FROM a, f(|) g, b", []string{"a"}, ClauseColumn},
+		{"SELECT * FROM a JOIN f(g(1), |", []string{"a"}, ClauseColumn},
+		{"SELECT * FROM a, ROWS FROM (f(1), g(|)) x", []string{"a"}, ClauseColumn},
+		{"SELECT * FROM f(1) g, |", []string{"f() g"}, ClauseTable},
+		{"UPDATE t SET a = 1 FROM s, f(|", []string{"s"}, ClauseColumn},
+		{"CREATE TABLE t (a |", []string{"t()"}, ClauseUnknown},
+		{"DELETE FROM t USING a JOIN b USING (id) WHERE |", []string{"t", "a", "b"}, ClauseColumn},
 		{"INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET a = |", []string{"t", "t excluded"}, ClauseColumn},
 		{"MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET |", []string{"t", "s"}, ClauseColumn},
 		{"MERGE INTO t x USING |", []string{"t x"}, ClauseTable},
@@ -120,7 +137,7 @@ func TestScopeRefs(t *testing.T) {
 		{"SELECT * FROM t ORDER BY |", []string{"t"}, ClauseColumn},
 	} {
 		_, s := at(t, c.text)
-		if got := refNames(s.Query.FromRefs()); !reflect.DeepEqual(got, c.refs) || s.Clause != c.clause {
+		if got := refNames(s.Refs); !reflect.DeepEqual(got, c.refs) || s.Clause != c.clause {
 			t.Errorf("%s:\n refs %q clause %d, want %q clause %d", c.text, got, s.Clause, c.refs, c.clause)
 		}
 	}
@@ -131,7 +148,7 @@ func TestScopeNesting(t *testing.T) {
 	c AS MATERIALIZED (SELECT id, name AS nm, count(*), x::text, 1 one FROM t)
 SELECT * FROM c`
 	_, s := at(t, text)
-	if got := refNames(s.Query.FromRefs()); !reflect.DeepEqual(got, []string{"r"}) {
+	if got := refNames(s.Refs); !reflect.DeepEqual(got, []string{"r"}) {
 		t.Errorf("recursive branch refs = %q", got)
 	}
 	if len(s.CTEs) != 2 || s.CTEs[0].Name != "r" || !reflect.DeepEqual(s.CTEs[0].Columns, []string{"n"}) || s.CTEs[1].Name != "c" {
@@ -174,12 +191,160 @@ SELECT * FROM c`
 
 func TestInsertColumns(t *testing.T) {
 	_, s := at(t, "INSERT INTO app.t (a, |) VALUES (1, 2)")
-	if !s.InsertColumns || s.Query.Target != 0 || s.Clause != ClauseColumn {
+	if !s.TargetColumns || s.Query.Target != 0 || s.Clause != ClauseColumn {
 		t.Errorf("in the column list: %+v", s)
 	}
 	_, s = at(t, "INSERT INTO app.t (a, b) VALUES (|)")
-	if s.InsertColumns {
-		t.Errorf("in VALUES: InsertColumns set")
+	if s.TargetColumns {
+		t.Errorf("in VALUES: TargetColumns set")
+	}
+}
+
+func TestTargetColumns(t *testing.T) {
+	const upsert = "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE "
+	for _, c := range []struct {
+		text string
+		want bool
+	}{
+		{"INSERT INTO t (|", true},
+		{"INSERT INTO t (a, |", true},
+		{"INSERT INTO t (a, select|", true},
+		{"INSERT INTO t (select|", true},
+		{"INSERT INTO t (a, b) |", false},
+		{"INSERT INTO t (SELECT |", false},
+		{"INSERT INTO t ((SELECT |", false},
+		{upsert + "SET |", true},
+		{upsert + "SET a = |", false},
+		{upsert + "SET a = 1, b|", true},
+		{upsert + "SET (a, |) = (1, 2)", true},
+		{upsert + "SET (a, b) = (1, |", false},
+		{upsert + "SET a = f(1, |", false},
+		{upsert + "SET a = ARRAY[1, |", false},
+		{upsert + "SET a = ARRAY[1, 2], |", true},
+		{upsert + "SET a[|", false},
+		{upsert + "SET a = 1 WHERE |", false},
+		{upsert + "SET a = 1 IS DISTINCT FROM 2, |", true},
+		{upsert + "SET a = 1 RETURNING a, |", false},
+		{"UPDATE t SET | FROM u", true},
+		{"UPDATE t SET a = 1 FROM u, |", false},
+		{"MERGE INTO t USING s ON true WHEN MATCHED THEN UPDATE SET |", true},
+		{"SET |", false},
+	} {
+		if _, s := at(t, c.text); s.TargetColumns != c.want {
+			t.Errorf("%s: TargetColumns = %v", c.text, s.TargetColumns)
+		}
+	}
+}
+
+func TestJoinUsing(t *testing.T) {
+	for _, c := range []struct {
+		text        string
+		left, right []string
+	}{
+		{"SELECT * FROM a JOIN b USING (|", []string{"a"}, []string{"b"}},
+		{"SELECT * FROM x, a JOIN b USING (id, |) WHERE true", []string{"a"}, []string{"b"}},
+		{"SELECT * FROM a JOIN b USING (id) JOIN c USING (|)", []string{"a", "b"}, []string{"c"}},
+		{"SELECT * FROM a JOIN (b JOIN c USING (|)) USING (id)", []string{"b"}, []string{"c"}},
+		{"SELECT * FROM a JOIN (b JOIN c USING (id)) USING (|)", []string{"a"}, []string{"b", "c"}},
+		{"DELETE FROM t USING a JOIN b USING (|)", []string{"a"}, []string{"b"}},
+	} {
+		_, s := at(t, c.text)
+		if s.Using == nil {
+			t.Errorf("%s: no Using", c.text)
+			continue
+		}
+		if l, r := refNames(s.Using.Left), refNames(s.Using.Right); !reflect.DeepEqual(l, c.left) || !reflect.DeepEqual(r, c.right) {
+			t.Errorf("%s: %q and %q, want %q and %q", c.text, l, r, c.left, c.right)
+		}
+	}
+	if _, s := at(t, "SELECT * FROM a JOIN b USING (id) WHERE |"); s.Using != nil {
+		t.Errorf("past the list: Using set")
+	}
+}
+
+// A join's ON relates its own two sides, found from the cursor right after it.
+func TestJoinOn(t *testing.T) {
+	for _, c := range []struct {
+		text        string
+		left, right []string
+	}{
+		{"SELECT * FROM a JOIN b ON |", []string{"a"}, []string{"b"}},
+		{"SELECT * FROM a JOIN b ON (|", []string{"a"}, []string{"b"}},
+		{"SELECT * FROM a JOIN b ON b|", []string{"a"}, []string{"b"}},
+		{`SELECT * FROM a JOIN b ON "b|`, []string{"a"}, []string{"b"}},
+		{"SELECT * FROM a JOIN b ON | JOIN c ON true WHERE x", []string{"a"}, []string{"b"}},
+		{"SELECT * FROM x, a LEFT JOIN b ON true JOIN c ON |", []string{"a", "b"}, []string{"c"}},
+		{"SELECT * FROM a JOIN b USING (id) JOIN c ON |", []string{"a", "b"}, []string{"c"}},
+		{"SELECT * FROM a CROSS JOIN b NATURAL LEFT JOIN c JOIN d ON |", []string{"a", "b", "c"}, []string{"d"}},
+		{"SELECT * FROM a JOIN b JOIN c ON |", []string{"b"}, []string{"c"}},
+		{"SELECT * FROM a JOIN b JOIN c ON true ON |", []string{"a"}, []string{"b", "c"}},
+		{"SELECT * FROM a JOIN (b JOIN c ON |) ON true", []string{"b"}, []string{"c"}},
+		{"SELECT * FROM a JOIN (b JOIN c ON true) ON |", []string{"a"}, []string{"b", "c"}},
+		{"SELECT * FROM a JOIN b JOIN (c JOIN d ON true) ON true ON |", []string{"a"}, []string{"b", "c", "d"}},
+		{"SELECT * FROM a JOIN b ON a.x = ARRAY[1, 2], c JOIN d ON |", []string{"c"}, []string{"d"}},
+		{"UPDATE t SET x = 1 FROM a JOIN b ON |", []string{"a"}, []string{"b"}},
+	} {
+		_, s := at(t, c.text)
+		if s.On == nil {
+			t.Errorf("%s: no On", c.text)
+			continue
+		}
+		if l, r := refNames(s.On.Left), refNames(s.On.Right); !reflect.DeepEqual(l, c.left) || !reflect.DeepEqual(r, c.right) {
+			t.Errorf("%s: %q and %q, want %q and %q", c.text, l, r, c.left, c.right)
+		}
+	}
+	for _, text := range []string{
+		"SELECT * FROM a JOIN b ON a.x = |",
+		"SELECT * FROM a JOIN b ON true AND |",
+		"SELECT * FROM a JOIN b ON f(|",
+		"SELECT DISTINCT ON (|) x FROM a JOIN b ON true",
+		"INSERT INTO t VALUES (1) ON |",
+		"MERGE INTO t USING s ON |",
+		"CREATE INDEX ON |",
+		"SELECT * FROM a CROSS JOIN b ON |",
+	} {
+		if _, s := at(t, text); s.On != nil {
+			t.Errorf("%s: On = %+v", text, s.On)
+		}
+	}
+}
+
+// A FROM item after a comma past a join's condition is read; a comma that is
+// not the FROM clause's starts none.
+func TestFromItemAfterJoin(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		want []string
+	}{
+		{"SELECT | FROM a JOIN b ON a.x = b.x, c d", []string{"a", "b", "c d"}},
+		{"SELECT | FROM a JOIN b USING (x), c, f() g", []string{"a", "b", "c", "f() g"}},
+		{"SELECT | FROM a JOIN b ON a.x = ARRAY[1, y], c", []string{"a", "b", "c"}},
+		{"SELECT | FROM a JOIN b ON f(a.x, y)", []string{"a", "b"}},
+		{"SELECT | FROM a JOIN b ON true ORDER BY x, y", []string{"a", "b"}},
+	} {
+		if _, s := at(t, c.text); !reflect.DeepEqual(refNames(s.Refs), c.want) {
+			t.Errorf("%s: %q, want %q", c.text, refNames(s.Refs), c.want)
+		}
+	}
+}
+
+func TestOuterRefs(t *testing.T) {
+	const upsert = "INSERT INTO t VALUES (1) ON CONFLICT (a) DO UPDATE SET a = "
+	for _, c := range []struct {
+		text string
+		want []string
+	}{
+		{upsert + "(SELECT |)", []string{"t", "t excluded"}},
+		{upsert + "1 RETURNING (SELECT |)", []string{"t"}},
+		{"SELECT * FROM a, f((SELECT |)), b", []string{"a"}},
+	} {
+		_, s := at(t, c.text)
+		if len(s.Outer) != 1 || !reflect.DeepEqual(refNames(s.Outer[0].Refs), c.want) {
+			t.Errorf("%s: outer %+v, want %q", c.text, s.Outer, c.want)
+		}
+	}
+	if _, s := at(t, "INSERT INTO t SELECT |"); len(s.Outer) != 0 {
+		t.Errorf("an INSERT's source reads its target: %+v", s.Outer)
 	}
 }
 
@@ -210,7 +375,14 @@ func TestKeywordsFitCanonicalScratch(t *testing.T) {
 
 // FuzzScope runs the whole pipeline on arbitrary text: it must never panic.
 func FuzzScope(f *testing.F) {
-	for _, s := range []string{"SELECT * FROM a WHERE |", "WITH x AS (SELECT", "((((", "INSERT INTO t (", `"a"."`, "SELECT a::"} {
+	for _, s := range []string{"SELECT * FROM a WHERE |", "WITH x AS (SELECT", "((((", "INSERT INTO t (", `"a"."`, "SELECT a::",
+		"INSERT INTO t (id, ", "INSERT INTO t ((SELECT 1 UNION SELECT 2) ON CONFLICT (a) DO UPDATE SET (a, b) = (1, 2), c[1] = 2 RETURNING",
+		"SELECT * FROM a, ROWS FROM (f(1), g(", "SELECT * FROM (a JOIN (b JOIN c USING (", "DELETE FROM t USING a, b JOIN c USING (id",
+		"SELECT * FROM a JOIN b JOIN (c CROSS JOIN d ON ", "SELECT * FROM a JOIN b ON ((", "SELECT * FROM a JOIN b ON x[1], c JOIN d ON e",
+		"CALL s.p(a => 1, ", "SELECT f(VARIADIC b := ARRAY[1, 2], ", "=>", "WITH a AS (SELECT f(), g(",
+		"SELECT a.b.*", "SELECT DISTINCT ON (a) *", "SELECT ) *", "SELECT * FROM (a NATURAL JOIN b JOIN c USING (", "RETURNING x, *",
+		"DO $$ DECLARE a int := 1; c CURSOR FOR SELECT 1; BEGIN <<l>> FOR i IN 1..2 LOOP a[i] := f(", "DO $$ BEGIN IF a THEN SELECT 1 INTO STRICT a, b.c FROM t; ELSE RAISE NOTICE 'x', 1 USING hint = ",
+		"BEGIN CASE a WHEN CASE b WHEN 1 THEN 2 END THEN RETURN QUERY EXECUTE a; END CASE; EXCEPTION WHEN x THEN OPEN c FOR "} {
 		f.Add(s, 3)
 	}
 	f.Fuzz(func(t *testing.T, s string, at int) {
@@ -220,11 +392,31 @@ func FuzzScope(f *testing.F) {
 		}
 		upTo := min(max(at, 0), len(buf))
 		start, end := sqltext.StatementSpan(buf, upTo)
+		if from, to, _, ok := sqltext.BodyAt(buf, start, end, upTo); ok && (from > upTo || to < upTo || from < start || to > end) {
+			t.Fatalf("body [%d,%d) of %q does not hold %d", from, to, s, upTo)
+		}
+		// The text as a body's.
+		pl := PLStatementAt(buf, 0, len(buf), upTo)
+		if pl.Start > upTo || pl.End < upTo {
+			t.Fatalf("statement [%d,%d) of %q does not hold %d", pl.Start, pl.End, s, upTo)
+		}
+		if sc := Tokenize(buf, pl.Start, upTo); sc.State == sqltext.ModeNormal {
+			whole := append(slices.Clone(sc.Tokens), Tokenize(buf, upTo, pl.End).Tokens...)
+			r := pl.Read(buf, whole, CursorAt(buf, sc, upTo).ReplaceFrom)
+			if !slices.IsSortedFunc(r.Tokens, func(a, b Token) int { return a.Start - b.Start }) {
+				t.Fatalf("%q at %d: tokens out of order", s, upTo)
+			}
+			ScopeAt(r.Tokens, upTo)
+		}
 		prefix := Tokenize(buf, start, upTo)
 		CursorAt(buf, prefix, upTo)
 		if prefix.State == sqltext.ModeNormal {
 			whole := append(prefix.Tokens, Tokenize(buf, upTo, end).Tokens...)
 			ScopeAt(whole, upTo)
+			CallAt(prefix.Tokens, Tokenize(buf, upTo, end).Tokens)
+			NamesProcedure(prefix.Tokens)
+			NarrowToDMLStatement(whole, upTo)
+			StarAt(prefix.Tokens, Tokenize(buf, upTo, end).Tokens, upTo)
 		}
 	})
 }

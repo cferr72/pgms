@@ -35,10 +35,11 @@ func queryEditorRow(label string) *propsheet.EditorRow {
 }
 
 // completeIn gives row's editor IntelliSense over the dialog's database
-// (P9.3): the names a view's query or a routine's body reads.
-func (d *dbFolderDialog[P]) completeIn(row *propsheet.EditorRow) {
+// (P9.3): the names a view's query or a routine's body reads. language names a
+// body's language on each call, and is nil for a query.
+func (d *dbFolderDialog[P]) completeIn(row *propsheet.EditorRow, language func() string) {
 	sc, dbName := d.sc, d.dbName
-	d.app.installCompletion(row.Editor(), func() (*db.ServerConn, string) { return sc, dbName })
+	d.app.installCompletion(row.Editor(), func() (*db.ServerConn, string) { return sc, dbName }).language = language
 }
 
 // queryText is a query row's text, trailing semicolons and white space
@@ -112,7 +113,7 @@ func (d *NewViewDialog) build(pf *nviewPrefetch) {
 	barrier := propsheet.Check("Security barrier", false)
 	invoker := propsheet.Check("Security invoker", false)
 	query := queryEditorRow("Query")
-	d.completeIn(query)
+	d.completeIn(query, nil)
 	d.forms[0] = propsheet.NewForm(
 		propsheet.Section("View"),
 		r.name,
@@ -189,7 +190,7 @@ func (d *NewMatviewDialog) build(pf *nviewPrefetch) {
 	columns := propsheet.Text("Column names", "", 40)
 	noData := propsheet.Check("With no data", false)
 	query := queryEditorRow("Query")
-	d.completeIn(query)
+	d.completeIn(query, nil)
 	d.forms[0] = propsheet.NewForm(
 		propsheet.Section("Materialized view"),
 		r.name,

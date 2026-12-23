@@ -1,8 +1,11 @@
 package tui
 
 import (
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/radix29/pgmo/pgsql"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/sqltext"
 	"github.com/radix29/pgms/internal/tui/sqlparse"
@@ -13,9 +16,14 @@ import (
 // The SQL editor's completion.Provider (P9.3). Resolves the name at the
 // cursor against the database's completionInventory (completion_inventory.go)
 // through the search_path: relations and CTEs where a relation goes, the
-// columns of the statement's relations where an expression goes, a
+// columns of the statement's relations where an expression goes, a join's
+// condition after its ON (completion_joins.go), a call's parameters where an
+// argument starts and procedures after CALL (completion_arguments.go), the
+// columns a "*" or an INSERT's list stands for (completion_expand.go), a
 // qualifier's members after a dot, types after "::", keywords for the rest
-// (completion_keywords.go).
+// (completion_keywords.go). A routine's body between its dollar quotes completes
+// as its own language, PL/pgSQL's statements read as the SQL they run
+// (completion_plpgsql.go).
 //
 // A lexical approximation over sqlparse, not a parser: anything genuinely
 // ambiguous offers nothing rather than guessing. Adapted from gossms's
@@ -39,7 +47,11 @@ type sqlCompletion struct {
 	// of the database's pool's: a query tab's own session's (P9.8). nil or
 	// an empty answer falls back to the catalog's.
 	path func() []string
-	buf  []rune
+	// language, when set, names the language the whole text is a routine's body
+	// in, the CREATE around it left out (New Function's editor). nil for a
+	// script.
+	language func() string
+	buf      []rune
 	// spans finds the cursor's statement without lexing the script from
 	// the top on every keystroke (W14). Live across calls, never reset.
 	spans sqlparse.SpanCache
@@ -76,9 +88,19 @@ type completionPosition struct {
 	scope sqlparse.Scope
 	// before is the statement's tokens ahead of the name being typed.
 	before []sqlparse.Token
+	// after is its tokens past that name.
+	after []sqlparse.Token
 	// next is the first character after the cursor (and after a quoted
 	// name's closing quote), 0 at the end.
 	next rune
+	// star is the "*" the cursor is right after, nil when none or an operator.
+	star *sqlparse.Star
+	// inQuote reports the cursor inside a quoted name: its '"' was typed.
+	inQuote bool
+	// pl is what a PL/pgSQL body's statement takes here, nil in SQL; plBlock is
+	// what that statement is inside of.
+	pl      *sqlparse.PLReading
+	plBlock sqlparse.PLBlock
 	// replaceAfter extends the replaced span over a quoted name's rest
 	// through its closing quote.
 	replaceAfter int
@@ -99,12 +121,63 @@ func (c *sqlCompletion) provide(req editor.CompletionRequest) ([]editor.Completi
 	}
 	replaceCol := pos.cur.ReplaceFrom - sqlparse.OffsetForCursor(req.Lines, req.Row, 0)
 	inv := c.app.completionInventoryFor(sc, database, c.since, c.ed)
-	items := c.candidates(pos, inv)
+	return finishItems(c.candidates(pos, inv), pos), replaceCol
+}
+
+// finishItems fits the candidates to the span they replace. After a typed '"'
+// every part of an inserted name is quoted, needed or not, and no keyword is
+// offered: "where" is a name (gossms 61ed123, whose '[' this is).
+func finishItems(items []editor.CompletionItem, pos *completionPosition) []editor.CompletionItem {
+	if pos.inQuote {
+		items = slices.DeleteFunc(items, func(it editor.CompletionItem) bool { return it.Detail == detailKeyword })
+		for i := range items {
+			items[i].Text = quoteNameParts(items[i].Text)
+		}
+	}
 	for i := range items {
 		items[i].ReplaceAfter += pos.replaceAfter
 	}
-	softenExactMatches(items, pos)
-	return items, replaceCol
+	// Inside a closed quote ("orders|") a commit still moves the cursor past the
+	// '"', and Enter as a newline would split the name: nothing is Soft.
+	if pos.replaceAfter == 0 {
+		softenExactMatches(items, pos)
+	}
+	return items
+}
+
+// quoteNameParts quotes each bare part of the dotted name text starts with
+// (sales.fn() gives "sales"."fn"()), leaving quoted parts and whatever follows
+// the name alone.
+func quoteNameParts(text string) string {
+	buf := []rune(text)
+	var out strings.Builder
+	at := 0
+	for {
+		tok, _ := sqltext.Next(buf, at, len(buf), sqltext.State{})
+		if tok.Start != at || tok.Kind != sqltext.KindWord && tok.Kind != sqltext.KindQuotedIdent {
+			break
+		}
+		part := string(buf[at:tok.End])
+		if tok.Kind == sqltext.KindWord {
+			part = pgsql.QuoteIdentAlways(part)
+		}
+		out.WriteString(part)
+		at = tok.End
+		if at == len(buf) || buf[at] != '.' {
+			break
+		}
+		out.WriteRune('.')
+		at++
+	}
+	return out.String() + string(buf[at:])
+}
+
+// closesName reports whether the quoted token [start, end) around a cursor at
+// upTo is the name being typed, closed further on, rather than one left open
+// that ran into the next name's opening '"' (SELECT "na| FROM "Order Lines"):
+// a closing quote is on the cursor's line and no word touches it.
+func closesName(buf []rune, upTo, end int) bool {
+	return !slices.Contains(buf[upTo:end], '\n') && (end == len(buf) || !sqltext.IsWordContinue(buf[end]))
 }
 
 // positionAt lexes the cursor's statement and finds the replaced span; false
@@ -115,19 +188,24 @@ func (c *sqlCompletion) positionAt(req editor.CompletionRequest) (*completionPos
 	buf := c.buf
 	upTo := sqlparse.OffsetForCursor(req.Lines, req.Row, req.Col)
 	rev := sqlparse.TextRevision{Doc: req.Text.Doc, Version: req.Text.Version, DirtyFrom: req.Text.DirtyFrom}
-	start, end := c.spans.Span(req.Lines, buf, upTo, rev)
+	start, end, body, ok := c.statementAt(req.Lines, upTo, rev)
+	if !ok {
+		return nil, false
+	}
 	pre := sqlparse.Tokenize(buf, start, upTo)
 	pos := &completionPosition{buf: buf, upTo: upTo}
 	forward := upTo
 	switch pre.State {
 	case sqltext.ModeNormal:
-		if upTo < len(buf) && sqltext.IsWordContinue(buf[upTo]) {
+		// Bounded by end: a body's closing "$$" continues no word.
+		if upTo < end && sqltext.IsWordContinue(buf[upTo]) {
 			return nil, false
 		}
 	case sqltext.ModeQuotedIdent:
+		pos.inQuote = true
 		quoted, after := sqltext.Next(buf, pre.QuoteStart, len(buf), sqltext.State{})
 		forward = quoted.End
-		if after.Mode == sqltext.ModeNormal && forward <= end {
+		if after.Mode == sqltext.ModeNormal && forward <= end && closesName(buf, upTo, forward) {
 			pos.replaceAfter = forward - upTo
 		} else {
 			forward = upTo
@@ -142,22 +220,86 @@ func (c *sqlCompletion) positionAt(req editor.CompletionRequest) (*completionPos
 	if forward < len(buf) {
 		pos.next = buf[forward]
 	}
-	pos.before = pre.Tokens
-	if n := len(pos.before); n > 0 && pos.before[n-1].Start >= pos.cur.ReplaceFrom {
-		pos.before = pos.before[:n-1]
-	}
 	if forward > end {
 		forward = end
 	}
-	whole := append(append([]sqlparse.Token{}, pre.Tokens...), sqlparse.Tokenize(buf, forward, end).Tokens...)
+	// Statements with no ';' between them are lexed as one.
+	whole := sqlparse.NarrowToDMLStatement(slices.Concat(pre.Tokens, sqlparse.Tokenize(buf, forward, end).Tokens), upTo)
+	if body != nil {
+		r := body.Read(buf, whole, pos.cur.ReplaceFrom)
+		pos.pl, pos.plBlock = &r, body.Block
+		if r.AfterRange {
+			pos.cur.MemberAccess = false
+		}
+		if r.Tokens == nil {
+			return pos, true
+		}
+		whole = r.Tokens
+	}
+	split := slices.IndexFunc(whole, func(t sqlparse.Token) bool { return t.Start >= forward })
+	if split < 0 {
+		split = len(whole)
+	}
+	pos.before, pos.after = whole[:split:split], whole[split:]
+	if n := len(pos.before); n > 0 && pos.before[n-1].Start >= pos.cur.ReplaceFrom {
+		pos.before = pos.before[:n-1]
+	}
+	if !pos.inQuote {
+		if pos.star = sqlparse.StarAt(pos.before, pos.after, upTo); pos.star != nil {
+			pos.cur.ReplaceFrom = pos.star.Start
+		}
+	}
 	pos.scope = sqlparse.ScopeAt(whole, upTo)
 	return pos, true
 }
 
-// candidates picks the answer for pos. Keyword-only positions need no
-// inventory; every other waits on it.
+// statementAt is the bounds in c.buf of the statement at upTo: the script's, or
+// the one inside the routine's body upTo is in, with body set in a PL/pgSQL one.
+// ok is false in a language completion does not read.
+func (c *sqlCompletion) statementAt(lines [][]rune, upTo int, rev sqlparse.TextRevision) (start, end int, body *sqlparse.PLStatement, ok bool) {
+	buf, lang := c.buf, sqltext.LangSQL
+	if c.language != nil {
+		lang = sqltext.LanguageOf([]rune(c.language()))
+	}
+	if lang == sqltext.LangSQL {
+		start, end = c.spans.Span(lines, buf, upTo, rev)
+		if c.language != nil {
+			return start, end, nil, true
+		}
+		from, to, in, inBody := sqltext.BodyAt(buf, start, end, upTo)
+		if !inBody {
+			return start, end, nil, true
+		}
+		if in == sqltext.LangSQL {
+			start, end = sqltext.StatementSpan(buf[from:to], upTo-from)
+			return from + start, from + end, nil, true
+		}
+		start, end, lang = from, to, in
+	} else {
+		start, end = 0, len(buf)
+	}
+	if lang != sqltext.LangPLpgSQL {
+		return 0, 0, nil, false
+	}
+	s := sqlparse.PLStatementAt(buf, start, end, upTo)
+	return s.Start, s.End, &s, true
+}
+
+// candidates picks the answer for pos.
 func (c *sqlCompletion) candidates(pos *completionPosition, inv *completionInventory) []editor.CompletionItem {
+	if pos.pl != nil {
+		return c.plpgsqlItems(pos, inv)
+	}
+	return c.sqlItems(pos, inv)
+}
+
+// sqlItems is candidates in SQL. Keyword-only positions need no inventory;
+// every other waits on it.
+func (c *sqlCompletion) sqlItems(pos *completionPosition, inv *completionInventory) []editor.CompletionItem {
 	cur := pos.cur
+	if pos.star != nil && !pos.star.Item {
+		return nil // count(*|)
+	}
 	// Right after a complete relation reference: an alias or a clause
 	// keyword, never another relation.
 	if !cur.MemberAccess && !cur.AfterCast && pos.scope.Clause == sqlparse.ClauseTable && afterReference(pos.before) {
@@ -170,44 +312,76 @@ func (c *sqlCompletion) candidates(pos *completionPosition, inv *completionInven
 		return c.keywordItems(statementKeywords, cur.Prefix, false)
 	}
 	if !inv.ready() {
-		if inv.err != nil {
-			return nil
-		}
-		return []editor.CompletionItem{loadingCompletionItem}
+		return c.loadingItems(inv)
 	}
 	path := c.searchPath(inv)
+	if pos.star != nil {
+		return c.starItems(pos, inv, path)
+	}
+	if !cur.MemberAccess && !cur.AfterCast {
+		if call, ok := sqlparse.CallAt(pos.before, pos.after); ok {
+			items, only := c.argumentItems(inv, path, call, cur.Prefix, pos.inQuote)
+			if only {
+				return items
+			}
+			return mergeArgumentItems(items, c.nameItems(pos, inv, path))
+		}
+	}
+	return c.nameItems(pos, inv, path)
+}
+
+// loadingItems stands in for names while inv is not ready.
+func (c *sqlCompletion) loadingItems(inv *completionInventory) []editor.CompletionItem {
+	if inv.err != nil {
+		return nil
+	}
+	return []editor.CompletionItem{loadingCompletionItem}
+}
+
+// nameItems is candidates by the clause the cursor is in.
+func (c *sqlCompletion) nameItems(pos *completionPosition, inv *completionInventory, path []string) []editor.CompletionItem {
+	cur := pos.cur
 	switch {
 	case cur.AfterCast:
-		return c.typeItems(inv, path, nil, cur.Prefix)
+		return c.typeItems(inv, path, nil, cur.Prefix, pos.inQuote)
 	case cur.MemberAccess:
 		if len(cur.Chain) == 0 {
 			return nil
 		}
 		return c.memberItems(pos, inv, path)
-	case pos.scope.InsertColumns:
+	case sqlparse.NamesProcedure(pos.before):
+		return sortItems(c.schemaItems(inv, cur.Prefix), c.procedureItems(inv, path, "", cur.Prefix, pos.next, pos.inQuote)...)
+	case pos.scope.TargetColumns:
 		q := pos.scope.Query
 		if q.Target < 0 {
 			return nil
 		}
 		r := resolver{inv: inv, path: path, ctes: pos.scope.CTEs}
-		return c.columnItems([]resolvedRef{{name: q.From[q.Target].RefName(), cols: r.refColumns(q.From[q.Target], 0)}}, cur.Prefix, false)
+		return append(c.insertListItems(pos, inv, path),
+			c.columnItems([]resolvedRef{{name: q.From[q.Target].RefName(), cols: r.refColumns(q.From[q.Target], 0)}}, cur.Prefix, false)...)
+	case pos.scope.Using != nil:
+		r := resolver{inv: inv, path: path, ctes: pos.scope.CTEs}
+		return sortItems(c.columnItems([]resolvedRef{{cols: r.sharedColumns(pos.scope.Using)}}, cur.Prefix, false))
 	case pos.scope.Clause == sqlparse.ClauseTable:
 		items := c.relationItems(inv, path, pos.scope.CTEs, cur.Prefix, true)
 		return sortItems(items)
 	case pos.scope.Clause == sqlparse.ClauseColumn:
 		r := resolver{inv: inv, path: path, ctes: pos.scope.CTEs}
-		refs := r.scopeRefs(pos.scope.Query.FromRefs())
+		refs := r.scopeRefs(pos.scope.Refs)
 		var items, routines []editor.CompletionItem
 		items = append(items, c.columnItems(refs, cur.Prefix, len(refs) > 1)...)
 		items = append(items, c.refItems(refs, cur.Prefix)...)
 		if cur.Prefix != "" {
-			routines = c.routineItems(inv, path, "", cur.Prefix, pos.next)
+			routines = c.routineItems(inv, path, "", cur.Prefix, pos.next, pos.inQuote)
 			items = append(items, c.schemaItems(inv, cur.Prefix)...)
 		}
-		items = sortItems(items, routines...)
-		return append(c.keywordItems(expressionKeywords, cur.Prefix, false), items...)
+		items = append(c.keywordItems(expressionKeywords, cur.Prefix, false), sortItems(items, routines...)...)
+		if pos.scope.On != nil {
+			items = append(c.joinItems(r, pos.scope.On, cur.Prefix), items...)
+		}
+		return items
 	default:
-		if cur.Prefix == "" {
+		if cur.Prefix == "" || sqlparse.IsCall(pos.before) {
 			return nil
 		}
 		return c.keywordItems(clauseKeywords, cur.Prefix, false)
@@ -219,7 +393,7 @@ func (c *sqlCompletion) candidates(pos *completionPosition, inv *completionInven
 func (c *sqlCompletion) memberItems(pos *completionPosition, inv *completionInventory, path []string) []editor.CompletionItem {
 	chain, prefix := pos.cur.Chain, pos.cur.Prefix
 	r := resolver{inv: inv, path: path, ctes: pos.scope.CTEs}
-	table := pos.scope.Clause == sqlparse.ClauseTable && !pos.scope.InsertColumns
+	table := pos.scope.Clause == sqlparse.ClauseTable
 	switch len(chain) {
 	case 1:
 		q := chain[0]
@@ -227,7 +401,7 @@ func (c *sqlCompletion) memberItems(pos *completionPosition, inv *completionInve
 			// A reference by alias or name, in this query or a correlated parent.
 			for _, s := range append([]sqlparse.Scope{pos.scope}, pos.scope.Outer...) {
 				rr := resolver{inv: inv, path: path, ctes: s.CTEs}
-				for _, ref := range s.Query.FromRefs() {
+				for _, ref := range s.Refs {
 					if ref.RefName() == q {
 						return sortItems(c.columnItems([]resolvedRef{{name: q, cols: rr.refColumns(ref, 0)}}, prefix, false))
 					}
@@ -237,11 +411,14 @@ func (c *sqlCompletion) memberItems(pos *completionPosition, inv *completionInve
 		if !inv.schemas[q] {
 			return nil
 		}
+		if sqlparse.NamesProcedure(pos.before) {
+			return sortItems(nil, c.procedureItems(inv, path, q, prefix, pos.next, pos.inQuote)...)
+		}
 		var routines []editor.CompletionItem
 		if table {
 			routines = c.sourceRoutineItems(inv, path, q, prefix)
 		} else if prefix != "" {
-			routines = c.routineItems(inv, path, q, prefix, pos.next)
+			routines = c.routineItems(inv, path, q, prefix, pos.next, pos.inQuote)
 		}
 		return sortItems(c.schemaRelationItems(inv, q, prefix), routines...)
 	case 2:
@@ -249,7 +426,7 @@ func (c *sqlCompletion) memberItems(pos *completionPosition, inv *completionInve
 			return nil
 		}
 		// "s.t." names a FROM item by its relation's schema and name.
-		for _, ref := range pos.scope.Query.FromRefs() {
+		for _, ref := range pos.scope.Refs {
 			if ref.Alias == "" && ref.Name == chain[1] && (ref.Schema == chain[0] || ref.Schema == "" && r.schemaOf(ref) == chain[0]) {
 				return sortItems(c.columnItems([]resolvedRef{{name: ref.Name, cols: r.refColumns(ref, 0)}}, prefix, false))
 			}
