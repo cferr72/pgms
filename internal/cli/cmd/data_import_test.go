@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/radix29/pgmo"
 
 	"github.com/radix29/pgms/internal/cli/output"
@@ -104,6 +105,19 @@ func TestPlanImport(t *testing.T) {
 		if _, err := planImport(names, cols, "app.t"); err == nil {
 			t.Errorf("%v: no error", names)
 		}
+	}
+}
+
+// A domain over jsonb is exported as JSON, so its cells are read as JSON.
+func TestJSONColumns(t *testing.T) {
+	got := jsonColumns([]pgmo.CopyColumn{
+		{Name: "a", Type: "json", BaseTypeOID: pgtype.JSONOID},
+		{Name: "b", Type: "app.settings", BaseTypeOID: pgtype.JSONBOID},
+		{Name: "c", Type: "jsonb[]", BaseTypeOID: pgtype.JSONBArrayOID},
+		{Name: "d", Type: "text", BaseTypeOID: pgtype.TextOID},
+	})
+	if want := []bool{true, true, false, false}; !slices.Equal(got, want) {
+		t.Errorf("jsonColumns %v, want %v", got, want)
 	}
 }
 

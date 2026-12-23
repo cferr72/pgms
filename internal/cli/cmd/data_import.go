@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/radix29/gokit/textenc"
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgsql"
@@ -351,6 +352,16 @@ func (l rowLines) line(row int64) int64 {
 	return row + l[i-1].delta
 }
 
+// jsonColumns marks the json and jsonb columns of cols, and those of a
+// domain over one: the export writes their cells as JSON too.
+func jsonColumns(cols []pgmo.CopyColumn) []bool {
+	out := make([]bool, len(cols))
+	for i, c := range cols {
+		out[i] = c.BaseTypeOID == pgtype.JSONOID || c.BaseTypeOID == pgtype.JSONBOID
+	}
+	return out
+}
+
 func (d Deps) dataImport(ctx context.Context, inv *spec.Invocation) (*output.Result, error) {
 	in, err := readImportInput(inv)
 	if err != nil {
@@ -411,9 +422,15 @@ func (d Deps) dataImport(ctx context.Context, inv *spec.Invocation) (*output.Res
 		return res, err
 	}
 	if j, ok := file.(*jsonlImport); ok {
+		names := make([]string, len(plan.cols))
 		for i, ic := range plan.cols {
-			j.jsonCols[i] = ic.col.Type == "json" || ic.col.Type == "jsonb"
+			names[i] = ic.col.Name
 		}
+		cc, err := s.dbase.CopyColumns(ctx, pgmo.CopyTarget{Schema: s.obj.Schema, Table: s.obj.Name, Columns: names})
+		if err != nil {
+			return res, readError(err)
+		}
+		j.jsonCols = jsonColumns(cc)
 	}
 	res.Warnings = append(res.Warnings, plan.warnings()...)
 	res.Sets = []output.Set{plan.mappingSet()}
