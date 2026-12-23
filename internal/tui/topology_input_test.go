@@ -139,8 +139,9 @@ func TestTopologyRoutesToTheViewOnScreen(t *testing.T) {
 	d.SetActive(true)
 	r := d.grid.Bounds()
 	for _, c := range []struct {
-		view, width int
-		want        topologyZone
+		view  topologyView
+		width int
+		want  topologyZone
 	}{{1, 100, topologyGridZone}, {0, 60, topologyGraphZone}, {0, 100, topologyGraphZone}, {2, 100, topologyGridZone}} {
 		d.setView(c.view)
 		d.SetBounds(0, 0, c.width, 30)

@@ -17,6 +17,7 @@ import (
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/topology"
+	"github.com/radix29/pgms/internal/tui/topoview"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/theme"
@@ -774,12 +775,12 @@ func TestTopologyGraphPreservesBidirectionalLogicalEdges(t *testing.T) {
 	if len(d.graphLayout.tiles) != 2 || len(d.graphLayout.edges) != 2 {
 		t.Fatalf("bidirectional graph has %d tiles and %d directed edges, want 2 each", len(d.graphLayout.tiles), len(d.graphLayout.edges))
 	}
-	ends := map[topologyPoint]rune{}
+	ends := map[topoview.Point]rune{}
 	for _, edge := range d.graphLayout.edges {
-		if len(edge.path) < 2 {
+		if len(edge.Path) < 2 {
 			t.Fatalf("%s has no route", edge.item.row.relationship.ID)
 		}
-		ends[edge.path[len(edge.path)-1]] = 0
+		ends[edge.Path[len(edge.Path)-1]] = 0
 	}
 	if len(ends) != 2 {
 		t.Fatalf("reciprocal edges end on one cell: %v", ends)
@@ -787,7 +788,7 @@ func TestTopologyGraphPreservesBidirectionalLogicalEdges(t *testing.T) {
 	screen := screenOf(newFrameApp(160, 40))
 	d.drawTopologyGraph(screen)
 	for p := range ends {
-		x, y := d.graphViewport.ToScreen(p.x, p.y)
+		x, y := d.graphViewport.ToScreen(p.X, p.Y)
 		if ch := screen.RuneAt(x, y); !strings.ContainsRune("▶◀▲▼", ch) {
 			t.Errorf("no arrowhead at %v: %q", p, ch)
 		}
@@ -841,7 +842,7 @@ func TestTopologyGraphDrawsReverseArrowTowardRelationshipTarget(t *testing.T) {
 	a := newFrameApp(80, 24)
 	d := &TopologyDashboard{semanticView: "overview", graphCanvas: core.Rect{W: 80, H: 10}}
 	edge := topologyGraphEdge{
-		path: []topologyPoint{{50, 2}, {25, 2}},
+		Edge: topoview.Edge{Path: []topoview.Point{{X: 50, Y: 2}, {X: 25, Y: 2}}},
 		item: &topologyTreeItem{row: topologyDisplayRow{relationship: &topology.Relationship{Kind: topology.Logical, Confidence: topology.Inferred, State: topology.LinkCurrent}}},
 	}
 	d.drawSemanticEdge(screenOf(a), edge, theme.Active(), false)
@@ -1078,7 +1079,7 @@ func TestTopologyDashboardLivePlaygroundCapture(t *testing.T) {
 	snapshot := d.snapshot
 	d.SetBounds(0, 0, 120, 40)
 	d.Draw(screenOf(a))
-	for _, mode := range []string{"physical", "logical", "focus", "overview"} {
+	for _, mode := range []topoview.View{"physical", "logical", "focus", "overview"} {
 		d.semanticView = mode
 		d.rebuildTopologyGraph()
 		d.Draw(screenOf(a))

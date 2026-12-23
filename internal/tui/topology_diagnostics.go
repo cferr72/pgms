@@ -149,7 +149,7 @@ func (d *TopologyDashboard) diagnosticCount(severity string) int {
 }
 
 func (d *TopologyDashboard) showDiagnostics(severity string) {
-	d.view = 2
+	d.view = topologyDiagnosticsView
 	d.diagnosticFilter = severity
 	d.refreshTopologyRows()
 }

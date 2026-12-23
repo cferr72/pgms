@@ -267,7 +267,9 @@ Added as code lands.
   empty while hidden, which keeps it out of the focus and the hit test but
   not out of the releases. Chrome goes between `Intercept` and `Dispatch`,
   and a press it consumed is `Claim`ed, or its held repeats press the view it
-  just opened. Tests: `topology_input_test.go`.
+  just opened. Tests: `topology_input_test.go`. A field opened over the
+  footer is one more stop, with bounds only while it is open
+  (`topology_filter.go`).
 - **An asynchronous reading waits for the gesture and any popup to end**
   (gossms `91a6135`, `3ae4024`): `ReplicationDashboard.apply` asks
   `regions.InteractionBusy()`, `TopologyDashboard.receive` `panes.Held()` and

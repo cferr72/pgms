@@ -21,7 +21,7 @@ Connect the servers you want to monitor in Object Explorer, then open **Tools â†
 | M, [ / ] | Maximize graph or adjust detail pane |
 | V | Cycle through the graph, observation ledger and diagnostics |
 | W / E | View warning / error findings |
-| / | Filter observations |
+| / | Filter observations and the graph as you type; Enter or a click elsewhere applies, Esc cancels |
 | S | Choose registered connections |
 | F5 | Refresh |
 | Ctrl+W | Close the dashboard |

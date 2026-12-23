@@ -7,7 +7,7 @@ import (
 )
 
 // topology_panes.go adapts the Topology panel's two views to the stops of
-// its containers.Panes. Exactly one is on screen, and the views share one
+// its containers.Panes, with the filter field. Exactly one view is on screen, and they share one
 // rect: a hidden one reports no bounds, which takes it out of the focus and of
 // the mouse routing while its releases still reach it.
 
@@ -17,11 +17,12 @@ type topologyZone int
 const (
 	topologyGridZone topologyZone = iota
 	topologyGraphZone
+	topologyFilterZone // open over the footer row, beside the view
 )
 
 // shownZone is the view on screen.
 func (d *TopologyDashboard) shownZone() topologyZone {
-	if d.modeSelect || d.view != 0 {
+	if d.modeSelect || d.view != topologyGraphView {
 		return topologyGridZone
 	}
 	return topologyGraphZone
@@ -32,6 +33,7 @@ func (d *TopologyDashboard) bindPanes() {
 	d.panes.SetStops(
 		core.FocusStop[topologyZone]{ID: topologyGridZone, Control: topologyGridPane{d.grid, d}},
 		core.FocusStop[topologyZone]{ID: topologyGraphZone, Control: &topologyGraphPane{d: d}},
+		core.FocusStop[topologyZone]{ID: topologyFilterZone, Control: topologyFilterPane{d.filter, d}},
 	)
 }
 

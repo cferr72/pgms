@@ -154,6 +154,7 @@ pgms/
 │       ├── sqledit/         # what makes a tuikit editor a PostgreSQL editor: highlighter, line states, Ctrl+Enter statement, indent, word rules
 │       ├── sqlparse/        # completion scope: tokens, cursor context, the query tree (CTEs, derived tables, aliases, set operations, DML targets), clause state, the incremental statement-span cache
 │       ├── planview/        # EXPLAIN viewer control: a native TabGroup of Plan, Tree, JSON, Text and Summary pages; Plan/Tree share one operator child (operator_page.go) with Node Properties; toolbar commands (commands.go)
+│       ├── topoview/        # placement of the Replication Topology graph's cards and routing of its links, on rectangles only: physical trees, layered and compact logical graphs, obstacle routing within a budget, badges
 │       ├── dashboard/       # Activity Monitor dashboards as containers.ChartSections over a plain view model
 │       ├── gate/            # may this connection be offered this action? privileges and role attributes; fails open
 │       │
@@ -299,11 +300,18 @@ pgms/
 │       ├── replication_dashboard.go # Replication Dashboard (P14.3, gossms's Always On dashboard): state, the refresh loop and its reads, rows applied in place, Show Dashboard's entry point
 │       ├── replication_dashboard_draw.go # its regions (containers.ReportRegions: header, three section grids sized to their rows, hint), drawing, keys and the Enter drill between senders, slots and subscriptions
 │       ├── replication_dashboard_rows.go # its grid rows and derived figures (lag, retained WAL, issues), the role summary: pure functions of one reading
-│       ├── topology_dashboard.go # Replication Topology panel: explicit registered-connection subset, bounded background collection, graph, observation and diagnostic views, provenance details, stale-label retention and cancellation on close
+│       ├── topology_collection.go # Replication Topology: a collection pass, cancelled by a new choice of servers; its outcome held while a gesture or popup is open; the last sample marked stale when one fails
+│       ├── topology_dashboard.go # the Replication Topology panel (TopologyDashboard): state, its tabs (topologyView), bounds, close and entry point
+│       ├── topology_details.go # the details of the selected card or row, with their provenance, and the pane under the graph that shows them
 │       ├── topology_diagnostics.go # Severity, evidence and DBA investigation for unresolved observations, operational warnings and collection errors
-│       ├── topology_graph.go # the topology canvas: server cards, link badges and styles, the summary line, scrolling, and the layered placement of larger logical graphs
-│       ├── topology_panes.go # its two views (grid, graph canvas) as the stops of one containers.Panes, only the one on screen having bounds
-│       ├── topology_semantic.go # the graph's views (overview, physical, logical, focus), compact physical components, orientation selection and orthogonal routing
+│       ├── topology_draw.go # the panel around its views: title, tabs, summary line, status and footer
+│       ├── topology_filter.go # its filter: the InputField "/" opens over the footer row, and what a term matches
+│       ├── topology_graph.go # what the graph shows (overview, physical, logical, focus): cards, links and physical groups, handed to topoview, which is asked again only when they change
+│       ├── topology_graph_draw.go # draws the graph canvas: server cards, links, badges and their styles
+│       ├── topology_input.go # the panel's keys and mouse
+│       ├── topology_panes.go # its two views (grid, graph canvas) and the filter field as the stops of one containers.Panes, only the view on screen having bounds
+│       ├── topology_registrations.go # the registered connections it may sample: the list to choose from, the explicit subset or all, and the choice kept across a reconnect
+│       ├── topology_rows.go # its rows (servers, relationships, slots, workers, errors) and the grid that lists them
 │       ├── topology_tree.go # a cycle-safe hierarchy of the discovered relationships, which the graph's filter walks so that a match keeps its upstream servers
 │       ├── replication_props.go # read-only Publication Properties (General, Tables, Filter Rows, Published Tables) and Subscription Properties (General, Tables with sync state), W11
 │       ├── restore_dialog.go # Restore Database... (a database, the Databases folder): gossms's dialog over the local pg_restore — archive file, target database, --create/--clean/--if-exists, single transaction, jobs, no-owner/no-privileges; the client found async, the rules that grey what pg_restore refuses
@@ -346,8 +354,8 @@ pgms/
 `internal/tui` is a flat package: every file gets a row here when created
 (`TestPackageMapListsEveryTUIFile`, `package_map_test.go`, enforces it).
 
-`planview`, `sqlparse` and `dashboard` are leaves (tuikit, gokit + stdlib
-only, never `tui`; `planview` also `internal/explain`); `gate` imports `internal/db`, `pgmo` and `tuikit/controls`, never
+`planview`, `topoview`, `sqlparse` and `dashboard` are leaves (tuikit, gokit +
+stdlib only, never `tui`; `planview` also `internal/explain`); `gate` imports `internal/db`, `pgmo` and `tuikit/controls`, never
 `tui`.
 
 ## Common tasks

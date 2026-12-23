@@ -9,6 +9,7 @@ import (
 
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/topology"
+	"github.com/radix29/pgms/internal/tui/topoview"
 	"github.com/radix29/tuikit/core"
 )
 
@@ -62,21 +63,22 @@ func TestTopologySemanticScenarios(t *testing.T) {
 	for name, snapshot := range semanticFixture(t) {
 		t.Run(name, func(t *testing.T) {
 			for _, size := range [][2]int{{120, 40}, {160, 50}, {200, 60}} {
-				for _, mode := range []string{"overview", "physical", "logical", "focus"} {
-					for _, orientation := range []string{"vertical", "horizontal", "auto"} {
+				for _, mode := range []topoview.View{"overview", "physical", "logical", "focus"} {
+					for _, orientation := range []topoview.Orientation{"vertical", "horizontal", "auto"} {
 						d := &TopologyDashboard{snapshot: snapshot, semanticView: mode, semanticOrientation: orientation, graphCanvas: core.Rect{W: size[0], H: size[1] - 4}}
 						d.rebuildTopologyGraph()
 						layout := d.graphLayout
 						if layout.simplified {
 							t.Fatal("approved fixture unexpectedly uses simplified routing")
 						}
+						d.graphPlaced = nil
 						d.rebuildTopologyGraph()
 						if !reflect.DeepEqual(layout, d.graphLayout) {
 							t.Fatalf("%s %s %v unstable layout", mode, orientation, size)
 						}
 						for i, tile := range layout.tiles {
 							for _, other := range layout.tiles[:i] {
-								if topologyGraphRectsOverlap(tile.rect, other.rect) {
+								if rectsOverlap(tile.rect, other.rect) {
 									t.Fatalf("%s %s overlapping cards", mode, orientation)
 								}
 							}
@@ -91,12 +93,12 @@ func TestTopologySemanticScenarios(t *testing.T) {
 							t.Fatalf("%s expected %d links got %d", mode, expected, len(layout.edges))
 						}
 						for _, edge := range layout.edges {
-							if len(edge.path) < 2 {
+							if len(edge.Path) < 2 {
 								t.Fatalf("%s empty route", mode)
 							}
-							for i := 1; i < len(edge.path); i++ {
-								a, b := edge.path[i-1], edge.path[i]
-								if a.x != b.x && a.y != b.y {
+							for i := 1; i < len(edge.Path); i++ {
+								a, b := edge.Path[i-1], edge.Path[i]
+								if a.X != b.X && a.Y != b.Y {
 									t.Fatal("diagonal route")
 								}
 							}
@@ -123,32 +125,10 @@ func BenchmarkTopologySemanticPhysical(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for range b.N {
+				d.graphPlaced = nil
 				d.rebuildTopologyGraph()
 			}
 		})
-	}
-}
-
-func TestTopologySemanticObstacleRouting(t *testing.T) {
-	source := core.Rect{X: 2, Y: 2, W: 30, H: 7}
-	target := core.Rect{X: 80, Y: 2, W: 30, H: 7}
-	obstacle := core.Rect{X: 40, Y: 0, W: 30, H: 14}
-	blocked := map[topologyPoint]bool{}
-	for _, rect := range []core.Rect{source, target, obstacle} {
-		for x := rect.X; x < rect.Right(); x++ {
-			for y := rect.Y; y < rect.Bottom(); y++ {
-				blocked[topologyPoint{x, y}] = true
-			}
-		}
-	}
-	path := testSemanticClearRoute(source, target, blocked, nil)
-	if len(path) < 3 {
-		t.Fatalf("expected a route around obstacle, got %v", path)
-	}
-	for p := range semanticPointCells(path) {
-		if blocked[p] {
-			t.Fatalf("route enters a card at %v: %v", p, path)
-		}
 	}
 }
 
@@ -209,28 +189,28 @@ func TestTopologySemanticKeyboard(t *testing.T) {
 func TestTopologySemanticEnterpriseGeometry(t *testing.T) {
 	snapshot := semanticFixture(t)["enterprise"]
 	for _, size := range [][2]int{{120, 40}, {160, 50}, {200, 60}} {
-		for _, mode := range []string{"physical", "logical"} {
-			for _, orientation := range []string{"vertical", "horizontal"} {
+		for _, mode := range []topoview.View{"physical", "logical"} {
+			for _, orientation := range []topoview.Orientation{"vertical", "horizontal"} {
 				d := &TopologyDashboard{snapshot: snapshot, semanticView: mode, semanticOrientation: orientation, graphCanvas: core.Rect{W: size[0], H: size[1] - 4}}
 				d.rebuildTopologyGraph()
 				layout := d.graphLayout
 				shared, missing, intrusions := 0, 0, 0
-				routed := map[topologyPoint]bool{}
+				routed := map[topoview.Point]bool{}
 				for _, edge := range layout.edges {
-					if edge.badgeText == "" {
+					if edge.BadgeText == "" {
 						missing++
 					}
-					for p := range semanticPointCells(edge.path) {
+					topoview.PathCells(edge.Path, func(p topoview.Point) {
 						if routed[p] {
 							shared++
 						}
 						routed[p] = true
 						for _, tile := range layout.tiles {
-							if tile.rect.Contains(p.x, p.y) && p != edge.path[0] {
+							if tile.rect.Contains(p.X, p.Y) && p != edge.Path[0] {
 								intrusions++
 							}
 						}
-					}
+					})
 				}
 				t.Logf("%v %s %s: canvas %dx%d, cards=%d links=%d shared=%d missing labels=%d intrusions=%d", size, mode, orientation, layout.canvasW, layout.canvasH, len(layout.tiles), len(layout.edges), shared, missing, intrusions)
 				if shared != 0 || missing != 0 || intrusions != 0 {
@@ -241,59 +221,6 @@ func TestTopologySemanticEnterpriseGeometry(t *testing.T) {
 	}
 }
 
-func TestTopologySemanticFallbackNeverCrossesBlockedCards(t *testing.T) {
-	a := core.Rect{X: 2, Y: 2, W: 30, H: 7}
-	b := core.Rect{X: 80, Y: 2, W: 30, H: 7}
-	blocked := map[topologyPoint]bool{}
-	// Completely enclose the source's exterior. No route can be valid.
-	for _, r := range []core.Rect{{X: 0, Y: 0, W: 34, H: 11}, b} {
-		for x := r.X; x < r.Right(); x++ {
-			for y := r.Y; y < r.Bottom(); y++ {
-				blocked[topologyPoint{x, y}] = true
-			}
-		}
-	}
-	if got := testSemanticClearRoute(a, b, blocked, nil); len(got) != 0 {
-		t.Fatalf("unsafe fallback path: %v", got)
-	}
-}
-func TestTopologySemanticDisjointFailurePreservesRoutes(t *testing.T) {
-	a := core.Rect{X: 2, Y: 2, W: 30, H: 7}
-	b := core.Rect{X: 80, Y: 2, W: 30, H: 7}
-	path := []topologyPoint{{32, 5}, {79, 5}}
-	layout := &topologyGraphLayout{}
-	for range 6 {
-		layout.edges = append(layout.edges, topologyGraphEdge{parent: a, child: b, path: append([]topologyPoint(nil), path...)})
-	}
-	blocked := map[topologyPoint]bool{}
-	for _, r := range []core.Rect{a, b} {
-		for x := r.X; x < r.Right(); x++ {
-			for y := r.Y; y < r.Bottom(); y++ {
-				blocked[topologyPoint{x, y}] = true
-			}
-		}
-	}
-	// Two distinct cards offer fewer mutually disjoint direct routes than six edges.
-	if semanticDisjointRoutes(layout, blocked) {
-		t.Fatal("unexpected disjoint solution")
-	}
-	for _, e := range layout.edges {
-		if !reflect.DeepEqual(e.path, path) {
-			t.Fatalf("failed search overwrote route: %v", e.path)
-		}
-	}
-}
-
-func TestSemanticPathCellsCountsBendsOnce(t *testing.T) {
-	path := []topologyPoint{{2, 2}, {6, 2}, {6, 5}}
-	counts := map[topologyPoint]int{}
-	semanticPathCells(path, func(p topologyPoint) { counts[p]++ })
-	if len(counts) != 8 || counts[topologyPoint{6, 2}] != 1 {
-		t.Fatalf("incorrect route cells: %+v", counts)
-	}
-}
-
-func testSemanticClearRoute(a, b core.Rect, blocked, used map[topologyPoint]bool) []topologyPoint {
-	budget := semanticSearchBudget
-	return semanticClearRouteBudget(a, b, blocked, used, &budget)
+func rectsOverlap(a, b core.Rect) bool {
+	return a.X < b.Right() && b.X < a.Right() && a.Y < b.Bottom() && b.Y < a.Bottom()
 }

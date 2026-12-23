@@ -143,6 +143,9 @@ type connectionResult struct {
 	errors        []ConnectionError
 }
 
+// families is every family, in the order they are read.
+var families = []Family{FamilyInfo, FamilyRole, FamilySenders, FamilySlots, FamilyReceiver, FamilySubscriptions, FamilyWorkers}
+
 // failureState is the state of a read that ended with err.
 func failureState(err error) ResultState {
 	switch {
@@ -157,7 +160,7 @@ func failureState(err error) ResultState {
 func failedNode(conn Connection, err error, at time.Time) Node {
 	state := failureState(err)
 	n := Node{ID: conn.ID, Label: conn.Label, Route: conn.Route, Open: conn.Open, Role: RoleUnknown, Results: map[Family]FamilyResult{}}
-	for _, f := range []Family{FamilyInfo, FamilyRole, FamilySenders, FamilySlots, FamilyReceiver, FamilySubscriptions, FamilyWorkers} {
+	for _, f := range families {
 		n.Results[f] = FamilyResult{State: state, Err: errorString(err), CollectedAt: at}
 	}
 	return n
@@ -192,7 +195,7 @@ func (c *Collector) collectOne(index int, passCtx context.Context, conn Connecti
 	at := c.cfg.Now()
 	r := connectionResult{index: index, node: Node{ID: conn.ID, Label: conn.Label, Route: conn.Route, Open: conn.Open, Role: RoleUnknown, Results: map[Family]FamilyResult{}}}
 	if !conn.Open || conn.Reader == nil {
-		for _, f := range []Family{FamilyInfo, FamilyRole, FamilySenders, FamilySlots, FamilyReceiver, FamilySubscriptions, FamilyWorkers} {
+		for _, f := range families {
 			r.node.Results[f] = FamilyResult{State: ResultClosed, CollectedAt: at}
 		}
 		r.errors = append(r.errors, ConnectionError{conn.ID, ResultClosed, "registered connection is closed or unavailable"})
@@ -200,88 +203,66 @@ func (c *Collector) collectOne(index int, passCtx context.Context, conn Connecti
 	}
 	ctx, cancel := context.WithTimeout(passCtx, c.cfg.ConnectionTimeout)
 	defer cancel()
-	familyError := func(f Family, err error) {
-		state := failureState(err)
-		r.node.Results[f] = FamilyResult{State: state, Err: err.Error(), CollectedAt: c.cfg.Now()}
-		r.errors = append(r.errors, ConnectionError{conn.ID, state, fmt.Sprintf("%s: %v", f, err)})
-	}
-	familyOK := func(f Family, n int, sampled time.Time) {
-		state := ResultObserved
-		if n == 0 {
-			state = ResultNoRows
+	now, reader := c.cfg.Now, conn.Reader
+	// read records what one family's read came to: its state, and when the
+	// server sampled it if it says. Nothing is read once the time is up.
+	read := func(f Family, sample func() (ResultState, time.Time, error)) {
+		state, sampled, err := ResultFailed, time.Time{}, ctx.Err()
+		if err == nil {
+			state, sampled, err = sample()
 		}
-		r.node.Results[f] = FamilyResult{State: state, SampledAt: sampled, CollectedAt: c.cfg.Now()}
+		if err != nil {
+			state = failureState(err)
+			r.node.Results[f] = FamilyResult{State: state, Err: err.Error(), CollectedAt: now()}
+			r.errors = append(r.errors, ConnectionError{conn.ID, state, fmt.Sprintf("%s: %v", f, err)})
+			return
+		}
+		r.node.Results[f] = FamilyResult{State: state, SampledAt: sampled, CollectedAt: now()}
 	}
-	info, infoErr := conn.Reader.Info(ctx)
-	if infoErr != nil {
-		familyError(FamilyInfo, infoErr)
-	} else if info == nil {
-		familyError(FamilyInfo, errors.New("nil server info"))
-	} else {
+	read(FamilyInfo, func() (ResultState, time.Time, error) {
+		info, err := reader.Info(ctx)
+		if err != nil {
+			return "", time.Time{}, err
+		}
+		if info == nil {
+			return "", time.Time{}, errors.New("nil server info")
+		}
 		r.node.Version = info.VersionString
 		r.node.ServerStart = info.StartTime
-		familyOK(FamilyInfo, 1, info.ReadTime)
-	}
-	role, err := conn.Reader.RecoveryStatus(ctx)
-	if err != nil {
-		familyError(FamilyRole, err)
-	} else if role == nil {
-		familyError(FamilyRole, errors.New("nil recovery status"))
-	} else {
+		return ResultObserved, info.ReadTime, nil
+	})
+	read(FamilyRole, func() (ResultState, time.Time, error) {
+		role, err := reader.RecoveryStatus(ctx)
+		if err != nil {
+			return "", time.Time{}, err
+		}
+		if role == nil {
+			return "", time.Time{}, errors.New("nil recovery status")
+		}
 		r.node.Role = RolePrimary
 		if role.InRecovery {
 			r.node.Role = RoleStandby
 		}
 		r.node.RoleSampledAt = role.SampledAt
-		familyOK(FamilyRole, 1, role.SampledAt)
-	}
-	if ctx.Err() == nil {
-		rows, e := conn.Reader.WALSenders(ctx)
-		if e != nil {
-			familyError(FamilySenders, e)
-		} else {
-			for _, row := range rows {
-				if row == nil {
-					continue
-				}
-				sampled := row.SampledAt
-				if sampled.IsZero() {
-					sampled = c.cfg.Now()
-				}
-				r.senders = append(r.senders, SenderObservation{ObserverID: conn.ID, SampledAt: sampled, CollectedAt: c.cfg.Now(), PID: row.PID, BackendStart: row.BackendStart, ApplicationName: row.ApplicationName, ClientAddr: row.ClientAddr, ClientHostname: row.ClientHostname, ClientPort: row.ClientPort, State: row.State, SyncState: row.SyncState, SlotName: row.SlotName, DetailsHidden: row.DetailsHidden})
-			}
-			if len(rows) > 0 {
-				allHidden := true
-				for _, row := range rows {
-					if row != nil && !row.DetailsHidden {
-						allHidden = false
-						break
-					}
-				}
-				if allHidden {
-					r.node.Results[FamilySenders] = FamilyResult{State: ResultHidden, CollectedAt: c.cfg.Now()}
-				} else {
-					familyOK(FamilySenders, len(rows), time.Time{})
-				}
-			} else {
-				familyOK(FamilySenders, 0, time.Time{})
-			}
+		return ResultObserved, role.SampledAt, nil
+	})
+	read(FamilySenders, func() (ResultState, time.Time, error) {
+		visible := false
+		state, err := readRows(ctx, reader.WALSenders, func(row *pgmo.WALSender) {
+			visible = visible || !row.DetailsHidden
+			r.senders = append(r.senders, SenderObservation{ObserverID: conn.ID, SampledAt: sampledAt(row.SampledAt, now), CollectedAt: now(), PID: row.PID, BackendStart: row.BackendStart, ApplicationName: row.ApplicationName, ClientAddr: row.ClientAddr, ClientHostname: row.ClientHostname, ClientPort: row.ClientPort, State: row.State, SyncState: row.SyncState, SlotName: row.SlotName, DetailsHidden: row.DetailsHidden})
+		})
+		if state == ResultObserved && !visible {
+			state = ResultHidden
 		}
-	}
-	if ctx.Err() == nil {
-		rows, e := conn.Reader.ReplicationSlots(ctx)
-		if e != nil {
-			familyError(FamilySlots, e)
-		} else {
-			for _, row := range rows {
-				if row == nil {
-					continue
-				}
-				r.slots = append(r.slots, SlotObservation{ObserverID: conn.ID, CollectedAt: c.cfg.Now(), Name: row.Name, Type: row.Type, Database: row.Database, Active: row.Active, ActivePID: row.ActivePID})
-			}
-			familyOK(FamilySlots, len(rows), time.Time{})
-		}
-	}
+		return state, time.Time{}, err
+	})
+	read(FamilySlots, func() (ResultState, time.Time, error) {
+		state, err := readRows(ctx, reader.ReplicationSlots, func(row *pgmo.ReplicationSlot) {
+			r.slots = append(r.slots, SlotObservation{ObserverID: conn.ID, CollectedAt: now(), Name: row.Name, Type: row.Type, Database: row.Database, Active: row.Active, ActivePID: row.ActivePID})
+		})
+		return state, time.Time{}, err
+	})
 	// Slot type is joined locally after both independent calls. The row reads
 	// remain separate and their sample race is represented in provenance.
 	types := map[string]string{}
@@ -293,62 +274,59 @@ func (c *Collector) collectOne(index int, passCtx context.Context, conn Connecti
 			r.senders[i].SlotType = types[r.senders[i].SlotName]
 		}
 	}
-	if ctx.Err() == nil {
-		row, e := conn.Reader.WALReceiver(ctx)
-		if e != nil {
-			familyError(FamilyReceiver, e)
-		} else if row == nil {
-			familyOK(FamilyReceiver, 0, time.Time{})
-		} else {
-			sampled := row.SampledAt
-			if sampled.IsZero() {
-				sampled = c.cfg.Now()
-			}
-			collected := c.cfg.Now()
-			r.receivers = append(r.receivers, ReceiverObservation{ObserverID: conn.ID, SampledAt: sampled, CollectedAt: collected, PID: row.PID, Status: row.Status, SenderHost: row.SenderHost, SenderPort: row.SenderPort, SlotName: row.SlotName, ReceiveTimeline: row.ReceiveStartTimeline, ReceivedTimeline: row.ReceivedTimeline, DetailsHidden: row.DetailsHidden})
-			if row.DetailsHidden {
-				r.node.Results[FamilyReceiver] = FamilyResult{State: ResultHidden, SampledAt: sampled, CollectedAt: collected}
-			} else {
-				familyOK(FamilyReceiver, 1, sampled)
-			}
+	read(FamilyReceiver, func() (ResultState, time.Time, error) {
+		row, err := reader.WALReceiver(ctx)
+		if err != nil || row == nil {
+			return ResultNoRows, time.Time{}, err
 		}
-	}
-	if ctx.Err() == nil {
-		rows, e := conn.Reader.Subscriptions(ctx, pgmo.ObjectFilter{})
-		if e != nil {
-			familyError(FamilySubscriptions, e)
-		} else {
-			for _, row := range rows {
-				if row == nil {
-					continue
-				}
-				r.subscriptions = append(r.subscriptions, SubscriptionObservation{ObserverID: conn.ID, SampledAt: c.cfg.Now(), CollectedAt: c.cfg.Now(), Database: row.Database, Name: row.Name, SlotName: row.SlotName, Enabled: row.Enabled, Publications: append([]string(nil), row.Publications...), DetailsHidden: row.ConnInfoHidden})
-			}
-			familyOK(FamilySubscriptions, len(rows), time.Time{})
+		sampled := sampledAt(row.SampledAt, now)
+		r.receivers = append(r.receivers, ReceiverObservation{ObserverID: conn.ID, SampledAt: sampled, CollectedAt: now(), PID: row.PID, Status: row.Status, SenderHost: row.SenderHost, SenderPort: row.SenderPort, SlotName: row.SlotName, ReceiveTimeline: row.ReceiveStartTimeline, ReceivedTimeline: row.ReceivedTimeline, DetailsHidden: row.DetailsHidden})
+		if row.DetailsHidden {
+			return ResultHidden, sampled, nil
 		}
-	}
-	if ctx.Err() == nil {
-		rows, e := conn.Reader.SubscriptionWorkers(ctx)
-		if e != nil {
-			familyError(FamilyWorkers, e)
-		} else {
-			for _, row := range rows {
-				if row == nil {
-					continue
-				}
-				r.workers = append(r.workers, WorkerObservation{ObserverID: conn.ID, SampledAt: row.SampledAt, CollectedAt: c.cfg.Now(), Database: row.Database, Subscription: row.Subscription, Type: row.WorkerType, PID: row.PID})
-			}
-			familyOK(FamilyWorkers, len(rows), time.Time{})
+		return ResultObserved, sampled, nil
+	})
+	read(FamilySubscriptions, func() (ResultState, time.Time, error) {
+		all := func(ctx context.Context) ([]*pgmo.Subscription, error) {
+			return reader.Subscriptions(ctx, pgmo.ObjectFilter{})
 		}
-	}
-	if ctx.Err() != nil {
-		for _, f := range []Family{FamilySenders, FamilySlots, FamilyReceiver, FamilySubscriptions, FamilyWorkers} {
-			if _, ok := r.node.Results[f]; !ok {
-				familyError(f, ctx.Err())
-			}
-		}
-	}
+		state, err := readRows(ctx, all, func(row *pgmo.Subscription) {
+			r.subscriptions = append(r.subscriptions, SubscriptionObservation{ObserverID: conn.ID, SampledAt: now(), CollectedAt: now(), Database: row.Database, Name: row.Name, SlotName: row.SlotName, Enabled: row.Enabled, Publications: append([]string(nil), row.Publications...), DetailsHidden: row.ConnInfoHidden})
+		})
+		return state, time.Time{}, err
+	})
+	read(FamilyWorkers, func() (ResultState, time.Time, error) {
+		state, err := readRows(ctx, reader.SubscriptionWorkers, func(row *pgmo.SubscriptionWorker) {
+			r.workers = append(r.workers, WorkerObservation{ObserverID: conn.ID, SampledAt: row.SampledAt, CollectedAt: now(), Database: row.Database, Subscription: row.Subscription, Type: row.WorkerType, PID: row.PID})
+		})
+		return state, time.Time{}, err
+	})
 	return r
+}
+
+// readRows reads a family that is a list, handing each row to add.
+func readRows[T any](ctx context.Context, read func(context.Context) ([]*T, error), add func(*T)) (ResultState, error) {
+	rows, err := read(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, row := range rows {
+		if row != nil {
+			add(row)
+		}
+	}
+	if len(rows) == 0 {
+		return ResultNoRows, nil
+	}
+	return ResultObserved, nil
+}
+
+// sampledAt is when the server sampled a row, or now when it does not say.
+func sampledAt(at time.Time, now func() time.Time) time.Time {
+	if at.IsZero() {
+		return now()
+	}
+	return at
 }
 
 // pgmo.Server is the only production reader used by the application adapter.
