@@ -35,17 +35,17 @@ is the authority and has the full table):
 
 | Repo | Commit | Date |
 |---|---|---|
-| gossms | `19cf0d0be77f94526ba0b7844f1bf35d66525183` | 2026-12-22 |
-| gosmo | `e8305ffe633dd3126fad2081d25dd3ebbb177b1c` | 2026-12-22 |
-| tuikit | `f900877e6dc2a66c0aebef210999562bf06f2669` | 2026-12-22 |
+| gossms | `034000eb7561d6dce9bc5a1698ca3981bce228f5` | 2026-12-23 |
+| gosmo | `10f98a776ba9051fea2078527d34bd585c357b06` | 2026-12-23 |
+| tuikit | `63146383ef5c47836d2bafdc54347a9f6368a9bb` | 2026-12-23 |
 | gotuipic | `f552036a8246efc21015e3b1ff123491650bcf1a` | 2026-11-26 |
 
 To find upstream fixes or features worth porting:
 
 ```bash
-git -C ~/go/gossms log --oneline --no-merges 19cf0d0be77f..origin/main
-git -C ~/go/gosmo  log --oneline --no-merges e8305ffe633d..origin/main
-git -C ~/go/tuikit log --oneline --no-merges f900877e6dc2..origin/main
+git -C ~/go/gossms log --oneline --no-merges 034000eb7561..origin/main
+git -C ~/go/gosmo  log --oneline --no-merges 10f98a776ba9..origin/main
+git -C ~/go/tuikit log --oneline --no-merges 63146383ef5c..origin/main
 ```
 
 Triage each commit as port / n/a / already, port with the upstream sha in the
