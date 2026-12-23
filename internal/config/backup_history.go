@@ -141,7 +141,7 @@ func LoadBackupHistoryFrom(path string) *BackupHistory {
 // only its record. An unreadable file is an error, as is an unparseable one
 // that can't be kept aside.
 func readBackupHistoryFile(path string) ([]BackupRecord, error) {
-	data, err := os.ReadFile(path)
+	data, err := fileutil.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

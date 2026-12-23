@@ -448,7 +448,7 @@ func Load() *Config {
 	// on a later save, which a read-only session never makes.
 	fileutil.RemoveStaleTemps(path)
 	fileutil.RemoveStaleTemps(filepath.Join(filepath.Dir(path), keyFileName))
-	data, err := os.ReadFile(path)
+	data, err := fileutil.ReadFile(path)
 	if err != nil {
 		cfg := defaultConfig()
 		if !errors.Is(err, fs.ErrNotExist) {
