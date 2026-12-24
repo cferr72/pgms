@@ -17,18 +17,25 @@ import (
 
 // configFake is a cluster whose ALTER SYSTEM takes at the next reload.
 // refuse is the parameter whose ALTER SYSTEM the server refuses; noReload is a
-// role without EXECUTE on pg_reload_conf.
+// role without EXECUTE on pg_reload_conf; commandLine has the server's command
+// line set max_connections, marked pending as the server marks it, and
+// work_mem.
 type configFake struct {
-	noReload bool
-	refuse   string
-	sent     []string
-	loads    int
+	commandLine bool
+	noReload    bool
+	refuse      string
+	sent        []string
+	loads       int
 }
 
 func (m *configFake) rows() [][]any {
 	row := func(name, value, context string, can bool) []any {
 		r := settingRow(name, value, "", "Cat", "default", false)
 		r[6], r[17] = context, can
+		if m.commandLine && (name == "max_connections" || name == "work_mem") {
+			r = settingRow(name, value, "", "Cat", "command line", context == "postmaster" && len(m.sent) > 0)
+			r[6], r[17] = context, can
+		}
 		return r
 	}
 	return [][]any{
@@ -167,5 +174,32 @@ func TestServerConfigWriteWithoutReload(t *testing.T) {
 	exit, env = runConfig(t, m, "set", "work_mem", "64MB", "max_connections", "x", "--allow", "admin")
 	if w := warnings(env); exit != 5 || len(m.sent) != 1 || len(w) != 1 || !strings.Contains(w[0], "may not reload") {
 		t.Errorf("half way: exit %d, sent %q, warnings %q", exit, m.sent, w)
+	}
+}
+
+// A parameter the server's command line sets keeps that value at a reload and
+// at a restart: the warning says so, and does not promise a restart applies the
+// change, though the server marks it pending.
+func TestServerConfigWriteCommandLine(t *testing.T) {
+	for _, argv := range [][]string{
+		{"set", "max_connections", "200", "--allow", "admin"},
+		{"set", "max_connections", "200", "--allow", "admin", "--dry-run"},
+		{"reset", "max_connections", "--allow", "admin"},
+		{"reset", "max_connections", "--allow", "admin", "--dry-run"},
+		{"set", "work_mem", "64MB", "--allow", "admin"},
+		{"set", "work_mem", "64MB", "--allow", "admin", "--dry-run"},
+	} {
+		exit, env := runConfig(t, &configFake{commandLine: true}, argv...)
+		w := warnings(env)
+		if exit != 0 || len(w) != 1 || !strings.Contains(w[0], argv[1]+" is set on the server's command line") ||
+			strings.Contains(w[0], "until the server restarts") {
+			t.Errorf("%v: exit %d, warnings %q", argv, exit, w)
+		}
+	}
+
+	// One the command line does not set still waits for the restart.
+	_, env := runConfig(t, &configFake{}, "set", "max_connections", "200", "--allow", "admin", "--dry-run")
+	if w := warnings(env); len(w) != 1 || !strings.Contains(w[0], "only at a server restart") {
+		t.Errorf("no command line: warnings %q", w)
 	}
 }

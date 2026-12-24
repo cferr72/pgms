@@ -29,6 +29,18 @@ const configReloadWait = 2 * time.Second
 // and then fails to start on.
 const preloadLibraries = "shared_preload_libraries"
 
+// sourceCommandLine is pg_settings' source of a parameter given on the
+// server's command line (postgres -c, pg_ctl -o), as Patroni starts it.
+const sourceCommandLine = "command line"
+
+// commandLineWarning is the warning for a parameter whose source is
+// sourceCommandLine: that value wins over the configuration files, at a
+// reload and at a restart alike.
+func commandLineWarning(name string) string {
+	return name + " is set on the server's command line, which wins over the configuration files: the change has " +
+		"no effect, not even after a restart, until the server is started without it."
+}
+
 const configWriteText = "Needs --allow admin, and a superuser or ALTER SYSTEM granted on each parameter (server " +
 	"config get's can_alter_system); the reload needs a superuser or EXECUTE on pg_reload_conf, and without it the values are written and wait for one, " +
 	"with a warning. Each parameter is " +
@@ -38,9 +50,9 @@ const configWriteText = "Needs --allow admin, and a superuser or ALTER SYSTEM gr
 	"others' edits too. ALTER SYSTEM cannot run in a transaction: a value the server refuses stops the command " +
 	"(exit 5) with the earlier parameters written and reloaded, as the change set shows. The change set holds " +
 	"before, requested, after (this session's value, read back), unit, source, context and pending_restart. " +
-	"--dry-run prints the statements and a planned_change set without running them. Warnings: a value that waits " +
-	"for a restart, one only new sessions take, one this session does not show because its database, role or " +
-	"connection sets its own, and a reload not seen within 2 s."
+	"--dry-run prints the statements and a planned_change set without running them. Warnings: a value the server's " +
+	"command line overrides, one that waits for a restart, one only new sessions take, one this session does not " +
+	"show because its database, role or connection sets its own, and a reload not seen within 2 s."
 
 func serverConfigWriteCommands(d Deps) []*spec.Command {
 	options := func() []spec.Option { return slices.Concat(ConnectOptions(), writeOptions()) }
@@ -190,7 +202,10 @@ func (d Deps) applyConfig(ctx context.Context, inv *spec.Invocation, reset bool)
 	if dryRun(inv) {
 		res.Sets = []output.Set{plannedConfigSet(changes, reset)}
 		for _, c := range changes {
-			if c.st.Context == pgmo.ContextPostmaster {
+			switch {
+			case c.st.Source == sourceCommandLine:
+				res.Warnings = append(res.Warnings, commandLineWarning(c.st.Name))
+			case c.st.Context == pgmo.ContextPostmaster:
 				res.Warnings = append(res.Warnings, c.st.Name+" takes effect only at a server restart.")
 			}
 		}
@@ -262,7 +277,8 @@ func plannedConfigSet(changes []configChange, reset bool) output.Set {
 }
 
 // configChangeSet is a real run's change set and its warnings: the written
-// parameters wait, are for new sessions, or are masked in this session.
+// parameters are overridden by the server's command line, wait, are for new
+// sessions, or are masked in this session.
 // Without a reload (canReload false) nothing is taken by new sessions, and the
 // server has not marked a restart-only parameter pending.
 func configChangeSet(changes []configChange, after []*pgmo.Setting, written int, reset, canReload bool) (output.Set, []string) {
@@ -280,6 +296,10 @@ func configChangeSet(changes []configChange, after []*pgmo.Setting, written int,
 			continue
 		}
 		switch {
+		case st.Source == sourceCommandLine:
+			// First: the server marks such a parameter pending too, though a
+			// restart with the same command line changes nothing.
+			warnings = append(warnings, commandLineWarning(st.Name))
 		case st.PendingRestart || !canReload && st.Context == pgmo.ContextPostmaster:
 			w := fmt.Sprintf("%s runs %s until the server restarts.", st.Name, st.Value)
 			if strings.EqualFold(st.Name, preloadLibraries) {

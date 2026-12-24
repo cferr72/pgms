@@ -768,9 +768,11 @@ server refuses is `SQL_ERROR` (exit `5`) with the earlier ones written and
 reloaded. The `change` set: `name`, `before`, `requested` (null for
 `reset`), `after` (this session's value, read back), `unit`, `source`,
 `context`, `pending_restart`; `--dry-run` has `planned_change` (`name`,
-`current`, `new`, `unit`, `context`) and the `sql`. Warnings: waits for a
-restart (for `shared_preload_libraries`, that a library that cannot load
-stops the server starting), taken by new sessions only, masked in this
+`current`, `new`, `unit`, `context`) and the `sql`. Warnings: overridden by
+the server's command line (`source` `command line`), where neither a reload
+nor a restart applies it, waits for a restart (for
+`shared_preload_libraries`, that a library that cannot load stops the server
+starting), taken by new sessions only, masked in this
 session by a database, role or connection value, the reload not seen within
 2 s. A role without `EXECUTE` on `pg_reload_conf` still writes: no reload is
 sent, and a warning says the values wait for one or for a restart. The reload applies every changed line of the
