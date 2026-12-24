@@ -18,6 +18,18 @@ import (
 // Start Backup would run.
 const backupValidPrefix = "Valid: "
 
+// copyValidated is the Copy button of the client tool dialogs: it
+// runs their Validate and copies the command line that shows, which can be
+// longer than the status line, saying so there. A form that is not valid
+// shows why and copies nothing.
+func copyValidated(a *App, validate func(), status *string, isErr *bool) {
+	validate()
+	if cl, ok := strings.CutPrefix(*status, backupValidPrefix); ok && !*isErr {
+		a.writeClipboard(cl)
+		*status = backupValidPrefix + "copied to the clipboard: " + cl
+	}
+}
+
 // backupCancelLabel is the progress view's button that stops the backup.
 const backupCancelLabel = "Cancel Backup"
 

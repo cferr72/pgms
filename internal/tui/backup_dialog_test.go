@@ -205,6 +205,16 @@ func TestBackupValidateShowsTheCommand(t *testing.T) {
 		t.Errorf("Validate showed the password or ran: %q", d.status)
 	}
 
+	command := strings.TrimPrefix(d.status, backupValidPrefix)
+	copies := make(chan string, 1)
+	saved := clipboardWriter
+	clipboardWriter = func(text string) bool { copies <- text; return true }
+	t.Cleanup(func() { clipboardWriter = saved })
+	copyValidated(d.app, d.validate, &d.status, &d.statusErr)
+	if got := <-copies; got != command || !strings.Contains(d.status, "copied") {
+		t.Errorf("Copy copied %q, status %q; want %q", got, d.status, command)
+	}
+
 	d.formatChoice.Select(dump.FormatDirectory)
 	d.syncForm()
 	d.fJobs.SetValue("0")

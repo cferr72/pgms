@@ -187,6 +187,7 @@ func (d *BackupDialog) setFormButtons() {
 	group := widgets.NewButtonGroup([]widgets.ButtonAction{
 		{ID: "start", Label: "Start Backup", Run: d.startBackup},
 		{ID: "validate", Label: "Validate", Run: d.validate},
+		{ID: "copy", Label: "Copy", Run: func() { copyValidated(d.app, d.validate, &d.status, &d.statusErr) }},
 		{ID: "cancel", Label: "Cancel", Run: d.Hide},
 	})
 	group.SetOptions(dialogs.ModalButtonOptions("start", d.Hide, d.FocusForm))

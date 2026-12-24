@@ -58,5 +58,9 @@ not be decided is under § Needs the author.
     text; the search_path prompt takes `''` or `""` for none; a role created,
     renamed or dropped here is known to the permission gate at once, not after a
     server Refresh.
+11. **Validate's command line could not be read whole or copied** (pgms): Back
+    Up Database, Back Up Globals and Restore have a Copy button beside it.
+    Driven in the built program. **Activity Monitor's Sample cut database and
+    wait event names** at a third of their panel; they get up to half now.
 
 ## Needs the author

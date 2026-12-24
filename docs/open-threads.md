@@ -572,8 +572,9 @@ left unported is under its feature's section below (§ P8.4c).
   finishes, then all at once. The waits (a gauge) show it working
   meanwhile. Found driving the first load script (one looping CALL); not
   said on screen.
-- **Sample's database names are clipped** to the bar label width
-  ("pgms_test_am12…"); the full name is not offered.
+- **Sample's names are cut past half their panel's width** (a database's, a
+  wait event's); the full name is not offered.
+
 - **No tooltip on Sample**: its bars carry their values, so a click there
   pins nothing (gossms's pins its memory composition bar, which pgms has no
   counterpart of).
@@ -693,8 +694,8 @@ left unported is under its feature's section below (§ P8.4c).
 
 ## P13.3 Backup dialog: what it leaves out
 
-- **Validate's command line is clipped** to the status line's three rows:
-  the `--dbname` text alone takes most of one. No way to copy it yet.
+- **Validate's command line is clipped** to the status line's three rows;
+  Copy puts the whole of it on the clipboard.
 - **No per-method compression level** (`gzip:9`, `zstd:19`): the method's
   default level only. pg_dump 15 gets gzip at 6 and refuses lz4/zstd.
 - **No other pg_dump switches** (`--role`, `--inserts`, `--no-comments`,
