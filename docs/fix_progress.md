@@ -11,5 +11,8 @@ not be decided is under § Needs the author.
    the foreign server's owner alone. It is now also offered to the mapped role
    itself with USAGE on the server, the rule confirmed on pg15 and pg18 with
    throwaway roles (not to a member of the mapped role, nor for PUBLIC's).
+2. **A renamed database's folder filters were lost** (pgms), and a dropped
+   one's came back on a new database of the same name. Rename moves them, Delete
+   forgets them.
 
 ## Needs the author

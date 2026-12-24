@@ -248,6 +248,11 @@ func (a *App) runDeletes(sc *db.ServerConn, objs []nodeData, ops []*objectOp, ca
 		default:
 			a.setStatus(fmt.Sprintf("Deleted %d objects", done))
 		}
+		for _, n := range objs[:done] {
+			if n.Type == NodeDatabase {
+				a.renameDatabaseFilters(sc, n.Name, "")
+			}
+		}
 		// Even a partial batch reloads: some objects are gone, and a folder still
 		// listing them is worse than the failure. A cancelled one does too: the
 		// cancel can reach the server after the interrupted drop committed.
@@ -338,6 +343,9 @@ func (a *App) runRename(sc *db.ServerConn, node *explorerNode, op *objectOp, new
 			return
 		default:
 			a.setStatus(fmt.Sprintf("%s %s renamed to %s", op.noun, old, pgsql.QuoteIdent(newName)))
+			if data.Type == NodeDatabase {
+				a.renameDatabaseFilters(sc, data.Name, newName)
+			}
 			a.explorer.Follow(node, renamedKey(data, newName))
 		}
 		if folder != nil {

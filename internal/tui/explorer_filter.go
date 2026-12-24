@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/radix29/pgmo"
@@ -210,6 +211,26 @@ func (a *App) rememberFilter(sc *db.ServerConn, d nodeData, f *nodeFilter) {
 		a.savedFilters = make(map[filterKey]*nodeFilter)
 	}
 	a.savedFilters[newFilterKey(sc, d)] = f
+}
+
+// renameDatabaseFilters moves the filters remembered for one of sc's
+// databases to its new name; newName "" forgets them, for a dropped one: a
+// database created later under the name would open filtered.
+func (a *App) renameDatabaseFilters(sc *db.ServerConn, oldName, newName string) {
+	conn := connectionIdentity(sc)
+	a.filterMu.Lock()
+	defer a.filterMu.Unlock()
+	moved := make(map[filterKey]*nodeFilter)
+	for k, f := range a.savedFilters {
+		if k.conn == conn && k.dbName == oldName {
+			delete(a.savedFilters, k)
+			k.dbName = newName
+			moved[k] = f
+		}
+	}
+	if newName != "" {
+		maps.Copy(a.savedFilters, moved)
+	}
 }
 
 func (a *App) forgetEntraFilters(sc *db.ServerConn) {
