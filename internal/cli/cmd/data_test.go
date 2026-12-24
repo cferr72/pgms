@@ -95,11 +95,20 @@ WHERE (x > 1
 		t.Errorf("the profile's own SELECT refused: %v %v", err, res.Fields)
 	}
 	tv := topValuesStatement(cols[0].col, 5, "app.t", fragments{})
-	if want := "SELECT \"Note\" AS value, count(*) AS count\nFROM app.t\nGROUP BY \"Note\"\nORDER BY count(*) DESC, \"Note\"\nLIMIT 5"; tv != want {
+	if want := "SELECT \"Note\" AS value, count(*) AS count\nFROM app.t\nGROUP BY \"Note\"\nORDER BY count(*) DESC, 1\nLIMIT 5"; tv != want {
 		t.Errorf("top values\n%s", tv)
 	}
 	if res, err := checkOneRead(tv); err != nil {
 		t.Errorf("the top values SELECT refused: %v %v", err, res.Fields)
+	}
+}
+
+// A column named count is not the count: ORDER BY takes a bare name as an
+// output column's first, so ties are ordered by position.
+func TestTopValuesStatementColumnNamedCount(t *testing.T) {
+	got := topValuesStatement(&pgmo.Column{Name: "count"}, 3, "app.t", fragments{})
+	if want := "SELECT count AS value, count(*) AS count\nFROM app.t\nGROUP BY count\nORDER BY count(*) DESC, 1\nLIMIT 3"; got != want {
+		t.Errorf("top values:\n%s\nwant\n%s", got, want)
 	}
 }
 

@@ -170,11 +170,13 @@ func profileStatement(cols []profiledColumn, object string, f fragments) string 
 }
 
 // topValuesStatement is --top-values's SELECT for one column: its n most
-// frequent values, ties in value order.
+// frequent values, ties in value order. The value is ordered by position: a
+// name in ORDER BY is an output column's first, so for a column named count it
+// would be the count again.
 func topValuesStatement(c *pgmo.Column, n int, object string, f fragments) string {
 	q := pgsql.QuoteIdent(c.Name)
 	return "SELECT " + q + " AS value, count(*) AS count\nFROM " + object + f.compose() +
-		"\nGROUP BY " + q + "\nORDER BY count(*) DESC, " + q + "\nLIMIT " + strconv.Itoa(n)
+		"\nGROUP BY " + q + "\nORDER BY count(*) DESC, 1\nLIMIT " + strconv.Itoa(n)
 }
 
 // profileStatements splits cols into statements of maxProfileColumns each.
