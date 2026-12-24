@@ -187,6 +187,10 @@ type detailResult struct {
 	properties [][]string
 	err        error
 
+	// note, when set, ends the grid's status line: what a list cannot show
+	// (usedByGap).
+	note string
+
 	// uncacheable marks a result cut short — a timeout, a transient
 	// failure, a role page with Unavailable rows — that is shown but not
 	// cached, so the next visit reads again (cacheIfCurrent).
@@ -474,6 +478,9 @@ func (db *DetailBrowser) applyResult(r *detailResult) {
 	}
 	db.setCharts(r.charts)
 	db.showRows(r.cols, r.rows, r.objs)
+	if r.note != "" {
+		db.grid.SetStatus(db.grid.Status() + " | " + r.note)
+	}
 	if db.objectPane != nil {
 		db.objectPane.setResult(r)
 	}

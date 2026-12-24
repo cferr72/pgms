@@ -58,13 +58,12 @@ func functionRow() []any {
 
 const evtDefinition = "CREATE EVENT TRIGGER audit ON ddl_command_end\n    WHEN TAG IN ('CREATE TABLE')\n    EXECUTE FUNCTION app.log_ddl()"
 
-// A function, a trigger and an event trigger each show their definition in
+// A trigger and an event trigger each show their definition in
 // a read-only editor over the whole panel body, read from their own
 // database; the grid takes no room, the editor takes the focus and the
 // clipboard, Tab is left to the App, a panel of any size draws inside its
 // bounds, and leaving the object drops the editor.
 func TestObjectDetailsShowTheDefinition(t *testing.T) {
-	const funcDef = "CREATE OR REPLACE FUNCTION app.f(a integer)\n RETURNS integer\n LANGUAGE sql\nAS $function$SELECT a$function$\n"
 	for _, tc := range []struct {
 		name  string
 		data  nodeData
@@ -78,10 +77,6 @@ func TestObjectDetailsShowTheDefinition(t *testing.T) {
 			f.On("FROM pg_catalog.pg_trigger tg", rowsOf(triggerTypes,
 				triggerRow("touch_orders", "CREATE TRIGGER touch_orders BEFORE INSERT ON app.orders FOR EACH ROW EXECUTE FUNCTION app.touch()")))
 		}, "CREATE TRIGGER touch_orders BEFORE INSERT ON app.orders FOR EACH ROW EXECUTE FUNCTION app.touch()"},
-		{"function", nodeData{Type: NodeFunction, Schema: "app", Name: "f", Args: "integer"}, func(f *pgmotest.Fake) {
-			f.On("WHERE p.prokind IN ('f', 'w')", rowsOf(functionTypes, functionRow()))
-			f.On("pg_catalog.pg_get_functiondef(p.oid)", rowsOf([]uint32{pgtype.TextOID, pgtype.TextOID}, []any{"SELECT a", funcDef}))
-		}, strings.TrimRight(funcDef, "\n")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := pgmotest.New(t)

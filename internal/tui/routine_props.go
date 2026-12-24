@@ -89,6 +89,11 @@ func findProcedure(ctx context.Context, k routineKey) (*pgmo.Procedure, error) {
 	return pickOverload(k, prs, func(p *pgmo.Procedure) *pgmo.RoutineIdentity { return &p.RoutineIdentity }, err)
 }
 
+func findAggregate(ctx context.Context, k routineKey) (*pgmo.Aggregate, error) {
+	all, err := k.sc.Server.DatabaseRef(k.dbName).Aggregates(ctx, k.filter())
+	return pickOverload(k, all, func(a *pgmo.Aggregate) *pgmo.RoutineIdentity { return &a.RoutineIdentity }, err)
+}
+
 // functionRef is the write handle of f as read.
 func functionRef(k routineKey, f *pgmo.Function) *pgmo.Function {
 	return k.sc.Server.DatabaseRef(k.dbName).FunctionRef(f.Schema, f.Name, f.ArgumentTypeNames)

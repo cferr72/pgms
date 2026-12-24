@@ -126,6 +126,11 @@ const (
 	NodeRule
 	NodeStatistics
 	NodeStatistic
+	// NodeUsedBy is the folder of what depends on an object
+	// (explorer_dependencies.go), which its Relation names the type of;
+	// a NodeUsedByObject refers to one such object, a read-only leaf.
+	NodeUsedBy
+	NodeUsedByObject
 
 	// NodeSchemaGroup is one schema's bucket under a folder in Group by
 	// Schema (P8.3, explorer_group_schema.go): no loader, its children are
@@ -177,7 +182,8 @@ type nodeData struct {
 
 	// Relation is, on a relation's folder (Columns, Indexes…) and on its
 	// parts, the type of the relation they belong to: NodeTable, NodeView,
-	// NodeMaterializedView or NodeForeignTable. Zero (NodeServer) elsewhere.
+	// NodeMaterializedView or NodeForeignTable; on a Used by folder, its
+	// object's type, relation or not. Zero (NodeServer) elsewhere.
 	// What a folder's loader reads the relation as, and what tells a view's
 	// column from a table's (no ALTER TABLE on it) once there are actions.
 	Relation NodeType
@@ -191,6 +197,11 @@ type nodeData struct {
 	// Partitioned is a NodeTable that is a partitioned table: it has a
 	// Partitions folder.
 	Partitioned bool
+
+	// DependencyType is a NodeUsedByObject's kind as pg_identify_object names
+	// it ("table", "materialized view"). In nodeKey: a function and a table
+	// may share a name.
+	DependencyType string
 
 	// GroupOf is, on a NodeSchemaGroup, the type of the folder it groups
 	// (NodeTables, NodeSystemViews…). Zero (NodeServer) elsewhere.
@@ -250,8 +261,9 @@ type nodeData struct {
 type nodeKey struct {
 	Type                              NodeType
 	DBName, Schema, Name, Args, Table string
+	DependencyType                    string
 }
 
 func (d nodeData) key() nodeKey {
-	return nodeKey{d.Type, d.DBName, d.Schema, d.Name, d.Args, d.Table}
+	return nodeKey{d.Type, d.DBName, d.Schema, d.Name, d.Args, d.Table, d.DependencyType}
 }

@@ -15,9 +15,8 @@ and the clipboard*, *Panels, toolbars and grid hosts* and *Mouse, overlays,
 and async UI*. Read the relevant section there before writing the
 corresponding pgMS code. When a rule is ported with its code, restate it here
 in pgMS's terms and add a pointer to its test. Where a rule below says
-otherwise, or a feature is listed as unported in `open-threads.md` (§ P8.4c:
-the composite Schema and "Used by" Details), the pgMS text wins: a gossms rule
-about them describes what to port, not what is here.
+otherwise, or a feature is listed as unported in `open-threads.md`, the pgMS
+text wins: a gossms rule about it describes what to port, not what is here.
 
 Rules that name a SQL Server feature (Agent, Always On, Query Store, Live
 Query Statistics, Extended Events) apply to the pgMS feature that replaces it
@@ -198,6 +197,15 @@ Added as code lands.
   `Forget`, `PurgeConn`). A role's General page is a Form too: use
   `setPageStatus`, as `group.Grid(0)` is nil. Tests:
   `detail_browser_table_pane_test.go`, `detail_browser_roles_test.go`.
+- **An empty Used by is a note, never an empty list** (`usedByNone`,
+  `usedByBuiltin`; gossms hides the tab instead): `pg_depend` holds nothing
+  of what a PL/pgSQL or string-bodied function reads, so an empty list would
+  read as "safe to drop". The grid's status line says the same under any
+  list (`detailResult.note`). A folder holding only a note stays
+  `detailsStale`, so a drill from a row Details has read since reads the
+  tree again. Any write pgMS makes reads the lists again (`reloadUsedBy`,
+  from `ReloadFolders` and `PropDialog.saved`): a new write path goes through
+  one of them. Tests: `explorer_dependencies_test.go`.
 - **What waits on the server must check it is still wanted when it lands**
   (gossms `688a309`, `5b38094`, `7fa6e0a`, `cc9674c`, `8a3071a`). A pending
   Details drill is dropped on a focus change, an opened overlay, a moved

@@ -114,7 +114,11 @@ func folderDetails(l loaderCtx, folder *explorerNode) *detailResult {
 		rows = append(rows, row)
 		objs = append(objs, c.data)
 	}
-	return &detailResult{cols: slices.Concat(cols, sizeCols), rows: rows, objs: objs, fill: fill}
+	r := &detailResult{cols: slices.Concat(cols, sizeCols), rows: rows, objs: objs, fill: fill}
+	if folder.data.Type == NodeUsedBy {
+		r.note = usedByGap
+	}
+	return r
 }
 
 // objectDetails is an object's record: its folders first, where it has any

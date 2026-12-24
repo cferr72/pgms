@@ -25,10 +25,10 @@ import (
 // indexes. A table's Partitions folder is there only on a partitioned one.
 var relationFolders = map[NodeType][]NodeType{
 	NodeTable: {NodeColumns, NodeConstraints, NodeIndexes, NodeTriggers, NodePolicies,
-		NodePartitions, NodeRules, NodeStatistics},
-	NodeView:             {NodeColumns, NodeTriggers, NodeRules},
-	NodeMaterializedView: {NodeColumns, NodeIndexes, NodeStatistics},
-	NodeForeignTable:     {NodeColumns, NodeConstraints, NodeTriggers},
+		NodePartitions, NodeRules, NodeStatistics, NodeUsedBy},
+	NodeView:             {NodeColumns, NodeTriggers, NodeRules, NodeUsedBy},
+	NodeMaterializedView: {NodeColumns, NodeIndexes, NodeStatistics, NodeUsedBy},
+	NodeForeignTable:     {NodeColumns, NodeConstraints, NodeTriggers, NodeUsedBy},
 }
 
 // loadRelationChildren is a relation's folders, each carrying the relation.

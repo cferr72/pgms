@@ -263,11 +263,13 @@ func loadForeignServersChildren(l loaderCtx, node *explorerNode) ([]*explorerNod
 }
 
 // loadForeignServerChildren is a server's User Mappings folder, carrying
-// the server's name, owner and grants: what a mapping's drop is gated on.
+// the server's name, owner and grants (what a mapping's drop is gated on),
+// and its Used by, the foreign tables on it among them.
 func loadForeignServerChildren(l loaderCtx, node *explorerNode) ([]*explorerNode, error) {
 	f := l.folder(NodeUserMappings, node.data.DBName)
 	f.data.Name, f.data.Owner, f.data.Grants = node.data.Name, node.data.Owner, node.data.Grants
-	return []*explorerNode{f}, nil
+	used, err := loadUsedByFolder(l, node)
+	return append([]*explorerNode{f}, used...), err
 }
 
 // loadUserMappingsChildren lists the folder's server's user mappings,

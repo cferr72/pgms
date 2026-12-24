@@ -22,7 +22,9 @@ installer, client libraries or separate drivers.
   and a click on a branch's connector to expand or collapse it. Group by
   Schema, filters, a Details pane (with
   database, schema, table, materialized view and index sizes, and a
-  database's space and row charts; under
+  database's space and row charts, and under Used by what depends on a
+  table, view, routine, sequence, type, domain or foreign server, each with its
+  definition; under
   the Midnight Blue theme, Midnight Commander's `/..` row and `/Folder` names) and
   Properties dialogs for databases, roles, schemas, tables, views,
   materialized views, indexes (a B-tree's Fragmentation page: leaf density

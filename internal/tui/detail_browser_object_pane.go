@@ -21,12 +21,13 @@ import (
 // to one of two layouts.
 //
 //   - Definition only (d049b49): a read-only SQL editor over the whole
-//     panel body holding a function's, procedure's, trigger's or event
-//     trigger's definition (detail_browser_module_definition.go).
+//     panel body holding a trigger's or event trigger's definition
+//     (detail_browser_module_definition.go), or that of an object listed
+//     under Used by (explorer_dependencies.go).
 //   - Composite (e486ee4, 8953d7e, 092b3de): a table's metrics
 //     (detail_browser_table_summary.go), a propsheet Form of StaticRows, or
-//     a view's or materialized view's definition
-//     (detail_browser_view_summary.go) above a splitter, and below it a
+//     a view's, materialized view's, function's or procedure's definition
+//     (detail_browser_view_summary.go, detail_browser_module_definition.go) above a splitter, and below it a
 //     TabGroup with one tab per folder of the object over one embedded
 //     DetailBrowser listing the selected folder, as the folder's own
 //     Details would (detail_browser_tabs.go). Tab walks a table's
@@ -60,15 +61,16 @@ type objectDetailConfig struct {
 
 // objectDetailConfigs are the node types whose Details is an object view.
 var objectDetailConfigs = map[NodeType]objectDetailConfig{
-	NodeFunction:     {definition: moduleDefinitionText},
-	NodeProcedure:    {definition: moduleDefinitionText},
 	NodeTrigger:      {definition: moduleDefinitionText},
 	NodeEventTrigger: {definition: moduleDefinitionText},
+	NodeUsedByObject: {definition: usedByDefinitionText},
 
 	NodeTable:            {summary: tableSummaryRows, folders: true, topRatio: 0.4},
 	NodeSchema:           {summary: schemaSummaryRows, folders: true, folderTabs: schemaFolderDetails, topRatio: 0.4},
 	NodeView:             {definition: viewDefinitionText, folders: true, topRatio: 0.5},
 	NodeMaterializedView: {definition: viewDefinitionText, folders: true, topRatio: 0.5},
+	NodeFunction:         {definition: moduleDefinitionText, folders: true, topRatio: 0.5},
+	NodeProcedure:        {definition: moduleDefinitionText, folders: true, topRatio: 0.5},
 }
 
 // objectDetailConfigFor is typ's config, and whether it has one.

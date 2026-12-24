@@ -28,6 +28,10 @@ func nodeIcon(d nodeData, style config.IconStyle, expanded bool) rune {
 		}
 		return '◷'
 	}
+	if d.Type == NodeUsedByObject {
+		// A reference takes the glyph of the object it refers to.
+		d.Type = dependencyNodeType(d.DependencyType)
+	}
 	if d.Type == NodeSchemaGroup {
 		return objectIcon(NodeSchema, style)
 	}

@@ -300,7 +300,7 @@ func TestRelationFolders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"Columns", "Constraints", "Indexes", "Triggers", "Policies", "Rules", "Statistics"}; !slices.Equal(labels(got), want) {
+	if want := []string{"Columns", "Constraints", "Indexes", "Triggers", "Policies", "Rules", "Statistics", "Used by"}; !slices.Equal(labels(got), want) {
 		t.Errorf("table folders = %v, want %v", labels(got), want)
 	}
 	for _, f := range got {
@@ -317,7 +317,7 @@ func TestRelationFolders(t *testing.T) {
 
 	view := l.schemaNode(NodeView, "app", "app", "v", "")
 	got, _ = loadRelationChildren(l, view)
-	if want := []string{"Columns", "Triggers", "Rules"}; !slices.Equal(labels(got), want) {
+	if want := []string{"Columns", "Triggers", "Rules", "Used by"}; !slices.Equal(labels(got), want) {
 		t.Errorf("view folders = %v, want %v", labels(got), want)
 	}
 	for rel, folders := range relationFolders {
@@ -462,8 +462,8 @@ func TestUserMappingsFolderCarriesTheServersRights(t *testing.T) {
 	acl := []pgmo.PrivilegeGrant{{Grantee: "app", Privilege: pgmo.PrivilegeUsage}}
 	got, err := loadForeignServerChildren(l, &explorerNode{data: nodeData{Type: NodeForeignServer,
 		Name: "srv", DBName: "app", Owner: "own", Grants: acl}})
-	if err != nil || len(got) != 1 {
-		t.Fatalf("children %v, %v", got, err)
+	if err != nil || !slices.Equal(labels(got), []string{"User Mappings", "Used by"}) {
+		t.Fatalf("children %v, %v", labels(got), err)
 	}
 	if d := got[0].data; d.Name != "srv" || d.Owner != "own" || !slices.Equal(d.Grants, acl) {
 		t.Errorf("folder: Name %q Owner %q Grants %v", d.Name, d.Owner, d.Grants)

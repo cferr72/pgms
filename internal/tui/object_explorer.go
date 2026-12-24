@@ -408,6 +408,7 @@ func (oe *ObjectExplorer) ReloadFolders(sc *db.ServerConn, match func(nodeData) 
 	if !oe.reloadFolders(sc, match) {
 		oe.staleFolderDetails(sc, match)
 	}
+	oe.reloadUsedBy(sc)
 }
 
 // staleFolderDetails drops Details' cached view of the folders match takes,
@@ -512,6 +513,11 @@ func folderOf(dbName string, types ...NodeType) func(nodeData) bool {
 func (oe *ObjectExplorer) SetChildren(n *explorerNode, children []*explorerNode) {
 	if !oe.tree.SetChildren(n, children) {
 		return
+	}
+	if n.data.Type == NodeUsedBy && len(children) == 1 && children[0].data.Type == NodeError {
+		// A failed read, or none recorded then: a row Details has read since
+		// is not in it, so a drill reads again (gossms 4c740f3).
+		n.detailsStale = true
 	}
 	if groupedFolderTypes[n.data.Type] {
 		n.flat = children

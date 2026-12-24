@@ -12,8 +12,8 @@ import (
 // children, and the machinery every loader shares (gossms's
 // explorer_loaders.go). The loaders themselves are in explorer_server.go
 // (cluster scope), explorer_objects.go (one database's objects) and
-// explorer_relations.go (a table's, view's… parts), replication's in
-// explorer_replication.go, pg_cron's in explorer_cron.go.
+// explorer_relations.go (a table's, view's… parts), what uses an
+// object in explorer_dependencies.go, replication's in explorer_replication.go, pg_cron's in explorer_cron.go.
 
 // errNotConnected is returned by fetchChildren when a node's connection has
 // already been closed (or was never resolved) by the time its children are
@@ -91,14 +91,20 @@ var childLoaders = map[NodeType]childLoader{
 	NodeForeignTables:       loadForeignTablesChildren,
 	NodeFunctions:           functionsLoader(false),
 	NodeSystemFunctions:     functionsLoader(true),
+	NodeFunction:            loadUsedByFolder,
 	NodeProcedures:          loadProceduresChildren,
+	NodeProcedure:           loadUsedByFolder,
 	NodeAggregates:          aggregatesLoader(false),
 	NodeSystemAggregates:    aggregatesLoader(true),
+	NodeAggregate:           loadUsedByFolder,
 	NodeSequences:           loadSequencesChildren,
+	NodeSequence:            loadUsedByFolder,
 	NodeDataTypes:           typesLoader(false),
 	NodeSystemDataTypes:     typesLoader(true),
+	NodeDataType:            loadUsedByFolder,
 	NodeDomains:             domainsLoader(false),
 	NodeSystemDomains:       domainsLoader(true),
+	NodeDomain:              loadUsedByFolder,
 	NodeExtensions:          loadExtensionsChildren,
 	NodeEventTriggers:       loadEventTriggersChildren,
 	NodeForeignDataWrappers: loadForeignDataWrappersChildren,
@@ -121,6 +127,7 @@ var childLoaders = map[NodeType]childLoader{
 	NodePartitions:       loadPartitionsChildren,
 	NodeRules:            loadRulesChildren,
 	NodeStatistics:       loadStatisticsChildren,
+	NodeUsedBy:           loadUsedByChildren,
 }
 
 // fetchChildren looks up and runs the loader for node.data.Type. Runs on a
