@@ -47,6 +47,18 @@ author.
    comment: its connection string may hold a password, and a copy on the same
    publisher slot would take the original's changes. Compared with pg_dump on
    pg15-pg18.
+7. **PostgreSQL 18's regression SQL through the splitter and the formatter**
+   (pgms): 47,925 statements, each parsed by the server as split and again as
+   formatted. No fault: nothing split wrongly, no statement's meaning changed, a
+   second format changes nothing; only psql meta-commands and one file that is not
+   UTF-8 are refused, as intended. In the part of it also run read-only (the files
+   up to `psql.sql`), the one statement classed as a read that the server refused
+   there was `lo_open` in write mode. *Decision:* it stays a read: opening changes
+   nothing, `lowrite` is a write already, and classing it by name would refuse
+   reading a large object. No code changed.
+
+The loop was stopped here by the author. Not reached: the regression SQL of pg15
+to pg17, the remaining fuzzers, and most of the two open-threads lists.
 
 ## Needs the author
 
