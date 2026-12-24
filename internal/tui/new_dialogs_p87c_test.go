@@ -431,13 +431,16 @@ func TestNewProcedureStatement(t *testing.T) {
 	addItem(t, d.forms[1], "New argument", "n")
 	pick(t, d.forms[1], "Mode", 2)
 	text(t, d.forms[1], "Data type", "bigint")
+	addItem(t, d.forms[1], "New argument", "o")
+	pick(t, d.forms[1], "Mode", 1)
+	text(t, d.forms[1], "Data type", "text")
 	formRow[*propsheet.EditorRow](t, d.forms[2], "Body").Edit("SELECT 1")
 	addItem(t, d.forms[3], "New parameter", "work_mem")
 	text(t, d.forms[3], "Value", "64MB")
 	formRow[*propsheet.EditorRow](t, d.forms[5], "Comment").Edit("p")
-	wantScript(t, &d.newObjectDialog, `CREATE PROCEDURE app.p(INOUT n bigint) LANGUAGE sql SECURITY DEFINER SET work_mem = '64MB' AS $$SELECT 1$$;
+	wantScript(t, &d.newObjectDialog, `CREATE PROCEDURE app.p(INOUT n bigint, OUT o text) LANGUAGE sql SECURITY DEFINER SET work_mem = '64MB' AS $$SELECT 1$$;
 
-COMMENT ON PROCEDURE app.p(bigint) IS 'p';
+COMMENT ON PROCEDURE app.p(bigint, OUT text) IS 'p';
 `)
 }
 

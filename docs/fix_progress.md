@@ -20,6 +20,15 @@ author.
    EXPLAIN does not say which side of a merge join ended first, nor (before 17)
    which subplan is an `EXISTS`, so either is left without a verdict rather than
    accused. Live on pg15-pg18.
+3. **A procedure with OUT arguments could not be altered beside an overload**
+   (pgmo, pgms): Delete, Rename, owner, comment, GRANT and its script named it by
+   its inputs, and the server, which also reads the list as every argument,
+   refused `p(integer, integer)` as "not unique". The OUT arguments are named now
+   (`RoutineIdentity.SignatureArguments` is new). Found with PostgreSQL's own
+   regression database, scripted whole and compared with pg_dump. Live on pg15
+   and pg18.
+4. **A race in a test** (`TestWriteReloadsUsedBy`, pgms), its only fault: the
+   program is sound.
 
 ## Needs the author
 
