@@ -38,10 +38,9 @@ installer, client libraries or separate drivers.
   completion that follows `search_path`, unknown table names underlined
   (an option, off by default), session controls in the title row (database,
   `search_path`, `statement_timeout`, Autocommit off; the active tab's
-  database drawn bold in Object Explorer, Use Database on a database node
-  to move it there), Find and Replace, Word Wrap, Format Document,
-  results to grid,
-  text or file, notices and errors with SQLSTATE, and Show Value for JSON,
+  database marked in Object Explorer, Use Database on a database node
+  to move it there), Find and Replace, Word Wrap, Format Document, results to
+  grid, text or file, notices and errors with SQLSTATE, and Show Value for JSON,
   arrays and pictures in `bytea` cells.
 - **Script As** and Generate Scripts for every object family.
 - **Maintenance**: VACUUM (plain, ANALYZE, FREEZE, FULL), ANALYZE, REINDEX

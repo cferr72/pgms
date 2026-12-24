@@ -87,9 +87,6 @@ left unported is under its feature's section below (§ P8.4c).
   Tables, not under the server (pgmo has no `ForeignServer.ForeignTables`).
 - **Settings** is a flat list of names (a pending restart marked) in the
   tree; values are Details' and the Server Settings sheet's.
-- **The database the selection is in is not bold** (gossms `da2c5ca`,
-  `ObjectExplorer.selectedDB` and `TreeNode.Bold`): only the active query
-  tab's database is marked.
 
 ## P8.4 folder filter: what it does not offer
 

@@ -423,6 +423,10 @@ Added as code lands.
 - **Object Explorer hides its selection while unfocused**
   (`SetHideInactiveSelection`): the highlight marks where the keys and the
   footer's actions go.
+- **Object Explorer database marks.** The active query tab's database is drawn
+  current (`TreeNode.Emphasis`); the database the selection is on or inside is
+  bold (`TreeNode.Bold`, colours kept), visible while the tree is unfocused.
+  Both are synced after each event (`syncActiveDatabase`), never in Draw.
 - **Query results are one persistent `TabGroup`** (gossms `a7538d2`):
   result pages borrow the shared grid or Results To Text editor; Messages
   and the Execution Plan are children of their own. `tabs.ActiveIndex()`

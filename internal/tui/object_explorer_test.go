@@ -14,6 +14,8 @@ import (
 	"github.com/radix29/pgmo/pgmotest"
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
+	"github.com/radix29/tuikit/theme"
+	"github.com/radix29/tuikit/tuikittest"
 )
 
 // selectionTree is a loaded tree with no background loads: a server root,
@@ -401,5 +403,84 @@ func TestReloadingRolesReprobesCapabilities(t *testing.T) {
 		if got := probes.Load(); got != want {
 			t.Errorf("%s: %d probes, want %d", nodeTypeName(typ), got, want)
 		}
+	}
+}
+
+// The database the selection is on or inside is bold, in its own colours: it
+// follows the selection in the event loop's post-step, not in a frame, goes
+// when the selection leaves every database, and moves to the node a Refresh
+// re-creates (gossms da2c5ca).
+func TestExplorerSelectedDatabaseIsBold(t *testing.T) {
+	st := newSelectionTree(t)
+	a := st.a
+	newDB := func(name string) *explorerNode {
+		return &explorerNode{label: name, data: nodeData{Type: NodeDatabase, Name: name, DBName: name, conn: st.sc}}
+	}
+	app, other, tables := newDB("app"), newDB("other"), testFolder(st.sc, NodeTables)
+	app.Expanded, tables.Expanded = true, true
+	// Selections are inert: there is no server to read Details from.
+	a.explorer.tree.OnSelect = func(*explorerNode) {}
+	a.explorer.tree.OnReselect = func(_, _ *explorerNode) {}
+	a.explorer.SetChildren(st.root, []*explorerNode{app, other})
+	a.explorer.SetChildren(app, []*explorerNode{tables})
+	a.explorer.SetBounds(0, 0, 40, 12)
+	a.explorer.Focus(false)
+	s := tuikittest.NewScreen(40, 12)
+	settle := func() { a.handleEvent(tcell.NewEventInterrupt(nil)) }
+	check := func(when string, want ...string) {
+		t.Helper()
+		a.explorer.Draw(s)
+		for _, name := range []string{"app", "other"} {
+			x, y, ok := s.Find(name)
+			if !ok {
+				t.Fatalf("%s: %s is not drawn:\n%s", when, name, s.Snapshot())
+			}
+			if got := s.StyleAt(x, y); got != theme.StylePanel().Bold(slices.Contains(want, name)) {
+				t.Errorf("%s: %s drawn %v, bold databases want %q", when, name, got, want)
+			}
+		}
+	}
+
+	st.selectNode(t, st.root)
+	settle()
+	check("server selected")
+	st.selectNode(t, other)
+	check("before the post-step")
+	settle()
+	check("database selected", "other")
+	st.selectNode(t, tables)
+	settle()
+	check("folder inside selected", "app")
+
+	// The "Loading..." row under an expanded, unloaded folder is inside too.
+	st.selectNode(t, other)
+	settle()
+	_, y, ok := s.Find("Loading...")
+	if !ok {
+		t.Fatalf("no Loading... row:\n%s", s.Snapshot())
+	}
+	a.explorer.HandleMouse(tcell.NewEventMouse(15, y, tcell.Button1, tcell.ModNone))
+	a.explorer.HandleMouse(tcell.NewEventMouse(15, y, tcell.ButtonNone, tcell.ModNone))
+	if a.explorer.Selected() != nil {
+		t.Fatal("setup: the Loading... row is not selected")
+	}
+	settle()
+	check("Loading... row selected", "app")
+
+	st.selectNode(t, other)
+	settle()
+	again := newDB("other")
+	st.reload(st.root, newDB("app"), again)
+	settle()
+	if a.explorer.Selected() != again {
+		t.Fatal("setup: the selection did not follow the re-created database")
+	}
+	check("database re-created", "other")
+
+	st.selectNode(t, st.root)
+	settle()
+	check("selection left the databases")
+	if a.explorer.selectedDB != nil {
+		t.Error("a database is still held with the selection outside every one")
 	}
 }

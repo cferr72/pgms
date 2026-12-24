@@ -106,6 +106,8 @@ var helpLines = []string{
 	"  Ctrl+Left   Shrink explorer",
 	"  Ctrl+Right  Grow explorer",
 	"  Drag a node Onto a query editor: inserts its name where dropped",
+	"  Bold        The database the selection is in; the active query tab's",
+	"              database is bold in its own color",
 	"",
 	"Query Editor",
 	"  F5          Execute (runs only the selection, if any); each statement",
