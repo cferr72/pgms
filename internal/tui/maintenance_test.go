@@ -122,6 +122,23 @@ func TestMaintenanceGated(t *testing.T) {
 	idx := nodeData{Type: NodeIndex, Schema: "app", Name: "i", Table: "t", Relation: NodeTable, DBName: "d", Owner: "other", conn: sc18}
 	check("index of other's table on 18", underDB(sc18, "app", idx), "Cluster on This Index...", false, "needs ownership")
 
+	idx.Owner = "app"
+	for _, c := range []struct {
+		ix   pgmo.Index
+		want string
+	}{
+		{pgmo.Index{Method: "btree", Valid: true}, ""},
+		{pgmo.Index{Method: "gist", Valid: true}, ""},
+		{pgmo.Index{Method: "bloom", Valid: true}, ""},
+		{pgmo.Index{Method: "brin", Valid: true}, "a brin index has no order"},
+		{pgmo.Index{Method: "btree", Valid: true, Predicate: "a > 0"}, "a partial index"},
+		{pgmo.Index{Method: "btree"}, "an invalid index"},
+	} {
+		idx.NoCluster = clusterRefusal(&c.ix)
+		check("index CLUSTER may refuse", underDB(sc18, "app", idx), "Cluster on This Index...", c.want == "", c.want)
+		check("index CLUSTER may refuse", underDB(sc18, "app", idx), "Reindex...", true, "")
+	}
+
 	db := nodeData{Type: NodeDatabase, Name: "d", DBName: "d", Owner: "other", conn: sc15}
 	check("other's database", &explorerNode{data: db}, "Reindex...", false, "needs ownership")
 	db.Owner = "app"

@@ -19,5 +19,9 @@ not be decided is under § Needs the author.
    file), so each file now names the processes that need it, pgMS and the tool,
    and the next pgMS to start removes those whose processes have all ended.
    Tested on Linux and Windows, live on pg15 and pg18.
+4. **Cluster on This Index was offered where the server refuses it** (pgms): on
+   a hash, GIN, SP-GiST, BRIN, partial or invalid index it is now greyed with the
+   reason (checked on pg15 and pg18). *Decision:* an extension's access method
+   stays offered, since pgMS cannot tell.
 
 ## Needs the author

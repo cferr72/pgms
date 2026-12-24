@@ -229,6 +229,10 @@ type nodeData struct {
 	// nil where none was read.
 	Grants []pgmo.PrivilegeGrant
 
+	// NoCluster is why CLUSTER refuses an index (clusterRefusal), "" when it
+	// takes it.
+	NoCluster string
+
 	// Filter is a folder's folder filter (explorer_filter.go), nil when
 	// unfiltered. Written on the UI goroutine only (applyNodeFilter), or on a
 	// loading goroutine before the node is published (restoreFilters); a

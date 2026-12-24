@@ -633,9 +633,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   ANALYZE of a foreign table, no VERBOSE, PARALLEL, SKIP_LOCKED,
   INDEX_CLEANUP or TABLESPACE: a script (Script on the confirmation, then
   edit).
-- **Cluster on This Index is offered on every index**: the server refuses
-  one whose access method cannot cluster (hash, GIN, BRIN), with its own
-  message; the node does not carry the method.
 - **Modal**: a long VACUUM FULL holds the window until it finishes or is
   cancelled; a Background Task form (P10.3's) would free it.
 
