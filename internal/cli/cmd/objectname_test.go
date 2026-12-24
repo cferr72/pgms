@@ -6,6 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/radix29/pgmo"
+	"github.com/radix29/pgmo/pgmotest"
+
 	"github.com/radix29/pgms/internal/cli/output"
 )
 
@@ -80,6 +84,49 @@ func TestObjectNameString(t *testing.T) {
 	} {
 		if got := tc.n.String(); got != tc.want {
 			t.Errorf("%+v.String() = %q, want %q", tc.n, got, tc.want)
+		}
+	}
+}
+
+// f() is the overload without arguments: picked beside others, and not found
+// when the one routine of the name takes some.
+func TestResolveNoArguments(t *testing.T) {
+	text, array := uint32(pgtype.TextOID), uint32(pgtype.TextArrayOID)
+	routine := func(oid uint32, args []uint32, names []string) []any {
+		return []any{oid, "app", "tick", "f", args, names, strings.Join(names, ", ")}
+	}
+	none, one := routine(20, []uint32{}, []string{}), routine(21, []uint32{pgtype.Int4OID}, []string{"integer"})
+	for _, c := range []struct {
+		name  string
+		found [][]any
+		want  pgmo.OID // 0 for NOT_FOUND
+	}{
+		{"alone", [][]any{none}, 20},
+		{"beside f(integer)", [][]any{none, one}, 20},
+		{"only f(integer)", [][]any{one}, 0},
+	} {
+		f := pgmotest.New(t)
+		d := f.Database(pgmotest.DefaultDatabase)
+		d.On(") AS o(cls, catalog, oid, type, schema, name, tbl, member)", func(q pgmotest.Query) pgmotest.Result {
+			r := pgmotest.Result{Types: []uint32{text, pgtype.OIDOID, text, text, text, text, text, pgtype.BoolOID, text}}
+			for _, p := range c.found {
+				r.Rows = append(r.Rows, []any{"pg_proc", p[0], "function", "app", "tick", "", "app.tick(" + p[6].(string) + ")", false, ""})
+			}
+			return r
+		})
+		d.On("WHERE n.nspname = $1 AND p.proname = $2", func(pgmotest.Query) pgmotest.Result {
+			return pgmotest.Result{Types: []uint32{pgtype.OIDOID, text, text, text, pgtype.OIDArrayOID, array, text}, Rows: c.found}
+		})
+		dbase := f.Server().DatabaseRef(pgmotest.DefaultDatabase)
+		o, err := resolveObject(t.Context(), dbase, ObjectName{Schema: "app", Name: "tick", Args: []string{}, HasArgs: true}, "")
+		if c.want == 0 {
+			if e, ok := errors.AsType[*output.Error](err); !ok || e.Code != output.CodeNotFound {
+				t.Errorf("%s: %v, %v; want NOT_FOUND", c.name, o, err)
+			}
+			continue
+		}
+		if err != nil || o.OID != c.want {
+			t.Errorf("%s: %v, %v; want OID %d", c.name, o, err, c.want)
 		}
 	}
 }
