@@ -434,3 +434,21 @@ func TestOpenRaisesAnOpenPlanAndPicture(t *testing.T) {
 		t.Fatalf("startup file: active %T, panels %d -> %d", a.panels.ActivePanel(), count, a.panels.Count())
 	}
 }
+
+// A new query is Q1, Q2, …, short so more tabs fit; a file opened from disk is
+// titled with its own name, whole (gossms d1c62f1).
+func TestNewQueriesAreShortlyNumberedAndFilesKeepTheirName(t *testing.T) {
+	a, _ := newStatusTestApp(t, 120, 40)
+	a.newQueryPanel()
+	a.newQueryPanel()
+	if got := a.activeQueryPanel().Title(); got != "Q2" {
+		t.Errorf("second new query = %q, want Q2", got)
+	}
+	path := filepath.Join(t.TempDir(), "monthly sales report.sql")
+	if err := os.WriteFile(path, []byte("SELECT 1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if qp := a.openPath(path); qp == nil || qp.Title() != "monthly sales report.sql" {
+		t.Errorf("opened file title = %v, want its file name", qp)
+	}
+}

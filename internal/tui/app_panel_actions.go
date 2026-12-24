@@ -222,8 +222,7 @@ func (a *App) openFileData(path string, data []byte) (qp *QueryPanel, lossy bool
 		a.openPictureFile(path, data)
 		return nil, false
 	}
-	a.queryPanelCnt++
-	qp = NewQueryPanel(a, fmt.Sprintf("Query %d", a.queryPanelCnt))
+	qp = NewQueryPanel(a, a.nextQueryTitle())
 	text, enc, eol, lossy := decodeTextFile(data)
 	// Before the text: only SQL has code tabs to expand.
 	if l, ok := format.LanguageForExt(filepath.Ext(path)); ok && l != format.LangSQL {

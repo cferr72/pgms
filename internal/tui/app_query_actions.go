@@ -23,6 +23,14 @@ import (
 // (gossms's app_panel_actions.go, app_query_actions.go and the query half of
 // app_connections.go and app_panel_close.go, adapted).
 
+// nextQueryTitle numbers a new untitled query panel: Q1, Q2, … — short, so
+// more tabs fit. A panel opened from a file is titled with the file's name
+// (gossms d1c62f1).
+func (a *App) nextQueryTitle() string {
+	a.queryPanelCnt++
+	return fmt.Sprintf("Q%d", a.queryPanelCnt)
+}
+
 // newQueryPanel opens a query panel on the selected Object Explorer
 // connection and database (Ctrl+N, Query > New Query), unconnected when
 // nothing is connected.
@@ -54,8 +62,7 @@ func (a *App) openQueryWithTextAndExecute(sc *db.ServerConn, database, text stri
 // message set then is not overwritten by "Connected to …" (gossms
 // 1613e24866d7, app_panel_actions.go).
 func (a *App) openQueryWithTextThen(sc *db.ServerConn, database, text string, onConnected func()) *QueryPanel {
-	a.queryPanelCnt++
-	qp := NewQueryPanel(a, fmt.Sprintf("Query %d", a.queryPanelCnt))
+	qp := NewQueryPanel(a, a.nextQueryTitle())
 	if text != "" {
 		qp.editor.SetText(text)
 	}

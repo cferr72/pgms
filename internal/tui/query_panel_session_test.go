@@ -343,7 +343,7 @@ func openTabList(t *testing.T, a *App, qp *QueryPanel) int {
 	return y
 }
 
-// "Query 4" alone picks nothing out of the tab drop-down: its row names the
+// "Q4" alone picks nothing out of the tab drop-down: its row names the
 // backend and the profile, shortened, and hovering it previews the query's
 // first ten lines (gossms 983324c).
 func TestTabDropDownNamesTheSessionAndPreviewsTheQuery(t *testing.T) {

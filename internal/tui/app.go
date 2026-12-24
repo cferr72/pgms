@@ -162,7 +162,7 @@ type App struct {
 	// wireTasks.
 	tasks loop.Tasks
 
-	// queryPanelCnt numbers new query panels' titles ("Query N").
+	// queryPanelCnt numbers new query panels' titles ("Q1", "Q2", …).
 	queryPanelCnt int
 
 	// startupPath is the file OpenAtStartup named, "" for none, and
