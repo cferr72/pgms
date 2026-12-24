@@ -79,7 +79,7 @@ func (d Deps) maintRestore(ctx context.Context, inv *spec.Invocation) (*output.R
 	}
 	archive, err := d.Tools.List(client, ctx, o.Path)
 	if err != nil {
-		return res, usageError(err.Error(), "--from takes a custom, tar or directory dump; a plain script is run with query run -f.")
+		return res, usageError(err.Error(), "--from takes a custom, tar or directory dump; a plain script is run with psql -f.")
 	}
 	if o.Jobs > 1 && archive.Format == dump.FormatTar {
 		return res, usageError("parallel jobs need the custom or directory format; this is a tar archive", "")

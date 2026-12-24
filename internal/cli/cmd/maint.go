@@ -189,7 +189,7 @@ func backupCommands(d Deps) []*spec.Command {
 			Path:    []string{"maint", "restore"},
 			Summary: "Restore a pg_dump archive into a database with pg_restore",
 			Description: "pg_restore of --from, an archive on this machine (custom, tar or directory; a plain script " +
-				"is run with query run -f), into <database>, which is created from template0 when the server has " +
+				"is run with psql -f), into <database>, which is created from template0 when the server has " +
 				"none. With --create pg_restore creates the archive's own database, which <database> must name. A " +
 				"database that exists needs --confirm with its name (exit 7). Needs --allow admin. pg_restore goes " +
 				"on past a failed statement and then fails: what it restored stays, unless --single-transaction. " +
