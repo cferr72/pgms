@@ -31,5 +31,9 @@ not be decided is under § Needs the author.
    *Decision:* the default, heap, is left unsaid, as the default tablespace is.
    A typed table's identity column is written as an ALTER, its CREATE being
    refused one.
+6. **A database's script left out its privileges** (pgmo): one closed to PUBLIC
+   (`REVOKE CONNECT … FROM PUBLIC`) was recreated open to every role. The ACL,
+   already read for Database Properties, is restated now. Replayed on pg15 and
+   pg18.
 
 ## Needs the author
