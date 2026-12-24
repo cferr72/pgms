@@ -453,3 +453,18 @@ func TestOwnedPartCarriesTheRelationsOwner(t *testing.T) {
 		t.Error("nil part came back non-nil")
 	}
 }
+
+// A foreign server's User Mappings folder carries the server's owner and ACL:
+// what a mapping's drop is gated on.
+func TestUserMappingsFolderCarriesTheServersRights(t *testing.T) {
+	_, l := fakeLoader(t)
+	acl := []pgmo.PrivilegeGrant{{Grantee: "app", Privilege: pgmo.PrivilegeUsage}}
+	got, err := loadForeignServerChildren(l, &explorerNode{data: nodeData{Type: NodeForeignServer,
+		Name: "srv", DBName: "app", Owner: "own", Grants: acl}})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("children %v, %v", got, err)
+	}
+	if d := got[0].data; d.Name != "srv" || d.Owner != "own" || !slices.Equal(d.Grants, acl) {
+		t.Errorf("folder: Name %q Owner %q Grants %v", d.Name, d.Owner, d.Grants)
+	}
+}

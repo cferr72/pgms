@@ -164,10 +164,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   item and no folder filter (pgmo writes no CREATE/ALTER of either; the
   listings take no `ObjectFilter`). A server's foreign tables stay in Foreign
   Tables, not under the server (pgmo has no `ForeignServer.ForeignTables`).
-- **A user mapping's Delete is gated on its server's owner**: DROP USER
-  MAPPING is also the mapped role's own, given USAGE on the server, which
-  the gate does not read — that role sees Delete greyed and runs the
-  statement in a query window.
 - **Settings** is a flat list of names (a pending restart marked) in the
   tree; Details lists values, units, sources and contexts (P8.4c1); they are
   edited in Server Settings (P8.5d), Properties... on the folder or a setting.
@@ -417,8 +413,7 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   a role's drop (pgmo has `Database.ReassignOwned`/`DropOwned`).
 - **One object at a time from the tree** (a single selection), a batch from
   the Details pane; Rename and Move are the tree's alone, as gossms.
-- **Session state keyed by a database's name** (saved folder filters) is not
-  moved by its rename: the renamed database's folders start unfiltered.
+
 
 ## P8.7b New dialogs: what they leave out
 

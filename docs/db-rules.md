@@ -58,6 +58,8 @@ PostgreSQL's rules:
     its relation's owner's. SET SCHEMA also needs CREATE on the new schema
     (the server's to refuse). **DROP STATISTICS** is the statistics object's
     owner's *or* its table's; its rename and move its own owner's alone.
+    **DROP USER MAPPING** is the foreign server's owner's, or the mapped
+    role's own with USAGE on the server — not a member's of the mapped role.
     **ALTER SCHEMA … RENAME TO** also needs CREATE on the database ("permission
     denied for database"), read from `DatabasePrivileges` (unknown: offered);
     DROP SCHEMA does not. **ALTER DATABASE … RENAME TO** needs ownership and

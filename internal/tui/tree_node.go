@@ -62,7 +62,7 @@ const (
 	// A wrapper's Foreign Servers folder and a server's User Mappings
 	// folder (pgAdmin's nesting): each folder carries its wrapper's or
 	// server's name in Name, the User Mappings folder its server's owner in
-	// Owner. A user mapping has no name: Name is its role, "" for PUBLIC,
+	// Owner and ACL in Grants. A user mapping has no name: Name is its role, "" for PUBLIC,
 	// and Table its server's name, so two servers' mappings of one role
 	// differ in nodeKey.
 	NodeForeignServers
@@ -225,7 +225,8 @@ type nodeData struct {
 	// Grants is a table's (a partition's own) or materialized view's ACL as
 	// the listing read it, and on a part taking its relation's owner (an index) the
 	// relation's: what the Maintenance menu's gate reads for MAINTAIN (17
-	// and later). nil where none was read.
+	// and later). On a foreign server, and its user mappings, the server's ACL.
+	// nil where none was read.
 	Grants []pgmo.PrivilegeGrant
 
 	// Filter is a folder's folder filter (explorer_filter.go), nil when
