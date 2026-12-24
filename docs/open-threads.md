@@ -80,7 +80,7 @@ left unported is under its feature's section below (§ P8.4c).
   A column has no primary-key glyph (gossms's `IsPrimaryKey` override): the
   Columns folder reads columns only. Inheritance children (INHERITS, not
   partitions) stay in Tables; the Partitions folder is a partitioned
-  table's alone. Functions, sequences, types and the rest are still leaves.
+  table's alone. A schema is a leaf: its folders are tabs in Details only.
 - **Foreign servers and user mappings** have no Properties sheet, no New
   item and no folder filter (pgmo writes no CREATE/ALTER of either; the
   listings take no `ObjectFilter`). A server's foreign tables stay in Foreign
