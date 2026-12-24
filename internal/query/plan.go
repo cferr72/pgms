@@ -82,10 +82,10 @@ type planDoc struct {
 	text string
 }
 
-// explainStatement runs st under EXPLAIN in a transaction it rolls back,
-// recording its plan on r. Its outcome is runStatement's: an error stops
-// the script.
-func (s *Session) explainStatement(r *run, st sqltext.Statement) stmtOutcome {
+// explainStatement runs st, the script's statement n, under EXPLAIN in a
+// transaction it rolls back, recording its plans on r. Its outcome is
+// runStatement's: an error stops the script.
+func (s *Session) explainStatement(r *run, n int, st sqltext.Statement) stmtOutcome {
 	res := r.res
 	head, err := explainOptions(r.opts.plan).Prefix(s.version)
 	if err != nil {
@@ -135,17 +135,37 @@ func (s *Session) explainStatement(r *run, st sqltext.Statement) stmtOutcome {
 		res.Messages = append(res.Messages, statementError(r.ctx, shiftPosition(err, head), st, r.opts.origin)...)
 		return stmtFailed
 	}
+	count := len(planEntries(doc))
+	res.addNote(planNote(r.opts.plan, n, st.Text, r.planCount+1, count))
 	r.plans = append(r.plans, planDoc{json: doc, text: strings.TrimSpace(st.Text)})
-	kw := sqltext.FirstKeyword(st.Text)
+	r.planCount += count
+	return stmtDone
+}
+
+// planNote is the Messages note for statement n, text, whose EXPLAIN gave
+// count plans, numbered from first as mergePlans' document holds them.
+// Rules make it other than one: DO ALSO adds plans, and DO INSTEAD NOTHING
+// leaves none.
+func planNote(mode planMode, n int, text string, first, count int) string {
+	kw := sqltext.FirstKeyword(text)
 	if kw == "(" {
 		kw = "SELECT"
 	}
-	if r.opts.plan == planActual {
-		res.addNote(fmt.Sprintf("Plan %d: %s executed under EXPLAIN ANALYZE and rolled back.", len(r.plans), kw))
-	} else {
-		res.addNote(fmt.Sprintf("Plan %d: %s planned, not executed.", len(r.plans), kw))
+	if count == 0 {
+		return fmt.Sprintf("Statement %d (%s) has no plan: a rule rewrites it to nothing (DO INSTEAD NOTHING).", n, kw)
 	}
-	return stmtDone
+	plans := fmt.Sprintf("Plan %d", first)
+	if count > 1 {
+		plans = fmt.Sprintf("Plans %d to %d", first, first+count-1)
+	}
+	did := "planned, not executed"
+	if mode == planActual {
+		did = "executed under EXPLAIN ANALYZE and rolled back"
+	}
+	if count > 1 {
+		return fmt.Sprintf("%s: %s, which rules rewrite to %d statements, %s.", plans, kw, count, did)
+	}
+	return fmt.Sprintf("%s: %s %s.", plans, kw, did)
 }
 
 // shiftPosition moves the position of the server's error err from the
@@ -174,34 +194,20 @@ func skipNote(n int, text string) string {
 }
 
 // mergePlans joins the run's EXPLAIN documents into one, each entry led by
-// its "Query Text" as auto_explain writes it: one plan per statement, a
-// document File > Save can write and the plan viewer reads back. Laid out
-// as EXPLAIN lays out its own. nil for none.
+// its "Query Text" as auto_explain writes it: a document File > Save can
+// write and the plan viewer reads back. Laid out as EXPLAIN lays out its
+// own. nil when they hold no entry.
 func mergePlans(plans []planDoc) []byte {
-	if len(plans) == 0 {
-		return nil
-	}
 	var b bytes.Buffer
 	b.WriteString("[")
 	n := 0
 	for _, p := range plans {
-		var entries []json.RawMessage
-		if err := json.Unmarshal(p.json, &entries); err != nil {
-			continue // not EXPLAIN's: the viewer would refuse it anyway
-		}
-		for _, e := range entries {
-			e = bytes.TrimSpace(e)
-			// A string is a utility statement's entry ("Notify"), kept as
-			// it is: it takes no "Query Text".
-			utility := len(e) > 0 && e[0] == '"'
-			if !utility && (len(e) < 2 || e[0] != '{') {
-				continue
-			}
+		for _, e := range planEntries(p.json) {
 			if n > 0 {
 				b.WriteString(",")
 			}
 			n++
-			if utility {
+			if e[0] == '"' { // a utility statement's: it takes no "Query Text"
 				b.WriteString("\n  ")
 				b.Write(e)
 				continue
@@ -214,8 +220,28 @@ func mergePlans(plans []planDoc) []byte {
 			b.Write(e[1:])
 		}
 	}
+	if n == 0 {
+		return nil
+	}
 	b.WriteString("\n]")
 	return b.Bytes()
+}
+
+// planEntries are the entries of doc, one statement's EXPLAIN document: an
+// object for a plan, a string for a utility statement a rule adds
+// ("Notify"). None for a statement a rule rewrites to nothing, nor for what
+// is not EXPLAIN's, which the viewer would refuse anyway.
+func planEntries(doc []byte) []json.RawMessage {
+	var all, entries []json.RawMessage
+	if err := json.Unmarshal(doc, &all); err != nil {
+		return nil
+	}
+	for _, e := range all {
+		if e = bytes.TrimSpace(e); len(e) >= 2 && (e[0] == '"' || e[0] == '{') {
+			entries = append(entries, e)
+		}
+	}
+	return entries
 }
 
 // jsonString is s as a JSON string, HTML characters left as they are.

@@ -190,6 +190,21 @@ func TestPlanNoPlan(t *testing.T) {
 	}
 }
 
+// A script rules rewrite to nothing has no plan and is no error: the
+// warning names the cause beside a statement EXPLAIN does not take.
+func TestPlanRewrittenToNothing(t *testing.T) {
+	h := newQueryHarness(t)
+	note := "Statement 1 (DELETE) has no plan: a rule rewrites it to nothing (DO INSTEAD NOTHING)."
+	h.sess.result = query.Result{Messages: []query.Message{{Text: note}}}
+	for _, argv := range [][]string{{"plan", "estimated"}, {"plan", "actual", "--allow", "write"}} {
+		r := h.run(t, "", append(argv, "-p", "dev", "--sql", "DELETE FROM t")...)
+		if r.exit != 0 || !strings.Contains(r.stdout, "STATEMENT_COUNT: 0") || !strings.Contains(r.stdout, note) ||
+			!strings.Contains(r.stdout, "or rules rewrite them to nothing") {
+			t.Errorf("%v: exit %d\n%s", argv, r.exit, r.stdout)
+		}
+	}
+}
+
 func TestPlanFile(t *testing.T) {
 	doc := readPlan(t, "pg18_estimated.json")
 	path := filepath.Join(t.TempDir(), "plan.json")

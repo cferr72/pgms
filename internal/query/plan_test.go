@@ -100,6 +100,44 @@ func TestMergePlansKeepsUtility(t *testing.T) {
 	}
 }
 
+// A statement a DO INSTEAD NOTHING rule rewrites to nothing has an empty
+// document: it adds no entry, and alone it makes no document.
+func TestMergePlansWithoutPlan(t *testing.T) {
+	empty := planDoc{json: []byte("[\n]"), text: "DELETE FROM t"}
+	if got := mergePlans([]planDoc{empty}); got != nil {
+		t.Errorf("alone: %s", got)
+	}
+	got := mergePlans([]planDoc{empty, {json: []byte(`[{"Plan": {"Node Type": "Result"}}]`), text: "SELECT 2"}, empty})
+	plans, err := pgmo.ParseExplainJSON(got)
+	if err != nil || len(plans) != 1 || plans[0].QueryText != "SELECT 2" {
+		t.Errorf("%d plans, %v\n%s", len(plans), err, got)
+	}
+}
+
+// A note numbers the plans as the document does, whatever number of them
+// rules make of its statement.
+func TestPlanNote(t *testing.T) {
+	for _, c := range []struct {
+		mode         planMode
+		text         string
+		first, count int
+		want         string
+	}{
+		{planEstimated, "SELECT 1", 1, 1, "Plan 1: SELECT planned, not executed."},
+		{planActual, "(SELECT 1)", 2, 1, "Plan 2: SELECT executed under EXPLAIN ANALYZE and rolled back."},
+		{planEstimated, "INSERT INTO t VALUES (1)", 2, 2,
+			"Plans 2 to 3: INSERT, which rules rewrite to 2 statements, planned, not executed."},
+		{planActual, "UPDATE t SET a = 1", 1, 3,
+			"Plans 1 to 3: UPDATE, which rules rewrite to 3 statements, executed under EXPLAIN ANALYZE and rolled back."},
+		{planEstimated, "DELETE FROM t", 2, 0, "Statement 4 (DELETE) has no plan: a rule rewrites it to nothing (DO INSTEAD NOTHING)."},
+		{planActual, "DELETE FROM t", 1, 0, "Statement 4 (DELETE) has no plan: a rule rewrites it to nothing (DO INSTEAD NOTHING)."},
+	} {
+		if got := planNote(c.mode, 4, c.text, c.first, c.count); got != c.want {
+			t.Errorf("planNote(%v, %q, %d, %d) = %q", c.mode, c.text, c.first, c.count, got)
+		}
+	}
+}
+
 // An error's position moves from the EXPLAIN to the statement.
 func TestShiftPosition(t *testing.T) {
 	head := "EXPLAIN (FORMAT JSON)\n"

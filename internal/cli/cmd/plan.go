@@ -192,7 +192,7 @@ func (d Deps) planEstimated(ctx context.Context, inv *spec.Invocation) (*output.
 	}
 	hintNothingRan(res, "plan estimated")
 	res.Fields = []output.Field{{Key: "planType", Value: "estimated"}, {Key: "detectedClass", Value: string(in.sc.Class)}}
-	addRunPlan(res, qr, ps, "The server returned no plan: the script has no statement EXPLAIN takes.")
+	addRunPlan(res, qr, ps, "The server returned no plan: the script has no statement EXPLAIN takes, or rules rewrite them to nothing.")
 	return res, nil
 }
 
@@ -224,7 +224,7 @@ func (d Deps) planActual(ctx context.Context, inv *spec.Invocation) (*output.Res
 	// by the run, follows the plan's fields.
 	tx := res.Fields
 	res.Fields = []output.Field{{Key: "planType", Value: "actual"}, {Key: "detectedClass", Value: string(in.sc.Class)}}
-	addRunPlan(res, qr, ps, "The server returned no plan: the script has no statement EXPLAIN takes, or none ran.")
+	addRunPlan(res, qr, ps, "The server returned no plan: the script has no statement EXPLAIN takes, none ran, or rules rewrite them to nothing.")
 	res.Sets = append(res.Sets, resultSetsSet(qr.Sets))
 	res.Fields = append(res.Fields, tx...)
 	return res, err
