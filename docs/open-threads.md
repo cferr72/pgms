@@ -317,9 +317,6 @@ left unported is under its feature's section below (§ P8.4c).
 
 ## P8.7c New dialogs on schemas and relations: what they leave out
 
-- **A Properties dialog's Parameters page shows a typed value in its grid only
-  once another row is selected** (`parametersForm`); Apply reads the typed
-  value. The New dialogs' lists follow each edit (`onDetailEdit`).
 - **`TO someone, PUBLIC` is stored as PUBLIC alone** by the server (it
   warns); New Policy sends what was typed and does not warn first.
 - **Only New Index and New Policy were driven on pg15**; the others on
