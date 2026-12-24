@@ -144,9 +144,9 @@ left unported is under its feature's section below (§ P8.4c).
   (`AS 'SELECT 1'`) stays a string.
 - **No "Used by"** (gossms `a2567d8`, `97294eb`: a folder under each table,
   view, function and procedure listing its dependents, each with its
-  definition). pgmo has the read (`Database.Dependents`), but it takes an OID
-  the tree's nodes do not carry and answers type and identity, not a node to
-  open: it needs its own node types, icons, loader and drill target. A
+  definition). pgmo has the read (`Database.Dependents`), which names each
+  dependent so it can be opened, but it takes an OID the tree's nodes do not
+  carry, and it needs its own node types, icons, loader and drill target. A
   function's and procedure's Details therefore stay the definition alone.
 - **No composite Schema Details** (gossms `e486ee4`, `8953d7e` have one): a
   schema is a leaf here and keeps its record.

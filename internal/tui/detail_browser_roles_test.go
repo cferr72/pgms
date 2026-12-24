@@ -26,9 +26,10 @@ type roleDetailsServer struct {
 }
 
 // dependentTypes are pgmo's dependency read's columns: the object's own
-// identity, then the edge.
+// identity, then the edge and the far object's names.
 var dependentTypes = []uint32{pgtype.TextOID, pgtype.TextOID, pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID,
-	pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID}
+	pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
+	pgtype.TextArrayOID, pgtype.OIDArrayOID, pgtype.TextArrayOID}
 
 // rolePrivilegeTypes are pgmo's RolePrivileges read's columns.
 var rolePrivilegeTypes = []uint32{pgtype.TextOID, pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
@@ -36,7 +37,8 @@ var rolePrivilegeTypes = []uint32{pgtype.TextOID, pgtype.OIDOID, pgtype.TextOID,
 
 // dependentRow is one pg_shdepend edge of the role app to catalog's object.
 func dependentRow(catalog string, oid uint32, typ, identity, deptype string) []any {
-	return []any{"app", catalog, oid, typ, identity, deptype, true, "", "", "", ""}
+	return []any{"app", catalog, oid, typ, identity, deptype, true, "", "", "", "",
+		strings.Split(identity, "."), []uint32{}, []string{}}
 }
 
 // newRoleDetailsFake is a server where the login role app has the member
@@ -66,7 +68,8 @@ func newRoleDetailsFake(t *testing.T) (*pgmotest.Fake, *roleDetailsServer) {
 			dependentRow("pg_namespace", 2200, "schema", "public", "a"),
 			dependentRow("pg_class", 16500, "table", "public.t", "o"),
 			dependentRow("pg_class", 16501, "table", "public.u", "a"),
-			{"app", "pg_class", uint32(16502), "table", "public.v", "r", true, "policy", "own_rows on public.v", "", ""},
+			{"app", "pg_class", uint32(16502), "table", "public.v", "r", true, "policy", "own_rows on public.v", "", "",
+				[]string{"public", "v"}, []uint32{}, []string{}},
 		}}
 	}
 	// What the ACLs record: SELECT on public.u granted to app, which app
