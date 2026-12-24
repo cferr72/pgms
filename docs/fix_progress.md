@@ -43,5 +43,13 @@ decision taken; what could not be decided is under § Needs the author.
    the launcher. The rule was confirmed on pg18 with throwaway roles against a
    running worker. The command line's `monitor kill` still signals client
    sessions only, by design.
+9. **The scripter lost what an inherited column has of its own** (pgmo): an
+   inheritance child's identity and generation expression (17+), a partition's
+   identity (15 and 16), and foreign column options of either (postgres_fdw's
+   `column_name`, so the scripted table read the wrong remote column). All are
+   restated now. Checked against pg_dump on pg15-pg18; where a parent's default
+   was dropped for an identity, pg_dump's own script fails to restore and
+   pgmo's does. Left documented: a partition's replica identity or CLUSTER ON
+   over an index its parent created, whose name the server chooses anew.
 
 ## Needs the author
