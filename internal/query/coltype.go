@@ -124,7 +124,7 @@ func ExportKinds(oids []uint32) []export.Kind {
 const typeNamesQuery = "SELECT t.oid, pg_catalog.format_type(t.oid, NULL) FROM pg_catalog.pg_type t " +
 	"WHERE t.oid = ANY($1::pg_catalog.oid[])"
 
-// nameTypes fills in the ColumnTypes pgx does not know, read on the session's
+// nameTypes fills in the ColumnTypes of user types, read on the session's
 // own connection: a type its open transaction created is visible nowhere
 // else. The caller holds busy. Nothing is asked when every type is known, nor
 // of a lost session or a failed transaction, and a failed read leaves the

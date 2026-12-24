@@ -89,6 +89,10 @@ not be decided is under § Needs the author.
     *Decisions:* an attached partition whose columns are in another order comes
     back in its parent's, and an invalid partitioned index comes back valid; both
     are recorded in pgmo's `OPEN-THREADS.md`, not changed.
+16. **`-o json` named no type for 60-odd built-in ones** (pgms): a `timetz`,
+    `money`, `regclass`, `tsquery` or `void` column had `"type": null`, which
+    `docs/cli.md` keeps for a user's type. pgMS now has the names pgx lacks. Live
+    on pg15 and pg18.
 
 ## Needs the author
 

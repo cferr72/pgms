@@ -10,8 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
-
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgms/internal/cli/connect"
 	"github.com/radix29/pgms/internal/cli/output"
@@ -698,21 +696,15 @@ func sqlError(m query.Message) *output.Error {
 	return e
 }
 
-// typeNames knows the built-in types' names by OID, as the TUI's grid
-// header does (query.ResultSet.ColumnTypes); a user type's is "".
-var typeNames = pgtype.NewMap()
-
 // rowSink is the executor's query.RowSink over the command's output.Sink:
-// it names each column's type for the envelope. The Sink's Row and EndSet
+// it names each column's type for the envelope, "" for a user's. The Sink's Row and EndSet
 // already have the executor's shape.
 type rowSink struct{ *output.Sink }
 
 func (s *rowSink) BeginSet(columns []string, oids []uint32) error {
 	types := make([]string, len(oids))
 	for i, oid := range oids {
-		if t, ok := typeNames.TypeForOID(oid); ok {
-			types[i] = t.Name
-		}
+		types[i] = query.BuiltinTypeName(oid)
 	}
 	return s.BeginTypedSet(columns, types, nil)
 }
