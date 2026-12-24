@@ -111,14 +111,16 @@ not be decided is under § Needs the author.
     **Decision:** a partitioned table's DROP takes its partitions and their
     rows; the script does not recreate them, and now opens with a warning
     naming them.
+21. **New dialogs: a list's grid row lagged behind its detail rows** until another
+    row was selected (pgms). It follows each edit now, Kind's drop-down
+    included. *Decision:* tuikit is not changed: the rows' own `SetOnChange`
+    commits and redraws, as gossms's policy categories do. Compared with the old
+    build on pg18.
 
 ## Needs the author
 
 Each is a known issue left as it is until you decide:
 
-- **New dialogs: a list's grid row lags behind its detail rows** until another
-  row is selected (OK and Script are right). The list editor is tuikit's, shared
-  with goSSMS, so the change has to be announced to you first.
 - **A mistyped exclude pattern in Back Up Database goes unreported**, and the
   table is in the backup. pg_dump has no check for it. Either pgMS runs pg_dump a
   second time per pattern as a test (slower), or matches patterns itself (may

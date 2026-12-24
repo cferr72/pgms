@@ -257,11 +257,6 @@ func constraintsPage() (*itemList[nconItem], *propsheet.Form) {
 			r.SetReadOnly(!slices.Contains(byKind[k], r))
 		}
 	}
-	kind.SetOnChange(func(string) {
-		if l != nil && l.list.Current() != nil {
-			lockByKind()
-		}
-	})
 	l, f := newItemList(itemListSpec[nconItem]{
 		noun:    "constraint",
 		headers: []string{"Constraint", "Kind", "Definition"},
@@ -310,6 +305,7 @@ func constraintsPage() (*itemList[nconItem], *propsheet.Form) {
 			c.exclude = exclude.Value()
 			c.deferrable, c.initiallyDeferred = deferrable.Checked(), initially.Checked()
 		},
+		edited: lockByKind,
 		blank: func() {
 			for _, r := range []*propsheet.TextRow{columns, include, check, refTable, refColumns, exclude} {
 				r.SetValue("")
