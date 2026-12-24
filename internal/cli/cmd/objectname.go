@@ -300,6 +300,10 @@ func pickOverload(ctx context.Context, dbase *pgmo.Database, n ObjectName, found
 	if err != nil {
 		return nil, readError(err)
 	}
+	if oids == nil {
+		// f(): to pgmo nil is no list given, which any lone overload answers.
+		oids = []pgmo.OID{}
+	}
 	var schemas []string
 	for _, r := range found {
 		if !slices.Contains(schemas, r.Schema) {
