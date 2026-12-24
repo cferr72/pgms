@@ -1855,7 +1855,8 @@ command line. No Microsoft Entra sign-in. Gated as § Writing commands.
   <database>`, the one `--confirm` checked before connecting. A directory dump
   takes an absent or empty folder. `--no-owner`, `--create`, `--clean` and
   `--if-exists` are for `--format plain` (exit 2): an archive's are
-  `restore`'s. Record: `database`, `to`, `format`,
+  `restore`'s. An exclude pattern that matches nothing is a warning, not
+  checked on a dry run; an included one fails the dump. Record: `database`, `to`, `format`,
   `contents`, `client`, `dryRun`, then `command` (dry run) or `sizeBytes`,
   `start`, `finish`.
 - `backup-globals` writes an SQL script for `psql -f`, by default

@@ -116,15 +116,18 @@ not be decided is under § Needs the author.
     included. *Decision:* tuikit is not changed: the rows' own `SetOnChange`
     commits and redraws, as gossms's policy categories do. Compared with the old
     build on pg18.
+22. **A mistyped exclude pattern in Back Up Database went unreported** (pgms),
+    and the table was in the backup. Before the backup, pg_dump now matches the
+    exclude patterns itself: run with them as included ones under
+    `--strict-names`, and stopped once it is past them (0.1 s, plus one more
+    run per pattern that matches nothing). **Decision (the author):** the dialog
+    asks "Back up anyway?", No the default; `maint backup` backs up and warns.
+    Live on pg15 and pg18.
 
 ## Needs the author
 
 Each is a known issue left as it is until you decide:
 
-- **A mistyped exclude pattern in Back Up Database goes unreported**, and the
-  table is in the backup. pg_dump has no check for it. Either pgMS runs pg_dump a
-  second time per pattern as a test (slower), or matches patterns itself (may
-  differ from pg_dump).
 - **Backup history is kept per host name and port**, so one server reached by
   name and by address has two histories. Keying by the server's system
   identifier would join them, but also a standby or a file copy of it, and the

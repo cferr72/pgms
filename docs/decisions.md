@@ -1610,6 +1610,12 @@ menu, File > Save Execution Plan As.... What differs is PostgreSQL's:
   something (`--strict-names`): by default pg_dump fails only when none
   does, and a mistyped table was missing from a backup reported as done.
   Tables are not included together with schemas, which pg_dump ignores then.
+- **An exclude pattern that matches nothing is asked about** (No the default),
+  and a warning of `maint backup`, which may exclude tables that are only
+  sometimes there (the author, 2026-12-24). pg_dump does the matching
+  (`UnmatchedExcludes`): run with the patterns as included ones under
+  `--strict-names`, interrupted at "reading extensions", before it locks a
+  table. pgMS matching them itself could differ from the dump.
 
 ## Restore dialog: gossms's dialog over pg_restore, the target created or recreated, refusals greyed
 

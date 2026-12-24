@@ -43,6 +43,12 @@ func runDumpTool(t *testing.T, ran *[]string, argv ...string) (int, map[string]a
 		*ran = append(*ran, "dump "+name)
 		return &dump.DumpResult{Bytes: 4}, os.WriteFile(o.Path, []byte("dump"), 0o600)
 	}
+	d.Tools.Unmatched = func(_ *dump.Client, _ context.Context, _ pgmo.ConnectionOptions, _ string, o dump.DumpOptions) ([]string, error) {
+		if slices.Contains(o.ExcludeTables, "a.b.c.d") {
+			return nil, errors.New("improper qualified name")
+		}
+		return o.ExcludeSchemas, nil
+	}
 	d.Tools.Globals = func(_ *dump.Client, _ context.Context, _ pgmo.ConnectionOptions, _ pgmo.ServerVersion,
 		o dump.GlobalsOptions) (*dump.DumpResult, error) {
 		if !o.NoRolePasswords {
@@ -160,6 +166,22 @@ func TestMaintBackupGlobals(t *testing.T) {
 	_, env := runDumpTool(t, &ran, "backup-history", "--all")
 	if rows := contextSet(t, env, "backups"); len(rows) != 1 || rows[0][0] != nil || rows[0][1] != "globals" || rows[0][3] != "roles only" {
 		t.Errorf("history %v", rows)
+	}
+}
+
+// An exclude pattern that matches nothing is a warning of the backup made; a
+// check that fails makes none.
+func TestMaintBackupWarnsOfUnmatchedExcludes(t *testing.T) {
+	useHistory(t)
+	file := filepath.Join(t.TempDir(), "app.dump")
+	args := []string{"backup", "app", "--to", file, "--allow", "admin"}
+	var ran []string
+	if exit, env := runDumpTool(t, &ran, append(args, "--exclude-table", "a.b.c.d")...); exit != 1 || len(ran) != 0 {
+		t.Errorf("failed check: exit %d, ran %q, %v", exit, ran, env["errors"])
+	}
+	exit, env := runDumpTool(t, &ran, append(args, "--exclude-schema", "nosuch")...)
+	if exit != 0 || !slices.Equal(ran, []string{"dump app"}) || !strings.Contains(fmt.Sprint(env["warnings"]), "nosuch") {
+		t.Errorf("exit %d, ran %q, warnings %v", exit, ran, env["warnings"])
 	}
 }
 

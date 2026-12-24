@@ -45,17 +45,19 @@ const (
 // DumpTools is pg_dump, pg_restore and pg_dumpall as the maint commands run them;
 // ClientTools is the real one.
 type DumpTools struct {
-	Find    func(ctx context.Context, tool dump.Tool, dir string) (*dump.Client, error)
-	Dump    func(c *dump.Client, ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion, database string, o dump.DumpOptions) (*dump.DumpResult, error)
-	List    func(c *dump.Client, ctx context.Context, path string) (*dump.Archive, error)
-	Restore func(c *dump.Client, ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion, database string, o dump.RestoreOptions) (*dump.RestoreResult, error)
-	Globals func(c *dump.Client, ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion, o dump.GlobalsOptions) (*dump.DumpResult, error)
+	Find func(ctx context.Context, tool dump.Tool, dir string) (*dump.Client, error)
+	Dump func(c *dump.Client, ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion, database string, o dump.DumpOptions) (*dump.DumpResult, error)
+	// Unmatched is a sentence for each exclude pattern that matches nothing.
+	Unmatched func(c *dump.Client, ctx context.Context, co pgmo.ConnectionOptions, database string, o dump.DumpOptions) ([]string, error)
+	List      func(c *dump.Client, ctx context.Context, path string) (*dump.Archive, error)
+	Restore   func(c *dump.Client, ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion, database string, o dump.RestoreOptions) (*dump.RestoreResult, error)
+	Globals   func(c *dump.Client, ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion, o dump.GlobalsOptions) (*dump.DumpResult, error)
 }
 
 // ClientTools is the installed client programs.
 func ClientTools() DumpTools {
-	return DumpTools{Find: dump.Find, Dump: (*dump.Client).Dump, List: (*dump.Client).List,
-		Restore: (*dump.Client).Restore, Globals: (*dump.Client).DumpGlobals}
+	return DumpTools{Find: dump.Find, Dump: (*dump.Client).Dump, Unmatched: (*dump.Client).UnmatchedExcludes,
+		List: (*dump.Client).List, Restore: (*dump.Client).Restore, Globals: (*dump.Client).DumpGlobals}
 }
 
 // backupNow is the clock a default backup file is named by and a history
@@ -310,6 +312,14 @@ func (d Deps) maintBackup(ctx context.Context, inv *spec.Invocation) (*output.Re
 		if c.name == contents {
 			record.Contents = c.history
 		}
+	}
+	// Before the dump, so that a failed one says it too.
+	if o.HasExcludes() {
+		unmatched, err := d.Tools.Unmatched(client, ctx, co, dbase.Name, o)
+		if err != nil {
+			return res, toolError(err)
+		}
+		res.Warnings = append(res.Warnings, unmatched...)
 	}
 	r, err := d.Tools.Dump(client, ctx, co, sc.Server.Version(), dbase.Name, o)
 	if err != nil {

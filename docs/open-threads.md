@@ -619,9 +619,6 @@ left unported is under its feature's section below (§ P8.4c).
 - **No other pg_dump switches** (`--role`, `--inserts`, `--no-comments`,
   `--no-tablespaces`, `--exclude-table-data-and-children`…); `--section` as
   the pre-data and post-data contents alone, one at a time.
-- **An exclude pattern that matches nothing is not reported**: pg_dump's
-  `--strict-names` covers the included ones only, so a mistyped exclusion
-  leaves the table in the backup.
 - **The last folder is the session's, then the history's** (P13.6): a
   backup that failed is not recorded, so only a success carries its folder
   to the next session.

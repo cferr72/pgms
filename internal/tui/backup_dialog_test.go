@@ -58,6 +58,9 @@ func backupFixture(t *testing.T, findErr error) (*App, *BackupDialog, *[]dump.Du
 		}
 		return &dump.Client{Tool: dump.PgDump, Path: "/fake/pg_dump", Major: 99, Version: "99.1"}, nil
 	}
+	d.checkPatterns = func(context.Context, *dump.Client, *db.ServerConn, string, dump.DumpOptions) ([]string, error) {
+		return nil, nil
+	}
 	var runs []dump.DumpOptions
 	d.runDump = func(_ context.Context, _ *dump.Client, _ *db.ServerConn, _ string, o dump.DumpOptions) (*dump.DumpResult, error) {
 		runs = append(runs, o)
@@ -235,6 +238,7 @@ func TestBackupStartRunsATask(t *testing.T) {
 	d.contentsChoice.Select(dump.ContentsSchema)
 	d.fExTables.SetValue("*.log_*, audit.big")
 	d.startBackup()
+	drainUntil(t, a, func() bool { return d.status != backupCheckingStatus }, "the exclude patterns' check")
 	if d.mode != backupModeProgress || lastTask(a) == nil {
 		t.Fatalf("not in progress: %q", d.status)
 	}
@@ -365,6 +369,80 @@ func TestBackupDestinationChecks(t *testing.T) {
 		t.Errorf("a confirmed file was asked about again: %q", d.status)
 	}
 	drainUntil(t, a, func() bool { return lastTaskDone(a) }, "the backup")
+}
+
+// An exclude pattern that matches nothing is asked about before the backup
+// starts, No the default; Yes goes on to the overwrite question. A failed
+// check, and a form changed during it, start nothing.
+func TestBackupAsksAboutUnmatchedExcludes(t *testing.T) {
+	a, d, runs := backupFixture(t, nil)
+	const missing = "No table matches the exclude pattern lgo_*."
+	unmatched, checkErr := []string{missing}, error(nil)
+	checked := ""
+	d.checkPatterns = func(_ context.Context, _ *dump.Client, _ *db.ServerConn, dbName string, o dump.DumpOptions) ([]string, error) {
+		checked = dbName + " " + strings.Join(o.ExcludeTableData, "|")
+		return unmatched, checkErr
+	}
+	start := func() {
+		t.Helper()
+		d.startBackup()
+		if d.status != backupCheckingStatus || d.mode != backupModeForm {
+			t.Fatalf("not checking: %q", d.status)
+		}
+	}
+	settle := func() {
+		t.Helper()
+		drainUntil(t, a, func() bool { return d.status != backupCheckingStatus }, "the check")
+	}
+	file := filepath.Join(d.lastDir, "old.dump")
+	os.WriteFile(file, []byte("old"), 0o600)
+	d.fDest.SetValue(file)
+	d.fExData.SetValue("lgo_*")
+
+	start()
+	settle()
+	if q := a.confirmDialog(); !q.Visible() || q.Message() != missing+"\nBack up anyway?" || checked != pgmotest.DefaultDatabase+" lgo_*" {
+		t.Fatalf("asked %q, checked %q", q.Message(), checked)
+	}
+	a.confirmDialog().HandleKey(key(tcell.KeyEnter))
+	if d.mode != backupModeForm || !d.statusErr || d.status != missing || a.confirmDialog().Visible() {
+		t.Errorf("No: mode %d, status %q", d.mode, d.status)
+	}
+
+	start()
+	settle()
+	a.confirmDialog().HandleKey(key(tcell.KeyLeft))
+	a.confirmDialog().HandleKey(key(tcell.KeyEnter))
+	if q := a.confirmDialog(); !q.Visible() || !strings.Contains(q.Message(), "already exists") {
+		t.Fatalf("Yes did not go on to the overwrite question: %q", q.Message())
+	}
+	a.confirmDialog().Hide()
+
+	start()
+	d.fExData.SetValue("log_*")
+	settle()
+	if !d.statusErr || !strings.Contains(d.status, "form changed") || a.confirmDialog().Visible() {
+		t.Errorf("changed form: %q", d.status)
+	}
+
+	checkErr = errors.New("connection refused")
+	start()
+	settle()
+	if !d.statusErr || !strings.Contains(d.status, "connection refused") || a.confirmDialog().Visible() {
+		t.Errorf("failed check: %q", d.status)
+	}
+
+	// Hidden during the check: its answer, posted or not, asks nothing.
+	checkErr = nil
+	start()
+	d.Hide()
+	for range 20 {
+		time.Sleep(time.Millisecond)
+		a.drainPending()
+	}
+	if a.confirmDialog().Visible() || len(*runs) != 0 {
+		t.Errorf("%d runs", len(*runs))
+	}
 }
 
 // With no usable pg_dump the status says why, and Start says it again
