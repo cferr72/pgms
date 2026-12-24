@@ -2,10 +2,12 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/radix29/pgmo"
@@ -114,6 +116,14 @@ func TestMaintBackupAndHistory(t *testing.T) {
 		}
 		if rows := contextSet(t, env, "backups"); len(rows) != c.rows {
 			t.Errorf("%q: %d rows, want %d", c.argv, len(rows), c.rows)
+		}
+	}
+	// Its argument is a database, not a relation.
+	for _, argv := range [][]string{{"backup-history"}, {"backup-history", "app", "--all"}} {
+		var ran []string
+		exit, env := runDumpTool(t, &ran, argv...)
+		if exit != 2 || !strings.Contains(fmt.Sprint(env["errors"]), "give a database <name> or --all") {
+			t.Errorf("%q: exit %d, %v", argv, exit, env["errors"])
 		}
 	}
 }

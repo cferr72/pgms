@@ -97,6 +97,8 @@ not be decided is under § Needs the author.
     whose type does not sort** (pgms; `point[]`, a row holding json) once it held
     two values: the server prepares `min()` over one and refuses to run it. Such
     a column has no min and max now. Live on pg15 and pg18.
+18. **`maint backup-history` with no argument asked for "a relation"** (pgms): it
+    asks for a database now.
 
 ## Needs the author
 
