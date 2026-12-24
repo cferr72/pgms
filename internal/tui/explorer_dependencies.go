@@ -161,8 +161,13 @@ func (oe *ObjectExplorer) reloadUsedBy(sc *dbconn.ServerConn) {
 
 // usedByNode is the reference to dep's object: labelled as its own node
 // would be, or by pgmo's identity when it has no name of its own (a
-// publication's entry).
+// publication's entry) or its name does not tell it apart: an operator goes by
+// its operand types too, a class or family by its access method.
 func (l loaderCtx) usedByNode(dbName string, dep pgmo.Dependency) *explorerNode {
+	switch dep.Catalog {
+	case "pg_operator", "pg_opclass", "pg_opfamily":
+		dep.Schema, dep.Name = "", ""
+	}
 	label := dep.Name
 	switch {
 	case dep.Name == "":
@@ -171,8 +176,11 @@ func (l loaderCtx) usedByNode(dbName string, dep pgmo.Dependency) *explorerNode 
 		label = dep.Schema + "." + dep.Name
 	}
 	args := strings.Join(dep.ArgumentTypeNames, ", ")
-	if dep.ArgumentTypes != nil {
+	switch {
+	case dep.ArgumentTypes != nil:
 		label += "(" + args + ")"
+	case dep.Name == "":
+		args = dep.Identity // tells it apart in nodeKey
 	}
 	n := l.node(label, NodeUsedByObject, dep.Schema, dep.Name, dbName)
 	n.data.Args, n.data.ArgTypes, n.data.DependencyType = args, dep.ArgumentTypes, dep.Type

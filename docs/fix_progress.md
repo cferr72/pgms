@@ -99,6 +99,10 @@ not be decided is under § Needs the author.
     a column has no min and max now. Live on pg15 and pg18.
 18. **`maint backup-history` with no argument asked for "a relation"** (pgms): it
     asks for a database now.
+19. **Used by listed operators of one name as identical rows** (pgms; `ext.~~`
+    twice), so choosing one could open another. An operator now shows its operand
+    types, an operator class or family its access method. Seen in the built
+    program on pg18.
 
 ## Needs the author
 

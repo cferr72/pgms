@@ -48,7 +48,7 @@ func usedByFake(t *testing.T, deps func(q pgmotest.Query) pgmotest.Result) *pgmo
 
 // The folder lists one node per dependent object however many edges it has,
 // each with the part that refers here; a view's rule is not named. Overloads,
-// and a table and a function of one name, stay apart.
+// two operators, and a table and a function of one name, stay apart.
 func TestUsedByListsDependents(t *testing.T) {
 	f, l := fakeLoader(t)
 	f.On("FROM pg_catalog.pg_class c\nJOIN", rowsOf(tableTypes, tableRow("app", "orders", "", false)))
@@ -59,7 +59,10 @@ func TestUsedByListsDependents(t *testing.T) {
 		usedByRow("pg_class", 3, "table", "app.f", "table constraint", "fk_a on app.f", []string{"app", "f"}, none, []string{}),
 		usedByRow("pg_class", 3, "table", "app.f", "table constraint", "fk_b on app.f", []string{"app", "f"}, none, []string{}),
 		usedByView(), usedByView(),
-		usedByRow("pg_publication_rel", 5, "publication relation", "app.orders in publication p", "", "", []string{}, none, []string{})))
+		usedByRow("pg_publication_rel", 5, "publication relation", "app.orders in publication p", "", "", []string{}, none, []string{}),
+		usedByRow("pg_publication_rel", 6, "publication relation", "app.orders in publication q", "", "", []string{}, none, []string{}),
+		usedByRow("pg_operator", 7, "operator", "app.=(app.x,app.x)", "", "", []string{"app", "="}, none, []string{}),
+		usedByRow("pg_operator", 8, "operator", "app.=(app.x,integer)", "", "", []string{"app", "="}, none, []string{})))
 	folder := l.folder(NodeUsedBy, pgmotest.DefaultDatabase)
 	folder.data.Schema, folder.data.Name, folder.data.Relation = "app", "orders", NodeTable
 	r := folderDetails(l, folder)
@@ -72,6 +75,9 @@ func TestUsedByListsDependents(t *testing.T) {
 		{"app.f", "Table", "table constraint fk_a, table constraint fk_b"},
 		{"app.v", "View", ""},
 		{"app.orders in publication p", "Publication relation", ""},
+		{"app.orders in publication q", "Publication relation", ""},
+		{"app.=(app.x,app.x)", "Operator", ""},
+		{"app.=(app.x,integer)", "Operator", ""},
 	}
 	if !slices.EqualFunc(r.rows, want, slices.Equal) {
 		t.Errorf("rows = %q\nwant %q", r.rows, want)
