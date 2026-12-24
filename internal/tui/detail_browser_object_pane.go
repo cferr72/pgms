@@ -33,9 +33,9 @@ import (
 //     metrics, then goes to the folder grid, then on to Object
 //     Explorer; Ctrl+PgUp/PgDn switch folders from either.
 //
-// The definition's wrap waits for Edit > Word Wrap. A write's completion
-// that both invalidates the node and reloads a folder reads the composite
-// once (DetailBrowser.batchInvalidations).
+// The definition wraps as the query editors do (App.toggleWordWrap). A write's
+// completion that both invalidates the node and reloads a folder reads the
+// composite once (DetailBrowser.batchInvalidations).
 
 // objectDetailConfig is what an object type's Details view reads. An error
 // is also in what the read returns, for the screen; it is returned so that a
@@ -278,6 +278,7 @@ func newObjectDetailPane(app *App, db *DetailBrowser, node *explorerNode, config
 		// Against the panel frame's side, above the splitter bar (or,
 		// definition only, the frame's bottom): docs/ui-rules.md § Panels.
 		p.definition.SetFrameEdges(true, true)
+		p.definition.SetWrapMode(app.wordWrap)
 		p.definition.SetText(definitionLoading)
 		p.definition.OnRightClick = func(x, y int) { app.showClipboardMenu(p.definition, x, y) }
 	} else {

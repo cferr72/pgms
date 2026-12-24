@@ -77,6 +77,23 @@ func (a *App) openQueryWithTextThen(sc *db.ServerConn, database, text string, on
 	return qp
 }
 
+// toggleWordWrap flips Edit > Word Wrap (Alt+Z) for every open SQL editor:
+// the setting is app-wide, so panels never disagree about it and a new one
+// inherits it (NewQueryPanel, newObjectDetailPane). Display only: the text is
+// not changed, and the gutter keeps numbering logical lines.
+func (a *App) toggleWordWrap() {
+	a.wordWrap = !a.wordWrap
+	for i := range a.panels.Count() {
+		if qp, ok := a.panels.PanelAt(i).(*QueryPanel); ok {
+			qp.editor.SetWrapMode(a.wordWrap)
+		}
+	}
+	if db := a.detailBrowser; db != nil && db.objectPane != nil && db.objectPane.definition != nil {
+		db.objectPane.definition.SetWrapMode(a.wordWrap)
+	}
+	a.setStatus("Word Wrap: " + toggleStateWord(a.wordWrap))
+}
+
 // selectedConnTarget is the connection and database a new query opens on:
 // the selected node's, else the first open connection in its own database.
 // nil sc when nothing is connected.

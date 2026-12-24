@@ -78,6 +78,9 @@ func (a *App) buildMenus() []controls.Menu {
 			{Divider: true},
 			{Label: "Format Document", Shortcut: "Alt+Shift+F", Global: true, Action: func() { a.formatActiveDocument() },
 				Enabled: a.canFormatActiveDocument},
+			{Divider: true},
+			{Label: "Word Wrap", Shortcut: "Alt+Z", Global: true, Action: func() { a.toggleWordWrap() },
+				Checked: func() bool { return a.wordWrap }},
 		}},
 		{Label: "View", Items: []controls.MenuItem{
 			{Label: "Object Explorer", Action: func() { a.focusExplorer() }},

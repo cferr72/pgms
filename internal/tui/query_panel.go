@@ -250,6 +250,7 @@ func NewQueryPanel(app *App, title string) *QueryPanel {
 	p.editor.SetIndentRule(sqledit.IndentRule)
 	sqledit.Configure(p.editor)
 	p.editor.SetCurrentLineHighlight(true)
+	p.editor.SetWrapMode(app.wordWrap)
 	p.editor.SetPairFinder(sqledit.PairAt)
 	p.editor.SetUnderliner(p.unknownTableSpans)
 	p.messages = editor.NewEditor(p.messagesHighlighter)

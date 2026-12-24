@@ -50,7 +50,6 @@ left unported is under its feature's section below (§ P8.4c).
 
 ## P7.4 frame: what is not there
 
-- **Word Wrap** (Alt+Z): gossms's Edit item.
 - **The status bar's "N servers connected"** suffix.
 
 ## P7.5 Connect dialog: what it does not offer

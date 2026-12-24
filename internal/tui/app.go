@@ -121,6 +121,12 @@ type App struct {
 	// EXPLAIN takes under EXPLAIN ANALYZE, rolled back (query_panel_plan.go).
 	actualPlanEnabled bool
 
+	// wordWrap is Edit > Word Wrap (Alt+Z), off at startup and never saved:
+	// display-only soft wrapping of every query editor and of Details'
+	// definition, applied to the open ones by toggleWordWrap and to new ones
+	// by NewQueryPanel and newObjectDetailPane.
+	wordWrap bool
+
 	// savedFilters remembers each filtered folder's nodeFilter by identity
 	// (filterKey), so a reconnect or a Refresh above it comes back filtered;
 	// session only. filterMu guards it: fetchChildren restores from it on the
