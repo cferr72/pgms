@@ -247,3 +247,19 @@ func TestSecurityPermissionsEffective(t *testing.T) {
 func secRows(types []uint32, rows ...[]any) pgmotest.Responder {
 	return func(pgmotest.Query) pgmotest.Result { return pgmotest.Result{Types: types, Rows: rows} }
 }
+
+// member_count counts the members, not the commas in their names.
+func TestSecurityMemberCount(t *testing.T) {
+	h := newQueryHarness(t)
+	d := h.deps(t)
+	d.Connect = func(context.Context, config.Connection, db.Role) (*db.ServerConn, error) {
+		f := pgmotest.New(t)
+		f.On("r.rolconnlimit", secRows(secRoleTypes,
+			secRole(16401, "readers", false, false, -1, nil, []string{"Doe, John", "app"})))
+		return &db.ServerConn{Server: f.Server()}, nil
+	}
+	r := runTree(t, context.Background(), newCommandTree(d), "security", "roles", "list", "-p", "dev", "-o", "json")
+	if got := secColumn(t, envelope(t, r.stdout), "roles", "member_count"); !slices.Equal(got, []string{"2"}) {
+		t.Errorf("member_count %v, want 2", got)
+	}
+}

@@ -104,7 +104,7 @@ func validUntilCell(t time.Time) *string {
 // grantNames is the roles at the other end of grants, comma-separated, each
 // once (from 16 a role may be granted the same role by several grantors);
 // NULL for none.
-func grantNames(grants []pgmo.RoleMembership, member bool) *string {
+func grantNames(grants []pgmo.RoleMembership, member bool) (cell *string, count int) {
 	var names []string
 	for _, g := range grants {
 		name := g.Role
@@ -116,9 +116,9 @@ func grantNames(grants []pgmo.RoleMembership, member bool) *string {
 		}
 	}
 	if len(names) == 0 {
-		return nil
+		return nil, 0
 	}
-	return ptr(strings.Join(names, ", "))
+	return ptr(strings.Join(names, ", ")), len(names)
 }
 
 // superuserWarning is the warning for a superuser role: no privilege check
@@ -191,17 +191,14 @@ func (d Deps) securityRolesList(ctx context.Context, inv *spec.Invocation) (*out
 		if r.ConnectionLimit >= 0 {
 			limit = ptr(strconv.Itoa(r.ConnectionLimit))
 		}
-		members := grantNames(r.Members, true)
-		count := 0
-		if members != nil {
-			count = strings.Count(*members, ", ") + 1
-		}
+		members, count := grantNames(r.Members, true)
+		memberOf, _ := grantNames(r.MemberOf, false)
 		set.Rows = append(set.Rows, []*string{
 			ptr(r.Name), ptr(strconv.FormatUint(uint64(r.OID), 10)), ptr(typ),
 			boolCell(r.Superuser), boolCell(r.CanLogin), boolCell(r.Inherit),
 			boolCell(r.CreateRole), boolCell(r.CreateDB), boolCell(r.Replication), boolCell(r.BypassRLS),
 			limit, validUntilCell(r.ValidUntil), ptr(strconv.Itoa(count)), members,
-			grantNames(r.MemberOf, false), nonEmpty(r.Comment),
+			memberOf, nonEmpty(r.Comment),
 		})
 	}
 	set.TotalRowCount = len(set.Rows)
@@ -344,7 +341,7 @@ func (d Deps) securityPermissions(ctx context.Context, inv *spec.Invocation) (*o
 		{Key: "role", Value: r.Name}, {Key: "type", Value: roleType(r)},
 		{Key: "superuser", Value: boolText(r.Superuser)}, {Key: "scope", Value: scope}, {Key: "mode", Value: mode},
 	}
-	if memberOf := grantNames(r.MemberOf, false); memberOf != nil {
+	if memberOf, _ := grantNames(r.MemberOf, false); memberOf != nil {
 		res.Fields = append(res.Fields, output.Field{Key: "memberOf", Value: *memberOf})
 	} else {
 		res.Fields = append(res.Fields, output.Field{Key: "memberOf", Null: true})
