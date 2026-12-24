@@ -181,7 +181,7 @@ func TestCommand(t *testing.T) {
 	co := pgmo.ConnectionOptions{Host: "h1", Port: 5418, Database: "other db", User: "u", Password: "s3cret pw",
 		Service: "pg18", ApplicationName: "pgMS", Params: map[string]string{"search_path": "app"},
 		ConnString: "passfile=/home/u/.pgpass sslcertmode=allow"}
-	cmd, cleanup, err := c.command(context.Background(), co, []string{"--list", "x.dump"})
+	cmd, files, err := c.command(context.Background(), co, []string{"--list", "x.dump"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestCommand(t *testing.T) {
 	// repeated keyword.
 	i := strings.LastIndex(joined, "passfile=")
 	path, _, _ := strings.Cut(strings.Trim(joined[i+len("passfile="):], "'"), "'")
-	if b, err := os.ReadFile(path); err != nil || string(b) != "*:*:*:*:s3cret pw\n" {
+	if b, err := os.ReadFile(path); err != nil || string(b) != "*:*:*:*:s3cret pw\n"+ownerLine(os.Getpid()) {
 		t.Errorf("password file %s = %q, %v", path, b, err)
 	}
 	for _, kv := range cmd.Env {
@@ -217,29 +217,29 @@ func TestCommand(t *testing.T) {
 	if !slices.Contains(cmd.Env, "PGSERVICEFILE=/home/u/services.conf") {
 		t.Error("the environment was not passed on")
 	}
-	cleanup()
+	files.remove()
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("password file left behind: %v", err)
 	}
 
 	// A password inside the connection string is moved out of it too.
-	cmd, cleanup, err = c.command(context.Background(),
+	cmd, files, err = c.command(context.Background(),
 		pgmo.ConnectionOptions{ConnString: "postgres://u:s3cret@h1/db"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cleanup()
+	defer files.remove()
 	if joined := strings.Join(cmd.Args, " "); strings.Contains(joined, "s3cret") || !strings.Contains(joined, "passfile=") {
 		t.Errorf("args %q", cmd.Args)
 	}
 
 	// With none, libpq resolves it as pgMS's connection did: the service,
 	// PGPASSWORD, ~/.pgpass — no file of the run's own.
-	cmd, cleanup, err = c.command(context.Background(), pgmo.ConnectionOptions{Service: "pg18"}, nil)
+	cmd, files, err = c.command(context.Background(), pgmo.ConnectionOptions{Service: "pg18"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cleanup()
+	defer files.remove()
 	if joined := strings.Join(cmd.Args, " "); strings.Contains(joined, "passfile") || !slices.Contains(cmd.Env, "PGPASSWORD=stale") {
 		t.Errorf("args %q, PGPASSWORD dropped: %v", cmd.Args, !slices.Contains(cmd.Env, "PGPASSWORD=stale"))
 	}
@@ -261,9 +261,9 @@ func TestCommandServicePassword(t *testing.T) {
 	}
 	t.Setenv("PGSERVICEFILE", file)
 	c := &Client{Tool: PgDump, Path: "/fake/pg_dump"}
-	serviceFile := func(co pgmo.ConnectionOptions) (string, func()) {
+	serviceFile := func(co pgmo.ConnectionOptions) (string, runFiles) {
 		t.Helper()
-		cmd, cleanup, err := c.command(context.Background(), co, nil)
+		cmd, files, err := c.command(context.Background(), co, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -276,16 +276,16 @@ func TestCommandServicePassword(t *testing.T) {
 		if len(paths) != 1 {
 			t.Fatalf("PGSERVICEFILE %q", paths)
 		}
-		return paths[0], cleanup
+		return paths[0], files
 	}
 
 	check := func(co pgmo.ConnectionOptions) {
 		t.Helper()
-		path, cleanup := serviceFile(co)
-		if b, err := os.ReadFile(path); err != nil || string(b) != "[svc]\nhost=h1\n# mine\nuser=u\n" {
+		path, files := serviceFile(co)
+		if b, err := os.ReadFile(path); err != nil || string(b) != "[svc]\nhost=h1\n# mine\nuser=u\n"+ownerLine(os.Getpid()) {
 			t.Errorf("service file %s = %q, %v", path, b, err)
 		}
-		cleanup()
+		files.remove()
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Errorf("service file left behind: %v", err)
 		}
@@ -299,8 +299,8 @@ func TestCommandServicePassword(t *testing.T) {
 		{Service: "gone", Password: "typed"}, // libpq's to refuse
 		{Host: "h1", Password: "typed"},      // no service
 	} {
-		path, cleanup := serviceFile(co)
-		cleanup()
+		path, files := serviceFile(co)
+		files.remove()
 		if path != file {
 			t.Errorf("%+v: service file %s, want the user's", co, path)
 		}
@@ -337,7 +337,7 @@ func TestPassFile(t *testing.T) {
 	}
 	defer os.Remove(path)
 	b, err := os.ReadFile(path)
-	if err != nil || string(b) != "*:*:*:*:pw\n" {
+	if err != nil || string(b) != "*:*:*:*:pw\n"+ownerLine(os.Getpid()) {
 		t.Errorf("file = %q, %v", b, err)
 	}
 	if fi, err := os.Stat(path); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {

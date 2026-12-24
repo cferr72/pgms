@@ -14,5 +14,10 @@ not be decided is under § Needs the author.
 2. **A renamed database's folder filters were lost** (pgms), and a dropped
    one's came back on a new database of the same name. Rename moves them, Delete
    forgets them.
+3. **A killed pgMS left a run's password file in the temporary directory for
+   good** (pgms). *Decision:* no age makes a sweep safe (pg_dump -j rereads the
+   file), so each file now names the processes that need it, pgMS and the tool,
+   and the next pgMS to start removes those whose processes have all ended.
+   Tested on Linux and Windows, live on pg15 and pg18.
 
 ## Needs the author

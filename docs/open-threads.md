@@ -414,7 +414,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **One object at a time from the tree** (a single selection), a batch from
   the Details pane; Rename and Move are the tree's alone, as gossms.
 
-
 ## P8.7b New dialogs: what they leave out
 
 - **New Sequence is not gated in the menu**: CREATE is per schema and the
@@ -788,12 +787,8 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P13.2 client tool credentials: what they leave out
 
-- **A password file outlives a killed pgMS**: it is removed when the tool
-  exits, but a pgMS killed (SIGKILL, a crash, power loss) mid-run leaves
-  its `pgms-*.pgpass` (and a `pgms-*.pg_service.conf`, without the password)
-  in the user's temporary directory, mode 0600. No
-  sweep at start-up: another pgMS may be mid-run, and a pg_dump -j or
-  pg_dumpall reads the file all along its run, so no age is safe.
+- **A password file outlives a killed pgMS until the next one starts**
+  (`dump.SweepRunFiles`: once pgMS and the tool have both ended).
 - **A client key passphrase (`sslpassword`) is refused**: libpq reads it
   from no file or variable. pgMS's Connect dialog never sets one.
 
