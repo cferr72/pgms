@@ -371,7 +371,8 @@ func (d *GlobalsDialog) runBackup(o dump.GlobalsOptions) {
 	d.showProgress(task, sc.Address(), globalsLabel(o.Globals), o.Path,
 		func() string { return dumpDoneMessage(result) })
 
-	entry := config.BackupRecord{Server: sc.ClusterKey(), ServerLabel: sc.Address(), User: sc.User(),
+	cluster := sc.Cluster()
+	entry := config.BackupRecord{Server: cluster.Key, SystemID: cluster.SystemID, ServerLabel: sc.Address(), User: sc.User(),
 		Kind: config.BackupKindGlobals, Format: dump.FormatPlain.String(),
 		Contents: strings.ToLower(globalsLabel(o.Globals)), Path: o.Path, Client: c.String()}
 	a.safegoRepair("the globals backup", a.backupRepair(task), func() {

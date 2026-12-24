@@ -46,6 +46,9 @@ type BackupRecord struct {
 	// connection resolved to); ServerLabel its display form, "host[:port]".
 	Server      string `json:"server"`
 	ServerLabel string `json:"server_label,omitempty"`
+	// SystemID is the cluster's system identifier, in decimal; "" when the
+	// role could not read it and in a record older than the field.
+	SystemID string `json:"system_id,omitempty"`
 	// Database is the database dumped; "" for globals.
 	Database string `json:"database,omitempty"`
 	// User is the role the tool connected as.
@@ -65,6 +68,35 @@ type BackupRecord struct {
 	Finished time.Time `json:"finished"`
 	// Client is the tool and its version ("pg_dump 18.7").
 	Client string `json:"client,omitempty"`
+}
+
+// Cluster names the cluster a connection reached, to find its backups by.
+type Cluster struct {
+	// Key is InstanceKey of the host and port connected to.
+	Key string
+	// SystemID is the system identifier, in decimal, "" when unknown. A
+	// standby or another physical copy has its original's.
+	SystemID string
+}
+
+// Of reports whether the backup is in c's history: taken from the same system
+// identifier, whatever address reached it, or at the same address. The
+// address alone is enough because an older record has no identifier, and
+// pg_upgrade gives a server a new one.
+func (r BackupRecord) Of(c Cluster) bool {
+	return r.Server == c.Key || (r.SystemID != "" && r.SystemID == c.SystemID)
+}
+
+// Origin is where the backup was taken when that is not c's own address — the
+// same server by another name, or a copy of it — and "" when it is.
+func (r BackupRecord) Origin(c Cluster) string {
+	switch {
+	case r.Server == c.Key:
+		return ""
+	case r.ServerLabel != "":
+		return r.ServerLabel
+	}
+	return r.Server
 }
 
 // Restorable reports whether pg_restore reads the record's output: an
@@ -201,11 +233,11 @@ func (h *BackupHistory) All() []BackupRecord {
 	return out
 }
 
-// For returns one database's records on one cluster, newest first; kind
-// BackupKindGlobals with database "" is the cluster's globals.
-func (h *BackupHistory) For(server, kind, database string) []BackupRecord {
+// For returns one database's records on one cluster (BackupRecord.Of), newest
+// first; kind BackupKindGlobals with database "" is the cluster's globals.
+func (h *BackupHistory) For(c Cluster, kind, database string) []BackupRecord {
 	return slices.DeleteFunc(h.All(), func(r BackupRecord) bool {
-		return r.Server != server || r.Kind != kind || r.Database != database
+		return !r.Of(c) || r.Kind != kind || r.Database != database
 	})
 }
 

@@ -39,7 +39,7 @@ func (d *RestoreDialog) browseFile() {
 // place of gossms's Backup History source: Restore... puts the one picked in
 // the form, an unedited target following its database.
 func (d *RestoreDialog) pickFromHistory() {
-	d.app.backupHistoryDialog().show("Restore from Backup History", restorableBackups(), historyDBServer,
+	d.app.backupHistoryDialog().show("Restore from Backup History", restorableBackups(), config.Cluster{}, historyDBServer,
 		func(r config.BackupRecord) {
 			if d.Visible() && d.mode == restoreModeForm {
 				d.useArchive(r.Path, r.Database)

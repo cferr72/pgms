@@ -123,15 +123,17 @@ not be decided is under § Needs the author.
     run per pattern that matches nothing). **Decision (the author):** the dialog
     asks "Back up anyway?", No the default; `maint backup` backs up and warns.
     Live on pg15 and pg18.
+23. **One server reached by name and by address had two backup histories**
+    (pgms; pgmo gained `Server.SystemIdentifier`). They are joined by the
+    server's system identifier. **Decision (the author):** a standby or a file
+    copy shares its original's history, a backup taken at another address
+    naming it (`maint backup-history` has a `server` column); a record with
+    the same host and port still matches, so old ones need no migration.
 
 ## Needs the author
 
 Each is a known issue left as it is until you decide:
 
-- **Backup history is kept per host name and port**, so one server reached by
-  name and by address has two histories. Keying by the server's system
-  identifier would join them, but also a standby or a file copy of it, and the
-  existing records need a migration.
 - **A partition loses an index inherited from its parent as its replica identity
   or CLUSTER ON index** in a whole-database script, since the server names the
   index anew. Writing every partition's index and attaching it, as pg_dump does,

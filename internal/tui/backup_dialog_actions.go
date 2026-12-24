@@ -223,7 +223,8 @@ func (d *BackupDialog) runBackup(o dump.DumpOptions) {
 	d.showProgress(task, dbName, backupFormatLabel(o.Format), o.Path,
 		func() string { return dumpDoneMessage(result) })
 
-	entry := config.BackupRecord{Server: sc.ClusterKey(), ServerLabel: sc.Address(), Database: dbName,
+	cluster := sc.Cluster()
+	entry := config.BackupRecord{Server: cluster.Key, SystemID: cluster.SystemID, ServerLabel: sc.Address(), Database: dbName,
 		User: sc.User(), Kind: config.BackupKindDatabase, Format: o.Format.String(),
 		Contents: strings.ToLower(backupContentsLabel(o.Contents)), Path: o.Path, Client: c.String()}
 	a.safegoRepair("the backup", a.backupRepair(task), func() {

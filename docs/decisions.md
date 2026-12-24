@@ -1700,10 +1700,15 @@ menu, File > Save Execution Plan As.... What differs is PostgreSQL's:
   the password file. 0600: paths and database names are the user's.
 - **Successes only**, as msdb's backupset holds the sets written: the list
   is for restoring from, and a failed run has no output.
-- **Keyed by the cluster the connection resolved to** (`ServerConn.
-  ClusterKey`, `InstanceKey` of the pool's host and port), not the saved
-  connection: a service and a typed host:port to one cluster share it, and
-  the user who ran it is a field, not part of the key.
+- **Found by system identifier or by address** (`BackupRecord.Of`; the
+  author, 2026-12-24): a server reached by name and by IP address has one
+  history. A standby or a file copy has its original's identifier and shares
+  it, which survives a failover, so a backup taken at another address says
+  which. The resolved host and port (`ServerConn.ClusterKey`) still match
+  alone: a record older than the identifier has none, pg_upgrade gives a
+  server a new one, and a role can be refused it. So the file needed no
+  migration; a different server set up at the same address lists the earlier
+  one's. The user who ran it is a field, not part of the match.
 - **gossms's three readers, ported**: View Backup History on a database
   (gossms opens a query on msdb; here a list whose Restore... opens Restore
   Database on the archive), the Restore dialog's Backup History source (a

@@ -17,3 +17,5 @@ update open-threads and decisions, delete what it is done and the history. keep 
 update the fix lists at the bottom of open threads if something was already fixed.
 check decision.md for redundant or opossing decisions. let me chose how to solve.
 
+
+in the fix_progress do the ** xxxxxx ** . ask questions if required. can change tuikit if required

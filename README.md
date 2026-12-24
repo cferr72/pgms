@@ -72,7 +72,7 @@ installer, client libraries or separate drivers.
   as an SQL script for psql — with or without role passwords.
   PostgreSQL keeps no record of these runs, so pgMS keeps its own on this
   machine: View Backup History (a database or a server) lists the backups
-  it ran, Restore Database...'s History picks an archive from them, and
+  it ran, whichever address reached the server; Restore Database...'s History picks an archive from them, and
   Database Properties shows the last one.
 - **Replication** (read-only): the server's Replication folder lists the
   cluster's replication slots, each database its Publications and

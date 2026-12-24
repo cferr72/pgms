@@ -305,7 +305,9 @@ func (d Deps) maintBackup(ctx context.Context, inv *spec.Invocation) (*output.Re
 	}
 
 	o.Progress = func(line string) { log.Printf("maint backup: %s", line) }
-	record := config.BackupRecord{Server: sc.ClusterKey(), ServerLabel: sc.Address(), Database: dbase.Name,
+	sc.ProbeSystemID(ctx)
+	cluster := sc.Cluster()
+	record := config.BackupRecord{Server: cluster.Key, SystemID: cluster.SystemID, ServerLabel: sc.Address(), Database: dbase.Name,
 		User: sc.User(), Kind: config.BackupKindDatabase, Format: o.Format.String(), Path: o.Path,
 		Client: client.String(), Started: now}
 	for _, c := range dumpContents {
@@ -363,9 +365,10 @@ func (d Deps) maintBackupHistory(ctx context.Context, inv *spec.Invocation) (*ou
 	}
 	defer sc.Close()
 
-	key := sc.ClusterKey()
+	sc.ProbeSystemID(ctx)
+	cluster := sc.Cluster()
 	records := slices.DeleteFunc(config.Backups().All(), func(r config.BackupRecord) bool {
-		return r.Server != key || (name != "" && r.Database != name) || r.Started.Before(since)
+		return !r.Of(cluster) || (name != "" && r.Database != name) || r.Started.Before(since)
 	})
 	// No history: say whether the database exists at all. One dropped since
 	// keeps its history.
@@ -427,7 +430,7 @@ func historyColumns() []output.Column {
 		{Name: "start", Type: "timestamptz", Nullable: true}, {Name: "finish", Type: "timestamptz", Nullable: true},
 		{Name: "size_bytes", Type: "int8", Nullable: true}, {Name: "path", Type: "text", Nullable: true},
 		{Name: "exists", Type: "bool", Nullable: true}, {Name: "client", Type: "text", Nullable: true},
-		{Name: "user", Type: "text", Nullable: true},
+		{Name: "user", Type: "text", Nullable: true}, {Name: "server", Type: "text", Nullable: true},
 	}
 }
 
@@ -436,5 +439,5 @@ func historyRow(r config.BackupRecord) []*string {
 	_, err := os.Stat(r.Path)
 	return []*string{orNull(r.Database), ptr(r.Kind), ptr(r.Format), orNull(r.Contents),
 		timeCell(r.Started), timeCell(r.Finished), int64Cell(r.Bytes), ptr(r.Path), boolCell(err == nil),
-		orNull(r.Client), orNull(r.User)}
+		orNull(r.Client), orNull(r.User), orNull(r.ServerLabel)}
 }

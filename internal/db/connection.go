@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -70,6 +71,9 @@ type ServerConn struct {
 	Server *pgmo.Server
 
 	capabilityFields
+	// systemID is the cluster's system identifier, 0 until read
+	// (ProbeSystemID).
+	systemID  atomic.Uint64
 	entra     *entraOwner
 	entraPool *pgxpool.Config
 	entraRoot bool
@@ -363,10 +367,34 @@ func (sc *ServerConn) ShortAddress() string {
 }
 
 // ClusterKey keys the cluster the connection reached: config.InstanceKey of
-// its Endpoint, so two connections to one cluster share it whatever their
-// fields said. The backup history is kept by it.
+// its Endpoint, so two connections to one address share it whatever their
+// fields said.
 func (sc *ServerConn) ClusterKey() string {
 	return config.InstanceKey(sc.Endpoint())
+}
+
+// Cluster is what the backup history finds the cluster's backups by: its
+// address, and its system identifier once ProbeSystemID has read it.
+func (sc *ServerConn) Cluster() config.Cluster {
+	c := config.Cluster{Key: sc.ClusterKey()}
+	if id := sc.systemID.Load(); id != 0 {
+		c.SystemID = strconv.FormatUint(id, 10)
+	}
+	return c
+}
+
+// ProbeSystemID reads the cluster's system identifier for Cluster, once, best
+// effort: a role may be refused it, and the address then stands alone.
+// ProbeCapabilities calls it; a connection of another role does so itself.
+func (sc *ServerConn) ProbeSystemID(ctx context.Context) {
+	if sc.systemID.Load() != 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, capabilityProbeTimeout)
+	defer cancel()
+	if id, err := sc.Server.SystemIdentifier(ctx); err == nil {
+		sc.systemID.Store(id)
+	}
 }
 
 // Endpoint is the host and port the connection is on, a service's or the

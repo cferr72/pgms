@@ -50,10 +50,10 @@ func TestBackupHistoryRoundTripThroughTheFile(t *testing.T) {
 	if !all[3].Finished.Equal(t0.Add(time.Second)) || all[3].Bytes != 42 || all[3].Client != "pg_dump 18.7" {
 		t.Errorf("a record lost fields on the round trip: %+v", all[3])
 	}
-	if got := back.For("db1:5432", BackupKindDatabase, "sales"); len(got) != 1 || got[0].Path != "/b/sales_1.dump" {
+	if got := back.For(Cluster{Key: "db1:5432"}, BackupKindDatabase, "sales"); len(got) != 1 || got[0].Path != "/b/sales_1.dump" {
 		t.Errorf("For(db1, sales) = %+v, want db1's one dump of sales", got)
 	}
-	if got := back.For("db1:5432", BackupKindGlobals, ""); len(got) != 1 || got[0].Path != "/g/globals.sql" {
+	if got := back.For(Cluster{Key: "db1:5432"}, BackupKindGlobals, ""); len(got) != 1 || got[0].Path != "/g/globals.sql" {
 		t.Errorf("For(db1, globals) = %+v, want the globals script", got)
 	}
 	if got := back.LastDir(BackupKindDatabase); got != filepath.FromSlash("/c") {
@@ -172,5 +172,44 @@ func TestBackupRecordRestorable(t *testing.T) {
 		if got := tc.r.Restorable(); got != tc.want {
 			t.Errorf("%+v.Restorable() = %v, want %v", tc.r, got, tc.want)
 		}
+	}
+}
+
+// One server's backups are found by any address that reaches it, and a record
+// or a server without an identifier by its address alone.
+func TestBackupHistoryJoinsAServersAddresses(t *testing.T) {
+	path := historyPath(t)
+	h := LoadBackupHistoryFrom(path)
+	t0 := time.Now()
+	byName, byIP := rec("db1:5432", "x", "/name", t0), rec("10.0.0.1:5432", "x", "/ip", t0)
+	byName.SystemID, byIP.SystemID, byIP.ServerLabel = "77", "77", "10.0.0.1"
+	other := rec("db2:5432", "x", "/other", t0)
+	other.SystemID = "88"
+	for _, r := range []BackupRecord{byName, byIP, other, rec("db1:5432", "x", "/old", t0), rec("db3:5432", "x", "/old3", t0)} {
+		recordSaved(t, h, r)
+	}
+	h = LoadBackupHistoryFrom(path)
+	for _, tc := range []struct {
+		c    Cluster
+		want string
+	}{
+		{Cluster{"db1:5432", "77"}, "/old /ip /name"},
+		{Cluster{"10.0.0.1:5432", "77"}, "/ip /name"},
+		{Cluster{"db1:5432", "99"}, "/old /name"}, // after pg_upgrade
+		{Cluster{"db1:5432", ""}, "/old /name"},
+		{Cluster{"db3:5432", ""}, "/old3"},
+		{Cluster{"new:5432", ""}, ""}, // an unknown identifier matches no other
+	} {
+		var got []string
+		for _, r := range h.For(tc.c, BackupKindDatabase, "x") {
+			got = append(got, r.Path)
+		}
+		if strings.Join(got, " ") != tc.want {
+			t.Errorf("For(%+v) = %v, want %s", tc.c, got, tc.want)
+		}
+	}
+	c := Cluster{"db1:5432", "77"}
+	if a, b, n := byName.Origin(c), byIP.Origin(c), other.Origin(c); a != "" || b != "10.0.0.1" || n != "db2:5432" {
+		t.Errorf("origins %q, %q, %q", a, b, n)
 	}
 }

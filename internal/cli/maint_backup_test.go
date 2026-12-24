@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgmotest"
@@ -25,6 +26,7 @@ func runDumpTool(t *testing.T, ran *[]string, argv ...string) (int, map[string]a
 	t.Helper()
 	h := newQueryHarness(t)
 	f := pgmotest.New(t)
+	f.On("pg_control_system", pgmotest.Rows([]any{int64(77)}))
 	f.On("JOIN pg_catalog.pg_tablespace t", func(q pgmotest.Query) pgmotest.Result {
 		if name, ok := q.Arg(0).(string); ok && name != "app" {
 			return pgmotest.Result{Types: databaseTypes}
@@ -219,5 +221,34 @@ func TestMaintRestore(t *testing.T) {
 				t.Errorf("sql %q", data["sql"])
 			}
 		}
+	}
+}
+
+// A backup is recorded with the server's system identifier, and the history
+// lists one taken at another address of it, naming the address.
+func TestMaintBackupHistoryJoinsAddresses(t *testing.T) {
+	useHistory(t)
+	var ran []string
+	for _, argv := range [][]string{
+		{"backup", "app", "--to", filepath.Join(t.TempDir(), "app.dump"), "--allow", "admin"},
+		{"backup-globals", "--to", filepath.Join(t.TempDir(), "g.sql"), "--no-role-passwords", "--allow", "admin"},
+	} {
+		if exit, env := runDumpTool(t, &ran, argv...); exit != 0 {
+			t.Fatalf("%q: exit %d, %v", argv, exit, env["errors"])
+		}
+	}
+	for _, r := range config.Backups().All() {
+		if r.SystemID != "77" {
+			t.Errorf("%s recorded with system identifier %q, want 77", r.Kind, r.SystemID)
+		}
+	}
+	for id, label := range map[string]string{"77": "10.0.0.1", "88": "other"} {
+		config.Backups().Record(config.BackupRecord{Server: label + ":5432", ServerLabel: label, SystemID: id,
+			Database: "app", Kind: config.BackupKindDatabase, Format: "custom", Path: "/x.dump", Started: time.Now()})
+	}
+	_, env := runDumpTool(t, &ran, "backup-history", "app")
+	rows := contextSet(t, env, "backups")
+	if len(rows) != 2 || rows[0][len(rows[0])-1] != "10.0.0.1" {
+		t.Errorf("history %v, want the two of this server, the newest from 10.0.0.1", rows)
 	}
 }

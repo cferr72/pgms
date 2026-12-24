@@ -317,6 +317,7 @@ func TestProcessMenuGatesTheSignals(t *testing.T) {
 	// The Object Explorer connection, probed as "bob" with no predefined
 	// role.
 	f := pgmotest.New(t)
+	f.On("pg_control_system", pgmotest.Rows([]any{int64(77)}))
 	f.On("pg_has_role", pgmotest.Rows([]any{"bob", false, false, false, false, false,
 		[]string{"pg_signal_backend"}, []string{},
 		[]string{"alice", "bob"}, []bool{false, true}, []bool{false, false}, []bool{false, false}}))

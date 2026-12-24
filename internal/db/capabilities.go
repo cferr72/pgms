@@ -65,7 +65,8 @@ func (sc *ServerConn) Capabilities() *pgmo.Capabilities {
 //
 // A server-node Refresh calls it again off the UI goroutine so later grants
 // are seen. A failed re-probe keeps the previous answer rather than
-// switching every gate to unknown.
+// switching every gate to unknown. The system identifier is read along with
+// them, until it is known.
 //
 // Exported because tests build ServerConns over pgmotest fakes, and an
 // unprobed set silently fails open, masking a gate under test.
@@ -76,6 +77,7 @@ func (sc *ServerConn) ProbeCapabilities(ctx context.Context) {
 	if c, err := sc.Server.Capabilities(ctx); err == nil {
 		sc.caps.Store(c)
 	}
+	sc.ProbeSystemID(ctx)
 }
 
 // unknownDatabasePrivileges is the answer when nothing is known: every

@@ -165,7 +165,7 @@ func backupCommands(d Deps) []*spec.Command {
 			Path:    []string{"maint", "backup-history"},
 			Summary: "List the backups pgms ran of this cluster's databases",
 			Description: "PostgreSQL records no backup: this is the history the TUI, maint backup and maint backup-globals write on this " +
-				"machine, for the cluster connected to, newest first. A backup taken by anything else, or from " +
+				"machine, for the server connected to, whatever address reached it (server is the one used), newest first. A backup taken by anything else, or from " +
 				"another machine, is not in it; exists is false for a file since moved or deleted. --all includes " +
 				"the cluster's globals (database NULL). --last keeps one row per database, NULL with a warning when " +
 				"the history holds none.",

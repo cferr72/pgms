@@ -1867,9 +1867,11 @@ command line. No Microsoft Entra sign-in. Gated as § Writing commands.
   then as `backup`'s.
 - `backup-history`: PostgreSQL records no backup, so this is
   `backup_history.json`, which the TUI, `maint backup` and `maint backup-globals` write, filtered to
-  the cluster connected to. Set `backups`: `database`, `kind`, `format`,
+  the server connected to: by its system identifier, whatever address reached
+  it (a standby or a copy of it shares that), or by the same host and port.
+  Set `backups`: `database`, `kind`, `format`,
   `contents`, `start`, `finish`, `size_bytes`, `path`, `exists`, `client`,
-  `user`; `--last` is one row per database, NULL and warned when it has none.
+  `user`, `server` (the address it was taken at); `--last` is one row per database, NULL and warned when it has none.
 - `restore` creates `<database>` from `template0` when the server has none.
   With `--create` `pg_restore` creates the archive's own database, which
   `<database>` must name. **A database that exists needs `--confirm

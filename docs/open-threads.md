@@ -661,8 +661,9 @@ left unported is under its feature's section below (§ P8.4c).
   restorehistory has no counterpart read anywhere either).
 - **No delete or prune** from the list: the file keeps the newest 1000; a
   missing file stays listed, marked.
-- **The cluster key is the resolved host and port**: a cluster reached by
-  two names (`ubusql1` and its IP address) keeps two histories.
+- **A record without a system identifier** (made before 2026-12-24, or by a
+  role refused `pg_control_system()`) is listed only under the address it was
+  made at.
 
 ## P14.3 Replication: what it leaves out
 
