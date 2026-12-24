@@ -12,6 +12,14 @@ author.
    selected** (pgms; Database, Role, Function and Table Properties, New Table
    and New Function). It follows each keystroke now, as the New dialogs' lists
    do. Seen in the built program on pg15.
+2. **A node its parent stopped reading was reported as badly overestimated**
+   (pgms, plan viewer and `plan` command): the scan behind an `EXISTS`, the
+   longer side of a merge join, the inner side of a semi, anti or unique nested
+   loop, the outer side of a hash join whose hash table is empty. Such a node has
+   no estimate verdict now, as under a Limit since the last loop. *Decision:*
+   EXPLAIN does not say which side of a merge join ended first, nor (before 17)
+   which subplan is an `EXISTS`, so either is left without a verdict rather than
+   accused. Live on pg15-pg18.
 
 ## Needs the author
 

@@ -182,32 +182,18 @@ func (n *Node) Rows() int64 {
 // EstimateRatio returns the node's actual rows per loop over the planner's
 // estimate, each taken as at least one row — above 1 the planner
 // underestimated, below 1 it overestimated — and false on a node that did
-// not run, or that returned fewer rows than estimated because a Limit
-// stopped reading it (cutShort), which says nothing of the estimate. Both are
-// per loop and, below a Gather, per process. Another parent that stops early
-// (a Merge Join's exhausted side, an EXISTS) still reads as an overestimate.
+// not run, or that returned fewer rows than estimated because a node above
+// may have stopped reading it (cutShort), which says nothing of the estimate.
+// Both are per loop and, below a Gather, per process.
 func (n *Node) EstimateRatio() (float64, bool) {
 	if !n.Executed() {
 		return 0, false
 	}
 	r := max(n.ActualRows, 1) / max(n.PlanRows, 1)
-	if r < 1 && n.cutShort() {
+	if r < 1 && (n.cutByLimit() || n.cutShort()) {
 		return 0, false
 	}
 	return r, true
-}
-
-// cutShort reports a Limit above the node got its rows before the node's
-// ended: no node between has read all its input first (a Sort's input costs
-// its full price, unspent 0), and the Limit returned the rows it planned. One
-// that came up short read its input to the end.
-func (n *Node) cutShort() bool {
-	for c := n; c.unspent > 0 && c.Parent != nil && !c.IsSubplan(); c = c.Parent {
-		if p := c.Parent; p.NodeType == "Limit" {
-			return p.ActualRows >= p.PlanRows
-		}
-	}
-	return false
 }
 
 // EstimateFactor returns how many times the row estimate was off, either
