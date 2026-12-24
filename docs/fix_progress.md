@@ -129,14 +129,33 @@ not be decided is under § Needs the author.
     copy shares its original's history, a backup taken at another address
     naming it (`maint backup-history` has a `server` column); a record with
     the same host and port still matches, so old ones need no migration.
+24. **A partition lost what an index made with its parent's had of its own**
+    (pgmo; `Index.Root` is new), in a whole-database script and in its own:
+    replica identity, CLUSTER ON, name, comments, tablespace, storage parameters
+    and statistics targets. *Decision:* not pg_dump's index-by-index ATTACH: only
+    an index with something of its own gets statements, the first a DO block
+    that finds it by the topmost index's name and renames it.
+    Storage parameters on a partition itself partitioned, which the server
+    refuses to change, take a DETACH, its indexes made anew, and an ATTACH; where
+    that would drop a view's primary key or a constraint of a partition below,
+    the replay warns and leaves the parent's.
+    Live on pg15-pg18, no difference from pg_dump.
+25. **Operator classes and families are scripted** (pgmo; `OperatorClasses`,
+    `OperatorFamilies`, `ScriptOperatorClass` and `ScriptOperatorFamily` are
+    new), and so is what needs one: an index, an exclusion constraint, a
+    partition key, a range type. Generate Scripts has a row for each kind. Live
+    on pg15-pg18, no difference from pg_dump. *Decisions:* two things pg_dump
+    loses are kept: an operator added to a built-in or an extension's family,
+    and a family with an operator over a range type of one of its own classes.
+26. **Access methods are scripted** (pgmo; `AccessMethods` and
+    `ScriptAccessMethod` are new), with the classes, indexes, tables and
+    materialized views on one, which were notes; Generate Scripts has a row for
+    them. **A built-in or an extension's operator added by hand to an
+    extension's operator family** is no longer left out. *Decision:* the server
+    does not record who added it, so one written by the transaction that created
+    or updated an extension is taken for the extension's, and any other is added
+    only where it is missing. Live on pg15-pg18.
 
 ## Needs the author
 
-Each is a known issue left as it is until you decide:
-
-- **A partition loses an index inherited from its parent as its replica identity
-  or CLUSTER ON index** in a whole-database script, since the server names the
-  index anew. Writing every partition's index and attaching it, as pg_dump does,
-  keeps it at the cost of a much longer script.
-- **Operator classes and families are not scripted** (a note in the script says
-  so): a feature of some size rather than a fix.
+Nothing open.

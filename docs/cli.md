@@ -1354,7 +1354,8 @@ for the same object. Nothing is run; both are class `read`.
   objects, extension members, sequences' current values), then pgmo's
   session settings. `objects` counts the objects scripted — not the
   entries that restate part of another (a shell type, a dummy view, a
-  sequence's OWNED BY, a detached default, default privileges), nor those that could only
+  sequence's OWNED BY, a detached default, operators added to an existing
+  operator family, default privileges), nor those that could only
   be a comment, which the record's `notes` lists. pgmo's warnings (each
   dependency loop broken) are in the header and the envelope's `warnings`.
 - **Output.** No script carries a database context: PostgreSQL has no
