@@ -103,6 +103,14 @@ not be decided is under § Needs the author.
     twice), so choosing one could open another. An operator now shows its operand
     types, an operator class or family its access method. Seen in the built
     program on pg18.
+20. **A table's script lost the sequences its columns own** (pgmo). DROP TABLE
+    drops a serial's sequence, so DROP AND CREATE failed on the default's
+    `nextval`. The table's (and foreign table's) script now creates them first
+    and attaches them after, each given its owner before `OWNED BY`, which the
+    server refuses between two owners.
+    **Decision:** a partitioned table's DROP takes its partitions and their
+    rows; the script does not recreate them, and now opens with a warning
+    naming them.
 
 ## Needs the author
 
