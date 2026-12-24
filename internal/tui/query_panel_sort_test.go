@@ -367,3 +367,22 @@ func TestResultsSortComparesTimestamptzByInstant(t *testing.T) {
 		t.Errorf("timestamptz ascending =\n%v\nwant\n%v", got, want)
 	}
 }
+
+// money sorts by its amount, whatever lc_monetary's form.
+func TestResultsSortComparesMoney(t *testing.T) {
+	for _, cells := range [][]string{
+		{"-$1,234.50", "-$2.00", "$0.00", "$0.05", "$9.10", "$10.00", "$1,234.50"},
+		{"-1.234,50 €", "-2,00 €", "0,00 €", "9,10 €", "10,00 €", "1.234,50 €"},
+		{"($10)", "($9)", "$0", "$9", "$10"},
+	} {
+		for i := 1; i < len(cells); i++ {
+			a, b := newResultSortKey(cells[i-1], sortAsMoney), newResultSortKey(cells[i], sortAsMoney)
+			if compareResultSortKeys(a, b, false) >= 0 {
+				t.Errorf("%s does not sort before %s", cells[i-1], cells[i])
+			}
+		}
+	}
+	if k := resultSortKindOf(oidMoney); k != sortAsMoney {
+		t.Errorf("money's kind is %v", k)
+	}
+}

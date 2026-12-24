@@ -29,8 +29,8 @@ import (
 // offset each cell shows, NULL last in either direction (as the Details
 // pane's blanks, not as ORDER BY's default), everything else as
 // case-insensitive code-point order — not a collation's: é sorts after z.
-// The ISO forms date, timestamp and time render in sort correctly as text;
-// money, written in lc_monetary's form, sorts as text.
+// money goes by its amount, and the ISO forms date, timestamp and time render
+// in sort correctly as text.
 
 // resultSort is one result set's order: the column, its direction, and perm,
 // where perm[i] is the set's index of the i-th row shown.
@@ -167,6 +167,8 @@ const (
 	// sortAsDecimal compares the cell's digits exactly: numeric has up to
 	// 131072 digits before the point, far past a float64's 15-17.
 	sortAsDecimal
+	// sortAsMoney is sortAsDecimal over a money cell's digits (moneyDigits).
+	sortAsMoney
 	// sortAsInstant compares a timestamptz by the instant it names, not by
 	// its wall time in the offset it shows.
 	sortAsInstant
@@ -175,10 +177,16 @@ const (
 // oidTimestamptz is timestamp with time zone's type OID.
 const oidTimestamptz = 1184
 
+// oidMoney is money's type OID.
+const oidMoney = 790
+
 // resultSortKindOf is how a column of type oid compares.
 func resultSortKindOf(oid uint32) resultSortKind {
 	if oid == oidTimestamptz {
 		return sortAsInstant
+	}
+	if oid == oidMoney {
+		return sortAsMoney
 	}
 	switch query.KindOf(oid) {
 	case query.KindNumber:
@@ -272,6 +280,8 @@ func newResultSortKey(cell string, kind resultSortKind) resultSortKey {
 			}
 			return resultSortKey{typed: true, kind: kind, f: n}
 		}
+	case sortAsMoney:
+		return newResultSortKey(moneyDigits(cell), sortAsDecimal)
 	case sortAsDecimal:
 		if rank, digits, ok := decimalSortKey(cell); ok {
 			return resultSortKey{typed: true, kind: kind, i: rank, text: digits}
@@ -374,6 +384,23 @@ func decimalSortKey(cell string) (rank int64, digits string, ok bool) {
 		rank = -rank
 	}
 	return rank, s, true
+}
+
+// moneyDigits is a money cell's amount in the currency's smallest unit: its
+// digits, whatever symbol and separators lc_monetary writes, since every
+// value of a column has as many after the point; negative with a minus sign or
+// in parentheses.
+func moneyDigits(cell string) string {
+	digits := strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, cell)
+	if strings.ContainsAny(cell, "-(") {
+		return "-" + digits
+	}
+	return digits
 }
 
 func boolRank(b bool) int {

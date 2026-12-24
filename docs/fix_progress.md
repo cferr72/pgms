@@ -46,5 +46,17 @@ not be decided is under § Needs the author.
    trigger state lost. *Decision:* an invalid index left by a failed `CREATE
    INDEX CONCURRENTLY` is a note in the script, not an index: pg_dump leaves it
    out too.
+8. **A password only SASLprep prepares as the server does could not log in**
+   (pgmo): one with full-width letters, ligatures or the like worked in psql and
+   not in pgMS. `Connect` now tries a refused one again as the server prepares
+   it. *Decision:* the typed form is still tried first, since md5 and LDAP
+   servers compare it as typed. Live on pg15 and pg18.
+9. **A range type with a CANONICAL function did not replay** (pgmo; its shell is
+   scripted first now, live on pg15 and pg18), and **an exclusion constraint's
+   index lost its tablespace** (unit-tested: the lab has no extra tablespace).
+10. **Small ones** (pgms, unit-tested): a money column sorts by amount, not as
+    text; the search_path prompt takes `''` or `""` for none; a role created,
+    renamed or dropped here is known to the permission gate at once, not after a
+    server Refresh.
 
 ## Needs the author

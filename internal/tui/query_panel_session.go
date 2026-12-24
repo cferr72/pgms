@@ -200,7 +200,7 @@ func (p *QueryPanel) toggleAutocommit() {
 // promptSetting asks for a new value of setting name and sets it on the
 // session; the server validates it.
 func (p *QueryPanel) promptSetting(name string) {
-	initial, hint := p.settings.SearchPath, "Schemas in order, comma-separated, as SET search_path takes them (\"$user\", public)."
+	initial, hint := p.settings.SearchPath, "Schemas in order, comma-separated, as SET search_path takes them (\"$user\", public); \"\" for none."
 	if name == query.SettingStatementTimeout {
 		initial, hint = p.settings.StatementTimeout, "A duration such as 30s, 5min or 250ms; a bare number is milliseconds; 0 for none."
 	}
@@ -211,6 +211,9 @@ func (p *QueryPanel) promptSetting(name string) {
 // for the tab's next session on success, and reports the server's refusal
 // otherwise.
 func (p *QueryPanel) setSetting(name, value string) {
+	if name == query.SettingSearchPath && strings.TrimSpace(value) == "''" {
+		value = `""` // SET search_path = '', as the server stores it
+	}
 	if reason := p.sessionToolReason(sessToolSearchPath); reason != "" {
 		p.app.setStatus(reason) // the session moved on while the prompt was open
 		return

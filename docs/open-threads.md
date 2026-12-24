@@ -291,8 +291,8 @@ left unported is under its feature's section below (§ P8.4c).
 - **Member Of locks a row whose role the connected role may not grant**
   (`lockUngrantable`; the page is read-only when it may grant none).
 - **A role created since the probe is unknown, so offered**, as is an object
-  it owns; a server-node Refresh re-probes. Grants made since likewise reach
-  the gate only after a Refresh.
+  it owns; a Refresh of the server or a role folder re-probes. Grants made
+  since likewise reach the gate only after a Refresh.
 - **The banner says "this role"**: it is `current_user`, which a `role=`
   custom property (SET ROLE at login) makes differ from the user the tree's
   root names.
@@ -347,8 +347,8 @@ left unported is under its feature's section below (§ P8.4c).
   memberships take the server's default options (16: INHERIT from the new
   role's Inherit, SET true); Role Properties' Member Of sets them per grant.
 - **The selection does not follow the created object** to its new node; the
-  folder reloads (gossms does the same). A role created here is unknown to the
-  gate's role probe — offered — until a server-node Refresh.
+  folder reloads (gossms does the same).
+
 - **New Tablespace was driven only to the server's refusal** (a missing
   directory): creating one needs an empty directory the server's account
   owns on the lab hosts, which pgMS's sessions cannot make. Its statement is
@@ -485,17 +485,13 @@ left unported is under its feature's section below (§ P8.4c).
   REPEATABLE, OVERRIDING in odd places** are laid out inline and their
   unreserved words keep their case.
 - **The grid sort is code-point order**, not the column's collation; a
-  money column sorts as text (its `lc_monetary` form); a non-ISO
-  DateStyle's timestamptz falls back to text.
+  non-ISO DateStyle's timestamptz falls back to text.
 - **Recovered files are not offered at start**: they wait in
   `config.RecoveredDir` for File > Open, as goSSMS has it.
 
 ## P9.8 session settings: what they leave out
 
-- **An empty search_path cannot be typed**: the prompt refuses an empty
-  value; `SET search_path = ''` in the editor does it, and the toolbar
-  shows it after the run. No Reset to the role's default either (`RESET`
-  in the editor).
+- **No Reset to the role's default**: `RESET` in the editor.
 - **A script's own SET is not pinned**: Reconnect and a database change
   set again only what was chosen on the toolbar.
 - **The settings read after a run is one more round trip**, inside an open

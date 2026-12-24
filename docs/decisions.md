@@ -894,8 +894,9 @@ P9.5's result rendering.
 - **The grid sort compares by type OID**: integers and floats by value
   (NaN last, as PostgreSQL), numeric exactly by its digits with ±Infinity
   and NaN at the ends, timestamptz by instant across offsets, everything
-  else case-insensitively by code point; NULL last both ways. money is
-  text (`lc_monetary`'s form). Display only: Results To Text and a re-run
+  else case-insensitively by code point; NULL last both ways. money goes by
+  its digits and sign, whatever `lc_monetary`'s form. Display only
+: Results To Text and a re-run
   show the server's order.
 - **Export Results writes the set on screen in the order shown**, kinds by
   OID (numbers bare in JSON, numeric as a string, json as a value).
