@@ -22,11 +22,11 @@ import (
 // (docs/db-rules.md). An extension's members are user objects, shown with the
 // extension's name after them.
 
-// databaseFolders is a database's folders, in tree order.
+// databaseFolders is a database's folders, in tree order: the most used first.
 var databaseFolders = []NodeType{
-	NodeSchemas, NodeTables, NodeViews, NodeMaterializedViews, NodeForeignTables,
-	NodeFunctions, NodeProcedures, NodeAggregates, NodeSequences, NodeDataTypes,
-	NodeDomains, NodeExtensions, NodeEventTriggers, NodeForeignDataWrappers,
+	NodeTables, NodeViews, NodeMaterializedViews, NodeFunctions, NodeProcedures,
+	NodeSequences, NodeSchemas, NodeForeignTables, NodeDataTypes, NodeDomains,
+	NodeAggregates, NodeExtensions, NodeEventTriggers, NodeForeignDataWrappers,
 	NodePublications, NodeSubscriptions,
 }
 
