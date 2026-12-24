@@ -94,6 +94,8 @@ type monFake struct {
 	// onSignal answers a cancel or terminate; signals is each one sent.
 	onSignal func(pid int) pgmotest.Result
 	signals  []string
+	// senders is the PIDs pg_stat_replication lists.
+	senders []int
 }
 
 func (m *monFake) server(t *testing.T) *pgmotest.Fake {
@@ -104,6 +106,14 @@ func (m *monFake) server(t *testing.T) *pgmotest.Fake {
 			if fmt.Sprint(s.PID) == fmt.Sprint(q.Arg(0)) {
 				r.Rows = append(r.Rows, monSessionRow(s))
 			}
+		}
+		return r
+	})
+	f.On("FROM pg_catalog.pg_stat_replication r", func(pgmotest.Query) pgmotest.Result {
+		var r pgmotest.Result
+		for _, pid := range m.senders {
+			r.Rows = append(r.Rows, []any{int32(pid), uint32(10), "repl", "", "", "", int32(0), nil, int64(0), "",
+				nil, nil, nil, nil, nil, nil, nil, int32(0), "", nil, "", true, nil, monNow})
 		}
 		return r
 	})
