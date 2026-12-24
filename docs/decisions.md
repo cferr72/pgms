@@ -81,6 +81,16 @@ object") is turned into the stored name first with `pgsql.FoldIdent`, the
 server's own rule (`parse_ident`: quoted → unquoted, bare → ASCII lowered
 only). A filter's text is folded the same way (below).
 
+**On the command line, what names an object inside a database folds** (the
+`<object>` argument, `--schema`, `--name`, `data`'s `--columns`), by
+`pgsql.SplitIdentifiers`. **The rest is exact, as typed**: databases, roles,
+tablespaces and applications, which libpq, `createdb` and `psql -U` take as
+stored names and not as SQL text; also `data import`'s file columns, an
+`--index` and a job. So `App` is `app` in the TUI's Restore dialog and `App`
+in `maint restore`: a dialog's field is read as SQL, an argument as libpq
+reads it. A NOT_FOUND hint alone ignores ASCII case, to point `orders` at
+`"Orders"`.
+
 ## Filters fold typed text, then match exactly
 
 An Object Explorer filter (pgmo `ObjectFilter`) reads its text as PostgreSQL
@@ -97,7 +107,7 @@ schema named `pg_*` (a reserved prefix) or `information_schema`.
 
 pgmo flags an object two ways, independently (`Origin`): `IsSystem` — its
 schema is `pg_*` or `information_schema`, the rule `ObjectFilter.System`
-already applies (P3.6) — and `Extension` — the extension it is a member of,
+already applies — and `Extension` — the extension it is a member of,
 `pg_depend` deptype `'e'` only (`'x'`, `DEPENDS ON EXTENSION`, is not
 membership). A member is not counted as system: it lives where the user
 installed the extension, usually a user schema (`pg_stat_statements` in
@@ -112,7 +122,7 @@ schema rule.
 ## Routines are three types; their bodies are read on demand
 
 pgmo reads functions (plain and window), procedures and aggregates as three
-types — `Function`, `Procedure`, `Aggregate` — as P4.5 split views from
+types — `Function`, `Procedure`, `Aggregate` — as views are split from
 materialized views: each is its own CREATE statement with its own clauses,
 and pgMS shows them as three folders. Each by-name read takes the argument
 type OIDs (`nil` → the name must be unique in that family, else
@@ -230,7 +240,7 @@ handle: the server picks the grantor.
 ## Object writes: CASCADE opt-in, caller SQL as given, silent server leniency refused
 
 Every database-scoped drop takes `DropOptions{Cascade}` and writes CASCADE
-only when it is set, so P8.7's Delete dialog offers it explicitly. A
+only when it is set, so the Delete dialog offers it explicitly. A
 request's names are quoted by pgmo; the fields that are SQL by nature — a
 type, a default, a check, a generation or partition clause, a view's query,
 a WHEN, an index expression — are written as given and documented as SQL,
@@ -294,7 +304,7 @@ Every `Script…` reads its object in a rolled-back transaction of its own that
 pins `search_path` (`pg_catalog, pg_temp`), `standard_conforming_strings`,
 `DateStyle`, `IntervalStyle` and `extra_float_digits`, as `pg_dump` sets them,
 so the server's `pg_get_*` text — taken wherever PostgreSQL renders a part
-(P5.2) — means the same in any session; with `SchemaQualify` off the object's
+— means the same in any session; with `SchemaQualify` off the object's
 schema goes first on that path. `ScriptAlter` is `CREATE OR REPLACE` for the
 kinds PostgreSQL restates whole that way (views, functions, procedures,
 aggregates, triggers, languages) and CREATE for the rest, as gosmo falls back
@@ -346,12 +356,12 @@ names no consuming app, and pgms-specific mapping (PostgreSQL types to
 socket directory or comma list), `Port` (0 defers to the service/`PGPORT`/
 5432 chain and is spelled 5432 in names and keys), `Database`, `User`,
 `Password`, `Service`, `SSLMode` (`pgmo.SSLMode`, "" defers), `SSLRootCert`
-and `ExtraProperties` (runtime parameters). No auth-method table: the server
-picks the method, and a password is never "required" (peer, trust, `.pgpass`
-all sign in without one), so gossms's `AuthMethod`, `NeedsPassword` and the
-Entra fields have no counterpart. A connection string typed in the Connect
-dialog is parsed into these fields, never stored whole, so a password in it
-is sealed like any other.
+and `ExtraProperties` (runtime parameters). No auth method is saved: the
+server picks it, and a password is never "required" (peer, trust, `.pgpass`
+all sign in without one), so gossms's `NeedsPassword` has no counterpart. The
+one choice pgMS offers, Entra, is runtime-only (§ Entra sign-in). A connection
+string typed in the Connect dialog is parsed into these fields, never stored
+whole, so a password in it is sealed like any other.
 
 The generated name (dedup key) is `host,port,database,user`, plus
 ` (service NAME)` when a service is set — the service can supply every
@@ -365,6 +375,20 @@ the profile), behind the prefix `v1:`. pgms has no earlier format, so
 gossms's v2/v3/unprefixed fallbacks and `NeedsReseal` are not ported: an
 unprefixed value never opens. A later binding takes `v2:` and keeps opening
 `v1:`.
+
+## Entra sign-in: runtime-only, a server-root connection
+
+Microsoft Entra Browser and Device Code are methods of the Connect dialog
+(`config.AuthMethod`, `json:"-"`), for Azure PostgreSQL and Fabric HorizonDB.
+
+- **Nothing of it is saved**: no profile, history or connection string, and
+  `AddOrUpdate` ignores such a connection. The token stays in the process, so
+  no client tool (`pg_dump`, `pg_restore`) runs over it; Generate Scripts
+  keeps its own engine.
+- **One Entra workspace at a time, no token renewal**: a lost session is
+  recovered with Disconnect and Connect on the server, then a new query tab.
+- **TLS is verify-full**, and the token scope is never retried with another
+  audience.
 
 ## The Connection String tab is editable
 
@@ -385,11 +409,9 @@ with every field empty, and the dial's error says what is missing.
 
 ## Object Explorer layout: goSSMS's families, system objects in a folder
 
-P8.1's text read pgAdmin's shape (*db* → Schemas → *schema* → Tables …), but
-P8.3 keeps goSSMS's Group by Schema, whose "off" is flat `schema.name` lists.
-The author chose goSSMS's shape: a database's folders are the object
+goSSMS's shape, not pgAdmin's (the author): a database's folders are the object
 families, each listing `schema.name`; Schemas lists the schemas themselves;
-Alt+G (P8.3) regroups a family by schema as in goSSMS. A family's system
+Alt+G regroups a family by schema as in goSSMS. A family's system
 objects (pg_catalog, information_schema, pg_toast, every session's
 pg_temp_N) are in a "System …" folder first, as SSMS's System Tables — the
 split is pgmo's `ObjectFilter.System`, not a pgMS test (`db-rules.md`);
@@ -408,13 +430,13 @@ by Name and Schema to that object. One read path per family keeps
 the tree and the pane from disagreeing, and a record is as fresh as its
 fetch rather than the tree's last expand. What a listing does not read
 (sizes, tuple counts) comes from dedicated pgmo reads added with the columns
-that show it (P8.4c2), not by widening the listings.
+that show it rather than by widening the listings.
 
 ## Properties: privileges as grantee × privilege, Script Changes to a query window
 
 gossms's Permissions page cycles Grant / Grant With Grant / Deny per
 principal and permission. PostgreSQL has no DENY, and its ACL holds one item
-per grantee *and grantor*: pgMS's Privileges page (P8.5a) shows one cell per
+per grantee *and grantor*: pgMS's Privileges page shows one cell per
 grantee and privilege — held if any grantor gave it, with the grant option if
 any gave that — and its Grantor column names them. Each grantee's changes
 become at most four statements (GRANT, GRANT … WITH GRANT OPTION, REVOKE
@@ -428,16 +450,16 @@ The script opens in a query window on the dialog's connection and database,
 as gossms's `openQueryWithText` — Properties, New dialogs, Delete's and
 Maintenance's Script alike.
 Which pages reached the server before a failure comes from pgmo's
-`WithStatementObserver`, added for this (after gosmo's; inside
-`InTransaction` it reports only after COMMIT).
+`WithStatementObserver` (inside `InTransaction` it reports only after
+COMMIT).
 
 ## Properties: one Role sheet, no renaming page, folders reload after a write
 
 gossms has Login, Server Role, User and Database Role Properties. PostgreSQL
 has one kind of principal, so pgMS has one Role Properties for Login Roles
-and Group Roles alike (P8.5b), its memberships on two toggle-grid pages
+and Group Roles alike, its memberships on two toggle-grid pages
 (Member Of, Members) rather than gossms's per-kind pages. No sheet edits the
-object's name: Rename stays the tree's (P8.7) for every family, so gossms's
+object's name: Rename stays the tree's for every family, so gossms's
 renaming General page (`propPage.renames`) is not ported. A write that moves
 or restyles the object in the tree — LOGIN, IS_TEMPLATE, ALLOW_CONNECTIONS —
 reloads its folders after Apply (`showReloading`, gossms's), never after
@@ -450,7 +472,7 @@ The gate (`internal/tui/gate`) keeps goSSMS's shape — `Right`, one
 but its rights are PostgreSQL's: ownership (the owner's privileges,
 inherited), a grant option, CREATEROLE/ADMIN OPTION on a role (moved at 16),
 the role's own attributes, SUPERUSER. Ownership needs to know which roles'
-privileges the connected role holds, so pgmo's `Capabilities` gained
+privileges the connected role holds, so pgmo's `Capabilities` has
 `Roles` (every role's `pg_has_role` USAGE and ADMIN answers, one read with
 the existing probe) rather than a per-object probe. A page is gated inside its
 load, where the owner is known, not before it as goSSMS's `requires`; the
@@ -461,7 +483,7 @@ counterpart. Every rule was checked live on pg15 and pg18
 
 ## Delete, Rename, Move to Schema: CASCADE asked each time, typed names folded, state withholds before rights
 
-P8.7a ports goSSMS's `objectOp` table, flows and Details-pane batch Delete.
+Ports goSSMS's `objectOp` table, flows and Details-pane batch Delete.
 The CASCADE checkbox is offered only where the DROP takes one and is
 unticked on every showing (pgmo's `DropOptions.Cascade` is never a
 default); a database's Delete is the typed confirmation, a role and a
@@ -473,13 +495,11 @@ member, template, connected database or role), so a greyed item never sends
 the user after a privilege that cannot help. The rights are PostgreSQL's
 (`docs/db-rules.md` § Permission gating); two joined the gate for it:
 `RelationOwnership` (DROP STATISTICS by the table's owner) and
-`DatabaseCreate` (ALTER SCHEMA … RENAME TO). pgmo gained the drops, renames
-and moves it lacked (aggregates, statistics objects, rules, foreign data
-wrappers, foreign tables) and a partition's owner.
+`DatabaseCreate` (ALTER SCHEMA … RENAME TO).
 
 ## New dialogs: one shell, typed names folded, PUBLIC's defaults shown, the CREATE first
 
-P8.7b ports goSSMS's `newObjectDialog`: one prefetch builds every page, and
+Ports goSSMS's `newObjectDialog`: one prefetch builds every page, and
 OK/Apply/Script Changes run each page's apply in order — the CREATE (with
 every option it takes, so one statement where PostgreSQL allows: CREATE ROLE
 … IN ROLE/ROLE/ADMIN, CREATE DATABASE … WITH, CREATE TABLESPACE … WITH),
@@ -498,7 +518,7 @@ OK. New Database is also on the server node, as goSSMS has it.
 
 ## PostgreSQL lexing: one lexer, psql's `;` rule, the server's token edges
 
-P9.1's `internal/sqltext` keeps goSSMS's shape — `Next` is the one lexer, line
+`internal/sqltext` keeps goSSMS's shape — `Next` is the one lexer, line
 resumable through `State` (which here also carries a dollar quote's tag) — and
 the executor's `SplitStatements`, Ctrl+Enter's `StatementAt`, the highlighter
 and IntelliSense all walk text with it.
@@ -528,16 +548,15 @@ and IntelliSense all walk text with it.
   is the "trailing junk" error token, so `1.E'x'` is junk then a plain
   literal, `1e--x` is the junk `1e-` and no comment, and `1$$x$$` is a number
   then a dollar quote (all checked live on 15 and 18). pgmo's `pgsql.Spans`
-  read these by "is the previous byte an identifier byte" and was fixed to
-  skip whole words and numbers by the same rule; `FuzzLexersAgree` pins the
-  two. Where 15 and 16 differ (`1_000.5`), the newer reading wins.
+  reads them by the same rule; `FuzzLexersAgree` pins the two. Where 15 and 16
+  differ (`1_000.5`), the newer reading wins.
 - **Any non-ASCII rune is a word rune**, as any byte ≥ 0x80 is to the
   server: `a<NBSP>b` is one name (live), and only `' ' \t \r \n \f \v` are
   white space.
 
 ## Highlighting: the server's words, routine bodies as code
 
-P9.2's `internal/tui/sqledit` is goSSMS's, colouring what `sqltext.Next`
+`internal/tui/sqledit` is goSSMS's, colouring what `sqltext.Next`
 lexes.
 
 - **The keyword set is what the server reports**, not a list from memory
@@ -564,7 +583,9 @@ lexes.
   `plpgsql.so`, as no catalog lists them.
 - **The body's language is a LANGUAGE clause before it**, as
   `pg_get_functiondef` writes; with none it is taken for `plpgsql`. A body in
-  another language stays a string (`docs/open-threads.md` for one after it).
+  another language stays a string. Colouring and pairing only look back, since
+  the cached line states do; completion reads a clause after the body too, as
+  it lexes the statement whole. The difference is accepted.
 - **The token at the caret is marked with its partner** (`pairs.go`, gossms `73465d4`'s mechanism over tuikit's `SetPairFinder`;
   syntax checked on pg15 and pg18): `()`, `[]`, `CASE`/`END`, a dollar quote's
   two delimiters, `BEGIN ATOMIC`/`END`, and in PL/pgSQL `BEGIN`, `IF`, `LOOP`
@@ -587,7 +608,7 @@ lexes.
 
 ## Completion: one catalog snapshot, the server's search_path, names exact
 
-P9.3's IntelliSense is goSSMS's shape (`sqlparse` → provider → per-database
+IntelliSense is goSSMS's shape (`sqlparse` → provider → per-database
 inventory) over one pgmo read, `Database.Catalog`.
 
 - **One snapshot per identity and database**, system schemas included:
@@ -681,12 +702,12 @@ inventory) over one pgmo read, `Database.Catalog`.
   `NarrowToDMLStatement`; the author).
   PostgreSQL refuses two statements with no `;` between, but a script being
   written has them, and `SELECT *|` in one wrote out the other's columns.
-- **A routine's body completes in its own language** (`sqltext.BodyAt`, `sqlparse/plpgsql.go`, `completion_plpgsql.go`; rules
-  checked on pg15 and pg18): `sql` and `plpgsql`, nothing in any other. Unlike
-  the colouring it reads a LANGUAGE after the body too. A PL/pgSQL statement is
+- **A routine's body completes in its own language** (`sqltext.BodyAt`,
+  `sqlparse/plpgsql.go`, `completion_plpgsql.go`; rules checked on pg15 and
+  pg18): `sql` and `plpgsql`, nothing in any other. A PL/pgSQL statement is
   turned into the SQL the server runs for it (`IF a > |` is `SELECT a > |`, a
-  FOR's query stands alone, an INTO's targets go) and completes as any other, so
-  the scope parser knows nothing of PL/pgSQL. A statement starts after `;`,
+  FOR's query stands alone, an INTO's targets go) and completes as any other,
+  so the scope parser knows nothing of PL/pgSQL. A statement starts after `;`,
   `BEGIN`, `THEN`, `ELSE`, `LOOP` and a label, not after the THEN or ELSE of a
   CASE expression or a MERGE; its first words are the block's (`END IF` only
   directly in an IF). A declaration offers types.
@@ -751,7 +772,7 @@ inventory) over one pgmo read, `Database.Catalog`.
 
 ## Query execution: a session per tab, one statement at a time, stop at the first error
 
-P9.4's executor is goSSMS's `query.Session` shape over PostgreSQL's
+The executor is goSSMS's `query.Session` shape over PostgreSQL's
 protocol.
 
 - **A tab owns a connection and a session.** The connection
@@ -806,8 +827,6 @@ protocol.
 
 ## Results: the server's text, kinds by OID, psql's text layout
 
-P9.5's result rendering.
-
 - **Cells are the server's text output**, never re-formatted. Swept on
   pg15 and pg18, it already is psql's rendering of every type: `numeric`
   to its last digit (`NaN`, `1e30` in full), `timestamptz` in the
@@ -828,8 +847,8 @@ P9.5's result rendering.
   survives, 57014 swallowed as asked-for). No cursor and no row-limited
   portal: the statement runs as typed. The script stops there, as
   goSSMS's does (a cut set means the run was not seen whole).
-- **Inside a transaction block the cut is a row-limited portal instead**
-  , since any cancel fails the block: `Execute` asks for one
+- **Inside a transaction block the cut is a row-limited portal instead**,
+  since any cancel fails the block: `Execute` asks for one
   row more than the cap and the portal is closed after it, so the
   transaction goes on. Rejected: a savepoint around the statement, under
   which a typed statement can fail (`pg_export_snapshot()`). What
@@ -895,9 +914,8 @@ P9.5's result rendering.
   (NaN last, as PostgreSQL), numeric exactly by its digits with ±Infinity
   and NaN at the ends, timestamptz by instant across offsets, everything
   else case-insensitively by code point; NULL last both ways. money goes by
-  its digits and sign, whatever `lc_monetary`'s form. Display only
-: Results To Text and a re-run
-  show the server's order.
+  its digits and sign, whatever `lc_monetary`'s form. Display only:
+  Results To Text and a re-run show the server's order.
 - **Export Results writes the set on screen in the order shown**, kinds by
   OID (numbers bare in JSON, numeric as a string, json as a value).
 - **Recovered tabs are goSSMS's**: EmergencySave writes every unsaved
@@ -968,7 +986,7 @@ P9.5's result rendering.
   offers VACUUM, ANALYZE, REINDEX TABLE; a materialized view REFRESH,
   VACUUM, ANALYZE, REINDEX; an index REINDEX INDEX and CLUSTER … USING.
   Plain forms, collected from pgmo's own write methods under
-  `WithScript`, so the script is what P10.4's menu would run.
+  `WithScript`, so the script is what the Maintenance menu would run.
 - **A system object is offered its SELECT or CALL template alone**: pgmo
   can read a system view's definition (gosmo could not read a system
   module's), but a CREATE or DROP of what initdb made is a script no one
@@ -976,7 +994,7 @@ P9.5's result rendering.
   is offered whole, as gossms's.
 - **No database context in the text**: PostgreSQL has no USE, so the
   script is bare and the destination supplies the database (New Query
-  Window opens on the object's database, P10.2). A routine is named by its
+  Window opens on the object's database). A routine is named by its
   argument type OIDs (`Target.Args`, pgmo's identity), not the tree's
   type-name text.
 
@@ -1000,8 +1018,7 @@ P9.5's result rendering.
   Database as, not gated (it reads the catalog); Script closes the sheet
   and the run is a Background Task with progress and Cancel and no
   timeout. Tools > Background Tasks and the status bar's "N tasks
-  running" came with it (gossms `tasks.go`, `tasks_dialog.go`): this was
-  pgMS's first long-running task.
+  running" are gossms's `tasks.go` and `tasks_dialog.go`.
 - **The "objects picker" picks kinds**, on an Objects page: one row per
   `scripting.ObjectGroups` entry, Object Explorer's words, passed to
   pgmo's `ObjectScriptOptions.Kinds`. A kind that only restates a link
@@ -1014,8 +1031,6 @@ P9.5's result rendering.
   newer server), greyed with the reason otherwise. It scripts every kind,
   so a subset is refused with it. Include privileges maps to the absence
   of `--no-privileges`; owners are scripted by both engines.
-- **The password goes in a file of the run's own**, not on the command line
-  nor in the environment (§ Client tool credentials).
 - **The query window gets the dump without `\restrict`/`\unrestrict`**
   (pg_dump 17.6+): psql meta-commands the server would refuse as SQL. A
   file keeps them, for psql. `--encoding=UTF8` whatever the database's.
@@ -1130,7 +1145,7 @@ P9.5's result rendering.
   profile where there is one) and its release; `ServerConn.Address` is
   `Label` without the user.
 - **No permission gate**: the menu items need only an open connection
-  (every statistics view is readable; P11.1).
+  (every statistics view is readable).
 - **T5 not taken**: the SQL-agnostic canvas is already tuikit's `charts`;
   pgms keeps gossms's `dashboard` package shape of its own.
 
@@ -1177,7 +1192,7 @@ P9.5's result rendering.
 ## Locks and Progress tabs: two more grids of the same tab, a session read beside each
 
 gossms has neither tab (SQL Server's Activity Monitor shows neither
-as a grid), so these are pgMS's own, built as P11.3's `amProcTab` is.
+as a grid), so these are pgMS's own, built as Processes' `amProcTab` is.
 
 - **One tab type**: Locks and Progress are `amProcTab` kinds — read when
   first shown and on R, a grid with the query panel's cell menu, Cancel
@@ -1191,13 +1206,12 @@ as a grid), so these are pgMS's own, built as P11.3's `amProcTab` is.
   them for the type; `wait_age` from `waitstart`, on the server's clock. A
   prepared transaction's lock has a NULL pid and no process. Waiting Only
   (W, off) narrows to the awaited locks; the monitor's own are left out.
-- **Progress is one grid for six views**, in PID order — a CLUSTER or
-  VACUUM FULL rebuilding indexes shows in two, so twice. The phase and its
-  counts read as the maintenance dialog's sentence (`maintenance.…Step`,
-  one wording, P10.4's moved there and exported; COPY's bytes and rows and
-  a base backup's streamed bytes added); `done` is the counted share,
-  NULL for a phase that counts nothing. A command the server hides from
-  the role shows its PID, command and database alone.
+- **Progress is one grid for six views**, in PID order — a CLUSTER or VACUUM
+  FULL rebuilding indexes shows in two, so twice. The phase and its counts
+  read as the maintenance dialog's sentence (`maintenance.…Step`, one wording;
+  COPY's bytes and rows and a base backup's streamed bytes added); `done` is
+  the counted share, NULL for a phase that counts nothing. A command the
+  server hides from the role shows its PID, command and database alone.
 - **Auto Refresh, on the Progress tab only, on at first**: progress is
   what moves. It rides the dashboards' collector — a re-read per sample
   while the tab shows — so it has the panel's rate and stops with its
@@ -1208,7 +1222,7 @@ as a grid), so these are pgMS's own, built as P11.3's `amProcTab` is.
 - **Relations of other databases are named in their own database**:
   pg_locks and pg_stat_progress_* are cluster-wide but a name is only in
   its database's catalog, and the panel's connection is on one. The OIDs a
-  read left unnamed are grouped by database and read with pgmo's new
+  read left unnamed are grouped by database and read with pgmo's
   `Database.RelationNames` (one `pg_class` read, through that database's
   pool); a database the role may not connect to keeps its OIDs.
 
@@ -1228,7 +1242,7 @@ statement. What differs is PostgreSQL's:
   one that old, from readings the panel takes itself (one a minute while
   open, of every statement of the cluster, so the selectors filter
   afterwards). Plot History plots the selected statement's differences on
-  a uniform axis .
+  a uniform axis.
 - **Read through one database, per (connection, database)**: the
   extension must be installed in the database read from, and its counters
   are the cluster's. A database node's Top Queries reads through that
@@ -1251,7 +1265,7 @@ statement. What differs is PostgreSQL's:
   protocol cannot send an unbound `$1` (probed on pg18: "bind message
   supplies 0 parameters").
 - **Reset Statement… and Reset All…**, confirmed, behind the progress
-  dialog; gated on pgmo's new `StatStatements.CanReset` (EXECUTE on any
+  dialog; gated on pgmo's `StatStatements.CanReset` (EXECUTE on any
   overload of `pg_stat_statements_reset`: a superuser by default, or a
   grantee). A statement is its role, database and query id together, so all
   three are named; a hidden statement (no query id) is refused, since a
@@ -1262,7 +1276,7 @@ statement. What differs is PostgreSQL's:
 gossms's `LogViewer` ported (its viewer shell, tuikit's `GridDetailView`, toolbar row
 with More, Filter field, merge checklist, details pane, Export, the busy
 latch and `latest` reads, the gesture routing), over pgmo's server log
-(P6.4: `ServerLog`, `LogFiles`, `LogFile.Read`, `LogParser`,
+(`ServerLog`, `LogFiles`, `LogFile.Read`, `LogParser`,
 `RotateLogFile`). What differs is PostgreSQL's:
 
 - **Formats, not families**: the collector writes the same entries once
@@ -1316,7 +1330,7 @@ latch and `latest` reads, the gesture routing), over pgmo's server log
 ## EXPLAIN plan model: gossms's showplan over pgmo's parser
 
 `internal/explain` is gossms's `showplan` (`Plan`, `Statement`, `Node`,
-`Rank`) without a parser of its own: pgmo's `ParseExplainJSON` (P6.5) reads
+`Rank`) without a parser of its own: pgmo's `ParseExplainJSON` reads
 the document, and `Statement` and `Node` embed its `QueryPlan` and
 `PlanNode`, so every typed field and every key in document order reach the
 viewer unchanged. What the package adds is what a viewer derives:
@@ -1353,7 +1367,9 @@ viewer unchanged. What the package adds is what a viewer derives:
   (`Node.spreadCost`): a scan under a Limit showed thousands of percent.
 - **The estimate's error is per loop**, actual over planned, each at least
   one row (`EstimateRatio`; `EstimateFactor` either way). A node that ran
-  zero times has none.
+  zero times has none, nor one a Limit stopped early (`cutShort`): its few
+  rows say nothing of the estimate. A Limit that came up short read its input
+  to the end, so its nodes keep theirs.
 - **Names are FORMAT TEXT's** (`DisplayOp`, `Label`): the aggregate
   strategy and partial mode, join type, set-operation command, ModifyTable
   operation, Parallel/Async, Backward, "using index", "on schema.relation
@@ -1362,8 +1378,8 @@ viewer unchanged. What the package adds is what a viewer derives:
 - **auto_explain's plan opens**: a lone `{"Query Text", "Plan"}` object is
   one statement with its text (pgmo, `QueryPlan.QueryText`); a UTF-16 file
   with a BOM is decoded first (gokit `textenc`), as gossms reads .sqlplan.
-- **`Rank` gains `RankByEstimate`** for the worst-estimate highlight
-  (P12.2); gossms's Live Query Statistics and missing indexes have no
+- **`Rank` gains `RankByEstimate`** for the worst-estimate highlight;
+  gossms's Live Query Statistics and missing indexes have no
   PostgreSQL counterpart and are not ported. Comparison: § Plan
   comparison and plan files.
 
@@ -1421,7 +1437,7 @@ routing, clipboard), its names and keys. What differs is PostgreSQL's:
 
 ## Query window plans: EXPLAIN on the session, the actual plan rolled back
 
-P12.3 ports gossms's Estimated Execution Plan and Include Actual Execution
+Ports gossms's Estimated Execution Plan and Include Actual Execution
 Plan: the Query menu items (after Refresh IntelliSense Cache, as gossms
 places them, no key — Ctrl+L stays Delete Line), the toolbar's Est.Plan
 and Act.Plan (DropRank 5 and 6), the App-wide toggle off at startup, the
@@ -1452,7 +1468,7 @@ is PostgreSQL's:
   TIMING, SUMMARY)` and rolls it back; every other statement (CREATE TABLE,
   CREATE VIEW, SET, DO) runs as Execute runs it and is kept. REFRESH
   MATERIALIZED VIEW is one of those: EXPLAIN takes it but has no plan for it
-  ("Utility Statement", W60). Results To File ignores the toggle, as
+  ("Utility Statement"). Results To File ignores the toggle, as
   gossms's does.
 - **A script that writes asks first** (`query.Writes`: INSERT, UPDATE,
   DELETE, MERGE, a WITH holding one, CREATE … AS, SELECT … INTO, EXECUTE),
@@ -1466,18 +1482,17 @@ is PostgreSQL's:
   array, each entry led by its `"Query Text"` (auto_explain's key, which
   pgmo and the viewer already read), laid out as EXPLAIN lays out its own:
   the statement selector names each statement, and the JSON tab holds a
-  document the viewer reads back (P12.4's Save).
+  document the viewer reads back.
 - **An error's position is the statement's**: the EXPLAIN head's length is
   taken off, so the caret and Messages' go-to-line point into the editor.
-- **Top Queries' keyword classifier moved** to `internal/query`
-  (`Explainable`, `Writes`), shared with the plans. The keyword helpers under
-  it are `internal/sqltext`'s: `FirstKeyword`,
-  `HasWord` and `ObjectType` read `sqltext.Next` tokens, so `x2into` holds no
-  `INTO`, and fold in ASCII only.
+- **One keyword classifier** (`internal/query`: `Explainable`, `Writes`),
+  Top Queries' too, over `internal/sqltext`'s `FirstKeyword`, `HasWord` and
+  `ObjectType`, which read `sqltext.Next` tokens (`x2into` holds no `INTO`)
+  and fold in ASCII only.
 
 ## Plan comparison and plan files: gossms's Compare Showplan, a .json plan
 
-P12.4 ports gossms's Compare Showplan (`showplan/compare.go`,
+Ports gossms's Compare Showplan (`showplan/compare.go`,
 `PlanComparePanel`, `plan_compare_open.go`), its .sqlplan Save/Open and
 `cmd/plandemo`: the same two grids (statement properties over paired
 nodes), the per-side statement pickers and their `[ ]` / `{ }` keys,
@@ -1538,8 +1553,7 @@ menu, File > Save Execution Plan As.... What differs is PostgreSQL's:
   the server's, for every tool (pg_dump and pg_dumpall refuse one; what
   pg_restore emits is not known to an older client). The version is read
   again before every run (`Client.Recheck`) on a copy of the client a
-  dialog found, so an upgrade or removal in between is caught and the
-  dialog's label is not written from the run's goroutine.
+  dialog found, so an upgrade or removal in between is caught.
 
 ## Client tool credentials: the run's own password file, named by passfile
 
@@ -1649,7 +1663,7 @@ menu, File > Save Execution Plan As.... What differs is PostgreSQL's:
 - **The command line shown is quoted for the platform's shell**: POSIX, or
   cmd on Windows, whose prompt was used to check it. Not PowerShell: no one
   quoting serves both once an argument holds a `"`, and cmd's needs no `&`.
-- **The forms lost their blank rows** to keep every row on an 80×24 terminal.
+- **The forms have no blank rows**, to keep every row on an 80×24 terminal.
 
 ## Back Up Globals: its own dialog on a server, an SQL script, passwords left out for a role that cannot read them
 
@@ -1739,9 +1753,8 @@ D4 keeps v1 read only.
 - **A password option is masked in Details** (`password=********`), as
   pgmo's script writes its placeholder: a secret is not put on screen.
   Options the server withholds read `(hidden)`.
-- **pgmo gained `ForeignServer.Drop`/`Rename` and `UserMapping.Drop`**;
-  internal/scripting the ForeignServer and UserMapping families (CREATE,
-  DROP, DROP And CREATE: PostgreSQL has no CREATE OR REPLACE for either).
+- **Script As offers CREATE, DROP and DROP And CREATE** for both:
+  PostgreSQL has no CREATE OR REPLACE for either.
 
 ## Index Fragmentation: pgstatindex, actions through Maintenance
 
@@ -1780,22 +1793,21 @@ After gossms's Index Properties Fragmentation page.
   listed as reading. The user's own functions, extensions' and unlisted
   volatile built-ins are `write`; `pg_terminate_backend` and its kind
   `admin`. Fail closed, as gossms's procedure allow-list.
-- **The call scan lists where a call cannot be, not where it can** . It listed the words a call may follow, so each one forgotten
-  (`DISTINCT ON (…)`, `VARIADIC`, `ZONE`) let an admin call through as
-  `read`. Now a position nobody thought of is a call, and the cost of an
-  omission is a false `write`. `callPlaces` (`safety/calls_test.go`) has a
+- **The call scan lists where a call cannot be, not where it can**: a position
+  nobody thought of is a call, so an omission costs a false `write`, never an
+  admin call taken for `read`. `callPlaces` (`safety/calls_test.go`) has a
   statement per position; `TestLiveCallPlaces` has the servers parse them.
 - **`standard_conforming_strings` off is `write` with `dynamic-sql`, not
   `admin`**: like DO, it is SQL the classifier cannot see, not
   administration.
-- **A read run is read-only on the server** :
+- **A read run is read-only on the server**:
   `default_transaction_read_only=on` as a startup parameter
   (`db.RoleCLIRead`), not a `SET`, which `RESET ALL` would undo. It follows
-  the *allowed* class, not the script's: `--allow write` is how a write
-  the classifier cannot see is run on purpose. The whole connection has it,
-  so no pgmo API was needed. `target_session_attrs` `read-write`/`read-only`
-  test this very setting (one would refuse every server, the other take
-  any), so they become `primary`/`standby` for such a run.
+  the *allowed* class, not the script's: `--allow write` is how a write the
+  classifier cannot see is run on purpose. The whole connection has it, so no
+  pgmo API was needed. `target_session_attrs` `read-write`/`read-only` test
+  this very setting (one would refuse every server, the other take any), so
+  they become `primary`/`standby` for such a run.
 - **Utility statements:** VACUUM, ANALYZE, CLUSTER, REINDEX, TRUNCATE,
   REFRESH are `ddl` (gossms's UPDATE STATISTICS and TRUNCATE TABLE);
   extensions, roles, databases, tablespaces, replication, foreign servers,
@@ -1863,19 +1875,18 @@ Server).
   `client_encoding`), which are not the server's configuration. A file
   line that restates the default is still listed: someone set it.
 - **Uptime is on the server's clock**: pgmo's `ServerInfo.ReadTime`
-  (`statement_timestamp()`, added for it) less `StartTime`, as gossms's
+  (`statement_timestamp()`) less `StartTime`, as gossms's
   is measured by SQL Server's own clock.
-- **`missing_permissions` lands with its first need**:
-  `pg_read_all_settings` for the paths and the superuser-only parameters.
-  A need is missing only when the capabilities were probed and the server
-  defines the role; a superuser holds every predefined role.
-
+- **`missing_permissions`** names `pg_read_all_settings` for the paths and the
+  superuser-only parameters. A need is missing only when the capabilities were
+  probed and the server defines the role; a superuser holds every predefined
+  role.
 - **No `server memory`, no `server volumes`**: SQL Server's DMVs have no
   PostgreSQL counterpart a role can read through SQL.
 
 ## Command line: server log
 
-gossms's `server log` over pgmo's server log reader (P6.4; `docs/cli.md`
+gossms's `server log` over pgmo's server log reader (`docs/cli.md`
 § Server log), sharing the Server Log viewer's choices (§ Server Log
 viewer).
 
@@ -1885,12 +1896,11 @@ viewer).
   two), and it looks where the viewer's Filter looks. Only a file's last
   16 MB is read, as the viewer does, with a warning — a whole unrotated
   log could be gigabytes.
-- **`--log-format` takes `--agent`'s place**: the collector writes the
-  same entries once per format, so the choice is the files, not a log.
-  The default is pgmo's `ServerLog.PreferredFormat` (csvlog, jsonlog,
-  stderr: the richest written now), which the viewer uses too — moved into
-  pgmo with `IsCurrent`, `CurrentFile` and `CurrentFiles` so both share
-  them. `--archive n` is the format's n-th file, the one written now 0.
+- **`--log-format` takes `--agent`'s place**: the collector writes the same
+  entries once per format, so the choice is the files, not a log. The default
+  is pgmo's `ServerLog.PreferredFormat` (csvlog, jsonlog, stderr: the richest
+  written now), which the viewer uses too. `--archive n` is the format's n-th
+  file, the one written now 0.
 - **Times carry their zone**: the log writes log_timezone's, so an entry's
   time shows with its offset (gossms's had none to show), and `--since`
   without a zone is read in log_timezone; with one (`Z`, `+01:00`), as
@@ -1911,10 +1921,6 @@ viewer).
 gossms's `db list`, `db info`, `db space` and `db table-sizes`
 (`docs/cli.md` § Databases).
 
-- **A database name matches exactly**, as `--database` and libpq match it
-  (and `createdb`/`dropdb`): a database name is a connection parameter, not
-  an identifier in SQL text, so it is not folded. `--schema` is one, and
-  is folded (pgmo's `ObjectFilter` folds it, as `pg_dump -n` and psql do).
 - **`--include-templates` replaces `--include-system`**: PostgreSQL has no
   system databases; the templates (`datistemplate`) are what a listing of
   the user's databases leaves out. `--state` is dropped: a database has
@@ -1930,8 +1936,8 @@ gossms's `db list`, `db info`, `db space` and `db table-sizes`
   have no counterpart (a relation's files hold no unallocated extents).
 - **`db table-sizes` ranks on `pg_total_relation_size`** and reports the
   planner's `reltuples` as `rows`, NULL before the first ANALYZE: a count
-  would scan every table. pgmo's `TableSizeRow` gained `RowEstimate` for
-  it, read in the same round trip.
+  would scan every table. pgmo's `TableSizeRow.RowEstimate`, read in the same
+  round trip.
 - **Not ported:** `db files` (no files a database lists; a tablespace is a
   directory) and `db log-usage` (the WAL is the cluster's).
 
@@ -1940,12 +1946,8 @@ gossms's `db list`, `db info`, `db space` and `db table-sizes`
 gossms's `object list`, `object search`, `object describe` and
 `object definition` (`docs/cli.md` § Objects).
 
-- **Names fold, never compare case-insensitively.** gossms compares under
-  the catalog collation; PostgreSQL names are exact once folded, so each
-  part of `<object>` and every `--schema`/`--name` goes through
-  `pgsql.SplitIdentifiers`/`FoldIdent`. `--in definition` matches the text
-  as written (pgmo's `SearchDefinitions`): it is SQL text, not a name. Only
-  the NOT_FOUND hint ignores ASCII case, to point `orders` at `"Orders"`.
+- **`--in definition` matches the text as written** (pgmo's
+  `SearchDefinitions`): it is SQL text, not a name.
 - **Overloads by argument types, triggers by table.** A schema holds many
   routines of one name and triggers are named per table, so a name alone
   is often ambiguous where gossms's never is. `name(int, text)` resolves
@@ -1975,7 +1977,7 @@ gossms's `object list`, `object search`, `object describe` and
 - **No hidden-definition warnings**: PostgreSQL shows every role every
   catalog row and definition, unlike SQL Server's metadata visibility.
   gossms's `created`/`modified` have no counterpart.
-- **`object search --in column` is pgmo's new `SearchColumns`**, the
+- **`object search --in column` is pgmo's `SearchColumns`**, the
   column criteria folded as a name filter's and the relation filtered by
   an `ObjectFilter`, gosmo's `SearchColumns` in pgmo's filter idiom.
 
@@ -1984,17 +1986,13 @@ gossms's `object list`, `object search`, `object describe` and
 gossms's `object dependencies`, `object indexes` and `object stats`
 (`docs/cli.md` § Objects).
 
-- **Dependencies are `DROP`'s graph, folded.** pgmo's `Dependencies` and
-  `Dependents` read `pg_depend`/`pg_shdepend` and fold each edge's piece (a
-  view's `_RETURN` rule, a table's constraint or trigger, a column) into
-  the object a person names, keeping the piece as `part`/`via_part` — so
-  the rows read as View Dependencies' objects, not as catalog rows. One
-  row per edge (a view reading three columns is three), as gosmo's one
-  `Dependency` per edge. gossms's `schema_bound`/`caller_dependent` have
-  no counterpart; `kind` (`normal`, `auto`, `owner`, …) says how the edge
-  binds instead. Roles and tablespaces are listed but never followed: the
-  database's reads refuse a shared object, and a role's dependents are the
-  cluster's. gossms's empty-list VIEW DEFINITION warning has none either:
+- **Dependencies are folded as § Dependencies says**, the piece an edge is
+  recorded on given as `part`/`via_part`. One row per edge (a view reading
+  three columns is three), as gosmo's. gossms's
+  `schema_bound`/`caller_dependent` have no counterpart; `kind` (`normal`,
+  `auto`, `owner`, …) says how the edge binds instead. Roles and tablespaces
+  are listed but never followed: the database's reads refuse a shared object,
+  and a role's dependents are the cluster's. No hidden-definition warning:
   every role reads `pg_depend` whole.
 - **Index usage is `pg_stat_all_indexes`, any role's.** gossms's seeks,
   scans, lookups and updates are one `idx_scan` here, with
@@ -2017,7 +2015,7 @@ gossms's `object dependencies`, `object indexes` and `object stats`
   statistics objects are per index or column set with one histogram each;
   PostgreSQL keeps `pg_stats` per column and `CREATE STATISTICS` objects
   for column combinations. So `object stats` has two sets — `columns`
-  (pgmo's new `ColumnStatistics`) and `statistics` (`StatisticsObjects`
+  (pgmo's `ColumnStatistics`) and `statistics` (`StatisticsObjects`
   with the new `ExtendedStatistics`) — and the table's last (auto)analyze
   and modification count go to the record (`pg_stat_all_tables`), where
   gossms has them per statistic. Values print at `real` precision
@@ -2080,10 +2078,6 @@ gossms's `data` group but `data import` (`docs/cli.md` § Data).
   are the planner's `reltuples`, NULL with a warning before the first
   VACUUM/ANALYZE (gossms's count never had none). A foreign table has no
   estimate pgmo reads, so `--approximate` refuses it with the view.
-- **Names exact, not case-folded.** `--columns` folds each name as an
-  identifier (`pgsql.SplitIdentifiers`) and matches exactly; gossms's
-  case-insensitive fallback would pick one of `id` and `"ID"`. The
-  NOT_FOUND hint suggests by ASCII case-insensitive containment.
 - **Every relation kind, system catalogs included.** gossms refused a
   synonym and SQL Server's system tables; PostgreSQL's catalogs are plain
   tables a SELECT reads, so `data top pg_catalog.pg_class` works as in the
@@ -2101,9 +2095,9 @@ gossms's `monitor` group but `kill` (`docs/cli.md` § Monitoring).
   as "nothing running". PostgreSQL keeps another role's rows and withholds
   their details, so the rows stay, `details_hidden` marks them, and a
   warning counts them; `pg_read_all_stats` joins `agent context`'s list.
-- **Ages against the server's clock.** pgmo's `Session` gained `SampledAt`
-  (`statement_timestamp()`, pgmo's API change, swept on 15 and 18) so
-  `xact_ms`/`query_ms` never mix the client's clock with the server's.
+- **Ages against the server's clock.** pgmo's `Session.SampledAt` is
+  `statement_timestamp()`, so `xact_ms`/`query_ms` never mix the client's
+  clock with the server's.
 - **Blocking lists each process once.** PostgreSQL's waits are a graph
   (the holders and the queue ahead): pgmo's `BlockingTree` places each
   process once, under the blocker nearest a head, the lowest PID of several,
@@ -2116,9 +2110,8 @@ gossms's `monitor` group but `kill` (`docs/cli.md` § Monitoring).
   it), so the CLI and the Waits chart agree. Categories are the server's
   `wait_event_type` names, not `activity.WaitCategory`, whose Other would
   swallow Activity under `--all`.
-- **Exact names** for `--session-database`, `--role`, `--application`,
-  `--statement-database`; gossms compared case-insensitively. `--login` and
-  `--program` are `--role` and `--application`, PostgreSQL's words.
+- **`--role` and `--application`** are gossms's `--login` and `--program`,
+  in PostgreSQL's words.
 - **`top-queries` is pg_stat_statements'** `Top` with the TUI's orders as
   `--by`; gossms's `--avg` is `mean-time` alone (pgmo ranks no other mean),
   `--plan-database` is `--statement-database`. Missing extension or module
@@ -2150,7 +2143,7 @@ gossms's `security` reads (`docs/cli.md` § Security).
 - **`--effective` asks the server, impersonating nothing.** gossms ran
   `fn_my_permissions` under EXECUTE AS, needing IMPERSONATE and refusing
   roles. PostgreSQL's `has_*_privilege` and `pg_has_role` take any role
-  and need no privilege, so pgmo gained `Database.EffectivePrivileges`
+  and need no privilege, so it is pgmo's `Database.EffectivePrivileges`
   and `Server.EffectivePrivileges` (checked on 15 and 18, a NOINHERIT
   member among the cases). The database form adds the schemas (USAGE,
   CREATE): CREATE on a schema is PostgreSQL's CREATE TABLE, which gossms's
@@ -2158,13 +2151,21 @@ gossms's `security` reads (`docs/cli.md` § Security).
   every relation is an object listing, and `--effective --scope all`
   would mean a connection per database for little more than `--scope
   server`'s CONNECT rows, so it is a usage error.
-- **Exact names**, as `db info` and libpq: a role argument is a stored
-  name, not folded.
+## Command line: what the writing commands share
+
+- **`--confirm` only where something is lost or ended** that no other command
+  puts back: `monitor kill`, `db drop`, `job delete`, `data import
+  --truncate-first`, `maint restore` into an existing database, `maint backup
+  --init` over an existing file. A setting, a grant or a maintenance run asks
+  for none.
+- **`missing_permissions` lists the needs known without naming an object**: a
+  predefined role, a role attribute, the target database's. A need on the one
+  object named, such as ownership, MAINTAIN, a grant option or ALTER SYSTEM on
+  a parameter, has no row: the server's refusal names it.
 
 ## Command line: the write gate, monitor kill and role membership
 
-the first of gossms's writing commands (`docs/cli.md` § Writing
-commands).
+`docs/cli.md` § Writing commands.
 
 - **gossms's `write.go` as is**: gate before connecting, `applyWrite` over
   pgmo's `WithScript`. The dry run's field is `sql`, not `tsql`. gossms's
@@ -2199,12 +2200,10 @@ gossms's `security grant/deny/revoke` (`docs/cli.md` § Security).
 - **No refusal of an ineffective REVOKE, a warning instead**: PostgreSQL
   succeeds silently when the privilege comes from PUBLIC (every function's
   EXECUTE), from the whole table, or from another grantor.
-- **No `missing_permissions` row**: the need is ownership of, or a grant
-  option on, the one object named.
 
 ## Component adoption: what stays in the host
 
-gossms's settled calls, taken over at a catch-up:
+gossms's settled calls:
 
 - **Connect, Back Up and Restore keep their own mouse handling** where the
   dialog is more than one `Form`.
@@ -2213,8 +2212,7 @@ gossms's settled calls, taken over at a catch-up:
 
 ## Tabs in the editor: expanded in code, kept in data
 
-Issue 32; gossms `79c3c67` over tuikit `d968cdf` (`Editor.SetTabExpansion`,
-the author's call there).
+gossms's rule, over tuikit's `Editor.SetTabExpansion` (the author).
 
 - **`sqledit.TabData` says which tabs are data**: string literals, dollar
   quotes and quoted identifiers. Elsewhere in SQL, comments included, a tab
@@ -2243,8 +2241,7 @@ the author's call there).
 - **No `--accept-risk`.** gossms's blocks are memory and CPU figures the
   server takes and suffers from; here the range check covers them, and the
   one value that stops a start (`shared_preload_libraries`) is warned about.
-- **No `--confirm`, no `RESET ALL`, no `missing_permissions` row** (ALTER
-  SYSTEM is granted per parameter; `server config get` shows it).
+- **No `RESET ALL`.**
 
 ## Command line: maint vacuum, update-stats and index-rebuild
 
@@ -2258,8 +2255,6 @@ the author's call there).
   and its message is in the server's language, not to be matched.
 - **`--concurrently` for `--online`**; no `--reorganize`, `--maxdop`,
   `--fill-factor` or sampling options: PostgreSQL has no counterpart here.
-- **No `--confirm`, no `missing_permissions` row**: nothing is lost, and the
-  need is ownership of, or MAINTAIN on, the one relation named.
 
 ## Command line: maint backup, backup-history and restore
 
@@ -2290,12 +2285,10 @@ the author's call there).
   with `--confirm`. No CASCADE; identities are not restarted.
 - **No `--no-check-constraints`, `--fire-triggers`, `--tablock`**: COPY
   always checks and fires, and locks as an INSERT does.
-- **Exact column names**, no case-insensitive fallback.
 - **A warning, not a `setval`, for identity values**: moving a sequence is a
   second change the command was not asked for.
 - **A `.jsonl` `null` is SQL NULL** in a json column too: the export writes
   both alike.
-- **No `missing_permissions` row**: the need is on the one table named.
 
 ## Command line: db set, create and drop
 
@@ -2305,8 +2298,7 @@ the author's call there).
   and `--parameter`/`--reset` for ALTER DATABASE … SET, PostgreSQL's
   counterpart of gossms's scoped configurations. No rename (the dialogs'
   own action).
-- **No `--rollback-immediate`, so no `--confirm`**: ALTER DATABASE ends no
-  sessions, and each change is undone by another.
+- **No `--rollback-immediate`**: ALTER DATABASE ends no sessions.
 - **`db drop --close-connections` is `WITH (FORCE)`**; a template is refused
   rather than cleared, and there is no last-backup warning: the
   server records none, and pgMS's history holds only the backups pgMS ran on
@@ -2329,12 +2321,13 @@ the author's call there).
   gossms's `--no-index`. No `--physical-only`, `--data-purity`, `--maxdop`.
 - **The connection's database, no `<database>` argument** (gossms has one):
   as `maint vacuum` beside it.
-- **`--min-percent` compares the worse of fragmentation and free leaf
-  space**, default 30 for gossms's 10: a new B-tree is 10% free by its
-  fillfactor, and bloat is what a REINDEX mostly cures. No `--mode`
-  (`pgstatindex` has one scan) and no `reorganize`.
-- **The advice is `maintenance.ReindexAdvice`**, moved out of Index
-  Properties so the two agree.
+- **`--min-percent` filters the list; the advice is the verdict.** The filter
+  compares the worse of fragmentation and free leaf space, default 30 for
+  gossms's 10: a new B-tree is 10% free by its fillfactor. The advice is
+  `maintenance.ReindexAdvice`, Index Properties' own (density below 50% or
+  fragmentation above 30%), so an index 40% free is listed with no
+  suggestion, on purpose. No `--mode` (`pgstatindex` has one scan) and no
+  `reorganize`.
 
 ## Command line: the job group
 

@@ -6,29 +6,21 @@ is for what is *not* being done, or is blocked.
 
 ## Minimal Entra MFA: acceptance pending
 
-The Browser/Device Code implementation has controlled offline regressions, but live
-service acceptance and required environment-dependent verification remain open;
-offline tests are not live MFA.
-
-Native Browser application-path checks passed on Azure PostgreSQL and MSIT Fabric,
-including SQL, query/monitoring children and disconnect cleanup. The user reported
-manually checking the final executable on 2026-12-12. Remaining verification:
+Entra Browser and Device Code sign-in are tested offline, and Browser live on Azure
+PostgreSQL and MSIT Fabric. Remaining:
 
 - **Terminal acceptance (T026/T027):** finish the built-executable keyboard, reverse
-  focus, Escape and resize checks through a reliable tmux terminal. The Windows/WinPTY
-  bridge provided partial smoke evidence, not a complete terminal pass.
+  focus, Escape and resize checks through a reliable tmux terminal.
 - **Device Code acceptance (T028):** obtain separate successful sign-in and read-only
   SQL results for Azure and Fabric. Azure reached the local sign-in deadline; Fabric
   had a user-reported managed-device policy rejection (`530033`) and was cancelled.
   Confirm an organization-approved configuration before further policy-blocked checks;
   do not bypass Conditional Access or count Browser success as Device Code acceptance.
 
-The SDK-default development client removes the owned-app requirement for local
-testing, but does not bypass tenant policy, consent or database role provisioning.
-Production should use a registered app. Blank Tenant ID uses `organizations`, not
-goSSMS's SQL Server-specific server-tenant discovery; guest/resource tenants may need
-an explicit override. No CLI dependency or disk cache was needed.
-This does not complete the broader P16.2 authentication roadmap.
+Production should use a registered app: the SDK's default development client does not
+bypass tenant policy, consent or database role provisioning. A blank Tenant ID is
+`organizations`; guest and resource tenants may need an explicit one. The rest of the
+managed-service work is `PLAN.md` P16.2.
 
 ## Environment: what the lab can and cannot do
 
@@ -67,9 +59,6 @@ left unported is under its feature's section below (§ P8.4c).
   `connect_timeout` or a different port per host: `config.Connection` has none,
   so a connection string naming one is refused on the Connection String tab
   rather than dropped. A service entry may still set them; pgx applies them.
-
-- The Delete confirmation and History labels name a connection by
-  `connectionLabel`; the dedup key stays `GeneratedName`.
 
 ## P7.6 capability probe: what is not read yet
 
@@ -146,8 +135,6 @@ left unported is under its feature's section below (§ P8.4c).
   late, TOAST chunks left out; a database never analyzed may show none.
 - **Delete** from the pane is the grid menu's, over the selected rows
   (P8.7a); there is no Delete key, as gossms.
-- **No Query Store** row or pane: PostgreSQL has none; `pg_stat_statements`
-  is P11.
 - **Multi-line values are flattened** to one line (a comment, a view's
   definition): the full text is Properties' (P8.5) and Script As's (P10).
   A function's, procedure's, trigger's and event trigger's definition is
@@ -165,12 +152,6 @@ left unported is under its feature's section below (§ P8.4c).
   the tree's nodes do not carry and answers type and identity, not a node to
   open: it needs its own node types, icons, loader and drill target. A
   function's and procedure's Details therefore stay the definition alone.
-- **The tree and Details each read a listing** (gossms `db1ee42` shares one
-  Tables read between them, about 800 lines of leases; `cacbb1b`, `8665e13`
-  the Databases listing). Not ported:
-  `decisions.md` § Object Explorer Details re-runs the tree's loaders has the
-  pane as fresh as its own fetch. The cost is a second Tables query when a
-  folder is expanded and selected.
 - **No composite Schema Details** (gossms `e486ee4`, `8953d7e` have one): a
   schema is a leaf here and keeps its record.
 - **A relation's part folders re-read the whole part list** for a record
@@ -184,10 +165,7 @@ left unported is under its feature's section below (§ P8.4c).
   in `pg_stat_activity`, and pgMS cannot yet tell its own backends from
   another pgMS's (a pgmo read of the pool's backend PIDs would). A write
   waiting on a lock spins until Cancel.
-- **Not ported until a sheet needs it**: the renaming General page
-  (`propPage.renames`, `commitRename`, the header following a rename — no
-  sheet renames, P8.5b's included: Rename is the tree's, P8.7), planned
-  dialogs, page actions.
+- **Not ported until a sheet needs it**: planned dialogs, page actions.
 - **Properties is on the tree's context menu only**: not on a Details row's
   menu, not on a key (gossms has neither key).
 - **REVOKE takes away only the connected role's grants** (a superuser's:
@@ -196,13 +174,9 @@ left unported is under its feature's section below (§ P8.4c).
   grantor needs `SET ROLE`, which pgMS does not offer.
 - **The grantee list is every role**, PUBLIC first: on a cluster of
   thousands of roles the filter is the way in.
-- **Rename and Move to Schema stay the tree's** (P8.7), as gossms's Schema
-  and Sequence Properties.
 
 ## P8.5b Database, Role, Tablespace, Extension Properties: what they leave out
 
-- **No sheet renames** (P8.7's tree Rename): a database's rename also needs
-  no session in it, which pgMS's own pool holds.
 - **A database's default tablespace is shown, not changed**: `ALTER
   DATABASE … SET TABLESPACE` needs no session in the database, and pgMS
   holds one (its pool, the Details charts). P8.7's database actions
@@ -288,8 +262,6 @@ left unported is under its feature's section below (§ P8.4c).
 
 ## P8.6 permission gate: what it leaves out
 
-- **Member Of locks a row whose role the connected role may not grant**
-  (`lockUngrantable`; the page is read-only when it may grant none).
 - **A role created since the probe is unknown, so offered**, as is an object
   it owns; a Refresh of the server or a role folder re-probes. Grants made
   since likewise reach the gate only after a Refresh.
@@ -309,11 +281,6 @@ left unported is under its feature's section below (§ P8.4c).
   signals the other sessions; it does not get past a prepared transaction, an
   active logical slot or a subscription in the database, and a role that may
   not signal them is refused by the server.
-- **What is withheld whatever the role holds** (`objectWithheld`): system
-  objects and predefined roles, an extension's members (even their rename,
-  which the server allows: the extension's scripts would name what is gone),
-  template databases (clear Is Template first), the database the connection
-  is on, the connected role.
 - **No Move to Schema for an extension** (Extension Properties' SET SCHEMA,
   relocatable ones only) nor for a relation's parts, which follow their
   relation; a statistics object moves on its own. **No rename for an
@@ -348,15 +315,12 @@ left unported is under its feature's section below (§ P8.4c).
   role's Inherit, SET true); Role Properties' Member Of sets them per grant.
 - **The selection does not follow the created object** to its new node; the
   folder reloads (gossms does the same).
-
 - **New Tablespace was driven only to the server's refusal** (a missing
   directory): creating one needs an empty directory the server's account
   owns on the lab hosts, which pgMS's sessions cannot make. Its statement is
   covered by the Script Changes test.
 - **New Extension lists only what the database has not installed**, from
   the server's control files; no extension the server lacks can be named.
-- **Script Changes shows a password as the placeholder** in its query
-  window.
 
 ## P8.7c New dialogs on schemas and relations: what they leave out
 
@@ -389,8 +353,7 @@ left unported is under its feature's section below (§ P8.4c).
 - **Not resolved**: `U&"…"` names (escapes undecoded);
   a parenthesised join's alias; columns added by a recursive CTE's
   `SEARCH`/`CYCLE`; temporary
-  tables (another session's schema; the query panel's own temp schema
-  could be read with its session).
+  tables (the session's are read by name, for underlining only).
 - **In a routine's body**: a `BEGIN ATOMIC` one is read as part of its CREATE;
   a single-quoted one, and a dollar quote inside a body (`EXECUTE $q$ … $q$`),
   offer nothing. A `sql` body's parameters are not offered. In PL/pgSQL a name
@@ -438,21 +401,11 @@ left unported is under its feature's section below (§ P8.4c).
 
 ## P9.4 query panel: what it leaves out
 
-- **Two backends per tab**: the tab's connection pool (IntelliSense,
-  at most its idle connection) and its session. goSSMS's tab holds a pool
-  and a session too; a tab sharing Object Explorer's pool would lose its
-  `application_name` and die with Object Explorer's disconnect.
 - **Every row is kept** in memory up to Max fetch rows (Options, 0 for
   none; P9.5).
 - **A statement that failed after describing its columns** (a cancelled
   `SELECT pg_sleep(…)`, a row-time error) leaves its set as a tab, with
   the rows read before the failure, as goSSMS keeps a partial grid.
-- **The database is the connection's**: the title bar's picker (P9.8)
-  opens a new connection; New Query on another database's node opens a tab
-  there.
-- **The connection bar names the server as connected through**: a service
-  connection reads "service pg18", not the host it resolved to. A name over
-  20 columns is cut, its port kept (`headerServerName`).
 
 ## P9.5 results: what they leave out
 
@@ -486,8 +439,6 @@ left unported is under its feature's section below (§ P8.4c).
   unreserved words keep their case.
 - **The grid sort is code-point order**, not the column's collation; a
   non-ISO DateStyle's timestamptz falls back to text.
-- **Recovered files are not offered at start**: they wait in
-  `config.RecoveredDir` for File > Open, as goSSMS has it.
 
 ## P9.8 session settings: what they leave out
 
@@ -524,15 +475,9 @@ left unported is under its feature's section below (§ P8.4c).
 - **Custom Properties do not reach pg_dump**: they are runtime parameters,
   which libpq refuses as connection keywords, and pg_dump sets the session
   it needs. A `role` set there is not assumed.
-- **pg_dump scripts every kind**: a subset on Objects is refused with it
-  rather than mapped onto `--schema`/`--table`, which select by name, not
-  kind.
 - **A partial script is not closed under its dependencies**: a table
   ticked without the types or sequences it uses names them as if present.
   The header says so; closing the set would be a pgmo feature.
-- **No object-by-object picker** (SSMS's "Select specific database
-  objects"): the Objects page picks kinds, which pgmo's `Kinds` filter
-  takes as is.
 
 ## P10.4 Maintenance: what it leaves out
 
@@ -547,11 +492,6 @@ left unported is under its feature's section below (§ P8.4c).
 
 ## P11.1 activity collection: what it leaves out
 
-- **The monitor's own transactions are not subtracted** (about three a
-  second at the 2-second rate): pg_stat_database cannot tell them apart.
-- **No per-relation I/O on 15**: `pg_statio_*` is per database; the
-  cluster's I/O there is `pg_stat_database`'s and `pg_stat_bgwriter`'s
-  blocks, with no extends, evictions or writebacks.
 - **Latency timing coverage is unverified**: session settings may differ, so
   the observed ratios can underestimate latency; unavailable intervals are gaps.
 
@@ -564,17 +504,15 @@ left unported is under its feature's section below (§ P8.4c).
 - **Latency Sample bars retain a 0–50 ms reference scale**: values beyond
   the scale are clipped as bars, though their numeric readouts remain visible.
 - **No per-relation I/O view on 15** (`pg_statio_*`): it is per database,
-  so a cluster-wide view needs a pool per database (§ P11.1). Nor a per-process I/O panel from
+  so a cluster-wide view needs a pool per database. Nor a per-process I/O panel from
   `SampleDetail.IOByProcess` on 16+, collected but not drawn.
 - **A long statement's work shows when it ends**: a backend reports its
   counters to the cumulative statistics when it goes idle, so one CALL or
   statement running for minutes adds nothing to TPS, tuples or WAL until it
   finishes, then all at once. The waits (a gauge) show it working
-  meanwhile. Found driving the first load script (one looping CALL); not
-  said on screen.
+  meanwhile; the screen does not say so.
 - **Sample's names are cut past half their panel's width** (a database's, a
   wait event's); the full name is not offered.
-
 - **No tooltip on Sample**: its bars carry their values, so a click there
   pins nothing (gossms's pins its memory composition bar, which pgms has no
   counterpart of).
@@ -586,8 +524,6 @@ left unported is under its feature's section below (§ P8.4c).
   probed with `SET ROLE` on pg15 and pg18.
 - **No sorting or filtering** of the grids (gossms's have none either), no
   auto-refresh, and no "open the query in an editor".
-- **The confirmation centres its lines** (tuikit's ConfirmDialog), as
-  gossms's Kill Process prompt does.
 
 ## P11.4 Locks and Progress: what they leave out
 
@@ -640,7 +576,6 @@ left unported is under its feature's section below (§ P8.4c).
 - **A row estimate under a parent that stops reading** (a Merge Join, an
   EXISTS; a Limit is recognised) reads as an overestimate: the node was not
   run to the end.
-
 - **A Gather that never ran** gives its input one process.
 - **psql's aligned output** ("QUERY PLAN" header, "+" continuations) is not
   a plan document: saving needs `-At` or `\o` of unaligned output.
@@ -662,9 +597,6 @@ left unported is under its feature's section below (§ P8.4c).
 
 ## P12.3 Query window plans: what they leave out
 
-- **An actual plan has no rows**: EXPLAIN ANALYZE returns the plan
-  instead (`docs/decisions.md` § Query window plans). auto_explain with
-  `log_level = notice` would give both, for a superuser only; not done.
 - **Writes are told by keyword**: a SELECT calling a function that writes
   runs without the prompt (rolled back all the same), and a WITH whose
   column or alias is named `insert`, unquoted, asks needlessly.
@@ -687,17 +619,8 @@ left unported is under its feature's section below (§ P8.4c).
 - **A `.json` that is a plan cannot be opened as text** from File > Open;
   its JSON tab holds the document, and Copy takes it.
 
-## P13.2 client tool credentials: what they leave out
-
-- **A password file outlives a killed pgMS until the next one starts**
-  (`dump.SweepRunFiles`: once pgMS and the tool have both ended).
-- **A client key passphrase (`sslpassword`) is refused**: libpq reads it
-  from no file or variable. pgMS's Connect dialog never sets one.
-
 ## P13.3 Backup dialog: what it leaves out
 
-- **Validate's command line is clipped** to the status line's three rows;
-  Copy puts the whole of it on the clipboard.
 - **No per-method compression level** (`gzip:9`, `zstd:19`): the method's
   default level only. pg_dump 15 gets gzip at 6 and refuses lz4/zstd.
 - **No other pg_dump switches** (`--role`, `--inserts`, `--no-comments`,
@@ -748,8 +671,6 @@ left unported is under its feature's section below (§ P8.4c).
   restorehistory has no counterpart read anywhere either).
 - **No delete or prune** from the list: the file keeps the newest 1000; a
   missing file stays listed, marked.
-- **Failed and cancelled backups are not recorded**: msdb records only the
-  sets written, and the list is for restoring from.
 - **The cluster key is the resolved host and port**: a cluster reached by
   two names (`ubusql1` and its IP address) keeps two histories.
 

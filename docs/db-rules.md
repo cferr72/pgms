@@ -113,7 +113,9 @@ PostgreSQL's rules:
 - **Names match exactly.** Two names differing only by case are two
   objects; never `EqualFold`/`ToLower`/`lower()`/`ILIKE` to find an object
   by name. A name the user typed goes through `pgsql.FoldIdent` first
-  (`Orders` → `orders`, `"Orders"` → `Orders`, ASCII only); a name read from
+  (`Orders` → `orders`, `"Orders"` → `Orders`, ASCII only), except a command
+  line's database and role arguments, which are exact (`docs/decisions.md`
+  § Names match exactly); a name read from
   the catalog or a tree node is used as is (pgmo `ARCHITECTURE.md` § Name
   matching).
 - **Filters are pushed into the query**, as goSSMS's Object Explorer filters:
