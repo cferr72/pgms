@@ -23,5 +23,13 @@ not be decided is under § Needs the author.
    a hash, GIN, SP-GiST, BRIN, partial or invalid index it is now greyed with the
    reason (checked on pg15 and pg18). *Decision:* an extension's access method
    stays offered, since pgMS cannot tell.
+5. **A scripted typed table lost its type, and a table or materialized view its
+   access method** (pgmo): `CREATE TABLE … OF type` came back as a plain table,
+   and `USING` was dropped without a note. Both are read now
+   (`Table.OfType`, `AccessMethod`) and restated, a partition's access method
+   where it is not its parent's (17+). Checked against pg_dump on pg15-pg18.
+   *Decision:* the default, heap, is left unsaid, as the default tablespace is.
+   A typed table's identity column is written as an ALTER, its CREATE being
+   refused one.
 
 ## Needs the author
