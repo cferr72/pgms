@@ -113,6 +113,10 @@ type newObjectDialog[P any] struct {
 	objectName func() string
 	preflight  func() error
 
+	// remains, when build sets it, is what a CREATE that failed with err left
+	// on the server all the same, for the message; "" for nothing.
+	remains func(err error) string
+
 	// created is set once the pipeline has run through. Apply leaves the
 	// dialog open, so without it a second Apply, or Apply then OK, re-issues
 	// the CREATE and fails with "already exists".
@@ -153,6 +157,7 @@ func (d *newObjectDialog[P]) show(sc *db.ServerConn, database string) {
 	d.applyFns = make([]propApply, len(d.pages))
 	d.objectName = nil
 	d.preflight = nil
+	d.remains = nil
 	d.created = false
 	d.fetching = false
 	d.waiting = nil
@@ -351,7 +356,11 @@ func (d *newObjectDialog[P]) createFailed(runCtx context.Context, runErr error, 
 	if created {
 		d.created = true
 	}
-	if d.run.cancelled || created || progress.wrote {
+	left := ""
+	if d.remains != nil && !created {
+		left = d.remains(runErr)
+	}
+	if d.run.cancelled || created || progress.wrote || left != "" {
 		d.refresh(d.sc)
 	}
 	what := fmt.Sprintf("%s %s was created", d.noun, d.objectName())
@@ -368,6 +377,8 @@ func (d *newObjectDialog[P]) createFailed(runCtx context.Context, runErr error, 
 	case progress.wrote:
 		d.SetMessage("Part of it ran before it failed — check Object Explorer before trying again: "+
 			displayError(runErr).Error(), true)
+	case left != "":
+		d.SetMessage(left+": "+displayError(runErr).Error(), true)
 	default:
 		d.SetMessage(displayError(runErr).Error(), true)
 	}

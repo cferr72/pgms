@@ -66,5 +66,30 @@ not be decided is under § Needs the author.
     viewer and `plan` command): it returned few rows because the Limit stopped
     it. Such a node has no estimate verdict now, unless the Limit came up short
     and so read its input to the end. Checked on pg15 and pg18.
+13. **A failed concurrent index build left an invalid index and New Index did not
+    say so** (pgms): a retry then failed with "already exists". The message now
+    says an invalid index may be left, and the Indexes folder is re-read. Which
+    errors leave one was probed on pg15 and pg18. *Decision:* "may", since the
+    server gives one failing WHERE clause the same code before the index exists.
 
 ## Needs the author
+
+Each is a known issue left as it is until you decide:
+
+- **New dialogs: a list's grid row lags behind its detail rows** until another
+  row is selected (OK and Script are right). The list editor is tuikit's, shared
+  with goSSMS, so the change has to be announced to you first.
+- **A mistyped exclude pattern in Back Up Database goes unreported**, and the
+  table is in the backup. pg_dump has no check for it. Either pgMS runs pg_dump a
+  second time per pattern as a test (slower), or matches patterns itself (may
+  differ from pg_dump).
+- **Backup history is kept per host name and port**, so one server reached by
+  name and by address has two histories. Keying by the server's system
+  identifier would join them, but also a standby or a file copy of it, and the
+  existing records need a migration.
+- **A partition loses an index inherited from its parent as its replica identity
+  or CLUSTER ON index** in a whole-database script, since the server names the
+  index anew. Writing every partition's index and attaching it, as pg_dump does,
+  keeps it at the cost of a much longer script.
+- **Operator classes and families are not scripted** (a note in the script says
+  so): a feature of some size rather than a fix.

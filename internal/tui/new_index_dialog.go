@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgsql"
 	"github.com/radix29/pgms/internal/db"
@@ -356,9 +357,27 @@ func (d *NewIndexDialog) build(pf *nidxPrefetch) {
 		return nil
 	}
 	d.applyFns[0] = func(ctx context.Context) error { return writes().CreateIndex(ctx, req) }
+	d.remains = func(err error) string {
+		if !req.Concurrently || !failedBuilding(err) {
+			return ""
+		}
+		return "An invalid index may be left, to drop before trying again"
+	}
 	d.forms[3], d.applyFns[3] = newCommentForm(func(ctx context.Context, text string) error {
 		return writes().SetIndexComment(ctx, req.Name, text)
 	})
+}
+
+// failedBuilding reports a CREATE INDEX CONCURRENTLY that may have failed once
+// its index was in the catalog, where it stays, invalid (a duplicate key, an
+// expression failing on a row, a lock timeout). A refusal of the statement
+// itself comes before that: class 42 (syntax, names, privileges), 0A (what the
+// method lacks), 22023 (a storage parameter), 25 (a transaction block). Probed
+// on pg15 and pg18.
+func failedBuilding(err error) bool {
+	pe, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && pe.Code != "22023" &&
+		!slices.ContainsFunc([]string{"42", "0A", "25"}, func(class string) bool { return strings.HasPrefix(pe.Code, class) })
 }
 
 // indexCreator is the relation New Index writes through: a table's or a
