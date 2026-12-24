@@ -118,6 +118,12 @@ func TestMaintBackupAndHistory(t *testing.T) {
 			t.Errorf("%q: %d rows, want %d", c.argv, len(rows), c.rows)
 		}
 	}
+	// A time without a zone is this machine's, not log_timezone's.
+	var ran []string
+	if exit, env := runDumpTool(t, &ran, "backup-history", "app", "--since", "soon"); exit != 2 ||
+		!strings.Contains(firstError(t, env)["hint"].(string), "this machine's time zone") {
+		t.Errorf("--since soon: exit %d, %v", exit, env["errors"])
+	}
 	// Its argument is a database, not a relation.
 	for _, argv := range [][]string{{"backup-history"}, {"backup-history", "app", "--all"}} {
 		var ran []string
