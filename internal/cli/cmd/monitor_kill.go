@@ -87,13 +87,22 @@ func killTarget(inv *spec.Invocation) (int, error) {
 }
 
 // isServerProcess reports one of the server's own processes. A session whose
-// type is hidden from the role is one when it has no role; otherwise the
-// server decides.
-func isServerProcess(s *pgmo.Session) bool {
-	if s.BackendType == "" {
-		return s.Role == ""
+// type is hidden from the role is one when it has no role or no database, as
+// a client always has, or is a WAL sender: a logical one has both, and
+// pg_stat_replication names it to every role. A background worker run as a
+// role in a database cannot be told from a client then; the server decides.
+func isServerProcess(ctx context.Context, srv *pgmo.Server, s *pgmo.Session) (bool, error) {
+	switch {
+	case s.BackendType != "":
+		return s.BackendType != clientBackend, nil
+	case s.Role == "" || s.Database == "":
+		return true, nil
 	}
-	return s.BackendType != clientBackend
+	senders, err := srv.WALSenders(ctx)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(senders, func(w *pgmo.WALSender) bool { return w.PID == s.PID }), nil
 }
 
 // sameSession reports whether b, read later, is still a: a new process may
@@ -148,10 +157,14 @@ func (d Deps) monitorKill(ctx context.Context, inv *spec.Invocation) (*output.Re
 	set := sessionsSet([]*pgmo.Session{s})
 	set.Name = "session"
 	res.Sets = []output.Set{set}
-	switch {
-	case s.IsCurrent:
+	if s.IsCurrent {
 		return res, usageError(fmt.Sprintf("session %d is this command's own connection", pid), "")
-	case isServerProcess(s):
+	}
+	own, err := isServerProcess(ctx, sc.Server, s)
+	if err != nil {
+		return res, readError(err)
+	}
+	if own {
 		what := s.BackendType
 		if what == "" {
 			what = "server process"

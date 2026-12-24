@@ -189,3 +189,23 @@ func TestWriteGate(t *testing.T) {
 		t.Errorf("unwritable audit log: exit %d, dialled %d\n%s", r.exit, h.dialled, r.stdout)
 	}
 }
+
+// A role without pg_read_all_stats does not see a process's type: one with no
+// database, or in pg_stat_replication, is refused all the same.
+func TestMonitorKillHiddenServerProcess(t *testing.T) {
+	m := killFake()
+	m.sessions = append(m.sessions,
+		pgmo.Session{PID: 40, Role: "repl", ApplicationName: "standby1", DetailsHidden: true},
+		pgmo.Session{PID: 41, Role: "repl", Database: "shop", ApplicationName: "sub1", DetailsHidden: true})
+	m.senders = []int{40, 41}
+	for _, pid := range []string{"40", "41"} {
+		exit, _, env := runKill(t, m, pid+" --confirm "+pid+" --allow admin")
+		if exit != 7 || len(m.signals) != 0 || !strings.Contains(firstError(t, env)["message"].(string), "the server's own") {
+			t.Errorf("%s: exit %d, sent %q: %v", pid, exit, m.signals, env)
+		}
+	}
+	// A hidden client session is still signalled.
+	if exit, _, env := runKill(t, m, "13 --confirm 13 --allow admin"); exit != 0 || len(m.signals) != 1 {
+		t.Errorf("13: exit %d, sent %q: %v", exit, m.signals, env)
+	}
+}
