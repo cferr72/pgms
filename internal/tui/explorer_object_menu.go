@@ -92,6 +92,9 @@ func objectGate(n nodeData, act objectAction) (gate.Target, [][]gate.Right) {
 		return t, [][]gate.Right{gate.RoleDropRights()}
 	case n.Type == NodeStatistic && act == actionDelete:
 		return t, [][]gate.Right{gate.StatisticsDropRights()}
+	case n.Type == NodeUserMapping:
+		t.Role, t.Grants = n.Name, n.Grants
+		return t, gate.UserMappingDropRights()
 	case n.Type == NodeSchema && act == actionRename:
 		return t, gate.SchemaRenameRights()
 	case n.Type == NodeDatabase && act == actionRename:

@@ -19,6 +19,7 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
+	"github.com/radix29/pgms/internal/dump"
 	"github.com/radix29/tuikit/clipboard"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/controls/editor"
@@ -207,6 +208,7 @@ func (a *App) Run() error {
 	applyColorTheme(s, a.cfg.Theme)
 	a.buildUI()
 	a.layoutAll()
+	a.safego("removing a killed run's credential files", dump.SweepRunFiles)
 	// Before the Connect dialog, so the dialog opens over the file's panel.
 	a.openStartupFile()
 	// Open Connect on startup — nothing works without a server. modals.Sync

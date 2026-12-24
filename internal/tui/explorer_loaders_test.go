@@ -141,7 +141,8 @@ var tableTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.
 	pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID,
 	pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextOID, pgtype.TextArrayOID,
 	pgtype.BoolOID, pgtype.BoolOID, pgtype.Int8OID, pgtype.BoolOID,
-	pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.BoolArrayOID, pgtype.TextOID, pgtype.TextOID}
+	pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.BoolArrayOID, pgtype.TextOID, pgtype.TextOID,
+	pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID}
 
 // tableRow is pg_class's row for a table in pgmo's SELECT order.
 func tableRow(schema, name, extension string, partition bool) []any {
@@ -149,7 +150,7 @@ func tableRow(schema, name, extension string, partition bool) []any {
 		"r", "p", partition, "", "",
 		nil, nil, "", nil,
 		false, false, int64(0), true,
-		nil, nil, nil, nil, "", "d"}
+		nil, nil, nil, nil, "", "d", "", "", "heap", ""}
 }
 
 // The Tables folder is the System Tables folder, then schema.name for every
@@ -451,5 +452,20 @@ func TestOwnedPartCarriesTheRelationsOwner(t *testing.T) {
 	}
 	if ownedPart(nil, "x", nil, false) != nil {
 		t.Error("nil part came back non-nil")
+	}
+}
+
+// A foreign server's User Mappings folder carries the server's owner and ACL:
+// what a mapping's drop is gated on.
+func TestUserMappingsFolderCarriesTheServersRights(t *testing.T) {
+	_, l := fakeLoader(t)
+	acl := []pgmo.PrivilegeGrant{{Grantee: "app", Privilege: pgmo.PrivilegeUsage}}
+	got, err := loadForeignServerChildren(l, &explorerNode{data: nodeData{Type: NodeForeignServer,
+		Name: "srv", DBName: "app", Owner: "own", Grants: acl}})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("children %v, %v", got, err)
+	}
+	if d := got[0].data; d.Name != "srv" || d.Owner != "own" || !slices.Equal(d.Grants, acl) {
+		t.Errorf("folder: Name %q Owner %q Grants %v", d.Name, d.Owner, d.Grants)
 	}
 }

@@ -539,3 +539,13 @@ func TestDrawSampleTinyHeaderDoesNotPaintOutsideCanvas(t *testing.T) {
 		}
 	}
 }
+
+// A database's name shows in full on a panel up to half its width.
+func TestLabelledBarsShowLongNames(t *testing.T) {
+	name := "pgms_test_am123456"
+	v := fullSample()
+	v.DatabaseReads = BarPanel{Bars: []charts.Bar{{Label: name, Value: 5}}}
+	if !rowsContain(renderSample(v), name+" ") {
+		t.Errorf("the name is cut:\n%s", strings.Join(renderSample(v), "\n"))
+	}
+}

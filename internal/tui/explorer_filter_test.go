@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgmotest"
 	"github.com/radix29/pgms/internal/config"
@@ -378,5 +379,42 @@ func TestInsertBeforeRefresh(t *testing.T) {
 	}
 	if got := insertBeforeRefresh([]controls.MenuItem{refresh}, nil); len(got) != 1 {
 		t.Errorf("no extra changed the menu: %v", menuLabels(got))
+	}
+}
+
+// Renaming a database takes its folders' remembered filters to the new name;
+// dropping it forgets them, so a later database of that name opens unfiltered.
+func TestDatabaseRenameAndDropFollowTheFilters(t *testing.T) {
+	a := newTestApp()
+	sc, fake := opFake(t)
+	n := opNode(sc, NodeDatabase, "", "shop")
+	n.data.DBName = "shop"
+	f, other := nameFilter("cust"), nameFilter("ord")
+	a.rememberFilter(sc, nodeData{Type: NodeTables, DBName: "shop"}, f)
+	a.rememberFilter(sc, nodeData{Type: NodeTables, DBName: "app"}, other)
+	restored := func(dbName string) *nodeFilter {
+		k := []*explorerNode{{data: nodeData{Type: NodeTables, DBName: dbName}}}
+		a.restoreFilters(sc, k)
+		return k[0].data.Filter
+	}
+
+	a.renameObject(n)
+	typeInto(a.promptDialog(), "store")
+	a.promptDialog().HandleKey(tcell.NewEventKey(tcell.KeyEnter, "", tcell.ModNone))
+	if a.confirmDialog().Visible() {
+		answerConfirm(t, a, false)
+	}
+	waitWrites(t, a, fake, 1)
+	if restored("shop") != nil || restored("store") != f || restored("app") != other {
+		t.Errorf("after the rename: shop %v, store %v, app %v", restored("shop"), restored("store"), restored("app"))
+	}
+
+	n.data.Name, n.data.DBName = "store", "store"
+	a.deleteObject(n)
+	typeInto(a.confirmTypedDialog(), "store")
+	a.confirmTypedDialog().HandleKey(tcell.NewEventKey(tcell.KeyEnter, "", tcell.ModNone))
+	waitWrites(t, a, fake, 2)
+	if restored("store") != nil || restored("app") != other {
+		t.Errorf("after the drop: store %v, app %v", restored("store"), restored("app"))
 	}
 }

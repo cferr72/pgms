@@ -256,23 +256,23 @@ func loadForeignServersChildren(l loaderCtx, node *explorerNode) ([]*explorerNod
 		},
 		func(s *pgmo.ForeignServer) *explorerNode {
 			n := l.node(memberLabel(s.Name, s.Extension), NodeForeignServer, "", s.Name, dbName)
-			n.data.Extension = s.Extension
+			n.data.Extension, n.data.Grants = s.Extension, s.Privileges
 			owned(n, s.Owner, s.IsSystem).detail = foreignServerDetail(s)
 			return n
 		})
 }
 
 // loadForeignServerChildren is a server's User Mappings folder, carrying
-// the server's name and owner: the owner may drop any of its mappings.
+// the server's name, owner and grants: what a mapping's drop is gated on.
 func loadForeignServerChildren(l loaderCtx, node *explorerNode) ([]*explorerNode, error) {
 	f := l.folder(NodeUserMappings, node.data.DBName)
-	f.data.Name, f.data.Owner = node.data.Name, node.data.Owner
+	f.data.Name, f.data.Owner, f.data.Grants = node.data.Name, node.data.Owner, node.data.Grants
 	return []*explorerNode{f}, nil
 }
 
 // loadUserMappingsChildren lists the folder's server's user mappings,
 // PUBLIC's first, each labelled with its role. A mapping's drop is gated on
-// its server's owner.
+// its server's owner and grants (gate.UserMappingDropRights).
 func loadUserMappingsChildren(l loaderCtx, node *explorerNode) ([]*explorerNode, error) {
 	dbName, server := node.data.DBName, node.data.Name
 	return listChildren(
@@ -281,7 +281,7 @@ func loadUserMappingsChildren(l loaderCtx, node *explorerNode) ([]*explorerNode,
 		},
 		func(m *pgmo.UserMapping) *explorerNode {
 			n := l.node(userMappingRole(m.User), NodeUserMapping, "", m.User, dbName)
-			n.data.Table = m.Server
+			n.data.Table, n.data.Grants = m.Server, node.data.Grants
 			owned(n, node.data.Owner, false).detail = userMappingDetail(m)
 			return n
 		})

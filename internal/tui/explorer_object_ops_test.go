@@ -251,6 +251,19 @@ func TestObjectOpsGated(t *testing.T) {
 	stat := nodeData{Type: NodeStatistic, Schema: "app", Name: "st", Table: "t", Relation: NodeTable, Owner: "other", RelationOwner: "app"}
 	check("statistics on an owned table", stat, "Delete...", true, "")
 	check("statistics on an owned table", stat, "Rename...", false, "needs ownership")
+	usage := func(role string) []pgmo.PrivilegeGrant {
+		return []pgmo.PrivilegeGrant{{Grantee: role, Privilege: pgmo.PrivilegeUsage}}
+	}
+	mapping := nodeData{Type: NodeUserMapping, Name: "app", Table: "srv", Owner: "other"}
+	check("own mapping, no USAGE", mapping, "Delete...", false, "needs ownership")
+	mapping.Grants = usage("")
+	check("own mapping, USAGE", mapping, "Delete...", true, "")
+	mapping.Name = "grp"
+	check("a held role's mapping, USAGE", mapping, "Delete...", false, "needs ownership")
+	mapping.Name = ""
+	check("PUBLIC's mapping, USAGE", mapping, "Delete...", false, "needs ownership")
+	mapping.Owner, mapping.Grants = "grp", nil
+	check("PUBLIC's mapping, owned server", mapping, "Delete...", true, "")
 	// probedConn holds CREATEROLE, not CREATEDB.
 	db := nodeData{Type: NodeDatabase, Name: "app2", DBName: "app2", Owner: "app"}
 	check("owned database", db, "Delete...", true, "")

@@ -11,3 +11,9 @@
 - show me the top 5 know bugs,issues etc if thre are any in pgms pgmo tuikit projects. show only issues that can be fixed. create a plan file in docs/ to fix them. list the items in implementation order and add prefix W
 
 run in a loop and search for know issues/bugs in pgms and pgmo and when you find one, fix it commit it and add the progres to docs/fix_progress.md then go again. dont stop until there are no more issues issues. if you need to take desisions document them in fix_progress. if you cannot take the decision document it there and move to next issue
+
+
+update open-threads and decisions, delete what it is done and the history. keep only what is actual.
+update the fix lists at the bottom of open threads if something was already fixed.
+check decision.md for redundant or opossing decisions. let me chose how to solve.
+

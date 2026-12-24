@@ -444,13 +444,13 @@ func (c *Client) Restore(ctx context.Context, co pgmo.ConnectionOptions, server 
 		return nil, errors.New("parallel jobs need the custom or directory format; this is a tar archive")
 	}
 	co.Database = dbName
-	cmd, cleanup, err := c.command(ctx, co, args)
+	cmd, files, err := c.command(ctx, co, args)
 	if err != nil {
 		return nil, err
 	}
-	defer cleanup()
+	defer files.remove()
 	res := &RestoreResult{}
-	msgs, err := c.runVerbose(cmd, o.Progress, &res.Warnings)
+	msgs, err := c.runVerbose(cmd, files, o.Progress, &res.Warnings)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

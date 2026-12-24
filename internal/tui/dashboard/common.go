@@ -123,10 +123,19 @@ func barPanel(title string, p BarPanel) charts.Panel {
 	}
 }
 
-// labelledBarPanel is a titled horizontal-bar panel whose rows name their bars.
+// labelledBarPanel is a titled horizontal-bar panel whose rows name their bars:
+// up to half the panel goes to the names, over a BarChart's own third, since a
+// name cut short does not say which database or wait event it is.
 func labelledBarPanel(title string, p BarPanel) charts.Panel {
 	return charts.Panel{
-		Title:   title,
-		Content: charts.BarChart{Bars: p.Bars, Scale: p.Scale, ShowValues: true}.Draw,
+		Title: title,
+		Content: func(s tcell.Screen, r core.Rect) {
+			widest := 0
+			for _, b := range p.Bars {
+				widest = max(widest, core.DisplayWidth(b.Label))
+			}
+			charts.BarChart{Bars: p.Bars, Scale: p.Scale, ShowValues: true,
+				LabelWidth: max(min(widest+1, r.W/2), 1)}.Draw(s, r)
+		},
 	}
 }

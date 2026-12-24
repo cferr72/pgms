@@ -288,6 +288,9 @@ func (oe *ObjectExplorer) RefreshSelected() {
 	oe.Reload(n)
 }
 
+// roleFolders are the folders listing roles.
+var roleFolders = []NodeType{NodeRoles, NodeLoginRoles, NodeGroupRoles, NodeSystemRoles}
+
 // Reload re-reads n's children if expanded, and n's Details. It is the one
 // body behind every Refresh, so what a Refresh releases or re-reads is done
 // once, here.
@@ -303,7 +306,8 @@ func (oe *ObjectExplorer) RefreshSelected() {
 // the selection's re-primed): gossms forgets one database's
 // (ForgetDatabaseCapabilities), but here one read answers for all. A database
 // created since the last read is known only after this. The cluster-scope set
-// is re-probed on the server node alone, off the UI goroutine.
+// is re-probed on the server node and the role folders, which a role created,
+// renamed or dropped here reloads, off the UI goroutine.
 func (oe *ObjectExplorer) Reload(n *explorerNode) {
 	if n != nil && n.data.Type == NodeSchemaGroup {
 		// A schema group is a regrouping of its folder's children with no
@@ -321,7 +325,7 @@ func (oe *ObjectExplorer) Reload(n *explorerNode) {
 				oe.app.primeDatabasePrivileges(sel)
 			}
 		}
-		if n.data.Type == NodeServer && sc.Server != nil {
+		if (n.data.Type == NodeServer || slices.Contains(roleFolders, n.data.Type)) && sc.Server != nil {
 			oe.app.safego("re-reading server capabilities", func() { sc.ProbeCapabilities(sc.Server.Context()) })
 		}
 	}

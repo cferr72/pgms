@@ -284,14 +284,18 @@ func (c *Client) SchemaOnly(ctx context.Context, co pgmo.ConnectionOptions, serv
 		return "", err
 	}
 	co.Database = dbName
-	cmd, cleanup, err := c.command(ctx, co, schemaOnlyArgs(o))
+	cmd, files, err := c.command(ctx, co, schemaOnlyArgs(o))
 	if err != nil {
 		return "", err
 	}
-	defer cleanup()
+	defer files.remove()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	err = files.start(cmd)
+	if err == nil {
+		err = cmd.Wait()
+	}
+	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
@@ -336,30 +340,30 @@ func schemaOnlyArgs(o SchemaOptions) []string {
 //   - --no-password follows the connection: a password libpq finds nowhere
 //     fails the run rather than being asked for on the terminal.
 //
-// The caller runs cleanup, which removes the password file, once the tool
-// has exited: pg_dump -j and pg_dumpall open connections all along the run.
-func (c *Client) command(ctx context.Context, co pgmo.ConnectionOptions, args []string) (*exec.Cmd, func(), error) {
+// The caller starts the tool with files.start and removes them once it has
+// exited: pg_dump -j and pg_dumpall open connections all along the run.
+func (c *Client) command(ctx context.Context, co pgmo.ConnectionOptions, args []string) (*exec.Cmd, runFiles, error) {
 	conn, password, err := c.connection(co)
 	if err != nil {
 		return nil, nil, err
 	}
 	env := messagesInC(os.Environ())
-	cleanup := func() {}
+	var files runFiles
 	if password != "" {
 		path, err := writePassFile(password)
 		if err != nil {
 			return nil, nil, err
 		}
-		cleanup = func() { os.Remove(path) }
+		files = append(files, path)
 		conn += " passfile=" + quoteValue(path)
 		env = withoutEnv(env, "PGPASSWORD")
 		service, err := writeServiceFile(co)
 		if err != nil {
-			cleanup()
+			files.remove()
 			return nil, nil, err
 		}
 		if service != "" {
-			cleanup = func() { os.Remove(path); os.Remove(service) }
+			files = append(files, service)
 			env = append(withoutEnv(env, "PGSERVICEFILE"), "PGSERVICEFILE="+service)
 		}
 	}
@@ -376,7 +380,7 @@ func (c *Client) command(ctx context.Context, co pgmo.ConnectionOptions, args []
 	// workers of a -j run holding stderr open).
 	cmd.Cancel = func() error { return interrupt(cmd.Process) }
 	cmd.WaitDelay = 5 * time.Second
-	return cmd, cleanup, nil
+	return cmd, files, nil
 }
 
 // messagesInC is env with the tools' messages untranslated: pgMS reads them
@@ -452,21 +456,22 @@ func withoutEnv(env []string, names ...string) []string {
 // 0600, in the user's temporary directory), and returns its path; the
 // caller removes it.
 func writePassFile(password string) (string, error) {
-	path, err := writeTemp("pgms-*.pgpass", passFileLine(password))
+	path, err := writeTemp(passFilePattern, passFileLine(password))
 	if err != nil {
 		return "", fmt.Errorf("password file: %w", err)
 	}
 	return path, nil
 }
 
-// writeTemp writes text to a new file only its owner reads, named by
-// pattern (os.CreateTemp), and returns its path.
+// writeTemp writes text, and the line naming pgMS's process (SweepRunFiles),
+// to a new file only its owner reads, named by pattern (os.CreateTemp), and
+// returns its path.
 func writeTemp(pattern, text string) (string, error) {
 	f, err := os.CreateTemp("", pattern)
 	if err != nil {
 		return "", err
 	}
-	_, werr := f.WriteString(text)
+	_, werr := f.WriteString(text + ownerLine(os.Getpid()))
 	cerr := f.Close()
 	if err := errors.Join(werr, cerr); err != nil {
 		os.Remove(f.Name())
@@ -505,7 +510,7 @@ func writeServiceFile(co pgmo.ConnectionOptions) (string, error) {
 	if !found {
 		return "", nil
 	}
-	path, err := writeTemp("pgms-*.pg_service.conf", entry)
+	path, err := writeTemp(serviceFilePattern, entry)
 	if err != nil {
 		return "", fmt.Errorf("service file: %w", err)
 	}

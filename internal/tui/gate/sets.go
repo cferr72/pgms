@@ -91,6 +91,17 @@ func DropRights() []Right { return []Right{Ownership} }
 // alone (DropRights).
 func StatisticsDropRights() []Right { return []Right{Ownership, RelationOwnership} }
 
+// UserMappingDropRights are the groups DROP USER MAPPING needs, both passing
+// (AllowsAll): the foreign server's owner drops any mapping of it, and a role
+// its own (Target.Role) with USAGE on the server (Target.Grants) — not one it
+// only holds through membership, nor PUBLIC's.
+func UserMappingDropRights() [][]Right {
+	return [][]Right{
+		{Ownership, Self},
+		{Ownership, PrivilegeOn(pgmo.PrivilegeUsage, "the foreign server")},
+	}
+}
+
 // SchemaRenameRights are the groups ALTER SCHEMA … RENAME TO needs, both
 // passing (AllowsAll): the schema's ownership and CREATE on its database.
 // DROP SCHEMA needs the ownership alone.

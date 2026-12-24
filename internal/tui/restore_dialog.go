@@ -139,6 +139,7 @@ func (d *RestoreDialog) setMode(mode int) {
 		group = widgets.NewButtonGroup([]widgets.ButtonAction{
 			{ID: "analyze", Label: "Analyze", Run: d.analyze},
 			{ID: "validate", Label: "Validate", Run: d.validate},
+			{ID: "copy", Label: "Copy", Run: func() { copyValidated(d.app, d.validate, &d.status, &d.statusErr) }},
 			{ID: "restore", Label: "Start Restore", Run: d.startRestore},
 			{ID: "cancel", Label: "Cancel", Run: d.Hide},
 		})

@@ -21,7 +21,7 @@ PostgreSQL's rules:
   copy.
 - **Gate on Object Explorer's connection**, never a panel's own dial: its
   probe is the one `ServerConn.Capabilities` caches (Connect and a
-  server-node Refresh). `DatabasePrivileges` is dropped by a Refresh of the
+  Refresh of the server node or a role folder). `DatabasePrivileges` is dropped by a Refresh of the
   server, a databases folder or a database: one read answers for all (W43).
 - **A page is gated inside its load**, not before it as goSSMS's
   `requires`: ownership needs the owner the load reads. A gated page keeps
@@ -58,6 +58,8 @@ PostgreSQL's rules:
     its relation's owner's. SET SCHEMA also needs CREATE on the new schema
     (the server's to refuse). **DROP STATISTICS** is the statistics object's
     owner's *or* its table's; its rename and move its own owner's alone.
+    **DROP USER MAPPING** is the foreign server's owner's, or the mapped
+    role's own with USAGE on the server — not a member's of the mapped role.
     **ALTER SCHEMA … RENAME TO** also needs CREATE on the database ("permission
     denied for database"), read from `DatabasePrivileges` (unknown: offered);
     DROP SCHEMA does not. **ALTER DATABASE … RENAME TO** needs ownership and
@@ -111,7 +113,9 @@ PostgreSQL's rules:
 - **Names match exactly.** Two names differing only by case are two
   objects; never `EqualFold`/`ToLower`/`lower()`/`ILIKE` to find an object
   by name. A name the user typed goes through `pgsql.FoldIdent` first
-  (`Orders` → `orders`, `"Orders"` → `Orders`, ASCII only); a name read from
+  (`Orders` → `orders`, `"Orders"` → `Orders`, ASCII only), except a command
+  line's database and role arguments, which are exact (`docs/decisions.md`
+  § Names match exactly); a name read from
   the catalog or a tree node is used as is (pgmo `ARCHITECTURE.md` § Name
   matching).
 - **Filters are pushed into the query**, as goSSMS's Object Explorer filters:

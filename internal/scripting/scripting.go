@@ -506,7 +506,7 @@ type DatabaseObjectsResult struct {
 	Text string
 	// Objects counts the objects scripted: not the entries that restate a
 	// part of another (a base type's shell, a view's dummy, a sequence's
-	// OWNED BY, a detached default, the database-wide default privileges), nor those
+	// OWNED BY, a detached default, the default privileges), nor those
 	// that could only be a comment, which Notes lists.
 	Objects int
 	Notes   []string

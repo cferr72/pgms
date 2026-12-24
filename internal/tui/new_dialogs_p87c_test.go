@@ -2,10 +2,12 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgmotest"
 	dbconn "github.com/radix29/pgms/internal/db"
@@ -737,5 +739,42 @@ func TestNewOnRelationMenuGated(t *testing.T) {
 		if enabled != (tc.note == "") || !enabled && note != tc.note {
 			t.Errorf("%s owned by %s: enabled %v, note %q; want %q", nodeTypeName(tc.typ), tc.owner, enabled, note, tc.note)
 		}
+	}
+}
+
+// A concurrent build that failed says an invalid index may be left, and
+// re-reads the folder; a refused statement, or an ordinary build, does not.
+func TestNewIndexFailedConcurrentBuild(t *testing.T) {
+	for _, c := range []struct {
+		name, code   string
+		concurrently bool
+		left         bool
+	}{
+		{"duplicate key", "23505", true, true},
+		{"expression fails", "22012", true, true},
+		{"not concurrent", "23505", false, false},
+		{"no such column", "42703", true, false},
+		{"bad parameter", "22023", true, false},
+		{"unsupported", "0A000", true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := newIndex(t, unprobed(t), NodeTable)
+			addItem(t, d.forms[1], "Column or (expression)", "a")
+			if c.concurrently {
+				check(t, d.forms[0], "Concurrently")
+			}
+			if _, err := scriptNew(t, &d.newObjectDialog); err != nil { // fills the request, as OK's preflight
+				t.Fatal(err)
+			}
+			refreshed := 0
+			d.refresh = func(*dbconn.ServerConn) { refreshed++ }
+			d.createFailed(t.Context(), fmt.Errorf("create index: %w", &pgconn.PgError{Code: c.code, Message: "refused"}), applyProgress{})
+			if msg := d.Message(); strings.Contains(msg, "invalid index may be left") != c.left || !strings.Contains(msg, "refused") {
+				t.Errorf("message %q", msg)
+			}
+			if (refreshed == 1) != c.left {
+				t.Errorf("the folder was re-read %d times", refreshed)
+			}
+		})
 	}
 }

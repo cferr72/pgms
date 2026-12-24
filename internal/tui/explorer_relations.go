@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/radix29/pgmo"
 )
@@ -222,10 +223,25 @@ func constraintLabel(c *pgmo.Constraint) string {
 var loadIndexesChildren = partsLoader(indexesReader.Indexes,
 	func(l loaderCtx, folder *explorerNode, ix *pgmo.Index) *explorerNode {
 		n := l.partNode(folder, indexLabel(ix), NodeIndex, folder.data.Schema, ix.Name)
-		n.data.Disabled = !ix.Valid
+		n.data.Disabled, n.data.NoCluster = !ix.Valid, clusterRefusal(ix)
 		n.detail = indexDetail(ix)
 		return n
 	})
+
+// clusterRefusal is why the server refuses to CLUSTER on ix, "" when it does
+// not. Of its own access methods only btree and gist cluster; an extension's
+// is offered, for the server to answer.
+func clusterRefusal(ix *pgmo.Index) string {
+	switch {
+	case slices.Contains([]string{"hash", "gin", "spgist", "brin"}, ix.Method):
+		return "a " + ix.Method + " index has no order"
+	case ix.Predicate != "":
+		return "a partial index"
+	case !ix.Valid:
+		return "an invalid index"
+	}
+	return ""
+}
 
 // indexLabel is "name (method[, Unique][, Invalid])".
 func indexLabel(ix *pgmo.Index) string {

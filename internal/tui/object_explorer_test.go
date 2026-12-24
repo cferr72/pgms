@@ -374,3 +374,32 @@ func TestRefreshRereadsDatabasePrivileges(t *testing.T) {
 		})
 	}
 }
+
+// Reloading a role folder, as a role's CREATE, RENAME and DROP here do, asks
+// the server again what the connected role holds: a role it did not know is
+// otherwise offered.
+func TestReloadingRolesReprobesCapabilities(t *testing.T) {
+	for typ, want := range map[NodeType]int32{NodeLoginRoles: 1, NodeRoles: 1, NodeTablespaces: 0} {
+		f := pgmotest.New(t)
+		var probes atomic.Int32
+		f.On("pg_has_role", func(pgmotest.Query) pgmotest.Result {
+			probes.Add(1)
+			return pgmotest.Fail(errors.New("not under test"))(pgmotest.Query{})
+		})
+		a := newTestApp()
+		sc := &db.ServerConn{Server: f.Server()}
+		a.explorer.AddRoot(sc)
+		root := a.explorer.tree.Roots()[0]
+		a.explorer.tree.Load = func(*explorerNode) {}
+		n := &explorerNode{label: "n", data: nodeData{Type: typ}}
+		a.explorer.SetChildren(root, []*explorerNode{n})
+		a.explorer.Reload(n)
+		settleDetails(a)
+		for end := time.Now().Add(2 * time.Second); probes.Load() < want && time.Now().Before(end); {
+			time.Sleep(time.Millisecond)
+		}
+		if got := probes.Load(); got != want {
+			t.Errorf("%s: %d probes, want %d", nodeTypeName(typ), got, want)
+		}
+	}
+}

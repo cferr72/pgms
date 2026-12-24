@@ -421,13 +421,13 @@ func (c *Client) runStaged(ctx context.Context, co pgmo.ConnectionOptions, path 
 	if err != nil {
 		return nil, err
 	}
-	cmd, cleanup, err := c.command(ctx, co, a)
+	cmd, files, err := c.command(ctx, co, a)
 	if err != nil {
 		return nil, err
 	}
-	defer cleanup()
+	defer files.remove()
 	res := &DumpResult{}
-	msgs, err := c.runVerbose(cmd, progress, &res.Warnings)
+	msgs, err := c.runVerbose(cmd, files, progress, &res.Warnings)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -464,16 +464,16 @@ func destPath(path string, exists bool) (string, error) {
 	return filepath.EvalSymlinks(path)
 }
 
-// runVerbose runs cmd, c's tool, reading its stderr with readVerbose; the
+// runVerbose runs cmd, c's tool, on files, reading its stderr with readVerbose; the
 // error is Start's or Wait's. If stderr cannot be read to its end the pipe is
 // closed, so the tool never blocks writing to it, and the messages say so
 // (toolMessages.readErr) — a warning as well, for a run that succeeds.
-func (c *Client) runVerbose(cmd *exec.Cmd, progress func(string), warnings *[]string) (*toolMessages, error) {
+func (c *Client) runVerbose(cmd *exec.Cmd, files runFiles, progress func(string), warnings *[]string) (*toolMessages, error) {
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return &toolMessages{}, err
 	}
-	if err := cmd.Start(); err != nil {
+	if err := files.start(cmd); err != nil {
 		return &toolMessages{}, err
 	}
 	msgs := readVerbose(stderr, c.name(), progress, warnings)

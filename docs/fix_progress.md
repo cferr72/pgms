@@ -1,55 +1,95 @@
 # Fix progress
 
-Log of the bug-fixing loop over pgms and pgmo started 2026-12-24 on branch
-`fix/open_threads` of both repositories. One entry per issue, with any
-decision taken; what could not be decided is under § Needs the author.
+Log of the bug-fixing loop over pgms and pgmo restarted 2026-12-24 on branch
+`fix/open-threads` (pgms) and `fix/open_threads` (pgmo). The previous loop's
+log is in git history. One entry per issue, with any decision taken; what could
+not be decided is under § Needs the author.
 
 ## Fixed
 
-1. **pgms tests failed after changes in the siblings** (pgms). `internal/cli`:
-   the security grant fake answered 40 columns where pgmo's column read now
-   takes 46 (the identity sequence's ACL and comment), and
-   `TestSecurityGrantDryRun` panicked on it. `sqledit`: tuikit `72d4129` gave
-   the Default palette a green `EditorSystemObject`, which the test still
-   expected to be plain text. *Decision:* the tuikit colour is deliberate
-   ("as SSMS pairs them"), so the test follows it; plain text stays tested with
-   a palette that leaves the role unset.
-2. **pgmo's per-database pool test was called flaky in three threads** (pgmo,
-   docs only). Already fixed by `c948c99` (each open of a fake has its own
-   handle): 30 of 100 runs fail on the commit before it, 0 of 450 now. The
-   threads are closed.
-3. **Server Log: a stale press on "Follow: On" restarted Follow** after it had
-   stopped itself (pgms). The cell now carries its state (`ToolCell.LiveID`),
-   so a press on the old state does nothing.
-4. **Server Log: Follow grew the grid without bound** (pgms). *Decision:* it
-   keeps the newest 100,000 entries, or as many as the last read brought when
-   that is more; the status line says how many were dropped.
-5. **A password in a service file entry beat the one typed** for pg_dump,
-   pg_restore and pg_dumpall (pgms). *Decision:* the run reads a private copy
-   of the entry without the password, rather than having its keywords expanded
-   on the command line, which would show them in a process list. Live-tested on
-   pg15 and pg18; the unfixed code fails the same test.
-6. **The Connect dialog showed no fields on an 80x12 terminal** (pgms). Custom
-   Properties kept its full height there; it now gives rows to the tab, as
-   gossms `3fc8ac5` (on its unmerged `fix/open_threads`). The Entra note in the
-   same place is cut with it. A service list longer than the room beside its
-   field scrolls. Driven at 80x12.
-7. **F1 help was wrong about Ctrl+Up/Down in a query window** (pgms): it gave
-   the directions the wrong way round, and did not say that the keys move the
-   bar only while the results have the focus.
-8. **Signals on an autovacuum worker were withheld from holders of
-   pg_signal_autovacuum_worker** (18; pgmo and pgms). pgmo now probes the role
-   and the gate offers Cancel Query and Terminate Session on workers, not on
-   the launcher. The rule was confirmed on pg18 with throwaway roles against a
-   running worker. The command line's `monitor kill` still signals client
-   sessions only, by design.
-9. **The scripter lost what an inherited column has of its own** (pgmo): an
-   inheritance child's identity and generation expression (17+), a partition's
-   identity (15 and 16), and foreign column options of either (postgres_fdw's
-   `column_name`, so the scripted table read the wrong remote column). All are
-   restated now. Checked against pg_dump on pg15-pg18; where a parent's default
-   was dropped for an identity, pg_dump's own script fails to restore and
-   pgmo's does. Left documented: a partition's replica identity or CLUSTER ON
-   over an index its parent created, whose name the server chooses anew.
+1. **A role could not delete its own user mapping** (pgms): Delete was gated on
+   the foreign server's owner alone. It is now also offered to the mapped role
+   itself with USAGE on the server, the rule confirmed on pg15 and pg18 with
+   throwaway roles (not to a member of the mapped role, nor for PUBLIC's).
+2. **A renamed database's folder filters were lost** (pgms), and a dropped
+   one's came back on a new database of the same name. Rename moves them, Delete
+   forgets them.
+3. **A killed pgMS left a run's password file in the temporary directory for
+   good** (pgms). *Decision:* no age makes a sweep safe (pg_dump -j rereads the
+   file), so each file now names the processes that need it, pgMS and the tool,
+   and the next pgMS to start removes those whose processes have all ended.
+   Tested on Linux and Windows, live on pg15 and pg18.
+4. **Cluster on This Index was offered where the server refuses it** (pgms): on
+   a hash, GIN, SP-GiST, BRIN, partial or invalid index it is now greyed with the
+   reason (checked on pg15 and pg18). *Decision:* an extension's access method
+   stays offered, since pgMS cannot tell.
+5. **A scripted typed table lost its type, and a table or materialized view its
+   access method** (pgmo): `CREATE TABLE … OF type` came back as a plain table,
+   and `USING` was dropped without a note. Both are read now
+   (`Table.OfType`, `AccessMethod`) and restated, a partition's access method
+   where it is not its parent's (17+). Checked against pg_dump on pg15-pg18.
+   *Decision:* the default, heap, is left unsaid, as the default tablespace is.
+   A typed table's identity column is written as an ALTER, its CREATE being
+   refused one.
+6. **A database's script left out its privileges** (pgmo): one closed to PUBLIC
+   (`REVOKE CONNECT … FROM PUBLIC`) was recreated open to every role. The ACL,
+   already read for Database Properties, is restated now. Replayed on pg15 and
+   pg18.
+7. **A wider pg_dump comparison found seven faults in the whole-database script**
+   (pgmo), all fixed and compared on pg15-pg18 with no difference left
+   (`TestLiveScriptFidelityMore`): a false dependency-loop warning on every
+   partitioned table with a key; a key's fillfactor and index tablespace lost;
+   invalid SQL for a hypothetical-set aggregate over `VARIADIC "any"`; an
+   `ALTER DEFAULT PRIVILEGES … REVOKE` lost, leaving new functions open to
+   PUBLIC; a schema's default privileges set before its objects, which then
+   gained them; a foreign table's extended statistics and a foreign partition's
+   trigger state lost. *Decision:* an invalid index left by a failed `CREATE
+   INDEX CONCURRENTLY` is a note in the script, not an index: pg_dump leaves it
+   out too.
+8. **A password only SASLprep prepares as the server does could not log in**
+   (pgmo): one with full-width letters, ligatures or the like worked in psql and
+   not in pgMS. `Connect` now tries a refused one again as the server prepares
+   it. *Decision:* the typed form is still tried first, since md5 and LDAP
+   servers compare it as typed. Live on pg15 and pg18.
+9. **A range type with a CANONICAL function did not replay** (pgmo; its shell is
+   scripted first now, live on pg15 and pg18), and **an exclusion constraint's
+   index lost its tablespace** (unit-tested: the lab has no extra tablespace).
+10. **Small ones** (pgms, unit-tested): a money column sorts by amount, not as
+    text; the search_path prompt takes `''` or `""` for none; a role created,
+    renamed or dropped here is known to the permission gate at once, not after a
+    server Refresh.
+11. **Validate's command line could not be read whole or copied** (pgms): Back
+    Up Database, Back Up Globals and Restore have a Copy button beside it.
+    Driven in the built program. **Activity Monitor's Sample cut database and
+    wait event names** at a third of their panel; they get up to half now.
+12. **Every node under a LIMIT was reported as badly overestimated** (pgms, plan
+    viewer and `plan` command): it returned few rows because the Limit stopped
+    it. Such a node has no estimate verdict now, unless the Limit came up short
+    and so read its input to the end. Checked on pg15 and pg18.
+13. **A failed concurrent index build left an invalid index and New Index did not
+    say so** (pgms): a retry then failed with "already exists". The message now
+    says an invalid index may be left, and the Indexes folder is re-read. Which
+    errors leave one was probed on pg15 and pg18. *Decision:* "may", since the
+    server gives one failing WHERE clause the same code before the index exists.
 
 ## Needs the author
+
+Each is a known issue left as it is until you decide:
+
+- **New dialogs: a list's grid row lags behind its detail rows** until another
+  row is selected (OK and Script are right). The list editor is tuikit's, shared
+  with goSSMS, so the change has to be announced to you first.
+- **A mistyped exclude pattern in Back Up Database goes unreported**, and the
+  table is in the backup. pg_dump has no check for it. Either pgMS runs pg_dump a
+  second time per pattern as a test (slower), or matches patterns itself (may
+  differ from pg_dump).
+- **Backup history is kept per host name and port**, so one server reached by
+  name and by address has two histories. Keying by the server's system
+  identifier would join them, but also a standby or a file copy of it, and the
+  existing records need a migration.
+- **A partition loses an index inherited from its parent as its replica identity
+  or CLUSTER ON index** in a whole-database script, since the server names the
+  index anew. Writing every partition's index and attaching it, as pg_dump does,
+  keeps it at the cost of a much longer script.
+- **Operator classes and families are not scripted** (a note in the script says
+  so): a feature of some size rather than a fix.

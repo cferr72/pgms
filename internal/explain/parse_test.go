@@ -375,10 +375,37 @@ func TestEstimateRatio(t *testing.T) {
 	if r, ok := n[1].EstimateRatio(); !ok || r != 49 || n[1].EstimateFactor() != 49 {
 		t.Errorf("under: %v %v", r, ok)
 	}
-	// The ANALYZE's Sort under a Limit: 200 estimated, 10 read.
+	// The ANALYZE's Sort under a Limit: 200 estimated, 10 read, the Limit's
+	// doing and no overestimate.
 	sort := mustParseFile(t, "testdata/pg15_analyze_buffers.json").Statements[0].Nodes()[1]
-	if r, _ := sort.EstimateRatio(); r != 0.05 || sort.EstimateFactor() != 20 {
-		t.Errorf("over: %v", r)
+	if r, ok := sort.EstimateRatio(); ok || sort.EstimateFactor() != 1 {
+		t.Errorf("under a Limit: %v %v", r, ok)
+	}
+	for _, c := range []struct {
+		name          string
+		limit, actual int // rows the Limit planned and got
+		node          string
+		scanStartup   float64
+		factor        float64
+	}{
+		{"cut short", 10, 10, "Result", 0, 1},
+		{"the Limit came up short", 10, 2, "Result", 0, 500},
+		{"read to the end by a Sort", 10, 10, "Sort", 100, 100},
+	} {
+		plan := fmt.Sprintf(`[{"Plan": {"Node Type": "Limit", "Startup Cost": %v, "Total Cost": %v, "Plan Rows": %d, "Plan Width": 8,
+			"Actual Rows": %d, "Actual Loops": 1, "Plans": [
+			{"Node Type": %q, "Parent Relationship": "Outer", "Startup Cost": %v, "Total Cost": %v, "Plan Rows": 1000, "Plan Width": 8,
+			"Actual Rows": %d, "Actual Loops": 1, "Plans": [
+			{"Node Type": "Seq Scan", "Parent Relationship": "Outer", "Startup Cost": 0, "Total Cost": 100, "Plan Rows": 1000, "Plan Width": 8,
+			"Actual Rows": %d, "Actual Loops": 1}]}]}}]`,
+			c.scanStartup, c.scanStartup+1, c.limit, c.actual, c.node, c.scanStartup, c.scanStartup+100, c.actual, c.actual)
+		p, err := Parse([]byte(plan))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Statements[0].Nodes()[2].EstimateFactor(); got != c.factor {
+			t.Errorf("%s: the scan is %v× off, want %v", c.name, got, c.factor)
+		}
 	}
 }
 

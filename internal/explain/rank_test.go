@@ -99,7 +99,14 @@ func TestWarnings(t *testing.T) {
 	// preorder is the one.
 	has("pg15_nested_loop.json", func(n *Node) bool { return n.ID == 0 }, "Worst row estimate: 49× underestimated (150 rows planned, 7,350 per loop)")
 	has("pg18_analyze_buffers.json", func(n *Node) bool { return n.NodeType == "Hash Join" }, "Most time: 11.452 ms (38% of the plan's)")
-	has("pg18_analyze_buffers.json", func(n *Node) bool { return n.ID == 1 }, "Worst row estimate: 20× overestimated")
+	// Its Sort returned 10 of 200 rows because a Limit stopped it.
+	for _, n := range mustParseFile(t, "testdata/pg18_analyze_buffers.json").Statements[0].Nodes() {
+		for _, w := range n.Warnings {
+			if strings.HasPrefix(w, "Worst row estimate") {
+				t.Errorf("%s: %q", n.Label(), w)
+			}
+		}
+	}
 	// An estimated plan has no times and no actual rows: only a scan's
 	// estimate can warn.
 	for _, n := range mustParseFile(t, "testdata/pg18_estimated.json").Statements[0].Nodes() {
