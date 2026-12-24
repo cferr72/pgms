@@ -4,6 +4,7 @@ package query
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -87,6 +88,52 @@ func TestLiveActualPlan(t *testing.T) {
 		t.Errorf("failed block: %q, tx %v", texts(res), res.Tx)
 	}
 	s.Execute(ctx, "ROLLBACK")
+}
+
+// Rules make a statement's plans other than one: DO INSTEAD NOTHING leaves
+// none, DO ALSO adds some, a utility statement among them. The notes number
+// the plans as the document holds them, and say which statement has none.
+func TestLivePlanRules(t *testing.T) {
+	s := liveSession(t)
+	ctx := context.Background()
+	setup := "CREATE TEMP TABLE t (a int); CREATE TEMP TABLE log (a int);" +
+		"CREATE RULE del AS ON DELETE TO t DO INSTEAD NOTHING;" +
+		"CREATE RULE ins AS ON INSERT TO t DO ALSO INSERT INTO log VALUES (new.a);" +
+		"CREATE RULE upd AS ON UPDATE TO t DO ALSO NOTIFY pgms_test_rule"
+	if res := s.Execute(ctx, setup); res.HasErrors() {
+		t.Fatal(texts(res))
+	}
+	const none = " (DELETE) has no plan: a rule rewrites it to nothing (DO INSTEAD NOTHING)."
+	for _, mode := range []struct {
+		name, did string
+		run       func(string) *Result
+	}{
+		{"estimated", "planned, not executed.",
+			func(sql string) *Result { return s.ExplainEstimated(ctx, sql) }},
+		{"actual", "executed under EXPLAIN ANALYZE and rolled back.",
+			func(sql string) *Result { return s.Execute(ctx, sql, WithActualPlan()) }},
+	} {
+		res := mode.run("DELETE FROM t")
+		if res.HasErrors() || res.Tx != TxIdle || res.PlanJSON != nil || strings.Join(texts(res), "|") != "Statement 1"+none {
+			t.Errorf("%s, alone: %q, tx %v\n%s", mode.name, texts(res), res.Tx, res.PlanJSON)
+		}
+
+		res = mode.run("SELECT 1; DELETE FROM t; INSERT INTO t VALUES (1); UPDATE t SET a = 2; SELECT 2")
+		want := []string{
+			"Plan 1: SELECT " + mode.did,
+			"Statement 2" + none,
+			"Plans 2 to 3: INSERT, which rules rewrite to 2 statements, " + mode.did,
+			"Plans 4 to 5: UPDATE, which rules rewrite to 2 statements, " + mode.did,
+			"Plan 6: SELECT " + mode.did,
+		}
+		if got := texts(res); res.HasErrors() || !slices.Equal(got, want) {
+			t.Errorf("%s: messages %q", mode.name, got)
+		}
+		plans, err := pgmo.ParseExplainJSON(res.PlanJSON)
+		if err != nil || len(plans) != 6 || plans[5].QueryText != "SELECT 2" {
+			t.Errorf("%s: %d plans, %v\n%s", mode.name, len(plans), err, res.PlanJSON)
+		}
+	}
 }
 
 // The CREATEs EXPLAIN refuses, and REFRESH, for which it has no plan, are

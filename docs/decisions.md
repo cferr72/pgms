@@ -1495,7 +1495,9 @@ is PostgreSQL's:
   array, each entry led by its `"Query Text"` (auto_explain's key, which
   pgmo and the viewer already read), laid out as EXPLAIN lays out its own:
   the statement selector names each statement, and the JSON tab holds a
-  document the viewer reads back.
+  document the viewer reads back. Messages number the document's entries, not
+  the statements: a `DO ALSO` rule gives a statement several plans, a
+  `DO INSTEAD NOTHING` rule none, which its note says.
 - **An error's position is the statement's**: the EXPLAIN head's length is
   taken off, so the caret and Messages' go-to-line point into the editor.
 - **One keyword classifier** (`internal/query`: `Explainable`, `Writes`),

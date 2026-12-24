@@ -115,8 +115,10 @@ type run struct {
 	// number a Max fetch rows note names.
 	sets int
 
-	// plans are the statements explained so far (plan.go).
-	plans []planDoc
+	// plans are the statements explained so far (plan.go), and planCount
+	// the plans they hold: rules can give a statement none, or several.
+	plans     []planDoc
+	planCount int
 }
 
 // stmtOutcome is how runStatement left the script.
@@ -190,7 +192,7 @@ func (s *Session) execute(ctx context.Context, script string, sink RowSink, opts
 		res.Statements++
 		var out stmtOutcome
 		if explain {
-			out = s.explainStatement(r, st)
+			out = s.explainStatement(r, i+1, st)
 		} else {
 			out = s.runStatement(r, st)
 		}
