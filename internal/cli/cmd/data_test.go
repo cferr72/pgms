@@ -13,19 +13,19 @@ import (
 	"github.com/radix29/pgms/internal/query"
 )
 
-// probeSession answers Parse: an expression in refuse is refused with its
+// probeSession answers Parse: a statement naming one in refuse is refused with its
 // SQLSTATE, anything else accepted.
 type probeSession struct {
 	Session
-	refuse map[string]string // expression prefix → SQLSTATE
+	refuse map[string]string // expression → SQLSTATE
 	parsed []string
 }
 
 func (s *probeSession) Parse(_ context.Context, script string, _ ...query.Option) *query.Result {
 	s.parsed = append(s.parsed, script)
 	expr := strings.TrimPrefix(strings.SplitN(script, "\n", 2)[0], "SELECT ")
-	for prefix, code := range s.refuse {
-		if strings.HasPrefix(expr, prefix) {
+	for part, code := range s.refuse {
+		if strings.Contains(expr, part) {
 			return &query.Result{Messages: []query.Message{{IsError: true, Err: &pgconn.PgError{Code: code, Message: "no"}}}}
 		}
 	}
@@ -38,7 +38,8 @@ func TestProbeAggregates(t *testing.T) {
 		`min("Flag")`: undefinedFunction, `char_length("Flag")`: undefinedFunction, `octet_length("Flag")`: undefinedFunction,
 		"char_length(id)": undefinedFunction, "octet_length(id)": undefinedFunction,
 		"min(b)": undefinedFunction, "bool_and(b)": undefinedFunction, "char_length(b)": undefinedFunction,
-		"count(DISTINCT p)": undefinedFunction, "min(p)": undefinedFunction, "bool_and(p)": undefinedFunction,
+		// A point[]: min(p) prepares, and fails on two values.
+		"count(DISTINCT p)": undefinedFunction, "bool_and(p)": undefinedFunction,
 		"char_length(p)": undefinedFunction, "octet_length(p)": undefinedFunction,
 	}}
 	got, err := probeAggregates(context.Background(), sess, cols, "app.t")

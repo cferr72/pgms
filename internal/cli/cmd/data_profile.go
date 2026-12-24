@@ -78,10 +78,13 @@ type aggregateProbe struct {
 // aggregateProbes are the profile's questions, in order. PostgreSQL's
 // aggregates differ by type and version (min(bytea) and min(record) are
 // 18's; uuid has none; boolean's are bool_and/bool_or), and an extension's
-// type brings its own, so the server answers rather than a type list.
+// type brings its own, so the server answers rather than a type list. min and
+// max are asked with the sort they need: preparing min() over an array or a row
+// of a type that does not sort (point[]) succeeds, and running it over two
+// values fails.
 var aggregateProbes = []aggregateProbe{
 	{"count(DISTINCT %s)", false, func(a *profileAgg) { a.distinct = true }},
-	{"min(%[1]s), max(%[1]s)", false, func(a *profileAgg) { a.min, a.max = "min", "max" }},
+	{"count(DISTINCT %[1]s), min(%[1]s), max(%[1]s)", false, func(a *profileAgg) { a.min, a.max = "min", "max" }},
 	{"bool_and(%[1]s), bool_or(%[1]s)", true, func(a *profileAgg) { a.min, a.max = "bool_and", "bool_or" }},
 	{"char_length(%s)", false, func(a *profileAgg) { a.length = "char_length" }},
 	{"octet_length(%s)", true, func(a *profileAgg) { a.length = "octet_length" }},

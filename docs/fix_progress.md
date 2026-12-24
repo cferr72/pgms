@@ -93,6 +93,10 @@ not be decided is under § Needs the author.
     `money`, `regclass`, `tsquery` or `void` column had `"type": null`, which
     `docs/cli.md` keeps for a user's type. pgMS now has the names pgx lacks. Live
     on pg15 and pg18.
+17. **`data profile` failed for a whole table with an array or composite column
+    whose type does not sort** (pgms; `point[]`, a row holding json) once it held
+    two values: the server prepares `min()` over one and refuses to run it. Such
+    a column has no min and max now. Live on pg15 and pg18.
 
 ## Needs the author
 
