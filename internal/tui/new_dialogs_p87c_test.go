@@ -440,7 +440,7 @@ func TestNewProcedureStatement(t *testing.T) {
 	formRow[*propsheet.EditorRow](t, d.forms[5], "Comment").Edit("p")
 	wantScript(t, &d.newObjectDialog, `CREATE PROCEDURE app.p(INOUT n bigint, OUT o text) LANGUAGE sql SECURITY DEFINER SET work_mem = '64MB' AS $$SELECT 1$$;
 
-COMMENT ON PROCEDURE app.p(bigint, OUT text) IS 'p';
+COMMENT ON PROCEDURE app.p(INOUT bigint, OUT text) IS 'p';
 `)
 }
 

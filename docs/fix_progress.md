@@ -20,15 +20,25 @@ author.
    EXPLAIN does not say which side of a merge join ended first, nor (before 17)
    which subplan is an `EXISTS`, so either is left without a verdict rather than
    accused. Live on pg15-pg18.
-3. **A procedure with OUT arguments could not be altered beside an overload**
+3. **A procedure and its overload with an OUT argument could not be altered**
    (pgmo, pgms): Delete, Rename, owner, comment, GRANT and its script named it by
    its inputs, and the server, which also reads the list as every argument,
-   refused `p(integer, integer)` as "not unique". The OUT arguments are named now
-   (`RoutineIdentity.SignatureArguments` is new). Found with PostgreSQL's own
+   refused `p(integer, integer)` as "not unique". Every argument is written with
+   its mode now, as pg_dump does (`RoutineIdentity.SignatureArguments` is new). Found with PostgreSQL's own
    regression database, scripted whole and compared with pg_dump. Live on pg15
    and pg18.
 4. **A race in a test** (`TestWriteReloadsUsedBy`, pgms), its only fault: the
    program is sound.
+5. **A table's script lost or refused six things** (pgmo; PostgreSQL's regression
+   database again, compared with pg_dump on pg15-pg18): a partition's columns
+   came back in its parent's order, changing what `INSERT` without a column list
+   and `SELECT *` mean; the second of two keys on the same columns, which `CREATE
+   TABLE` drops without a word; on 15, an inheritance child repeating a generated
+   column could not be created; on 18, a child's own `NOT NULL` beside its primary
+   key could not either, a partition's `NOT NULL` lost its name, and one validated
+   where the parent's is not came back unvalidated. *Decision:* a partition is made
+   on its own and attached only where its order differs; elsewhere it stays the
+   shorter `PARTITION OF`.
 
 ## Needs the author
 

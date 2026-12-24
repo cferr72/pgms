@@ -85,13 +85,13 @@ func (g *grantFake) server(t *testing.T) *pgmotest.Fake {
 		text, boolean, i4, i8 := uint32(pgtype.TextOID), uint32(pgtype.BoolOID), uint32(pgtype.Int4OID), uint32(pgtype.Int8OID)
 		types := []uint32{i4, text, pgtype.OIDOID, text, boolean, text, text, text, text, text, text, text, i4, boolean, i4}
 		types = append(append(types, grantACLTypes...), pgtype.TextArrayOID, text,
-			text, text, pgtype.TextArrayOID, boolean, text, text, text, i8, i8, i8, i8, i8, boolean, text, boolean, text, boolean, text, text, text)
+			text, text, pgtype.TextArrayOID, boolean, text, text, text, i8, i8, i8, i8, i8, boolean, text, boolean, text, boolean, text, text, text, i4, text, boolean)
 		// The identity sequence's own ACL, whether it is the default, its comment.
 		r := pgmotest.Result{Types: append(append(types, grantACLTypes...), boolean, text)}
 		for i, c := range []string{"id", "Note"} {
 			row := []any{int32(i + 1), c, uint32(23), "integer", false, "", "", "", "", "", "", "p", int32(-1), true, int32(0)}
 			r.Rows = append(r.Rows, append(append(row, g.acl(c)...), []string{}, "",
-				"p", "", []string{}, false, "", "", "", int64(0), int64(0), int64(0), int64(0), int64(0), false, "", false, "", false, "", "", "",
+				"p", "", []string{}, false, "", "", "", int64(0), int64(0), int64(0), int64(0), int64(0), false, "", false, "", false, "", "", "", int32(0), "", false,
 				nil, nil, nil, nil, false, ""))
 		}
 		return r

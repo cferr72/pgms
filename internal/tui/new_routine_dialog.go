@@ -415,14 +415,11 @@ func (d *NewProcedureDialog) build(pf *nroutinePrefetch) {
 		return onPage(1, err)
 	}
 	ref := func() *pgmo.Procedure {
-		// The OUT arguments too: an overload may take their types as inputs.
+		// With their modes, as an overload may take an OUT argument's type as an
+		// input (pgmo's SignatureArguments).
 		var signature []string
 		for _, a := range req.Arguments {
-			if a.Mode == pgmo.ArgumentOut {
-				signature = append(signature, "OUT "+a.Type)
-			} else {
-				signature = append(signature, a.Type)
-			}
+			signature = append(signature, a.Mode.String()+" "+a.Type)
 		}
 		return sc.Server.DatabaseRef(dbName).ProcedureRef(req.Schema, req.Name, signature)
 	}
