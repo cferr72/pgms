@@ -196,6 +196,7 @@ func TestObjectGroupsCoverEveryKind(t *testing.T) {
 		pgmo.ScriptedSchema, pgmo.ScriptedExtension, pgmo.ScriptedLanguage, pgmo.ScriptedCollation,
 		pgmo.ScriptedShellType, pgmo.ScriptedType, pgmo.ScriptedDomain, pgmo.ScriptedFunction,
 		pgmo.ScriptedProcedure, pgmo.ScriptedAggregate, pgmo.ScriptedOperator, pgmo.ScriptedCast,
+		pgmo.ScriptedConversion, pgmo.ScriptedTransform, pgmo.ScriptedPublication,
 		pgmo.ScriptedAccessMethod, pgmo.ScriptedOperatorFamily, pgmo.ScriptedOperatorFamilyMembers, pgmo.ScriptedOperatorClass,
 		pgmo.ScriptedTextSearchParser, pgmo.ScriptedTextSearchTemplate, pgmo.ScriptedTextSearchDictionary,
 		pgmo.ScriptedTextSearchConfiguration, pgmo.ScriptedForeignDataWrapper, pgmo.ScriptedForeignServer,

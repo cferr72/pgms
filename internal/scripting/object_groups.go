@@ -38,6 +38,8 @@ var ObjectGroups = []ObjectGroup{
 	{"Operator Families", []pgmo.ScriptedKind{pgmo.ScriptedOperatorFamily, pgmo.ScriptedOperatorFamilyMembers}},
 	{"Operator Classes", []pgmo.ScriptedKind{pgmo.ScriptedOperatorClass}},
 	{"Casts", []pgmo.ScriptedKind{pgmo.ScriptedCast}},
+	{"Conversions", []pgmo.ScriptedKind{pgmo.ScriptedConversion}},
+	{"Transforms", []pgmo.ScriptedKind{pgmo.ScriptedTransform}},
 	{"Text Search", []pgmo.ScriptedKind{pgmo.ScriptedTextSearchParser, pgmo.ScriptedTextSearchTemplate,
 		pgmo.ScriptedTextSearchDictionary, pgmo.ScriptedTextSearchConfiguration}},
 	{"Foreign Data Wrappers", []pgmo.ScriptedKind{pgmo.ScriptedForeignDataWrapper}},
@@ -55,6 +57,7 @@ var ObjectGroups = []ObjectGroup{
 	{"Triggers", []pgmo.ScriptedKind{pgmo.ScriptedTrigger}},
 	{"Foreign Keys", []pgmo.ScriptedKind{pgmo.ScriptedForeignKey}},
 	{"Policies", []pgmo.ScriptedKind{pgmo.ScriptedPolicy}},
+	{"Publications", []pgmo.ScriptedKind{pgmo.ScriptedPublication}},
 	{"Event Triggers", []pgmo.ScriptedKind{pgmo.ScriptedEventTrigger}},
 }
 

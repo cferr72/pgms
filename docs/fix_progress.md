@@ -39,6 +39,14 @@ author.
    where the parent's is not came back unvalidated. *Decision:* a partition is made
    on its own and attached only where its order differs; elsewhere it stays the
    shorter `PARTITION OF`.
+6. **Conversions, transforms and publications were not scripted** (pgmo, pgms):
+   Generate Scripts and `pgms script db` left a comment for each, and for every
+   object needing one: on pg15 a single transform lost every SQL function using
+   its type, with the views and aggregates over them. All three are scripted now,
+   each a choice of its own in the kinds. *Decision:* a subscription stays a
+   comment: its connection string may hold a password, and a copy on the same
+   publisher slot would take the original's changes. Compared with pg_dump on
+   pg15-pg18.
 
 ## Needs the author
 
