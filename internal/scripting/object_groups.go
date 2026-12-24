@@ -20,8 +20,9 @@ type ObjectGroup struct {
 
 // ObjectGroups is every group, in pgmo's creation order. Every
 // pgmo.ScriptedKind is in exactly one group but the two that join others
-// (partOfTwo) and the default privileges, which follow the
-// Include privileges choice instead.
+// (partOfTwo), the default and system privileges, which follow the Include
+// privileges choice instead, and the notes for kinds pgmo does not script,
+// which only a script of everything holds.
 var ObjectGroups = []ObjectGroup{
 	{"Schemas", []pgmo.ScriptedKind{pgmo.ScriptedSchema}},
 	{"Extensions", []pgmo.ScriptedKind{pgmo.ScriptedExtension}},
@@ -67,7 +68,7 @@ func groupKinds(groups []string) ([]pgmo.ScriptedKind, error) {
 	if groups == nil {
 		return nil, nil
 	}
-	kinds := []pgmo.ScriptedKind{pgmo.ScriptedDefaultPrivileges}
+	kinds := []pgmo.ScriptedKind{pgmo.ScriptedDefaultPrivileges, pgmo.ScriptedSystemPrivileges}
 	for _, g := range groups {
 		i := slices.IndexFunc(ObjectGroups, func(o ObjectGroup) bool { return o.Label == g })
 		if i < 0 {

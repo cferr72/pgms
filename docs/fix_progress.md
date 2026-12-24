@@ -72,6 +72,24 @@ not be decided is under § Needs the author.
     errors leave one was probed on pg15 and pg18. *Decision:* "may", since the
     server gives one failing WHERE clause the same code before the index exists.
 
+### Loop restarted 2026-12-24 on `feat/catchup` (both repositories)
+
+14. **Four things a whole-database script lost without a word** (pgmo; found by a
+    third, harsher comparison with pg_dump, checked on pg15-pg18): `REVOKE USAGE
+    ON SCHEMA public FROM PUBLIC`; every GRANT and REVOKE run on a system object
+    or an extension's member (`pg_sleep` closed to PUBLIC came back open); `ALTER
+    … DEPENDS ON EXTENSION`; an identity sequence LOGGED on an unlogged table, or
+    the reverse. *Decisions:* a member's privileges are written with its CREATE
+    EXTENSION, so `Script Extension as` has them too; `information_schema`'s are
+    left out, as pg_dump does, since the server records no starting state to
+    compare with.
+15. **An object of a kind pgmo does not script was left out silently** (pgmo): a
+    conversion, transform, access method, operator class or family, publication
+    or subscription is now a "not scripted" note, counted in pgMS's result.
+    *Decisions:* an attached partition whose columns are in another order comes
+    back in its parent's, and an invalid partitioned index comes back valid; both
+    are recorded in pgmo's `OPEN-THREADS.md`, not changed.
+
 ## Needs the author
 
 Each is a known issue left as it is until you decide:
