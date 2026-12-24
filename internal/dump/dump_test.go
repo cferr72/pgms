@@ -251,6 +251,64 @@ func TestCommand(t *testing.T) {
 	}
 }
 
+// A password in the service's entry would beat the password file: a run with a
+// password of its own reads a copy of the entry without it, removed after. One
+// without reads the user's file.
+func TestCommandServicePassword(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "services.conf")
+	if err := os.WriteFile(file, []byte("[other]\npassword=o\n\n[svc]\r\nhost=h1\r\n# mine\r\npassword=stale\r\nuser=u\r\n[last]\nport=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PGSERVICEFILE", file)
+	c := &Client{Tool: PgDump, Path: "/fake/pg_dump"}
+	serviceFile := func(co pgmo.ConnectionOptions) (string, func()) {
+		t.Helper()
+		cmd, cleanup, err := c.command(context.Background(), co, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var paths []string
+		for _, kv := range cmd.Env {
+			if p, ok := strings.CutPrefix(kv, "PGSERVICEFILE="); ok {
+				paths = append(paths, p)
+			}
+		}
+		if len(paths) != 1 {
+			t.Fatalf("PGSERVICEFILE %q", paths)
+		}
+		return paths[0], cleanup
+	}
+
+	check := func(co pgmo.ConnectionOptions) {
+		t.Helper()
+		path, cleanup := serviceFile(co)
+		if b, err := os.ReadFile(path); err != nil || string(b) != "[svc]\nhost=h1\n# mine\nuser=u\n" {
+			t.Errorf("service file %s = %q, %v", path, b, err)
+		}
+		cleanup()
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("service file left behind: %v", err)
+		}
+	}
+	check(pgmo.ConnectionOptions{Service: "svc", Password: "typed"})
+	check(pgmo.ConnectionOptions{ConnString: "service=svc password=typed"})
+
+	for _, co := range []pgmo.ConnectionOptions{
+		{Service: "svc"},                     // the entry's password is the one to use
+		{Service: "last", Password: "typed"}, // none to leave out
+		{Service: "gone", Password: "typed"}, // libpq's to refuse
+		{Host: "h1", Password: "typed"},      // no service
+	} {
+		path, cleanup := serviceFile(co)
+		cleanup()
+		if path != file {
+			t.Errorf("%+v: service file %s, want the user's", co, path)
+		}
+	}
+	t.Setenv("PGSERVICE", "svc")
+	check(pgmo.ConnectionOptions{Password: "typed"})
+}
+
 func TestSchemaOnlyArgs(t *testing.T) {
 	if got := schemaOnlyArgs(SchemaOptions{NoPrivileges: true}); !slices.Equal(got,
 		[]string{"--schema-only", "--encoding=UTF8", "--no-privileges"}) {

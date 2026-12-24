@@ -540,6 +540,24 @@ func TestSignal(t *testing.T) {
 			t.Errorf("Signal on %+v (pg_signal_backend %v) = %v, want %v", tc.t, tc.f.Caps.InRole("pg_signal_backend"), got, tc.want)
 		}
 	}
+	// An autovacuum worker is also pg_signal_autovacuum_worker's, where the
+	// server defines it (18); the launcher is not.
+	worker, launcher := SignalTarget(&pgmo.Session{BackendType: "autovacuum worker"}), SignalTarget(&pgmo.Session{BackendType: "autovacuum launcher"})
+	av := Facts{Caps: caps(roles), Version: pgmo.PostgreSQL18}
+	av.Caps.PredefinedRoles[signalAutovacuum] = true
+	none := Facts{Caps: caps(roles), Version: pgmo.PostgreSQL18}
+	none.Caps.PredefinedRoles[signalAutovacuum] = false
+	none.Caps.PredefinedRoles["pg_signal_backend"] = true
+	if !RightsAllow(av, worker, SignalRights()...) || RightsAllow(av, launcher, SignalRights()...) ||
+		RightsAllow(av, Target{Role: "other"}, SignalRights()...) || RightsAllow(none, worker, SignalRights()...) {
+		t.Error("pg_signal_autovacuum_worker is not measured on autovacuum workers alone")
+	}
+	if got := none.note(worker, Signal); got != "needs membership in pg_signal_autovacuum_worker" {
+		t.Errorf("worker's note = %q", got)
+	}
+	if got := sig.note(worker, Signal); got != "needs SUPERUSER" {
+		t.Errorf("worker's note before 18 = %q", got)
+	}
 	if got := plain.note(Target{Role: "other"}, Signal); got != "needs pg_signal_backend" {
 		t.Errorf("note = %q", got)
 	}

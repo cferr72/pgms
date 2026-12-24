@@ -1,7 +1,7 @@
 // Package dump runs PostgreSQL's client tools — pg_dump, pg_restore and
 // pg_dumpall — for pgMS (D12): pgmo stays a pure SQL library, so what shells
-// out lives here. Headless: the standard library and pgmo's connection
-// options only.
+// out lives here. Headless: the standard library, pgmo's connection options
+// and config's service file path only.
 //
 // A tool is found in the configured directory, else on PATH, else in the
 // platform's usual install directories (Find), and its version read again
@@ -31,6 +31,8 @@ import (
 	"time"
 
 	"github.com/radix29/pgmo"
+
+	"github.com/radix29/pgms/internal/config"
 )
 
 // Tool is one of the client tools pgMS runs, named as its executable.
@@ -323,7 +325,9 @@ func schemaOnlyArgs(o SchemaOptions) []string {
 //     password file of the run's own (passFile), named by the connection's
 //     passfile keyword, which beats a PGPASSFILE or a passfile the user
 //     set; PGPASSWORD, which would beat the file, is left out of the
-//     environment;
+//     environment, and a password in the service's entry, which would too,
+//     is left out of a copy of the entry the run reads instead
+//     (writeServiceFile);
 //   - with none, libpq resolves it as pgMS's own connection did: the
 //     service file (service=), PGPASSWORD, then ~/.pgpass — the user's
 //     own, so the environment is passed on as it is;
@@ -349,6 +353,15 @@ func (c *Client) command(ctx context.Context, co pgmo.ConnectionOptions, args []
 		cleanup = func() { os.Remove(path) }
 		conn += " passfile=" + quoteValue(path)
 		env = withoutEnv(env, "PGPASSWORD")
+		service, err := writeServiceFile(co)
+		if err != nil {
+			cleanup()
+			return nil, nil, err
+		}
+		if service != "" {
+			cleanup = func() { os.Remove(path); os.Remove(service) }
+			env = append(withoutEnv(env, "PGSERVICEFILE"), "PGSERVICEFILE="+service)
+		}
 	}
 	// --no-password: a password libpq cannot find is an error, never a
 	// prompt — the tool would read it from the terminal pgMS is drawing on.
@@ -439,17 +452,90 @@ func withoutEnv(env []string, names ...string) []string {
 // 0600, in the user's temporary directory), and returns its path; the
 // caller removes it.
 func writePassFile(password string) (string, error) {
-	f, err := os.CreateTemp("", "pgms-*.pgpass")
+	path, err := writeTemp("pgms-*.pgpass", passFileLine(password))
 	if err != nil {
 		return "", fmt.Errorf("password file: %w", err)
 	}
-	_, werr := f.WriteString(passFileLine(password))
+	return path, nil
+}
+
+// writeTemp writes text to a new file only its owner reads, named by
+// pattern (os.CreateTemp), and returns its path.
+func writeTemp(pattern, text string) (string, error) {
+	f, err := os.CreateTemp("", pattern)
+	if err != nil {
+		return "", err
+	}
+	_, werr := f.WriteString(text)
 	cerr := f.Close()
 	if err := errors.Join(werr, cerr); err != nil {
 		os.Remove(f.Name())
-		return "", fmt.Errorf("password file: %w", err)
+		return "", err
 	}
 	return f.Name(), nil
+}
+
+// writeServiceFile is the service file for a run whose password pgMS has:
+// when the entry co names (or PGSERVICE does) holds a password, a copy of the
+// entry without it, whose path is returned and which the caller removes. libpq
+// takes the entry's password before any password file, where pgMS's own
+// connection took the one it was given. "" when the entry holds none, or
+// cannot be read: libpq then says what is wrong with it.
+func writeServiceFile(co pgmo.ConnectionOptions) (string, error) {
+	full, err := co.ConnectionString(false)
+	if err != nil {
+		return "", err
+	}
+	n, err := pgmo.ParseConnectionString(full)
+	if err != nil {
+		return "", err
+	}
+	name := n.Service
+	if name == "" {
+		name = os.Getenv("PGSERVICE")
+	}
+	if name == "" {
+		return "", nil
+	}
+	b, err := os.ReadFile(config.ServiceFile())
+	if err != nil {
+		return "", nil
+	}
+	entry, found := serviceWithoutPassword(string(b), name)
+	if !found {
+		return "", nil
+	}
+	path, err := writeTemp("pgms-*.pg_service.conf", entry)
+	if err != nil {
+		return "", fmt.Errorf("service file: %w", err)
+	}
+	return path, nil
+}
+
+// serviceWithoutPassword is the entry [name] of a service file's text less its
+// password, and whether it had one. The first entry of that name is the one
+// libpq reads.
+func serviceWithoutPassword(text, name string) (entry string, found bool) {
+	var b strings.Builder
+	in := false
+	for line := range strings.Lines(text) {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			if in {
+				break
+			}
+			in = line == "["+name+"]"
+		}
+		if !in {
+			continue
+		}
+		if key, _, _ := strings.Cut(line, "="); strings.TrimSpace(key) == "password" {
+			found = true
+			continue
+		}
+		b.WriteString(line + "\n")
+	}
+	return b.String(), found
 }
 
 // passFileLine is the password file's one line: every field a wildcard but

@@ -165,7 +165,15 @@ func (lv *LogViewer) summary() string {
 	default:
 		s = fmt.Sprintf("%s — %d of %d entries match the filter", lv.scopeLabel(), len(lv.shown), len(lv.entries))
 	}
-	return s + lv.clipSuffix() + lv.readErrSuffix() + lv.followSuffix()
+	return s + lv.droppedSuffix() + lv.clipSuffix() + lv.readErrSuffix() + lv.followSuffix()
+}
+
+// droppedSuffix says how many of the oldest entries Follow let go, or "".
+func (lv *LogViewer) droppedSuffix() string {
+	if lv.dropped == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" — the oldest %d dropped (Refresh reads them again)", lv.dropped)
 }
 
 // clipSuffix says a file was read from past its start, or "".

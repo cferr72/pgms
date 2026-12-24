@@ -686,10 +686,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P11.3 Processes and Blocking: what they leave out
 
-- **No `pg_signal_autovacuum_worker` (18)**: an autovacuum worker has no
-  role, so the gate offers its signals to a superuser alone; a holder of
-  that predefined role may signal it on 18 but is withheld. pgmo does not
-  probe the role.
 - **The non-superuser gate is unit-tested, not driven**: the lab logins are
   superusers and a second login needs a password; the rule itself was
   probed with `SET ROLE` on pg15 and pg18.
@@ -736,12 +732,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **A file is parsed with today's `log_line_prefix`**: an older stderr
   file written under another prefix parses as unformatted lines. csvlog
   and jsonlog are unaffected.
-- **Follow keeps every entry**: a server logging heavily for hours grows
-  the grid without bound until Refresh.
-- **A stale click on Follow can restart it** (read, not reproduced): Follow
-  stops itself on a failed step or a rotated-away file, and the cell has no
-  `ToolCell.LiveID`, so a click on a painted "Follow: On" that lands before
-  the next frame turns it on again. gossms has no Follow.
 - **No severity selector**: the Filter matches text ("ERROR"), not a
   severity and above.
 - **No Object Explorer nodes for log files**, and no footer action.
@@ -803,14 +793,10 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P13.2 client tool credentials: what they leave out
 
-- **A service file entry holding a password beats the one typed** for
-  every client tool: libpq reads the service before the password file pgMS
-  writes, where pgmo puts the typed field first. Passwords in a service
-  file are rare and discouraged; not worked around (resolving the service
-  in pgMS and passing its keywords instead would be).
 - **A password file outlives a killed pgMS**: it is removed when the tool
   exits, but a pgMS killed (SIGKILL, a crash, power loss) mid-run leaves
-  its `pgms-*.pgpass` in the user's temporary directory, mode 0600. No
+  its `pgms-*.pgpass` (and a `pgms-*.pg_service.conf`, without the password)
+  in the user's temporary directory, mode 0600. No
   sweep at start-up: another pgMS may be mid-run, and a pg_dump -j or
   pg_dumpall reads the file all along its run, so no age is safe.
 - **A client key passphrase (`sslpassword`) is refused**: libpq reads it

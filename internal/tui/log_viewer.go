@@ -43,6 +43,11 @@ const (
 // since.
 const logFollowInterval = 2 * time.Second
 
+// logFollowKeep is how many entries Follow lets the grid grow to before it
+// drops the oldest: hours on a busy server would otherwise take memory without
+// bound. A read of more keeps them all, and Follow keeps that many.
+const logFollowKeep = 100_000
+
 // logFilterLabel and logFilterWidth size the toolbar's filter field, the only
 // editable control on the row: it takes whatever the selectors and buttons
 // leave, down to this floor.
@@ -134,6 +139,10 @@ type LogViewer struct {
 	// the filtered subset the grid is built from.
 	entries []logRow
 	shown   []logRow
+
+	// keep is how many entries Follow keeps (logFollowKeep, or what the last
+	// read brought when more); dropped how many it has let go since that read.
+	keep, dropped int
 
 	// follow reads what the collector writes to the current file every
 	// logFollowInterval; tail is where (nil while the selection is not the

@@ -5,6 +5,7 @@ package dump
 import (
 	"context"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/radix29/pgmo"
 )
 
@@ -67,6 +69,25 @@ func TestLiveSchemaOnly(t *testing.T) {
 		!strings.Contains(err.Error(), "password authentication failed") {
 		t.Errorf("a wrong password over a passfile: %v", err)
 	}
+
+	// ... and over a password in the service's own entry.
+	t.Run("service password", func(t *testing.T) {
+		cfg, err := pgconn.ParseConfig(*livedb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(t.TempDir(), "services.conf")
+		entry := fmt.Sprintf("[pgms_test]\nhost=%s\nport=%d\nuser=%s\ndbname=%s\npassword=not-the-password\n",
+			cfg.Host, cfg.Port, cfg.User, cfg.Database)
+		if err := os.WriteFile(file, []byte(entry), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PGSERVICEFILE", file)
+		given := pgmo.ConnectionOptions{Service: "pgms_test", Password: cfg.Password}
+		if _, err := c.SchemaOnly(ctx, given, srv.Version(), srv.CurrentDatabase(), SchemaOptions{}); err != nil {
+			t.Errorf("a password given over the service's: %v", err)
+		}
+	})
 
 	if _, err := c.SchemaOnly(ctx, co, srv.Version(), "no_such_database_pgms", SchemaOptions{}); err == nil ||
 		!strings.Contains(err.Error(), "no_such_database_pgms") {

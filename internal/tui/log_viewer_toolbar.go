@@ -31,7 +31,9 @@ func (lv *LogViewer) buildTools() {
 		// painted cell or an open More item (ToolCell.LiveID).
 		{LiveID: func() string { return "file:" + lv.formatLabel() }, Action: lv.showLogFileMenu},
 		{Label: "Refresh", Action: lv.Refresh},
-		{Action: func() { lv.setFollow(!lv.follow) }},
+		// Follow stops itself (a failed step, a file rotated away): a press on
+		// the "Follow: On" still painted must not start it again.
+		{LiveID: func() string { return fmt.Sprintf("follow:%t", lv.follow) }, Action: func() { lv.setFollow(!lv.follow) }},
 		// The ID lets an open More item name the live refusal (ToolCell.ID).
 		{ID: "rotate", Label: "Rotate...", Action: lv.rotate},
 		{Label: "Export...", Action: lv.export},

@@ -1615,6 +1615,10 @@ P13.2.
   `PGPASSWORD` beats it, so it is removed from the environment when pgMS
   has a password; with none it stays, with `~/.pgpass` and the service
   file, as pgMS's own connection read them.
+- **A password in the service's entry beats the file too**, where pgMS's own
+  connection takes the one typed: a run with a password reads the entry from
+  a copy without it (`PGSERVICEFILE`, 0600, removed with the password file).
+  The entry's other keywords stay off the command line (2026-12-24).
 - **One path for every tool** (`Client.command`): the connection is read
   back through pgmo's parser first, so a password inside a connection
   string is moved out too; `sslpassword`, which libpq reads from nothing
