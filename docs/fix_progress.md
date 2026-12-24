@@ -62,5 +62,9 @@ not be decided is under § Needs the author.
     Up Database, Back Up Globals and Restore have a Copy button beside it.
     Driven in the built program. **Activity Monitor's Sample cut database and
     wait event names** at a third of their panel; they get up to half now.
+12. **Every node under a LIMIT was reported as badly overestimated** (pgms, plan
+    viewer and `plan` command): it returned few rows because the Limit stopped
+    it. Such a node has no estimate verdict now, unless the Limit came up short
+    and so read its input to the end. Checked on pg15 and pg18.
 
 ## Needs the author

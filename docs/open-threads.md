@@ -637,8 +637,10 @@ left unported is under its feature's section below (§ P8.4c).
   the others keep the share of its work they pulled.
 - **An InitPlan used by several nodes** is charged to the first in
   preorder, which may not be where it ran first.
-- **A row estimate under a Limit** (or any parent that stops reading)
-  reads as an overestimate: the node was not run to the end.
+- **A row estimate under a parent that stops reading** (a Merge Join, an
+  EXISTS; a Limit is recognised) reads as an overestimate: the node was not
+  run to the end.
+
 - **A Gather that never ran** gives its input one process.
 - **psql's aligned output** ("QUERY PLAN" header, "+" continuations) is not
   a plan document: saving needs `-At` or `\o` of unaligned output.
