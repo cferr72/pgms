@@ -108,8 +108,9 @@ func (a *App) handleKey(ev *tcell.EventKey) (quit bool) {
 
 // handleGlobalKey runs the app-wide shortcuts no Global menu item owns
 // (MenuBar.DispatchShortcut runs those first, MenuBar.HandleKey F10): keys
-// that do more than their item (Ctrl+Q reports the quit; F5 asks the panel
-// first), and focus traversal. handled is false for a key that is not one, or
+// that do more than their item (Ctrl+Q reports the quit; F3 opens Find with
+// nothing to repeat, where Find Next is greyed; F5 asks the panel first), and
+// focus traversal. handled is false for a key that is not one, or
 // a modifier variant that falls through to the focused half (plain Ctrl+Left).
 //
 // gossms's bindings, kept to the ones whose action exists; each further one
@@ -120,6 +121,24 @@ func (a *App) handleGlobalKey(ev *tcell.EventKey) (handled, quit bool) {
 		// Returns true only if quitting went through; a prompt quits from its
 		// callback.
 		return true, a.requestQuit()
+	case tcell.KeyF3:
+		// A panel's open popup owns F3, except the editor's completion: a find
+		// closes it.
+		if qp := a.activeQueryPanel(); a.panels.OverlayActive() && (qp == nil || !qp.editor.OverlayActive()) {
+			a.panels.HandleKey(ev)
+			return true, false
+		}
+		// Ctrl+F3 finds the word under the caret, Shift+F3 steps back; both
+		// decorate plain F3.
+		switch {
+		case ev.Modifiers()&tcell.ModCtrl != 0:
+			a.findWordAtCursor()
+		case ev.Modifiers()&tcell.ModShift != 0:
+			a.findNextInEditor(-1)
+		default:
+			a.findNextInEditor(1)
+		}
+		return true, false
 	case tcell.KeyF5:
 		// A panel's open popup owns F5 even while Explorer keeps the
 		// underlying focus. Explorer focused: refresh the selection.

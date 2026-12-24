@@ -39,7 +39,7 @@ installer, client libraries or separate drivers.
   (an option, off by default), session controls in the title row (database,
   `search_path`, `statement_timeout`, Autocommit off; the active tab's
   database drawn bold in Object Explorer, Use Database on a database node
-  to move it there), Format Document,
+  to move it there), Find and Replace, Format Document,
   results to grid,
   text or file, notices and errors with SQLSTATE, and Show Value for JSON,
   arrays and pictures in `bytea` cells.
