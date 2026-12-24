@@ -72,6 +72,46 @@ not be decided is under § Needs the author.
     errors leave one was probed on pg15 and pg18. *Decision:* "may", since the
     server gives one failing WHERE clause the same code before the index exists.
 
+### Loop restarted 2026-12-24 on `feat/catchup` (both repositories)
+
+14. **Four things a whole-database script lost without a word** (pgmo; found by a
+    third, harsher comparison with pg_dump, checked on pg15-pg18): `REVOKE USAGE
+    ON SCHEMA public FROM PUBLIC`; every GRANT and REVOKE run on a system object
+    or an extension's member (`pg_sleep` closed to PUBLIC came back open); `ALTER
+    … DEPENDS ON EXTENSION`; an identity sequence LOGGED on an unlogged table, or
+    the reverse. *Decisions:* a member's privileges are written with its CREATE
+    EXTENSION, so `Script Extension as` has them too; `information_schema`'s are
+    left out, as pg_dump does, since the server records no starting state to
+    compare with.
+15. **An object of a kind pgmo does not script was left out silently** (pgmo): a
+    conversion, transform, access method, operator class or family, publication
+    or subscription is now a "not scripted" note, counted in pgMS's result.
+    *Decisions:* an attached partition whose columns are in another order comes
+    back in its parent's, and an invalid partitioned index comes back valid; both
+    are recorded in pgmo's `OPEN-THREADS.md`, not changed.
+16. **`-o json` named no type for 60-odd built-in ones** (pgms): a `timetz`,
+    `money`, `regclass`, `tsquery` or `void` column had `"type": null`, which
+    `docs/cli.md` keeps for a user's type. pgMS now has the names pgx lacks. Live
+    on pg15 and pg18.
+17. **`data profile` failed for a whole table with an array or composite column
+    whose type does not sort** (pgms; `point[]`, a row holding json) once it held
+    two values: the server prepares `min()` over one and refuses to run it. Such
+    a column has no min and max now. Live on pg15 and pg18.
+18. **`maint backup-history` with no argument asked for "a relation"** (pgms): it
+    asks for a database now.
+19. **Used by listed operators of one name as identical rows** (pgms; `ext.~~`
+    twice), so choosing one could open another. An operator now shows its operand
+    types, an operator class or family its access method. Seen in the built
+    program on pg18.
+20. **A table's script lost the sequences its columns own** (pgmo). DROP TABLE
+    drops a serial's sequence, so DROP AND CREATE failed on the default's
+    `nextval`. The table's (and foreign table's) script now creates them first
+    and attaches them after, each given its owner before `OWNED BY`, which the
+    server refuses between two owners.
+    **Decision:** a partitioned table's DROP takes its partitions and their
+    rows; the script does not recreate them, and now opens with a warning
+    naming them.
+
 ## Needs the author
 
 Each is a known issue left as it is until you decide:

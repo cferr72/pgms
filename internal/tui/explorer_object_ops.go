@@ -143,8 +143,7 @@ func procedureOf(ctx context.Context, sc *db.ServerConn, n nodeData) (*pgmo.Proc
 
 func aggregateOf(ctx context.Context, sc *db.ServerConn, n nodeData) (*pgmo.Aggregate, error) {
 	k := routineKeyOf(sc, n)
-	all, err := dbOf(sc, n).Aggregates(ctx, k.filter())
-	a, err := pickOverload(k, all, func(a *pgmo.Aggregate) *pgmo.RoutineIdentity { return &a.RoutineIdentity }, err)
+	a, err := findAggregate(ctx, k)
 	if err != nil {
 		return nil, err
 	}

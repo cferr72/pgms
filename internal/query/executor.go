@@ -313,18 +313,15 @@ func (r *run) noteCut() {
 	r.res.addNote(fmt.Sprintf("Result set %d: only the first %d rows were fetched (Max fetch rows).", r.sets, r.opts.maxRows))
 }
 
-// describe is a set's column names, type OIDs and pgx's names for the types,
-// "" for one it does not know (nameTypes).
+// describe is a set's column names, type OIDs and the built-in types'
+// names, "" for a user's (nameTypes).
 func (s *Session) describe(fields []pgconn.FieldDescription) (names []string, oids []uint32, types []string) {
 	n := len(fields)
 	names, oids, types = make([]string, n), make([]uint32, n), make([]string, n)
-	tm := s.conn.TypeMap()
 	for i, f := range fields {
 		names[i] = f.Name
 		oids[i] = f.DataTypeOID
-		if t, ok := tm.TypeForOID(f.DataTypeOID); ok {
-			types[i] = t.Name
-		}
+		types[i] = BuiltinTypeName(f.DataTypeOID)
 	}
 	return names, oids, types
 }

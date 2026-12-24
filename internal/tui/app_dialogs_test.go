@@ -30,6 +30,7 @@ func everyDialog(a *App) []Dialog {
 		a.propsDialog(),
 		a.connectDialog(),
 		a.deviceCodeDialog(),
+		a.findDialog(),
 		a.filterDialog(),
 		a.profileDialog(),
 		a.confirmDialog(),

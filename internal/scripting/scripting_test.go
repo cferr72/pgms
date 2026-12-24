@@ -188,8 +188,8 @@ func TestDatabaseObjectsOfAnEmptyDatabase(t *testing.T) {
 }
 
 // Every pgmo kind is reachable from exactly one group, but the kinds that
-// join two groups and the default privileges, which follow Include
-// privileges.
+// join two groups, the default and system privileges, which follow Include
+// privileges, and the notes for what pgmo does not script.
 func TestObjectGroupsCoverEveryKind(t *testing.T) {
 	all := []pgmo.ScriptedKind{
 		pgmo.ScriptedSchema, pgmo.ScriptedExtension, pgmo.ScriptedLanguage, pgmo.ScriptedCollation,
@@ -201,7 +201,7 @@ func TestObjectGroupsCoverEveryKind(t *testing.T) {
 		pgmo.ScriptedDummyView, pgmo.ScriptedView, pgmo.ScriptedMaterializedView, pgmo.ScriptedSequenceOwnedBy, pgmo.ScriptedDefault,
 		pgmo.ScriptedConstraint, pgmo.ScriptedIndex, pgmo.ScriptedStatisticsObject, pgmo.ScriptedRule,
 		pgmo.ScriptedTrigger, pgmo.ScriptedForeignKey, pgmo.ScriptedPolicy, pgmo.ScriptedDefaultPrivileges,
-		pgmo.ScriptedEventTrigger,
+		pgmo.ScriptedEventTrigger, pgmo.ScriptedSystemPrivileges, pgmo.ScriptedUnsupported,
 	}
 	seen := map[pgmo.ScriptedKind]string{}
 	for _, g := range ObjectGroups {
@@ -212,15 +212,16 @@ func TestObjectGroupsCoverEveryKind(t *testing.T) {
 			seen[k] = g.Label
 		}
 	}
+	apart := []pgmo.ScriptedKind{pgmo.ScriptedDefaultPrivileges, pgmo.ScriptedSystemPrivileges, pgmo.ScriptedUnsupported}
 	for _, k := range all {
 		_, joins := partOfTwo[k]
-		if _, ok := seen[k]; !ok && !joins && k != pgmo.ScriptedDefaultPrivileges {
+		if _, ok := seen[k]; !ok && !joins && !slices.Contains(apart, k) {
 			t.Errorf("%s is in no group", k)
 		}
 	}
 
 	kinds, err := groupKinds([]string{"Sequences"})
-	if err != nil || slices.Contains(kinds, pgmo.ScriptedSequenceOwnedBy) {
+	if err != nil || slices.Contains(kinds, pgmo.ScriptedSequenceOwnedBy) || !slices.Contains(kinds, pgmo.ScriptedSystemPrivileges) {
 		t.Errorf("Sequences alone: %v %v", kinds, err)
 	}
 	kinds, _ = groupKinds([]string{"Tables", "Sequences"})

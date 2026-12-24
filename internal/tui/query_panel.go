@@ -250,6 +250,7 @@ func NewQueryPanel(app *App, title string) *QueryPanel {
 	p.editor.SetIndentRule(sqledit.IndentRule)
 	sqledit.Configure(p.editor)
 	p.editor.SetCurrentLineHighlight(true)
+	p.editor.SetWrapMode(app.wordWrap)
 	p.editor.SetPairFinder(sqledit.PairAt)
 	p.editor.SetUnderliner(p.unknownTableSpans)
 	p.messages = editor.NewEditor(p.messagesHighlighter)
@@ -292,7 +293,7 @@ func NewQueryPanel(app *App, title string) *QueryPanel {
 }
 
 // Title returns the panel's tab title: the file's base name once associated
-// with one, otherwise the counter-based "Query N".
+// with one, otherwise the counter-based "Q1".
 func (p *QueryPanel) Title() string {
 	if p.filePath != "" {
 		return filepath.Base(p.filePath)

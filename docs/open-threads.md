@@ -50,7 +50,6 @@ left unported is under its feature's section below (§ P8.4c).
 
 ## P7.4 frame: what is not there
 
-- **Find/Replace** (Ctrl+F, F3) and **Word Wrap** (Alt+Z): gossms's Edit items.
 - **The status bar's "N servers connected"** suffix.
 
 ## P7.5 Connect dialog: what it does not offer
@@ -81,16 +80,13 @@ left unported is under its feature's section below (§ P8.4c).
   A column has no primary-key glyph (gossms's `IsPrimaryKey` override): the
   Columns folder reads columns only. Inheritance children (INHERITS, not
   partitions) stay in Tables; the Partitions folder is a partitioned
-  table's alone. Functions, sequences, types and the rest are still leaves.
+  table's alone. A schema is a leaf: its folders are tabs in Details only.
 - **Foreign servers and user mappings** have no Properties sheet, no New
   item and no folder filter (pgmo writes no CREATE/ALTER of either; the
   listings take no `ObjectFilter`). A server's foreign tables stay in Foreign
   Tables, not under the server (pgmo has no `ForeignServer.ForeignTables`).
 - **Settings** is a flat list of names (a pending restart marked) in the
   tree; values are Details' and the Server Settings sheet's.
-- **The database the selection is in is not bold** (gossms `da2c5ca`,
-  `ObjectExplorer.selectedDB` and `TreeNode.Bold`): only the active query
-  tab's database is marked.
 
 ## P8.4 folder filter: what it does not offer
 
@@ -140,20 +136,17 @@ left unported is under its feature's section below (§ P8.4c).
   A function's, procedure's, trigger's and event trigger's definition is
   the object view's (`detail_browser_object_pane.go`, gossms `d049b49`); a
   view's is the composite View Details'.
-- **The object view's definition does not wrap** (§ P7.4 frame: no Word
-  Wrap).
 - **A body whose LANGUAGE follows it is coloured as PL/pgSQL**
   (`docs/decisions.md` § Highlighting): the line states only look back, so a
   typed `AS $$ … $$ LANGUAGE plpython3u` reads as SQL. A single-quoted body
   (`AS 'SELECT 1'`) stays a string.
-- **No "Used by"** (gossms `a2567d8`, `97294eb`: a folder under each table,
-  view, function and procedure listing its dependents, each with its
-  definition). pgmo has the read (`Database.Dependents`), but it takes an OID
-  the tree's nodes do not carry and answers type and identity, not a node to
-  open: it needs its own node types, icons, loader and drill target. A
-  function's and procedure's Details therefore stay the definition alone.
-- **No composite Schema Details** (gossms `e486ee4`, `8953d7e` have one): a
-  schema is a leaf here and keeps its record.
+- **Used by lists what PostgreSQL records** (`pg_depend`): not a PL/pgSQL or
+  string-bodied SQL function that reads the object, nor anything on an
+  object initdb created. The list says so; a text search of function bodies
+  would be a feature of its own. A schema, extension and foreign data
+  wrapper have no Used by folder: it would repeat their contents.
+- **Used by follows pgMS's own writes only**: DDL run in a query tab or by
+  another client shows on Refresh, as everywhere in the tree.
 - **A relation's part folders re-read the whole part list** for a record
   (pgmo's part reads take no `ObjectFilter`, § P8.4 folder filter): one
   table's columns, cheap, but not narrowed.

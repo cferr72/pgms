@@ -22,11 +22,11 @@ import (
 // (docs/db-rules.md). An extension's members are user objects, shown with the
 // extension's name after them.
 
-// databaseFolders is a database's folders, in tree order.
+// databaseFolders is a database's folders, in tree order: the most used first.
 var databaseFolders = []NodeType{
-	NodeSchemas, NodeTables, NodeViews, NodeMaterializedViews, NodeForeignTables,
-	NodeFunctions, NodeProcedures, NodeAggregates, NodeSequences, NodeDataTypes,
-	NodeDomains, NodeExtensions, NodeEventTriggers, NodeForeignDataWrappers,
+	NodeTables, NodeViews, NodeMaterializedViews, NodeFunctions, NodeProcedures,
+	NodeSequences, NodeSchemas, NodeForeignTables, NodeDataTypes, NodeDomains,
+	NodeAggregates, NodeExtensions, NodeEventTriggers, NodeForeignDataWrappers,
 	NodePublications, NodeSubscriptions,
 }
 
@@ -263,11 +263,13 @@ func loadForeignServersChildren(l loaderCtx, node *explorerNode) ([]*explorerNod
 }
 
 // loadForeignServerChildren is a server's User Mappings folder, carrying
-// the server's name, owner and grants: what a mapping's drop is gated on.
+// the server's name, owner and grants (what a mapping's drop is gated on),
+// and its Used by, the foreign tables on it among them.
 func loadForeignServerChildren(l loaderCtx, node *explorerNode) ([]*explorerNode, error) {
 	f := l.folder(NodeUserMappings, node.data.DBName)
 	f.data.Name, f.data.Owner, f.data.Grants = node.data.Name, node.data.Owner, node.data.Grants
-	return []*explorerNode{f}, nil
+	used, err := loadUsedByFolder(l, node)
+	return append([]*explorerNode{f}, used...), err
 }
 
 // loadUserMappingsChildren lists the folder's server's user mappings,

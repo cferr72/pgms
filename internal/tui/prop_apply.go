@@ -349,12 +349,14 @@ func (d *PropDialog) applyNow(hideOnSuccess bool) {
 
 // saved is what follows a write that reached the server: the Details pane's
 // stale view goes, and the folders of a showReloading or showReloadingRights
-// dialog reload.
+// dialog reload, and the Used by lists.
 func (d *PropDialog) saved() {
 	d.staleDetails()
 	if d.onSaved != nil {
 		d.onSaved()
 	}
+	// An edited definition may use other objects than before.
+	d.app.explorer.reloadUsedBy(d.sc)
 }
 
 // staleDetails drops the Details pane's cached view of what this dialog wrote:

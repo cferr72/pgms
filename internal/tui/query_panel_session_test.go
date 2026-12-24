@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +14,8 @@ import (
 	"github.com/radix29/pgms/internal/query"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
+	"github.com/radix29/tuikit/layout"
+	"github.com/radix29/tuikit/tuikittest"
 )
 
 func TestEntraProfileLabelsAndDatabasePicker(t *testing.T) {
@@ -320,5 +324,151 @@ func TestQueryMenuSessionItems(t *testing.T) {
 	auto.Action()
 	if !qp.manualCommit || auto.Checked() {
 		t.Error("the menu item did not turn Autocommit off")
+	}
+}
+
+// openTabList raises qp and opens the tab bar's drop-down with the mouse,
+// returning the arrow's row.
+func openTabList(t *testing.T, a *App, qp *QueryPanel) int {
+	t.Helper()
+	a.panels.SetActiveIndex(a.panels.FindIndex(func(p layout.Panel) bool { return p == qp }))
+	a.focusPanels()
+	a.draw()
+	x, y, ok := screenOf(a).Find("[v]")
+	if !ok {
+		t.Fatal("setup: the tab list arrow is not drawn")
+	}
+	clickApp(a, x+1, y)
+	a.draw()
+	return y
+}
+
+// "Q4" alone picks nothing out of the tab drop-down: its row names the
+// backend and the profile, shortened, and hovering it previews the query's
+// first ten lines (gossms 983324c).
+func TestTabDropDownNamesTheSessionAndPreviewsTheQuery(t *testing.T) {
+	a, qp := newQueryApp(t)
+	s := screenOf(a)
+	if qp.ListTitle() != "" {
+		t.Errorf("unconnected label %q, want the tab title alone", qp.ListTitle())
+	}
+	fakeSession(qp, query.TxIdle)
+	qp.profile = "Production-Warehouse-East"
+	qp.editor.SetText("SELECT relname\nFROM pg_catalog.pg_class\n3\n4\n5\n6\n7\n8\n9\ntenth line\neleventh line")
+	openTabList(t, a, qp)
+	label := qp.Title() + " (4242) Production-Warehou..."
+	x, y, ok := s.Find(label)
+	if !ok {
+		t.Fatalf("the drop-down lacks %q:\n%s", label, s.Snapshot())
+	}
+	before := strings.Count(s.Snapshot(), "tenth line")
+	a.handleEvent(tuikittest.Mouse(x+1, y, tcell.ButtonNone))
+	a.draw()
+	shot := s.Snapshot()
+	if !strings.Contains(s.Row(y), "SELECT relname") || !strings.Contains(s.Row(y+1), "FROM pg_catalog.pg_class") {
+		t.Errorf("the hovered row previews nothing beside it:\n%s", shot)
+	}
+	if got := strings.Count(shot, "tenth line"); got != before+1 {
+		t.Errorf("the tenth line shows %d times, want %d", got, before+1)
+	}
+	if strings.Contains(qp.ListPreview(), "eleventh") {
+		t.Error("the preview goes past ten lines")
+	}
+}
+
+// Two clusters on one host, and two hosts of one network, differ in the list:
+// the port is never what a long name loses.
+func TestTabDropDownTellsClustersApart(t *testing.T) {
+	a, qp := newQueryApp(t)
+	fakeSession(qp, query.TxIdle)
+	other := a.openQueryWithText(nil, "", "")
+	fakeSession(other, query.TxIdle)
+	other.title = qp.title // only the server is left to tell them apart
+	for _, tc := range [][2]config.Connection{
+		{{Host: "ubusql1", Port: 5417}, {Host: "ubusql1", Port: 5418}},
+		{{Host: "database-server.example.com", Port: 5417}, {Host: "database-server.example.com", Port: 5418}},
+		{{Host: "database-server.example.com"}, {Host: "database-server.example.com", Port: 5433}},
+		{{Host: "192.168.178.197", Port: 15418}, {Host: "192.168.178.198", Port: 15418}},
+	} {
+		qp.conn.Opts, other.conn.Opts = tc[0], tc[1]
+		one, two := qp.ListTitle(), other.ListTitle()
+		if one == two {
+			t.Errorf("%s:%d and %s:%d are both %q", tc[0].Host, tc[0].Port, tc[1].Host, tc[1].Port, one)
+		}
+		for _, p := range []*QueryPanel{qp, other} {
+			if w := core.DisplayWidth(p.headerServerName(listNameMax)); w > listNameMax {
+				t.Errorf("%q is %d columns", p.headerServerName(listNameMax), w)
+			}
+		}
+		y := openTabList(t, a, qp)
+		for _, want := range []string{one, two} {
+			if screenOf(a).RowOf(want) <= y {
+				t.Errorf("the drop-down lacks %q:\n%s", want, screenOf(a).Snapshot())
+			}
+		}
+		a.handleEvent(key(tcell.KeyEscape))
+	}
+}
+
+// A one-line script of 1 MB is not copied whole on every frame of a hover.
+func TestTabPreviewReadsOnlyTheStartOfALine(t *testing.T) {
+	_, qp := newQueryApp(t)
+	qp.editor.SetText(strings.Repeat("\u00e9", 1<<20))
+	if got := qp.ListPreview(); got != strings.Repeat("\u00e9", 200) {
+		t.Errorf("the preview is %d bytes, want 200 characters", len(got))
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_ = qp.ListPreview()
+	runtime.ReadMemStats(&after)
+	if n := after.TotalAlloc - before.TotalAlloc; n > 256<<10 { // the whole line is 2 MB and more
+		t.Errorf("a preview allocates %d bytes", n)
+	}
+}
+
+// Long names and wide text are cut, never spill: a long file title (kept whole
+// ahead of the backend and profile), a long profile and a query of wide, tabbed
+// lines keep the drop-down and its preview inside the workspace frame, at a
+// roomy and at a cramped terminal size.
+func TestTabDropDownLongNamesKeepTheLayout(t *testing.T) {
+	for _, size := range []struct{ w, h int }{{120, 30}, {60, 16}, {40, 12}} {
+		a, s := newStatusTestApp(t, size.w, size.h)
+		qp := a.openQueryWithText(nil, "", "")
+		fakeSession(qp, query.TxIdle)
+		qp.filePath = filepath.Join(t.TempDir(), "quarterly revenue by region and product line.sql")
+		qp.profile = strings.Repeat("very-long-profile-name-", 4)
+		qp.editor.SetText(strings.Repeat("\u6570\u636e\u5e93\t", 40) + "\n" + strings.Repeat("x", 500) + "\n\n\n" + strings.Repeat("y\n", 30))
+		y := openTabList(t, a, qp)
+		name := "quarterly revenue by"
+		if size.w >= 120 { // room for the list to widen to the whole name
+			name = "quarterly revenue by region and product line.sql (4242)"
+		}
+		_, rowY, ok := s.Find(name)
+		if !ok {
+			t.Fatalf("%dx%d: the drop-down lacks %q:\n%s", size.w, size.h, name, s.Snapshot())
+		}
+		r := a.panels.Bounds()
+		// Where the row clips the name, hovering it shows the whole name:
+		// files differing only near the end stay distinguishable.
+		a.handleEvent(tuikittest.Mouse(r.Right()-6, rowY, tcell.ButtonNone))
+		a.draw()
+		if _, _, ok := s.Find("line.sql (4242)"); !ok {
+			t.Fatalf("%dx%d: hovering the file's row does not show its whole name:\n%s", size.w, size.h, s.Snapshot())
+		}
+		for row := y + 1; row < r.Bottom()-1; row++ {
+			a.handleEvent(tuikittest.Mouse(r.Right()-6, row, tcell.ButtonNone))
+			a.draw()
+			if _, ty, ok := s.Find("[v]"); !ok || ty != y {
+				t.Fatalf("%dx%d: hovering row %d covered the tab row", size.w, size.h, row)
+			}
+			for fy := y + 1; fy < r.Bottom()-1; fy++ {
+				if s.RuneAt(r.Right()-1, fy) != '\u2502' || s.RuneAt(r.X, fy) != '\u2502' {
+					t.Fatalf("%dx%d: hovering row %d broke the frame at row %d: %q", size.w, size.h, row, fy, s.Row(fy))
+				}
+			}
+			if s.RuneAt(r.X, r.Bottom()-1) == ' ' || s.RuneAt(r.Right()-1, r.Bottom()-1) != '\u2518' {
+				t.Fatalf("%dx%d: hovering row %d broke the frame's bottom: %q", size.w, size.h, row, s.Row(r.Bottom()-1))
+			}
+		}
 	}
 }

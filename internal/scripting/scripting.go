@@ -506,7 +506,7 @@ type DatabaseObjectsResult struct {
 	Text string
 	// Objects counts the objects scripted: not the entries that restate a
 	// part of another (a base type's shell, a view's dummy, a sequence's
-	// OWNED BY, a detached default, the default privileges), nor those
+	// OWNED BY, a detached default, the default and system privileges), nor those
 	// that could only be a comment, which Notes lists.
 	Objects int
 	Notes   []string
@@ -582,6 +582,7 @@ var partialKinds = []pgmo.ScriptedKind{
 	pgmo.ScriptedSequenceOwnedBy,
 	pgmo.ScriptedDefault,
 	pgmo.ScriptedDefaultPrivileges,
+	pgmo.ScriptedSystemPrivileges,
 }
 
 // countScripted is DatabaseObjects' objects and notes: counting every entry

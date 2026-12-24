@@ -122,7 +122,7 @@ func TestTableDetailsComposite(t *testing.T) {
 	if p == nil || p.child == nil || p.tabs == nil || p.definition != nil {
 		t.Fatalf("pane %+v: want a table composite", p)
 	}
-	want := []string{"Columns", "Constraints", "Indexes", "Triggers", "Policies", "Rules", "Statistics"}
+	want := []string{"Columns", "Constraints", "Indexes", "Triggers", "Policies", "Rules", "Statistics", "Used by"}
 	if got := p.tabs.Labels; !slices.Equal(got, want) {
 		t.Errorf("tabs %q, want %q", got, want)
 	}
@@ -283,7 +283,7 @@ func TestViewDetailsComposite(t *testing.T) {
 	if p == nil || p.tabs == nil || p.definition == nil {
 		t.Fatalf("pane %+v: want a view composite", p)
 	}
-	if got := p.tabs.Labels; !slices.Equal(got, []string{"Columns", "Triggers", "Rules"}) {
+	if got := p.tabs.Labels; !slices.Equal(got, []string{"Columns", "Triggers", "Rules", "Used by"}) {
 		t.Errorf("tabs %q", got)
 	}
 	drainUntil(t, a, func() bool { return p.definitionSource != "" }, "the definition")

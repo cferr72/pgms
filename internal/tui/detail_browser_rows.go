@@ -79,6 +79,7 @@ var detailColumns = map[NodeType][]string{
 	NodePartitions:  {"Name", "Kind", "Bound", "Detach Pending"},
 	NodeRules:       {"Name", "Event", "Instead", "Enabled"},
 	NodeStatistics:  {"Name", "Kinds", "Columns", "Expressions", "Statistics Target"},
+	NodeUsedBy:      {"Name", "Type", "Through"},
 }
 
 // The column sets two folders share.
@@ -118,6 +119,10 @@ func (n *explorerNode) detailRow(cols []string) []string {
 // under their column names, then the extra rows.
 func (n *explorerNode) detailProps(cols []string) [][]string {
 	d := n.data
+	if d.Type == NodeError {
+		// A note in place of children has only its text.
+		return [][]string{{"Status", n.label}}
+	}
 	name := d.Name
 	if d.Type == NodeCronJob {
 		// Its Name is its id, a column of its own; a job's name is optional.

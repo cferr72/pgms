@@ -91,6 +91,9 @@ type ObjectExplorer struct {
 	// pointer, and a reconnect under the same identity costs one spare rebuild.
 	contextConn *db.ServerConn
 	contextDB   string
+	// selectedDB is the database node the selection is on or inside, as of the
+	// last syncActiveDatabase (nil outside every database); row draws it Bold.
+	selectedDB *explorerNode
 }
 
 // NewObjectExplorer creates the explorer pane, empty until a connection adds
@@ -187,14 +190,13 @@ func (oe *ObjectExplorer) AddRoot(sc *db.ServerConn) *explorerNode {
 	return n
 }
 
-// rebuild projects the tree into the TreeView and puts the selection back
-// (controls.TreeModel.Rebuild): after anything that changes what a row shows.
 // syncActiveDatabase rebuilds the tree when the active query panel's
-// connection or database differs from the last call's, so row's emphasis on
-// the active database follows it. App.handleEvent runs it after every event
-// and every drained post — every way that pair changes (tab switch, connect,
-// close, a session's result, changeDatabase) — rather than Draw: state is set
-// in the handler, never in Draw (gossms 660bbca).
+// connection or database, or the database the selection is in, differs from
+// the last call's, so row's marks on those databases follow them.
+// App.handleEvent runs it after every event and every drained post — every way
+// they change (tab switch, connect, close, a session's result, changeDatabase,
+// a selection move or a reload re-creating the node) — rather than Draw: state
+// is set in the handler, never in Draw (gossms 660bbca, da2c5ca).
 func (oe *ObjectExplorer) syncActiveDatabase() {
 	var conn *db.ServerConn
 	var database string
@@ -203,12 +205,29 @@ func (oe *ObjectExplorer) syncActiveDatabase() {
 			conn, database = qp.conn, qp.database
 		}
 	}
-	if conn != oe.contextConn || database != oe.contextDB {
-		oe.contextConn, oe.contextDB = conn, database
+	var selectedDB *explorerNode
+	if sel, ok := oe.tree.SelectedOwner(); ok {
+		selectedDB = databaseNodeOf(sel)
+	}
+	if conn != oe.contextConn || database != oe.contextDB || selectedDB != oe.selectedDB {
+		oe.contextConn, oe.contextDB, oe.selectedDB = conn, database, selectedDB
 		oe.rebuild()
 	}
 }
 
+// databaseNodeOf is n itself or its nearest ancestor that is a database node,
+// or nil when n is not inside one.
+func databaseNodeOf(n *explorerNode) *explorerNode {
+	for ; n != nil; n = n.Parent {
+		if n.data.Type == NodeDatabase {
+			return n
+		}
+	}
+	return nil
+}
+
+// rebuild projects the tree into the TreeView and puts the selection back
+// (controls.TreeModel.Rebuild): after anything that changes what a row shows.
 func (oe *ObjectExplorer) rebuild() {
 	oe.tree.RebuildWithConnectedBranches(oe.connectedBranches())
 }
@@ -389,6 +408,7 @@ func (oe *ObjectExplorer) ReloadFolders(sc *db.ServerConn, match func(nodeData) 
 	if !oe.reloadFolders(sc, match) {
 		oe.staleFolderDetails(sc, match)
 	}
+	oe.reloadUsedBy(sc)
 }
 
 // staleFolderDetails drops Details' cached view of the folders match takes,
@@ -494,6 +514,11 @@ func (oe *ObjectExplorer) SetChildren(n *explorerNode, children []*explorerNode)
 	if !oe.tree.SetChildren(n, children) {
 		return
 	}
+	if n.data.Type == NodeUsedBy && len(children) == 1 && children[0].data.Type == NodeError {
+		// A failed read, or none recorded then: a row Details has read since
+		// is not in it, so a drill reads again (gossms 4c740f3).
+		n.detailsStale = true
+	}
 	if groupedFolderTypes[n.data.Type] {
 		n.flat = children
 		oe.applyGrouping(n)
@@ -568,6 +593,7 @@ func (oe *ObjectExplorer) row(n *explorerNode, depth int) controls.TreeNode {
 		IconText: nodeIconText(icon, style),
 		Dim:      n.data.dimmed(),
 		Emphasis: current,
+		Bold:     n == oe.selectedDB,
 		HasKids:  hasKids,
 	}
 }

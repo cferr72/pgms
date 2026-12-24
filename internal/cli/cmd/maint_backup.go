@@ -327,7 +327,7 @@ func (d Deps) maintBackup(ctx context.Context, inv *spec.Invocation) (*output.Re
 // --- maint backup-history -----------------------------------------------------
 
 func (d Deps) maintBackupHistory(ctx context.Context, inv *spec.Invocation) (*output.Result, error) {
-	name, err := objectOrAll(inv)
+	name, _, err := nameOrAll(inv)
 	if err != nil {
 		return nil, err
 	}

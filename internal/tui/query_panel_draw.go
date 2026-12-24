@@ -95,7 +95,7 @@ func (p *QueryPanel) connInfoParts() (text, action string) {
 	if p.pid != 0 {
 		user += fmt.Sprintf(" (%d)", p.pid)
 	}
-	text = fmt.Sprintf("%s | %s |", p.headerServerName(), user)
+	text = fmt.Sprintf("%s | %s |", p.headerServerName(headerNameMax), user)
 	if !p.connected() {
 		return text + " " + p.database + " (disconnected)", ""
 	}
@@ -106,29 +106,66 @@ func (p *QueryPanel) connInfoParts() (text, action string) {
 // long one cannot push the database and the session cells off it.
 const headerNameMax = 20
 
-// headerServerName is the connection bar's name for the server: the profile,
-// else the host[:port] the connection is on (an Azure or Fabric host cut to its
-// first label), else the service it was opened through.
-func (p *QueryPanel) headerServerName() string {
+// headerServerName is the server's name for the connection bar and the tab
+// drop-down, at most limit columns: the profile, else the host[:port] the
+// connection is on (an Azure or Fabric host cut to its first label), else the
+// service it was opened through.
+func (p *QueryPanel) headerServerName(limit int) string {
 	switch {
 	case p.profile != "":
-		return headerName(p.profile, "")
+		return headerName(p.profile, "", limit)
 	case p.conn.Opts.Host == "":
-		return headerName(connectTarget(p.conn.Opts), "")
+		return headerName(connectTarget(p.conn.Opts), "", limit)
 	}
 	_, port := p.conn.Endpoint()
-	return headerName(p.conn.ShortAddress(), config.HostPort("", port))
+	return headerName(p.conn.ShortAddress(), config.HostPort("", port), limit)
 }
 
-// headerName is name, or when it is wider than headerNameMax its first columns,
-// "..." and tail, the end of name that must stay: a port tells two clusters on
-// one host apart.
-func headerName(name, tail string) string {
-	if core.DisplayWidth(name) <= headerNameMax {
+// headerName is name, or when it is wider than limit its first columns, "..."
+// and tail, the end of name that must stay: a port tells two clusters on one
+// host apart.
+func headerName(name, tail string, limit int) string {
+	if core.DisplayWidth(name) <= limit {
 		return name
 	}
-	keep := headerNameMax - len("...") - core.DisplayWidth(tail)
+	keep := limit - len("...") - core.DisplayWidth(tail)
 	return strings.TrimSuffix(core.Truncate(strings.TrimSuffix(name, tail), keep+1), "\u2026") + "..." + tail
+}
+
+// listNameMax caps the profile or server name in the tab drop-down's label. It
+// fits any IPv4 address with its port, so two hosts of one network stay apart.
+// The tab title is never cut here: files that differ only near the end of a
+// long name must stay apart, so the list widens for it, and where it cannot,
+// the session and server are what get cut off.
+const listNameMax = len("255.255.255.255:65535")
+
+// ListTitle is the panel's label in the tab bar's drop-down (layout.ListTitled):
+// its short tab title alone says nothing there, so it adds what the connection
+// bar shows first, the backend PID and the profile or server, shortened.
+func (p *QueryPanel) ListTitle() string {
+	if p.conn == nil {
+		return ""
+	}
+	title := p.Title()
+	if p.pid != 0 {
+		title += fmt.Sprintf(" (%d)", p.pid)
+	}
+	return title + " " + p.headerServerName(listNameMax)
+}
+
+// ListPreview is the start of the panel's query, shown while the mouse
+// hovers its row in the tab bar's drop-down (layout.ListPreviewer). The list
+// shows ten lines of fifty columns, so only that much is read: a minified
+// one-line script must not be copied whole on every frame of a hover.
+func (p *QueryPanel) ListPreview() string {
+	const lines, runes = 10, 200
+	doc := p.editor.Document()
+	out := make([]string, 0, lines)
+	for i := range min(lines, doc.Len()) {
+		l := doc.Line(i)
+		out = append(out, string(l[:min(len(l), runes)]))
+	}
+	return strings.Join(out, "\n")
 }
 
 // txState is the session's transaction state for the connection bar: in full,

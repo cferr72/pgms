@@ -88,7 +88,8 @@ func nodeTypeName(t NodeType) string { return kindOf(t).name }
 // Tables, views, materialized views and foreign tables are expandable: their
 // folders are relationFolders (explorer_relations.go). A foreign data
 // wrapper and a foreign server are too: Foreign Servers and User Mappings
-// (explorer_objects.go).
+// (explorer_objects.go). A routine, sequence, type and domain are for Used by
+// alone (explorer_dependencies.go).
 var nodeKinds = [nodeTypeCount]nodeKind{
 	NodeServer:              {kindExpandable, "Server", '🖥', '▤'},
 	NodeDatabases:           {kindFolder, "Databases", 0, 0},
@@ -109,20 +110,20 @@ var nodeKinds = [nodeTypeCount]nodeKind{
 	NodeForeignTable:        {kindExpandable, "Foreign Table", '🌐', '⊙'},
 	NodeFunctions:           {kindFolder, "Functions", 0, 0},
 	NodeSystemFunctions:     {kindFolder, "System Functions", 0, 0},
-	NodeFunction:            {kindLeaf, "Function", 'ƒ', 'ƒ'},
+	NodeFunction:            {kindExpandable, "Function", 'ƒ', 'ƒ'},
 	NodeProcedures:          {kindFolder, "Procedures", 0, 0},
-	NodeProcedure:           {kindLeaf, "Procedure", '⚙', '⚙'},
+	NodeProcedure:           {kindExpandable, "Procedure", '⚙', '⚙'},
 	NodeAggregates:          {kindFolder, "Aggregates", 0, 0},
 	NodeSystemAggregates:    {kindFolder, "System Aggregates", 0, 0},
-	NodeAggregate:           {kindLeaf, "Aggregate", '∑', '∑'},
+	NodeAggregate:           {kindExpandable, "Aggregate", '∑', '∑'},
 	NodeSequences:           {kindFolder, "Sequences", 0, 0},
-	NodeSequence:            {kindLeaf, "Sequence", '🔢', '↑'},
+	NodeSequence:            {kindExpandable, "Sequence", '🔢', '↑'},
 	NodeDataTypes:           {kindFolder, "Types", 0, 0},
 	NodeSystemDataTypes:     {kindFolder, "System Types", 0, 0},
-	NodeDataType:            {kindLeaf, "Type", '🧬', '◪'},
+	NodeDataType:            {kindExpandable, "Type", '🧬', '◪'},
 	NodeDomains:             {kindFolder, "Domains", 0, 0},
 	NodeSystemDomains:       {kindFolder, "System Domains", 0, 0},
-	NodeDomain:              {kindLeaf, "Domain", '🔡', '◨'},
+	NodeDomain:              {kindExpandable, "Domain", '🔡', '◨'},
 	NodeExtensions:          {kindFolder, "Extensions", 0, 0},
 	NodeExtension:           {kindLeaf, "Extension", '📦', '⊛'},
 	NodeEventTriggers:       {kindFolder, "Event Triggers", 0, 0},
@@ -169,6 +170,8 @@ var nodeKinds = [nodeTypeCount]nodeKind{
 	NodeRule:                {kindLeaf, "Rule", '📜', '§'},
 	NodeStatistics:          {kindFolder, "Statistics", 0, 0},
 	NodeStatistic:           {kindLeaf, "Statistic", '📊', '▥'},
+	NodeUsedBy:              {kindFolder, "Used by", 0, 0},
+	NodeUsedByObject:        {kindLeaf, "Dependency", '🔗', '↗'},
 	NodeSchemaGroup:         {kindFolder, "Schema Group", 0, 0},
 	NodeRoleMembers:         {kindLeaf, "Role Members", '🎭', '♟'},
 	NodeRoleMemberOf:        {kindLeaf, "Role Membership", '🎭', '♟'},

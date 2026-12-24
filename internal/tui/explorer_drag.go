@@ -57,6 +57,13 @@ func explorerDragText(n *explorerNode) string {
 		NodeFunction, NodeProcedure, NodeAggregate, NodeSequence,
 		NodeDataType, NodeDomain, NodeIndex, NodeStatistic:
 		return pgsql.QualifiedName(d.Schema, d.Name)
+	case NodeUsedByObject:
+		switch {
+		case d.Name == "":
+			return n.label // no name of its own: pgmo's identity
+		case d.Schema != "":
+			return pgsql.QualifiedName(d.Schema, d.Name)
+		}
 	case NodeSchemaGroup:
 		// A group's name is its schema; Name is empty.
 		return pgsql.QuoteIdent(d.Schema)

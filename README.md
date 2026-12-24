@@ -22,7 +22,9 @@ installer, client libraries or separate drivers.
   and a click on a branch's connector to expand or collapse it. Group by
   Schema, filters, a Details pane (with
   database, schema, table, materialized view and index sizes, and a
-  database's space and row charts; under
+  database's space and row charts, and under Used by what depends on a
+  table, view, routine, sequence, type, domain or foreign server, each with its
+  definition; under
   the Midnight Blue theme, Midnight Commander's `/..` row and `/Folder` names) and
   Properties dialogs for databases, roles, schemas, tables, views,
   materialized views, indexes (a B-tree's Fragmentation page: leaf density
@@ -38,10 +40,9 @@ installer, client libraries or separate drivers.
   completion that follows `search_path`, unknown table names underlined
   (an option, off by default), session controls in the title row (database,
   `search_path`, `statement_timeout`, Autocommit off; the active tab's
-  database drawn bold in Object Explorer, Use Database on a database node
-  to move it there), Format Document,
-  results to grid,
-  text or file, notices and errors with SQLSTATE, and Show Value for JSON,
+  database marked in Object Explorer, Use Database on a database node
+  to move it there), Find and Replace, Word Wrap, Format Document, results to
+  grid, text or file, notices and errors with SQLSTATE, and Show Value for JSON,
   arrays and pictures in `bytea` cells.
 - **Script As** and Generate Scripts for every object family.
 - **Maintenance**: VACUUM (plain, ANALYZE, FREEZE, FULL), ANALYZE, REINDEX

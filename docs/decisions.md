@@ -411,7 +411,8 @@ with every field empty, and the dial's error says what is missing.
 
 goSSMS's shape, not pgAdmin's (the author): a database's folders are the object
 families, each listing `schema.name`; Schemas lists the schemas themselves;
-Alt+G regroups a family by schema as in goSSMS. A family's system
+Alt+G regroups a family by schema as in goSSMS. The folders are ordered most
+used first, Tables and Views on top (the author, 2026-12-24). A family's system
 objects (pg_catalog, information_schema, pg_toast, every session's
 pg_temp_N) are in a "System …" folder first, as SSMS's System Tables — the
 split is pgmo's `ObjectFilter.System`, not a pgMS test (`db-rules.md`);
