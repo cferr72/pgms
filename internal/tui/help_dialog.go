@@ -294,6 +294,8 @@ var helpLines = []string{
 	"  Ctrl+Shift+Left  Previous panel/tab",
 	"  Ctrl+0..9        Jump to panel N, counted from the left (0 = Object",
 	"                   Explorer Details); only while a panel has focus",
+	"  [v]              List the open panels: a query's backend PID and server;",
+	"                   hover a row to preview the first lines of its query",
 	"  Some terminals reserve Ctrl+Tab/Ctrl+Shift+Tab for their own tab",
 	"  switching and never forward it — Ctrl+Shift+Left/Right and Ctrl+0..9",
 	"  are the reliable fallback on those.",
