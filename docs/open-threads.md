@@ -31,9 +31,6 @@ server settings). Missing:
   primaries with nothing attached.
 - `sslmode=verify-full`: TLS is on, but no CA for the server certificate is
   known to the client side.
-- `pgbench`: the client is not installed on the development machine
-  (`pg_wrapper: pgbench was not found in /usr/lib/postgresql/18/bin`), though
-  `testing.md` lists it; `cmd/amdemo/loadtest.sql` is a psql load instead.
 
 `testing.md` mentions neither `pg_stat_statements`, pg_cron nor logical
 replication. Left for the author, since that file is preserved as is.
@@ -41,12 +38,6 @@ replication. Left for the author, since that file is preserved as is.
 `testing.md`'s note that `sslmode=disable` "assumes the lab clusters have no
 TLS configured" is out of date: every cluster has `ssl = on` and negotiates
 TLSv1.3. Left for the author to update (that file is preserved as is).
-
-## Upstream drift
-
-Code copied from gossms (`PLAN.md` P7.2.4) drifts from its source. The
-upstream check (`CLAUDE.md` § Upstream baseline) is how it is caught. What was
-left unported is under its feature's section below (§ P8.4c).
 
 ## P7.4 frame: what is not there
 
@@ -134,7 +125,7 @@ left unported is under its feature's section below (§ P8.4c).
 - **Multi-line values are flattened** to one line (a comment, a view's
   definition): the full text is Properties' (P8.5) and Script As's (P10).
   A function's, procedure's, trigger's and event trigger's definition is
-  the object view's (`detail_browser_object_pane.go`, gossms `d049b49`); a
+  the object view's (`detail_browser_object_pane.go`); a
   view's is the composite View Details'.
 - **A body whose LANGUAGE follows it is coloured as PL/pgSQL**
   (`docs/decisions.md` § Highlighting): the line states only look back, so a
