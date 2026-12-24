@@ -93,7 +93,7 @@ func TestObjectNameString(t *testing.T) {
 func TestResolveNoArguments(t *testing.T) {
 	text, array := uint32(pgtype.TextOID), uint32(pgtype.TextArrayOID)
 	routine := func(oid uint32, args []uint32, names []string) []any {
-		return []any{oid, "app", "tick", "f", args, names, strings.Join(names, ", ")}
+		return []any{oid, "app", "tick", "f", args, names, nil, strings.Join(names, ", ")}
 	}
 	none, one := routine(20, []uint32{}, []string{}), routine(21, []uint32{pgtype.Int4OID}, []string{"integer"})
 	for _, c := range []struct {
@@ -110,12 +110,12 @@ func TestResolveNoArguments(t *testing.T) {
 		d.On(") AS o(cls, catalog, oid, type, schema, name, tbl, member)", func(q pgmotest.Query) pgmotest.Result {
 			r := pgmotest.Result{Types: []uint32{text, pgtype.OIDOID, text, text, text, text, text, pgtype.BoolOID, text}}
 			for _, p := range c.found {
-				r.Rows = append(r.Rows, []any{"pg_proc", p[0], "function", "app", "tick", "", "app.tick(" + p[6].(string) + ")", false, ""})
+				r.Rows = append(r.Rows, []any{"pg_proc", p[0], "function", "app", "tick", "", "app.tick(" + p[7].(string) + ")", false, ""})
 			}
 			return r
 		})
 		d.On("WHERE n.nspname = $1 AND p.proname = $2", func(pgmotest.Query) pgmotest.Result {
-			return pgmotest.Result{Types: []uint32{pgtype.OIDOID, text, text, text, pgtype.OIDArrayOID, array, text}, Rows: c.found}
+			return pgmotest.Result{Types: []uint32{pgtype.OIDOID, text, text, text, pgtype.OIDArrayOID, array, array, text}, Rows: c.found}
 		})
 		dbase := f.Server().DatabaseRef(pgmotest.DefaultDatabase)
 		o, err := resolveObject(t.Context(), dbase, ObjectName{Schema: "app", Name: "tick", Args: []string{}, HasArgs: true}, "")

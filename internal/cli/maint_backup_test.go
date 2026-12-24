@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgmotest"
@@ -25,6 +26,7 @@ func runDumpTool(t *testing.T, ran *[]string, argv ...string) (int, map[string]a
 	t.Helper()
 	h := newQueryHarness(t)
 	f := pgmotest.New(t)
+	f.On("pg_control_system", pgmotest.Rows([]any{int64(77)}))
 	f.On("JOIN pg_catalog.pg_tablespace t", func(q pgmotest.Query) pgmotest.Result {
 		if name, ok := q.Arg(0).(string); ok && name != "app" {
 			return pgmotest.Result{Types: databaseTypes}
@@ -42,6 +44,12 @@ func runDumpTool(t *testing.T, ran *[]string, argv ...string) (int, map[string]a
 		name string, o dump.DumpOptions) (*dump.DumpResult, error) {
 		*ran = append(*ran, "dump "+name)
 		return &dump.DumpResult{Bytes: 4}, os.WriteFile(o.Path, []byte("dump"), 0o600)
+	}
+	d.Tools.Unmatched = func(_ *dump.Client, _ context.Context, _ pgmo.ConnectionOptions, _ string, o dump.DumpOptions) ([]string, error) {
+		if slices.Contains(o.ExcludeTables, "a.b.c.d") {
+			return nil, errors.New("improper qualified name")
+		}
+		return o.ExcludeSchemas, nil
 	}
 	d.Tools.Globals = func(_ *dump.Client, _ context.Context, _ pgmo.ConnectionOptions, _ pgmo.ServerVersion,
 		o dump.GlobalsOptions) (*dump.DumpResult, error) {
@@ -163,6 +171,22 @@ func TestMaintBackupGlobals(t *testing.T) {
 	}
 }
 
+// An exclude pattern that matches nothing is a warning of the backup made; a
+// check that fails makes none.
+func TestMaintBackupWarnsOfUnmatchedExcludes(t *testing.T) {
+	useHistory(t)
+	file := filepath.Join(t.TempDir(), "app.dump")
+	args := []string{"backup", "app", "--to", file, "--allow", "admin"}
+	var ran []string
+	if exit, env := runDumpTool(t, &ran, append(args, "--exclude-table", "a.b.c.d")...); exit != 1 || len(ran) != 0 {
+		t.Errorf("failed check: exit %d, ran %q, %v", exit, ran, env["errors"])
+	}
+	exit, env := runDumpTool(t, &ran, append(args, "--exclude-schema", "nosuch")...)
+	if exit != 0 || !slices.Equal(ran, []string{"dump app"}) || !strings.Contains(fmt.Sprint(env["warnings"]), "nosuch") {
+		t.Errorf("exit %d, ran %q, warnings %v", exit, ran, env["warnings"])
+	}
+}
+
 func TestMaintRestore(t *testing.T) {
 	for _, c := range []struct {
 		argv []string
@@ -197,5 +221,34 @@ func TestMaintRestore(t *testing.T) {
 				t.Errorf("sql %q", data["sql"])
 			}
 		}
+	}
+}
+
+// A backup is recorded with the server's system identifier, and the history
+// lists one taken at another address of it, naming the address.
+func TestMaintBackupHistoryJoinsAddresses(t *testing.T) {
+	useHistory(t)
+	var ran []string
+	for _, argv := range [][]string{
+		{"backup", "app", "--to", filepath.Join(t.TempDir(), "app.dump"), "--allow", "admin"},
+		{"backup-globals", "--to", filepath.Join(t.TempDir(), "g.sql"), "--no-role-passwords", "--allow", "admin"},
+	} {
+		if exit, env := runDumpTool(t, &ran, argv...); exit != 0 {
+			t.Fatalf("%q: exit %d, %v", argv, exit, env["errors"])
+		}
+	}
+	for _, r := range config.Backups().All() {
+		if r.SystemID != "77" {
+			t.Errorf("%s recorded with system identifier %q, want 77", r.Kind, r.SystemID)
+		}
+	}
+	for id, label := range map[string]string{"77": "10.0.0.1", "88": "other"} {
+		config.Backups().Record(config.BackupRecord{Server: label + ":5432", ServerLabel: label, SystemID: id,
+			Database: "app", Kind: config.BackupKindDatabase, Format: "custom", Path: "/x.dump", Started: time.Now()})
+	}
+	_, env := runDumpTool(t, &ran, "backup-history", "app")
+	rows := contextSet(t, env, "backups")
+	if len(rows) != 2 || rows[0][len(rows[0])-1] != "10.0.0.1" {
+		t.Errorf("history %v, want the two of this server, the newest from 10.0.0.1", rows)
 	}
 }

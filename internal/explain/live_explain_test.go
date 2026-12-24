@@ -5,6 +5,7 @@ package explain
 import (
 	"context"
 	"flag"
+	"strings"
 	"testing"
 	"time"
 
@@ -75,6 +76,66 @@ WHERE a.attnum > (SELECT min(attnum) FROM pg_catalog.pg_attribute WHERE attnum >
 		}
 		if hit != root.Buffers.SharedHit || read != root.Buffers.SharedRead {
 			t.Errorf("%s: own buffers %d hit %d read, the root's %d, %d", tc.name, hit, read, root.Buffers.SharedHit, root.Buffers.SharedRead)
+		}
+	}
+}
+
+// TestLiveEstimateCutShort checks that a node a join or an EXISTS stopped
+// reading is not reported as overestimated, on accurate statistics.
+func TestLiveEstimateCutShort(t *testing.T) {
+	if *livedb == "" {
+		t.Skip("no -livedb")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	srv, err := pgmo.Connect(ctx, pgmo.ConnectionOptions{ConnString: *livedb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srv.Close)
+	conn, err := srv.OpenSession(ctx, "", pgmo.SessionHandlers{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	if _, err := conn.Exec(ctx, `CREATE TEMP TABLE a (id int PRIMARY KEY);
+INSERT INTO a SELECT generate_series(1, 100000);
+CREATE TEMP TABLE b (id int, y int);
+INSERT INTO b SELECT g % 50, g FROM generate_series(1, 100000) g;
+CREATE INDEX ON b (id);
+CREATE TEMP TABLE s (id int PRIMARY KEY);
+INSERT INTO s SELECT generate_series(1, 100);
+ANALYZE a; ANALYZE b; ANALYZE s;`); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ off, query string }{
+		{"", `SELECT EXISTS (SELECT 1 FROM b WHERE y > 10)`},
+		{"", `SELECT id, EXISTS (SELECT 1 FROM b WHERE b.id = s.id) OR s.id > 5 FROM s`},
+		{"hashjoin,mergejoin,hashagg", `SELECT * FROM s WHERE EXISTS (SELECT 1 FROM b WHERE b.id = s.id)`},
+		{"hashjoin,mergejoin,hashagg", `SELECT * FROM s WHERE NOT EXISTS (SELECT 1 FROM b WHERE b.id = s.id)`},
+		{"hashjoin,nestloop", `SELECT * FROM s JOIN a USING (id)`},
+	} {
+		set := "RESET ALL;"
+		for _, o := range strings.Split(c.off, ",") {
+			if o != "" {
+				set += "SET enable_" + o + " = off;"
+			}
+		}
+		if _, err := conn.Exec(ctx, set); err != nil {
+			t.Fatal(err)
+		}
+		var doc string
+		if err := conn.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+c.query).Scan(&doc); err != nil {
+			t.Fatal(err)
+		}
+		p, err := Parse([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range p.Statements[0].Nodes() {
+			if f := n.EstimateFactor(); f >= BadEstimateFactor {
+				t.Errorf("%s: %s reads as %v× off", c.query, n.Label(), f)
+			}
 		}
 	}
 }

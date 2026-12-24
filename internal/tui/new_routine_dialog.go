@@ -403,7 +403,6 @@ func (d *NewProcedureDialog) build(pf *nroutinePrefetch) {
 		routineSettingsNoteNew+" A procedure with a SET clause cannot COMMIT.")
 
 	var req pgmo.CreateProcedureRequest
-	var inputs []string
 	d.objectName = r.qualified
 	d.preflight = func() error {
 		schema, name, body, err := r.checkRoutine(sc, "procedure", pf)
@@ -412,11 +411,17 @@ func (d *NewProcedureDialog) build(pf *nroutinePrefetch) {
 		}
 		req = pgmo.CreateProcedureRequest{Schema: schema, Name: name, Language: r.language.Value(), Body: body,
 			SecurityDefiner: r.definer.Checked(), Settings: settings()}
-		req.Arguments, inputs, err = routineArguments(args.items)
+		req.Arguments, _, err = routineArguments(args.items)
 		return onPage(1, err)
 	}
 	ref := func() *pgmo.Procedure {
-		return sc.Server.DatabaseRef(dbName).ProcedureRef(req.Schema, req.Name, inputs)
+		// With their modes, as an overload may take an OUT argument's type as an
+		// input (pgmo's SignatureArguments).
+		var signature []string
+		for _, a := range req.Arguments {
+			signature = append(signature, a.Mode.String()+" "+a.Type)
+		}
+		return sc.Server.DatabaseRef(dbName).ProcedureRef(req.Schema, req.Name, signature)
 	}
 	d.applyFns[0] = func(ctx context.Context) error {
 		_, err := sc.Server.DatabaseRef(dbName).CreateProcedure(ctx, req)

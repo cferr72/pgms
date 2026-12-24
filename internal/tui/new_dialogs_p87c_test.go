@@ -11,6 +11,7 @@ import (
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgmotest"
 	dbconn "github.com/radix29/pgms/internal/db"
+	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/propsheet"
 )
 
@@ -430,13 +431,16 @@ func TestNewProcedureStatement(t *testing.T) {
 	addItem(t, d.forms[1], "New argument", "n")
 	pick(t, d.forms[1], "Mode", 2)
 	text(t, d.forms[1], "Data type", "bigint")
+	addItem(t, d.forms[1], "New argument", "o")
+	pick(t, d.forms[1], "Mode", 1)
+	text(t, d.forms[1], "Data type", "text")
 	formRow[*propsheet.EditorRow](t, d.forms[2], "Body").Edit("SELECT 1")
 	addItem(t, d.forms[3], "New parameter", "work_mem")
 	text(t, d.forms[3], "Value", "64MB")
 	formRow[*propsheet.EditorRow](t, d.forms[5], "Comment").Edit("p")
-	wantScript(t, &d.newObjectDialog, `CREATE PROCEDURE app.p(INOUT n bigint) LANGUAGE sql SECURITY DEFINER SET work_mem = '64MB' AS $$SELECT 1$$;
+	wantScript(t, &d.newObjectDialog, `CREATE PROCEDURE app.p(INOUT n bigint, OUT o text) LANGUAGE sql SECURITY DEFINER SET work_mem = '64MB' AS $$SELECT 1$$;
 
-COMMENT ON PROCEDURE app.p(bigint) IS 'p';
+COMMENT ON PROCEDURE app.p(INOUT bigint, OUT text) IS 'p';
 `)
 }
 
@@ -513,6 +517,53 @@ func TestItemListMoveKeepsTheItemAndShowsItsEdits(t *testing.T) {
 	if got := grid.Row(0)[1]; got != "text" || l.items[0].dataType != "text" || l.items[1].dataType != "" {
 		t.Errorf("at the top: row 0 shows %q, items %+v %+v", got, l.items[0], l.items[1])
 	}
+}
+
+// The selected item's grid row follows its detail rows as they are edited,
+// whichever kind of row it is, with the selection left where it is; and a
+// constraint's Kind still locks the rows the kind does not have.
+func TestItemListGridFollowsTheDetailRows(t *testing.T) {
+	wantRow := func(g *controls.DataGrid, row int, want ...string) {
+		t.Helper()
+		if got := g.Row(row); g.SelectedRow() != row || !slices.Equal(got, want) {
+			t.Errorf("row %d selected, row %d shows %q; want %q", g.SelectedRow(), row, got, want)
+		}
+	}
+
+	cols, f := columnsPage()
+	addItem(t, f, "New column", "a")
+	addItem(t, f, "New column", "b")
+	text(t, f, "Data type", "int")
+	wantRow(cols.list.Grid(), 1, "b", "int", "", "", "")
+	check(t, f, "Primary key")
+	wantRow(cols.list.Grid(), 1, "b", "int", "yes", "yes", "")
+	pick(t, f, "Identity", 1)
+	wantRow(cols.list.Grid(), 1, "b", "int", "yes", "yes", identityItems[1])
+	if got := cols.list.Grid().Row(0); !slices.Equal(got, []string{"a", "", "", "", ""}) {
+		t.Errorf("the other column's row shows %q", got)
+	}
+	f.Revert()
+	if row := cols.list.Grid().SelectedRow(); row != -1 || len(cols.items) != 0 {
+		t.Errorf("after Revert: row %d selected, %d items; want none", row, len(cols.items))
+	}
+
+	cons, f := constraintsPage()
+	addItem(t, f, "New constraint", "c")
+	kind := slices.Index(constraintKinds, pgmo.ConstraintCheck)
+	pick(t, f, "Kind", kind)
+	text(t, f, "Columns", "x") // locked: a check has no columns
+	text(t, f, "Check", "x > 0")
+	wantRow(cons.list.Grid(), 0, "c", constraintKindItems[kind], "x > 0")
+	if cons.items[0].columns != "" {
+		t.Errorf("a check constraint took columns %q", cons.items[0].columns)
+	}
+
+	keys, f := indexKeysPage([]string{"a"})
+	addItem(t, f, "Column or (expression)", "a")
+	check(t, f, "Descending")
+	pick(t, f, "Nulls", 2)
+	text(t, f, "Operator class", "text_ops")
+	wantRow(keys.list.Grid(), 0, "a", "DESC", "LAST", "text_ops")
 }
 
 // New Domain: base type, collation, default, NOT NULL and named checks in

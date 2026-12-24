@@ -127,7 +127,8 @@ func TestCountScriptedLeavesOutPartialAndNotedEntries(t *testing.T) {
 		{Kind: pgmo.ScriptedSequenceOwnedBy, Schema: "app", Name: "s", Label: "sequence app.s"},
 		{Kind: pgmo.ScriptedDefault, Schema: "app", Name: "t", Label: "default app.t.a"},
 		{Kind: pgmo.ScriptedOperator, Schema: "app", Name: "===", Label: "operator app.===(integer, integer)",
-			Note: "needs operator class app.oc, which pgmo does not script"},
+			Note: "needs transform for integer language sql, which pgmo does not script"},
+		{Kind: pgmo.ScriptedOperatorFamilyMembers, Schema: "app", Name: "f", Label: "members of operator family app.f USING btree"},
 		{Kind: pgmo.ScriptedForeignKey, Schema: "app", Name: "fk", Table: "t", Label: "constraint fk on app.t"},
 		{Kind: pgmo.ScriptedDefaultPrivileges, Label: "default privileges"},
 	}
@@ -135,7 +136,7 @@ func TestCountScriptedLeavesOutPartialAndNotedEntries(t *testing.T) {
 	if n != 5 {
 		t.Errorf("objects = %d, want 5 (schema, type, sequence, table, foreign key)", n)
 	}
-	if !slices.Equal(notes, []string{"operator app.===(integer, integer): needs operator class app.oc, which pgmo does not script"}) {
+	if !slices.Equal(notes, []string{"operator app.===(integer, integer): needs transform for integer language sql, which pgmo does not script"}) {
 		t.Errorf("notes = %q", notes)
 	}
 }
@@ -195,6 +196,8 @@ func TestObjectGroupsCoverEveryKind(t *testing.T) {
 		pgmo.ScriptedSchema, pgmo.ScriptedExtension, pgmo.ScriptedLanguage, pgmo.ScriptedCollation,
 		pgmo.ScriptedShellType, pgmo.ScriptedType, pgmo.ScriptedDomain, pgmo.ScriptedFunction,
 		pgmo.ScriptedProcedure, pgmo.ScriptedAggregate, pgmo.ScriptedOperator, pgmo.ScriptedCast,
+		pgmo.ScriptedConversion, pgmo.ScriptedTransform, pgmo.ScriptedPublication,
+		pgmo.ScriptedAccessMethod, pgmo.ScriptedOperatorFamily, pgmo.ScriptedOperatorFamilyMembers, pgmo.ScriptedOperatorClass,
 		pgmo.ScriptedTextSearchParser, pgmo.ScriptedTextSearchTemplate, pgmo.ScriptedTextSearchDictionary,
 		pgmo.ScriptedTextSearchConfiguration, pgmo.ScriptedForeignDataWrapper, pgmo.ScriptedForeignServer,
 		pgmo.ScriptedUserMapping, pgmo.ScriptedSequence, pgmo.ScriptedTable, pgmo.ScriptedForeignTable,

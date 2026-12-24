@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgmotest"
 	"github.com/radix29/pgms/internal/config"
@@ -97,6 +98,7 @@ func (s *capTestScript) reads() (db, srv int) {
 func capTestServer(t *testing.T, s *capTestScript) *pgmo.Server {
 	t.Helper()
 	f := pgmotest.New(t)
+	f.On("pg_control_system", pgmotest.Rows([]any{int64(77)}))
 	f.On("pg_has_role", s.capabilitiesAnswer)
 	f.On("has_database_privilege", s.privilegesAnswer)
 	srv := f.Server()
@@ -505,5 +507,31 @@ func TestACallerAfterAClearDoesNotJoinAPreClearProbe(t *testing.T) {
 	<-post
 	if _, known := sc.CachedDatabasePrivileges("app"); !known {
 		t.Error("the post-clear probe's answer was not cached")
+	}
+}
+
+// Connect reads the system identifier along with the capabilities; a role
+// refused it is known by its address alone, and a later probe asks again.
+func TestClusterCarriesTheSystemIdentifier(t *testing.T) {
+	if got := capTestConnection(t, &capTestScript{}).Cluster().SystemID; got != "77" {
+		t.Errorf("after Connect SystemID = %q, want 77", got)
+	}
+	refuse := true
+	f := pgmotest.New(t)
+	f.On("pg_control_system", func(pgmotest.Query) pgmotest.Result {
+		if refuse {
+			return pgmotest.Result{Err: &pgconn.PgError{Code: "42501", Message: "permission denied"}}
+		}
+		return pgmotest.Result{Rows: [][]any{{int64(77)}}}
+	})
+	sc := &ServerConn{Server: f.Server(), Opts: config.Connection{Host: "db1"}}
+	sc.ProbeSystemID(t.Context())
+	if got, want := sc.Cluster(), (config.Cluster{Key: sc.ClusterKey()}); got != want {
+		t.Errorf("refused: Cluster = %+v, want %+v", got, want)
+	}
+	refuse = false
+	sc.ProbeSystemID(t.Context())
+	if got := sc.Cluster().SystemID; got != "77" {
+		t.Errorf("asked again: SystemID = %q, want 77", got)
 	}
 }

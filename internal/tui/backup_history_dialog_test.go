@@ -9,6 +9,7 @@ import (
 
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgmo"
+	"github.com/radix29/pgmo/pgmotest"
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/dump"
 )
@@ -152,5 +153,47 @@ func TestServerBackupHistoryListsTheCluster(t *testing.T) {
 	}
 	if got := hd.item(1); !strings.Contains(got, "app ") || !strings.HasSuffix(got, "/b/app.dump") {
 		t.Errorf("database row %q", got)
+	}
+}
+
+// A server reached by another address lists the same backups, each taken
+// elsewhere saying where, in all three readers.
+func TestBackupHistoryJoinsAddressesAndNamesThem(t *testing.T) {
+	h := scratchBackupHistory(t)
+	sc, f := opFake(t)
+	f.On("pg_control_system", pgmotest.Rows([]any{int64(77)}))
+	sc.ProbeSystemID(t.Context())
+	a := newTestApp()
+	at := time.Date(2026, 12, 16, 10, 0, 0, 0, time.Local)
+	add := func(server, label, id string) {
+		r := historyRecord(server, "app", config.BackupKindDatabase, "custom", "/b/app.dump", at)
+		r.ServerLabel, r.SystemID = label, id
+		h.Record(r)
+	}
+	add(sc.ClusterKey(), "here", "77")
+	add("other:5432", "other", "88")
+	add("10.0.0.1:5418", "10.0.0.1:5418", "77")
+
+	hd := a.backupHistoryDialog()
+	for _, tc := range []struct {
+		show         func()
+		there, local string
+	}{
+		{func() { a.showBackupHistoryFor(sc, "app") }, "@ 10.0.0.1:5418    /b/app.dump", "missing   /b/app.dump"},
+		{func() { a.showServerBackupHistory(sc) }, "app @ 10.0.0.1:5418", "/b/app.dump"},
+	} {
+		tc.show()
+		if len(hd.rows) != 2 {
+			t.Fatalf("%d rows, want the cluster's two", len(hd.rows))
+		}
+		if got := hd.item(0); !strings.HasSuffix(got, tc.there) {
+			t.Errorf("row taken elsewhere %q, want it to end %q", got, tc.there)
+		}
+		if got := hd.item(1); !strings.HasSuffix(got, tc.local) || strings.Contains(got, "@") {
+			t.Errorf("row taken here %q, want it to end %q", got, tc.local)
+		}
+	}
+	if got := lastBackupByPgMS(sc, "app"); got != "2026-12-16 10:00:01 (custom) from 10.0.0.1:5418" {
+		t.Errorf("last backup %q", got)
 	}
 }

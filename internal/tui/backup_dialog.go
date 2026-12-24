@@ -83,15 +83,19 @@ type BackupDialog struct {
 	// pg_dump; both superseded by each showing and abandoned by Hide.
 	dbListRun latest
 	toolRun   latest
+	// checkRun is Start Backup's check of the exclude patterns.
+	checkRun latest
 	// pgDump is the client found, nil while looking or when none can dump
 	// the server; toolErr says why not, nil while looking.
 	pgDump  *dump.Client
 	toolErr error
 
-	// findPgDump and runDump are the search and the run: findPgDump and
-	// runDump, fakes in tests.
-	findPgDump func(ctx context.Context, dir string) (*dump.Client, error)
-	runDump    func(ctx context.Context, c *dump.Client, sc *db.ServerConn, dbName string, o dump.DumpOptions) (*dump.DumpResult, error)
+	// findPgDump, checkPatterns and runDump are the search, the check of the
+	// exclude patterns and the run: findPgDump, unmatchedExcludes and runDump,
+	// fakes in tests.
+	findPgDump    func(ctx context.Context, dir string) (*dump.Client, error)
+	checkPatterns func(ctx context.Context, c *dump.Client, sc *db.ServerConn, dbName string, o dump.DumpOptions) ([]string, error)
+	runDump       func(ctx context.Context, c *dump.Client, sc *db.ServerConn, dbName string, o dump.DumpOptions) (*dump.DumpResult, error)
 
 	// now stamps the generated destination; nil is time.Now.
 	now func() time.Time
@@ -173,7 +177,7 @@ func backupLabel(s string) string {
 
 // NewBackupDialog creates the dialog; its widgets are built per show.
 func NewBackupDialog(app *App) *BackupDialog {
-	d := &BackupDialog{app: app, findPgDump: findPgDump, runDump: runDump}
+	d := &BackupDialog{app: app, findPgDump: findPgDump, checkPatterns: unmatchedExcludes, runDump: runDump}
 	d.FormDialog = propsheet.NewFormDialog("Back Up Database", backupDialogW, backupDialogH, propsheet.NewForm(), nil)
 	d.StatusRows = backupStatusRows
 	d.StatusFrame = func() widgets.StateFrame { return formStatus(d.status, d.statusErr) }
@@ -299,6 +303,7 @@ func (d *BackupDialog) compression() string {
 func (d *BackupDialog) Hide() {
 	d.dbListRun.Abandon()
 	d.toolRun.Abandon()
+	d.checkRun.Abandon()
 	d.FormDialog.Hide()
 }
 
@@ -483,6 +488,16 @@ func runDump(ctx context.Context, c *dump.Client, sc *db.ServerConn, dbName stri
 		return nil, err
 	}
 	return c.Dump(ctx, co, sc.Server.Version(), dbName, o)
+}
+
+// unmatchedExcludes is the exclude patterns' check, on the options runDump
+// connects with.
+func unmatchedExcludes(ctx context.Context, c *dump.Client, sc *db.ServerConn, dbName string, o dump.DumpOptions) ([]string, error) {
+	co, err := sc.Options(db.RoleExplorer)
+	if err != nil {
+		return nil, err
+	}
+	return c.UnmatchedExcludes(ctx, co, dbName, o)
 }
 
 // backupRepair finishes a task whose run panicked (safegoRepair): only

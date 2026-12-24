@@ -70,13 +70,19 @@ func nonEmptyRows(pairs ...[2]string) []propsheet.Row {
 }
 
 // lastBackupByPgMS is when the newest backup of dbName on sc's cluster in
-// the local history finished, and its format; "Never" without one.
+// the local history finished, its format, and where it was taken when that is
+// another address or a copy of the server; "Never" without one.
 func lastBackupByPgMS(sc *db.ServerConn, dbName string) string {
-	recs := config.Backups().For(sc.ClusterKey(), config.BackupKindDatabase, dbName)
+	cluster := sc.Cluster()
+	recs := config.Backups().For(cluster, config.BackupKindDatabase, dbName)
 	if len(recs) == 0 {
 		return "Never"
 	}
-	return recs[0].Finished.Local().Format("2006-01-02 15:04:05") + " (" + recs[0].Format + ")"
+	s := recs[0].Finished.Local().Format("2006-01-02 15:04:05") + " (" + recs[0].Format + ")"
+	if from := recs[0].Origin(cluster); from != "" {
+		s += " from " + from
+	}
+	return s
 }
 
 func pageDatabaseGeneral(sc *db.ServerConn, name string) propPage {

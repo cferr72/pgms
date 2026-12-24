@@ -24,6 +24,8 @@ type BackupHistoryDialog struct {
 	// row whose file or folder is gone, read once at Show.
 	rows    []config.BackupRecord
 	missing []bool
+	// here is the cluster listed: a row taken at another address says which.
+	here config.Cluster
 	// cols is what a row shows after its size.
 	cols historyCols
 	// pick takes the row Restore... was pressed on.
@@ -45,6 +47,10 @@ const (
 	// picked.
 	historyDBServer
 )
+
+// historyOriginW is the column historyPath's rows taken at another address
+// name it in.
+const historyOriginW = 18
 
 // historyDBW is the database column of historyDBPath.
 const historyDBW = 18
@@ -74,9 +80,9 @@ func NewBackupHistoryDialog(*App) *BackupHistoryDialog {
 	return d
 }
 
-// show lists rows under title; Restore... hands the selected one to pick.
-func (d *BackupHistoryDialog) show(title string, rows []config.BackupRecord, cols historyCols, pick func(config.BackupRecord)) {
-	d.rows, d.cols, d.pick = rows, cols, pick
+// show lists rows, here's backups, under title; Restore... hands the selected one to pick.
+func (d *BackupHistoryDialog) show(title string, rows []config.BackupRecord, here config.Cluster, cols historyCols, pick func(config.BackupRecord)) {
+	d.rows, d.here, d.cols, d.pick = rows, here, cols, pick
 	d.missing = make([]bool, len(rows))
 	for i, r := range rows {
 		_, err := os.Stat(r.Path)
@@ -88,7 +94,8 @@ func (d *BackupHistoryDialog) show(title string, rows []config.BackupRecord, col
 
 // item is row i: when it finished, the format, the size — "missing" for a
 // file since moved or deleted — then what cols names, a path with its head
-// clipped.
+// clipped. A backup taken at another address than here's names it: before the
+// path, or in its place where the database is shown too.
 func (d *BackupHistoryDialog) item(i int) string {
 	r := d.rows[i]
 	size := core.FormatBytes(r.Bytes)
@@ -97,13 +104,21 @@ func (d *BackupHistoryDialog) item(i int) string {
 	}
 	s := r.Finished.Local().Format("2006-01-02 15:04") + "  " + core.PadRight(r.Format, 9) + " " +
 		core.PadRight(size, 9) + " "
+	origin := r.Origin(d.here)
 	switch d.cols {
+	case historyPath:
+		if origin != "" {
+			s += core.PadRight(core.Truncate("@ "+origin, historyOriginW), historyOriginW) + " "
+		}
 	case historyDBServer:
 		return s + core.Truncate(r.Database+" @ "+r.ServerLabel, backupHistoryTextW-core.DisplayWidth(s))
 	case historyDBPath:
 		name := r.Database
 		if r.Kind == config.BackupKindGlobals {
 			name = "(globals)"
+		}
+		if origin != "" {
+			return s + core.Truncate(name+" @ "+origin, backupHistoryTextW-core.DisplayWidth(s))
 		}
 		s += core.PadRight(core.Truncate(name, historyDBW), historyDBW) + " "
 	}
@@ -118,20 +133,22 @@ const backupHistoryTextW = backupHistoryDialogW - 4
 // showBackupHistoryFor is a database's View Backup History: its backups on
 // this cluster, Restore... opening Restore Database on one, into dbName.
 func (a *App) showBackupHistoryFor(sc *db.ServerConn, dbName string) {
-	rows := config.Backups().For(sc.ClusterKey(), config.BackupKindDatabase, dbName)
-	a.backupHistoryDialog().show("Backup History - "+dbName, rows, historyPath, a.restoreFromHistory(sc))
+	cluster := sc.Cluster()
+	rows := config.Backups().For(cluster, config.BackupKindDatabase, dbName)
+	a.backupHistoryDialog().show("Backup History - "+dbName, rows, cluster, historyPath, a.restoreFromHistory(sc))
 }
 
 // showServerBackupHistory is a server's View Backup History: every backup on
 // the cluster, its globals' included, which no database lists.
 func (a *App) showServerBackupHistory(sc *db.ServerConn) {
+	cluster := sc.Cluster()
 	var rows []config.BackupRecord
 	for _, r := range config.Backups().All() {
-		if r.Server == sc.ClusterKey() {
+		if r.Of(cluster) {
 			rows = append(rows, r)
 		}
 	}
-	a.backupHistoryDialog().show("Backup History - "+sc.Address(), rows, historyDBPath, a.restoreFromHistory(sc))
+	a.backupHistoryDialog().show("Backup History - "+sc.Address(), rows, cluster, historyDBPath, a.restoreFromHistory(sc))
 }
 
 // restoreFromHistory is View Backup History's Restore...: Restore Database

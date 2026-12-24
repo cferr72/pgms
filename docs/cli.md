@@ -1354,7 +1354,8 @@ for the same object. Nothing is run; both are class `read`.
   objects, extension members, sequences' current values), then pgmo's
   session settings. `objects` counts the objects scripted — not the
   entries that restate part of another (a shell type, a dummy view, a
-  sequence's OWNED BY, a detached default, default privileges), nor those that could only
+  sequence's OWNED BY, a detached default, operators added to an existing
+  operator family, default privileges), nor those that could only
   be a comment, which the record's `notes` lists. pgmo's warnings (each
   dependency loop broken) are in the header and the envelope's `warnings`.
 - **Output.** No script carries a database context: PostgreSQL has no
@@ -1855,7 +1856,8 @@ command line. No Microsoft Entra sign-in. Gated as § Writing commands.
   <database>`, the one `--confirm` checked before connecting. A directory dump
   takes an absent or empty folder. `--no-owner`, `--create`, `--clean` and
   `--if-exists` are for `--format plain` (exit 2): an archive's are
-  `restore`'s. Record: `database`, `to`, `format`,
+  `restore`'s. An exclude pattern that matches nothing is a warning, not
+  checked on a dry run; an included one fails the dump. Record: `database`, `to`, `format`,
   `contents`, `client`, `dryRun`, then `command` (dry run) or `sizeBytes`,
   `start`, `finish`.
 - `backup-globals` writes an SQL script for `psql -f`, by default
@@ -1866,9 +1868,11 @@ command line. No Microsoft Entra sign-in. Gated as § Writing commands.
   then as `backup`'s.
 - `backup-history`: PostgreSQL records no backup, so this is
   `backup_history.json`, which the TUI, `maint backup` and `maint backup-globals` write, filtered to
-  the cluster connected to. Set `backups`: `database`, `kind`, `format`,
+  the server connected to: by its system identifier, whatever address reached
+  it (a standby or a copy of it shares that), or by the same host and port.
+  Set `backups`: `database`, `kind`, `format`,
   `contents`, `start`, `finish`, `size_bytes`, `path`, `exists`, `client`,
-  `user`; `--last` is one row per database, NULL and warned when it has none.
+  `user`, `server` (the address it was taken at); `--last` is one row per database, NULL and warned when it has none.
 - `restore` creates `<database>` from `template0` when the server has none.
   With `--create` `pg_restore` creates the archive's own database, which
   `<database>` must name. **A database that exists needs `--confirm

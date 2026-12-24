@@ -178,6 +178,14 @@ func parametersForm(spec paramsSpec) (*propsheet.Form, propApply) {
 		Dirty:  edits.Dirty,
 		Revert: edits.Revert,
 	})
+	// The grid shows the value as it is typed, not once the selection moves.
+	onDetailEdit([]propsheet.Row{value}, func() {
+		if list.Current() == nil {
+			return // a Revert puts the row back after its item is gone
+		}
+		list.Commit()
+		list.Redraw()
+	})
 
 	heading := spec.heading
 	if heading == "" {

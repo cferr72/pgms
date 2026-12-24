@@ -100,7 +100,7 @@ func functionRef(k routineKey, f *pgmo.Function) *pgmo.Function {
 }
 
 func procedureRef(k routineKey, p *pgmo.Procedure) *pgmo.Procedure {
-	return k.sc.Server.DatabaseRef(k.dbName).ProcedureRef(p.Schema, p.Name, p.ArgumentTypeNames)
+	return k.sc.Server.DatabaseRef(k.dbName).ProcedureRef(p.Schema, p.Name, p.SignatureArguments())
 }
 
 func functionPropPages(k routineKey) []propPage {

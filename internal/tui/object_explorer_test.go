@@ -332,6 +332,7 @@ func TestRefreshRereadsDatabasePrivileges(t *testing.T) {
 		t.Run(nodeTypeName(c.node.Type), func(t *testing.T) {
 			f := pgmotest.New(t)
 			var granted atomic.Bool
+			f.On("pg_control_system", pgmotest.Rows([]any{int64(77)}))
 			f.On("pg_has_role", pgmotest.Fail(errors.New("not under test")))
 			f.On("pg_catalog.has_database_privilege", func(pgmotest.Query) pgmotest.Result {
 				return pgmotest.Result{
@@ -384,6 +385,7 @@ func TestReloadingRolesReprobesCapabilities(t *testing.T) {
 	for typ, want := range map[NodeType]int32{NodeLoginRoles: 1, NodeRoles: 1, NodeTablespaces: 0} {
 		f := pgmotest.New(t)
 		var probes atomic.Int32
+		f.On("pg_control_system", pgmotest.Rows([]any{int64(77)}))
 		f.On("pg_has_role", func(pgmotest.Query) pgmotest.Result {
 			probes.Add(1)
 			return pgmotest.Fail(errors.New("not under test"))(pgmotest.Query{})

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gdamore/tcell/v3"
@@ -233,8 +234,8 @@ func TestFunctionDetailsComposite(t *testing.T) {
 // Details, wherever the object written was listed; another connection's stay.
 func TestWriteReloadsUsedBy(t *testing.T) {
 	result := pgmotest.Result{Types: dependentTypes, Rows: [][]any{usedByView()}}
-	reads := 0
-	f := usedByFake(t, func(pgmotest.Query) pgmotest.Result { reads++; return result })
+	var reads atomic.Int32 // the tree and Details read at once
+	f := usedByFake(t, func(pgmotest.Query) pgmotest.Result { reads.Add(1); return result })
 	a, db, sc := detailsApp(f)
 	a.connections = append(a.connections, sc)
 	a.explorer.AddRoot(sc)
@@ -255,10 +256,10 @@ func TestWriteReloadsUsedBy(t *testing.T) {
 	}
 
 	other := &dbconn.ServerConn{Server: sc.Server}
-	before := reads
+	before := reads.Load()
 	a.explorer.ReloadFolders(other, folderOf("appdb", NodeViews))
 	settleDetails(a)
-	if reads != before {
+	if reads.Load() != before {
 		t.Error("another connection's write read this one's lists")
 	}
 

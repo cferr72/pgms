@@ -286,6 +286,7 @@ func TestItem(t *testing.T) {
 
 	// Probed as "app", owning nothing of "other"'s.
 	f := pgmotest.New(t)
+	f.On("pg_control_system", pgmotest.Rows([]any{int64(77)}))
 	f.On("pg_has_role", pgmotest.Rows([]any{"app", false, false, false, false, false, []string{}, []string{},
 		[]string{"app", "other"}, []bool{true, false}, []bool{false, false}, []bool{false, false}}))
 	probed := &db.ServerConn{Server: f.Server()}

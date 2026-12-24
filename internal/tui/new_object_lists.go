@@ -37,6 +37,10 @@ type itemListSpec[E any] struct {
 	show   func(*E)
 	commit func(*E)
 	blank  func()
+	// edited, if set, runs after the user changes a detail row, the change
+	// already in the item. Use it, not the row's SetOnChange, which
+	// newItemList takes.
+	edited func()
 	// heading is the grid's section title, detailHeading the detail rows';
 	// note the page's closing note.
 	heading, detailHeading, note string
@@ -104,6 +108,18 @@ func newItemList[E any](spec itemListSpec[E]) (*itemList[E], *propsheet.Form) {
 		Dirty:  func() bool { return len(l.items) > 0 },
 		Revert: func() { l.items = nil },
 	})
+	// The grid follows the detail rows as they are edited, not only once the
+	// selection moves (gossms's policy categories do the same).
+	onDetailEdit(spec.detail, func() {
+		if l.list.Current() == nil {
+			return // a Revert puts the rows back after the items are gone
+		}
+		l.list.Commit()
+		l.list.Redraw()
+		if spec.edited != nil {
+			spec.edited()
+		}
+	})
 	rows := []propsheet.Row{propsheet.Section(spec.heading), l.list.GridRow()}
 	if spec.ordered {
 		l.move = propsheet.BindGridMove(l.list.Grid(), spec.headers,
@@ -135,6 +151,21 @@ func newItemList[E any](spec itemListSpec[E]) (*itemList[E], *propsheet.Form) {
 		rows = append(rows, propsheet.Note(spec.note))
 	}
 	return l, l.list.NewForm(rows...)
+}
+
+// onDetailEdit runs fn after the user changes any of rows; setting one from
+// code does not. It replaces the rows' SetOnChange.
+func onDetailEdit(rows []propsheet.Row, fn func()) {
+	for _, r := range rows {
+		switch r := r.(type) {
+		case *propsheet.TextRow:
+			r.SetOnChange(func(string) { fn() })
+		case *propsheet.CheckRow:
+			r.SetOnChange(func(bool) { fn() })
+		case *propsheet.SelectRow:
+			r.SetOnChange(func(string) { fn() })
+		}
+	}
 }
 
 // uniqueItemName refuses name when one of items already has it (as named

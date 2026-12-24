@@ -68,6 +68,9 @@ func TestParametersFormEditsTheSelectedValue(t *testing.T) {
 		t.Fatalf("Value shows %q, want the first setting's", v.Value())
 	}
 	v.Edit(`app, "Odd Name"`)
+	if got := f.Grids()[0].Row(0)[1]; got != `app, "Odd Name"` {
+		t.Errorf("the grid shows %q while the value is typed", got)
+	}
 	f.Commit()
 	if !f.Dirty() {
 		t.Fatal("an edited value left the page clean")

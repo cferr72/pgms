@@ -45,17 +45,19 @@ const (
 // DumpTools is pg_dump, pg_restore and pg_dumpall as the maint commands run them;
 // ClientTools is the real one.
 type DumpTools struct {
-	Find    func(ctx context.Context, tool dump.Tool, dir string) (*dump.Client, error)
-	Dump    func(c *dump.Client, ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion, database string, o dump.DumpOptions) (*dump.DumpResult, error)
-	List    func(c *dump.Client, ctx context.Context, path string) (*dump.Archive, error)
-	Restore func(c *dump.Client, ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion, database string, o dump.RestoreOptions) (*dump.RestoreResult, error)
-	Globals func(c *dump.Client, ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion, o dump.GlobalsOptions) (*dump.DumpResult, error)
+	Find func(ctx context.Context, tool dump.Tool, dir string) (*dump.Client, error)
+	Dump func(c *dump.Client, ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion, database string, o dump.DumpOptions) (*dump.DumpResult, error)
+	// Unmatched is a sentence for each exclude pattern that matches nothing.
+	Unmatched func(c *dump.Client, ctx context.Context, co pgmo.ConnectionOptions, database string, o dump.DumpOptions) ([]string, error)
+	List      func(c *dump.Client, ctx context.Context, path string) (*dump.Archive, error)
+	Restore   func(c *dump.Client, ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion, database string, o dump.RestoreOptions) (*dump.RestoreResult, error)
+	Globals   func(c *dump.Client, ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion, o dump.GlobalsOptions) (*dump.DumpResult, error)
 }
 
 // ClientTools is the installed client programs.
 func ClientTools() DumpTools {
-	return DumpTools{Find: dump.Find, Dump: (*dump.Client).Dump, List: (*dump.Client).List,
-		Restore: (*dump.Client).Restore, Globals: (*dump.Client).DumpGlobals}
+	return DumpTools{Find: dump.Find, Dump: (*dump.Client).Dump, Unmatched: (*dump.Client).UnmatchedExcludes,
+		List: (*dump.Client).List, Restore: (*dump.Client).Restore, Globals: (*dump.Client).DumpGlobals}
 }
 
 // backupNow is the clock a default backup file is named by and a history
@@ -303,13 +305,23 @@ func (d Deps) maintBackup(ctx context.Context, inv *spec.Invocation) (*output.Re
 	}
 
 	o.Progress = func(line string) { log.Printf("maint backup: %s", line) }
-	record := config.BackupRecord{Server: sc.ClusterKey(), ServerLabel: sc.Address(), Database: dbase.Name,
+	sc.ProbeSystemID(ctx)
+	cluster := sc.Cluster()
+	record := config.BackupRecord{Server: cluster.Key, SystemID: cluster.SystemID, ServerLabel: sc.Address(), Database: dbase.Name,
 		User: sc.User(), Kind: config.BackupKindDatabase, Format: o.Format.String(), Path: o.Path,
 		Client: client.String(), Started: now}
 	for _, c := range dumpContents {
 		if c.name == contents {
 			record.Contents = c.history
 		}
+	}
+	// Before the dump, so that a failed one says it too.
+	if o.HasExcludes() {
+		unmatched, err := d.Tools.Unmatched(client, ctx, co, dbase.Name, o)
+		if err != nil {
+			return res, toolError(err)
+		}
+		res.Warnings = append(res.Warnings, unmatched...)
 	}
 	r, err := d.Tools.Dump(client, ctx, co, sc.Server.Version(), dbase.Name, o)
 	if err != nil {
@@ -353,9 +365,10 @@ func (d Deps) maintBackupHistory(ctx context.Context, inv *spec.Invocation) (*ou
 	}
 	defer sc.Close()
 
-	key := sc.ClusterKey()
+	sc.ProbeSystemID(ctx)
+	cluster := sc.Cluster()
 	records := slices.DeleteFunc(config.Backups().All(), func(r config.BackupRecord) bool {
-		return r.Server != key || (name != "" && r.Database != name) || r.Started.Before(since)
+		return !r.Of(cluster) || (name != "" && r.Database != name) || r.Started.Before(since)
 	})
 	// No history: say whether the database exists at all. One dropped since
 	// keeps its history.
@@ -417,7 +430,7 @@ func historyColumns() []output.Column {
 		{Name: "start", Type: "timestamptz", Nullable: true}, {Name: "finish", Type: "timestamptz", Nullable: true},
 		{Name: "size_bytes", Type: "int8", Nullable: true}, {Name: "path", Type: "text", Nullable: true},
 		{Name: "exists", Type: "bool", Nullable: true}, {Name: "client", Type: "text", Nullable: true},
-		{Name: "user", Type: "text", Nullable: true},
+		{Name: "user", Type: "text", Nullable: true}, {Name: "server", Type: "text", Nullable: true},
 	}
 }
 
@@ -426,5 +439,5 @@ func historyRow(r config.BackupRecord) []*string {
 	_, err := os.Stat(r.Path)
 	return []*string{orNull(r.Database), ptr(r.Kind), ptr(r.Format), orNull(r.Contents),
 		timeCell(r.Started), timeCell(r.Finished), int64Cell(r.Bytes), ptr(r.Path), boolCell(err == nil),
-		orNull(r.Client), orNull(r.User)}
+		orNull(r.Client), orNull(r.User), orNull(r.ServerLabel)}
 }

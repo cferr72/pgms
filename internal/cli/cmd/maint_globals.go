@@ -133,7 +133,9 @@ func (d Deps) maintBackupGlobals(ctx context.Context, inv *spec.Invocation) (*ou
 	}
 	res.Warnings = append(res.Warnings, r.Warnings...)
 	finished := backupNow()
-	recordBackup(res, config.BackupRecord{Server: sc.ClusterKey(), ServerLabel: sc.Address(), User: sc.User(),
+	sc.ProbeSystemID(ctx)
+	cluster := sc.Cluster()
+	recordBackup(res, config.BackupRecord{Server: cluster.Key, SystemID: cluster.SystemID, ServerLabel: sc.Address(), User: sc.User(),
 		Kind: config.BackupKindGlobals, Format: dump.FormatPlain.String(), Contents: history, Path: o.Path,
 		Client: client.String(), Started: now, Finished: finished, Bytes: r.Bytes})
 	res.Fields = append(res.Fields, output.Field{Key: "sizeBytes", Value: strconv.FormatInt(r.Bytes, 10)},

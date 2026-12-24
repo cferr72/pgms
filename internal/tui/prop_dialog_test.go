@@ -357,6 +357,7 @@ func probedConn(t *testing.T, version pgmo.ServerVersion) *dbconn.ServerConn {
 	t.Helper()
 	f := pgmotest.New(t)
 	f.Version = version
+	f.On("pg_control_system", pgmotest.Rows([]any{int64(77)}))
 	f.On("pg_has_role", pgmotest.Rows([]any{"app", false, true, false, false, false, []string{}, []string{},
 		[]string{"app", "grp", "other", "managed"}, []bool{true, true, false, false}, []bool{false, false, false, true}, []bool{false, false, false, false}}))
 	sc := &dbconn.ServerConn{Server: f.Server()}

@@ -581,6 +581,7 @@ var partialKinds = []pgmo.ScriptedKind{
 	pgmo.ScriptedDummyView,
 	pgmo.ScriptedSequenceOwnedBy,
 	pgmo.ScriptedDefault,
+	pgmo.ScriptedOperatorFamilyMembers,
 	pgmo.ScriptedDefaultPrivileges,
 	pgmo.ScriptedSystemPrivileges,
 }

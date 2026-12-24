@@ -123,10 +123,11 @@ func (d *BackupDialog) validate() {
 	d.setStatusMsg(backupValidPrefix+cl, false)
 }
 
-// startBackup checks the form and the destination, asks before replacing a
+// startBackup checks the form, the destination and, off the UI goroutine, the
+// exclude patterns, asks about one that matches nothing and before replacing a
 // file, and runs the backup.
 func (d *BackupDialog) startBackup() {
-	o, _, err := d.commandLine()
+	o, cl, err := d.commandLine()
 	if err != nil {
 		d.setStatusMsg(err.Error(), true)
 		return
@@ -136,6 +137,63 @@ func (d *BackupDialog) startBackup() {
 		d.setStatusMsg(err.Error(), true)
 		return
 	}
+	if o.HasExcludes() {
+		d.checkExcludes(o, cl, func() { d.confirmOverwrite(o, exists) })
+		return
+	}
+	d.confirmOverwrite(o, exists)
+}
+
+// backupCheckingStatus is the status line while checkExcludes runs.
+const backupCheckingStatus = "Checking the exclude patterns..."
+
+// checkExcludes has pg_dump match o's exclude patterns, then goes on — asking
+// first when one matches nothing, which pg_dump would not say: what it was to
+// leave out would be in the backup. cl is o's command line: a form that
+// changed meanwhile is not backed up.
+func (d *BackupDialog) checkExcludes(o dump.DumpOptions, cl string, proceed func()) {
+	a, sc, c, check, dbName := d.app, d.sc, d.pgDump, d.checkPatterns, d.ddDatabase.Value()
+	if !a.requireConn(sc) {
+		return
+	}
+	d.setStatusMsg(backupCheckingStatus, false)
+	ctx, seq := d.checkRun.BeginTimeout(sc.Server.Context(), childFetchTimeout)
+	a.safego("checking the exclude patterns", func() {
+		unmatched, err := check(ctx, c, sc, dbName, o)
+		a.postAndWake(func() {
+			if !d.checkRun.Done(seq) || !d.Visible() || d.mode != backupModeForm {
+				return
+			}
+			if err != nil {
+				d.setStatusMsg(fmt.Sprintf("Check the exclude patterns: %v", err), true)
+				return
+			}
+			if _, now, err := d.commandLine(); err != nil || now != cl {
+				d.setStatusMsg("The form changed while its exclude patterns were checked: start the backup again.", true)
+				return
+			}
+			d.setStatusMsg(d.restingStatus())
+			if len(unmatched) == 0 {
+				proceed()
+				return
+			}
+			msg := strings.Join(unmatched, "\n")
+			a.confirmDialog().ShowConfirmDefaultNo("Exclude Patterns", msg+"\nBack up anyway?", func(yes bool) {
+				switch {
+				case !d.Visible() || d.mode != backupModeForm:
+				case yes:
+					proceed()
+				default:
+					d.setStatusMsg(strings.Join(unmatched, " "), true)
+				}
+			})
+		})
+	})
+}
+
+// confirmOverwrite runs the backup, asking first when it replaces a file
+// (exists) the file dialog has not asked about.
+func (d *BackupDialog) confirmOverwrite(o dump.DumpOptions, exists bool) {
 	if !exists || o.Format == dump.FormatDirectory || o.Path == d.confirmedDest {
 		d.runBackup(o)
 		return
@@ -165,7 +223,8 @@ func (d *BackupDialog) runBackup(o dump.DumpOptions) {
 	d.showProgress(task, dbName, backupFormatLabel(o.Format), o.Path,
 		func() string { return dumpDoneMessage(result) })
 
-	entry := config.BackupRecord{Server: sc.ClusterKey(), ServerLabel: sc.Address(), Database: dbName,
+	cluster := sc.Cluster()
+	entry := config.BackupRecord{Server: cluster.Key, SystemID: cluster.SystemID, ServerLabel: sc.Address(), Database: dbName,
 		User: sc.User(), Kind: config.BackupKindDatabase, Format: o.Format.String(),
 		Contents: strings.ToLower(backupContentsLabel(o.Contents)), Path: o.Path, Client: c.String()}
 	a.safegoRepair("the backup", a.backupRepair(task), func() {

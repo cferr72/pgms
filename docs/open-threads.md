@@ -31,9 +31,6 @@ server settings). Missing:
   primaries with nothing attached.
 - `sslmode=verify-full`: TLS is on, but no CA for the server certificate is
   known to the client side.
-- `pgbench`: the client is not installed on the development machine
-  (`pg_wrapper: pgbench was not found in /usr/lib/postgresql/18/bin`), though
-  `testing.md` lists it; `cmd/amdemo/loadtest.sql` is a psql load instead.
 
 `testing.md` mentions neither `pg_stat_statements`, pg_cron nor logical
 replication. Left for the author, since that file is preserved as is.
@@ -41,12 +38,6 @@ replication. Left for the author, since that file is preserved as is.
 `testing.md`'s note that `sslmode=disable` "assumes the lab clusters have no
 TLS configured" is out of date: every cluster has `ssl = on` and negotiates
 TLSv1.3. Left for the author to update (that file is preserved as is).
-
-## Upstream drift
-
-Code copied from gossms (`PLAN.md` P7.2.4) drifts from its source. The
-upstream check (`CLAUDE.md` § Upstream baseline) is how it is caught. What was
-left unported is under its feature's section below (§ P8.4c).
 
 ## P7.4 frame: what is not there
 
@@ -134,7 +125,7 @@ left unported is under its feature's section below (§ P8.4c).
 - **Multi-line values are flattened** to one line (a comment, a view's
   definition): the full text is Properties' (P8.5) and Script As's (P10).
   A function's, procedure's, trigger's and event trigger's definition is
-  the object view's (`detail_browser_object_pane.go`, gossms `d049b49`); a
+  the object view's (`detail_browser_object_pane.go`); a
   view's is the composite View Details'.
 - **A body whose LANGUAGE follows it is coloured as PL/pgSQL**
   (`docs/decisions.md` § Highlighting): the line states only look back, so a
@@ -317,9 +308,6 @@ left unported is under its feature's section below (§ P8.4c).
 
 ## P8.7c New dialogs on schemas and relations: what they leave out
 
-- **An item list's grid row shows the detail rows' edits only once another
-  row is selected**; OK and Script read the edited values (the form's
-  commit), so only the grid lags.
 - **`TO someone, PUBLIC` is stored as PUBLIC alone** by the server (it
   warns); New Policy sends what was typed and does not warn first.
 - **Only New Index and New Policy were driven on pg15**; the others on
@@ -566,9 +554,9 @@ left unported is under its feature's section below (§ P8.4c).
   the others keep the share of its work they pulled.
 - **An InitPlan used by several nodes** is charged to the first in
   preorder, which may not be where it ran first.
-- **A row estimate under a parent that stops reading** (a Merge Join, an
-  EXISTS; a Limit is recognised) reads as an overestimate: the node was not
-  run to the end.
+- **A real overestimate can go unreported** on a node its parent may have
+  stopped reading (`cut_short.go`): either side of a Merge Join, a subplan
+  returning one row.
 - **A Gather that never ran** gives its input one process.
 - **psql's aligned output** ("QUERY PLAN" header, "+" continuations) is not
   a plan document: saving needs `-At` or `\o` of unaligned output.
@@ -619,9 +607,6 @@ left unported is under its feature's section below (§ P8.4c).
 - **No other pg_dump switches** (`--role`, `--inserts`, `--no-comments`,
   `--no-tablespaces`, `--exclude-table-data-and-children`…); `--section` as
   the pre-data and post-data contents alone, one at a time.
-- **An exclude pattern that matches nothing is not reported**: pg_dump's
-  `--strict-names` covers the included ones only, so a mistyped exclusion
-  leaves the table in the backup.
 - **The last folder is the session's, then the history's** (P13.6): a
   backup that failed is not recorded, so only a success carries its folder
   to the next session.
@@ -664,8 +649,9 @@ left unported is under its feature's section below (§ P8.4c).
   restorehistory has no counterpart read anywhere either).
 - **No delete or prune** from the list: the file keeps the newest 1000; a
   missing file stays listed, marked.
-- **The cluster key is the resolved host and port**: a cluster reached by
-  two names (`ubusql1` and its IP address) keeps two histories.
+- **A record without a system identifier** (made before 2026-12-24, or by a
+  role refused `pg_control_system()`) is listed only under the address it was
+  made at.
 
 ## P14.3 Replication: what it leaves out
 
