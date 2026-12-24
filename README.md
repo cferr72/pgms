@@ -6,9 +6,9 @@ PostgreSQL counterpart of [goSSMS](https://github.com/radix29/gossms). It
 builds as a single executable for Linux, macOS and Windows, with no
 installer, client libraries or separate drivers.
 
-> **Status: in development.** No release exists yet. What remains is in
-> [`docs/PLAN.md`](docs/PLAN.md), which covers pgMS and its library
-> [pgmo](https://github.com/radix29/pgmo).
+> **Status: in development.** No release exists yet. What remains, in pgMS and its
+> library [pgmo](https://github.com/radix29/pgmo), is in
+> [`docs/open-threads.md`](docs/open-threads.md).
 
 ## What it does
 
@@ -167,7 +167,7 @@ the safety classes — is [`docs/cli.md`](docs/cli.md).
 
 | Document | |
 | --- | --- |
-| [`docs/PLAN.md`](docs/PLAN.md) | Plan for pgmo and pgMS: phases, feature parity with goSSMS, open questions |
+| [`docs/upstream.md`](docs/upstream.md) | The sibling commits pgMS is modelled on, and the tuikit change log |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Package map, layering, data flow |
 | [`docs/cli.md`](docs/cli.md) | The command line: options, output, exit codes, safety |
 | [`docs/testing.md`](docs/testing.md) | The PostgreSQL lab clusters used for testing |

@@ -138,7 +138,7 @@ the shell whose command line names the pattern, and killed it.
 ## Lab prerequisites per phase
 
 Some phases need cluster changes the lab does not have yet
-(`PLAN.md` § Lab gaps): `pg_stat_statements` preloaded (P6, P11), `pg_cron`
+(`open-threads.md` § Environment): `pg_stat_statements` preloaded (P6, P11), `pg_cron`
 (P14), `wal_level=logical` (P14). Until the author makes them, those phases
 are verified against `pgmotest` fakes only, and say so in
 `open-threads.md`.

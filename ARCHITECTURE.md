@@ -32,7 +32,8 @@ and link.
 | Document | Authoritative for |
 |---|---|
 | `CLAUDE.md` | Working rules for every task, the upstream baseline, and where to read next |
-| `docs/PLAN.md` | The plan for pgmo **and** pgms: phases, parity analysis, tuikit proposals, open questions, upstream sync log |
+| `docs/open-threads.md` § Open work | What is still planned for pgmo and pgms |
+| `docs/upstream.md` | Upstream baseline, checking for changes to port, the tuikit change log |
 | `docs/testing.md` | The lab clusters: hosts, ports, versions, access methods, installed client tools |
 | `docs/verification.md` | What counts as verification: tmux and live-cluster harnesses, race, fuzz, static checks |
 | `docs/ui-rules.md` | The enforceable form of every `internal/tui` idiom (inherits goSSMS's) |
@@ -40,7 +41,7 @@ and link.
 | `docs/cli.md` | The command-line contract (P16): invocation, options, output, exit codes, safety classes |
 | `ARCHITECTURE.md` | Package map, layering, data flow, threading, and the *why* behind each idiom |
 | tuikit's `README.md` / `ARCHITECTURE.md` | Everything inside the library |
-| `docs/open-threads.md` | Work knowingly left undone |
+| `docs/open-threads.md` | Work knowingly left undone, and what the lab lacks |
 | `docs/decisions.md` | Settled decisions and exclusions — the "do not re-raise" record |
 
 `README.md` is user-facing and owns features; the F1 help dialog is the
@@ -141,7 +142,7 @@ pgms/
 │   ├── query/               # script executor: a Session per query tab (pgmo OpenSession), statements sent one by one (extended protocol), result sets, notices, command tags, psql-worded errors, transaction state, cancel; Max fetch rows (stop reading, cancel the statement; inside a transaction block a row-limited portal, portal.go), a RowSink for Results To File, column kinds per type OID (cells stay the server's text); plans on the session itself (plan.go: ExplainEstimated, WithActualPlan — EXPLAIN ANALYZE in a rolled-back block or savepoint — merged into one EXPLAIN JSON document with each statement's Query Text); parse.go: Parse, the syntax check through the protocol's Parse message
 │   ├── topology/            # Replication Topology without a screen: collects each monitored server's replication observations and correlates them into nodes and links (model.go, collector.go)
 │   ├── explain/             # parses EXPLAIN (FORMAT JSON) into an operator tree; derived figures and warnings; the plan as FORMAT TEXT; plan comparison. No TUI/DB deps
-│   ├── dump/                # pg_dump / pg_restore / pg_dumpall runner: tool discovery, version check, the run's own password file (dump.go: P10.3's pg_dump --schema-only); runfiles.go: that file's end, by the run or, after a kill, by the next pgMS; backup.go: Dump in any format through a staging path renamed over the destination, --verbose lines as progress (P13.3); excludes.go: the exclude patterns that match nothing, by a pg_dump stopped once it has matched them; restore.go: the archive's format by its first bytes, pg_restore --list read into an Archive, Restore with pg_restore's refusals said first and its benign transaction_timeout error on servers before 17 set apart (P13.4); globals.go: DumpGlobals, pg_dumpall --globals-only/--roles-only/--tablespaces-only through the same staging (P13.5); quote.go: the command line shown, quoted for POSIX shells or cmd; the rest P13; PLAN D12
+│   ├── dump/                # pg_dump / pg_restore / pg_dumpall runner: tool discovery, version check, the run's own password file (dump.go: P10.3's pg_dump --schema-only); runfiles.go: that file's end, by the run or, after a kill, by the next pgMS; backup.go: Dump in any format through a staging path renamed over the destination, --verbose lines as progress (P13.3); excludes.go: the exclude patterns that match nothing, by a pg_dump stopped once it has matched them; restore.go: the archive's format by its first bytes, pg_restore --list read into an Archive, Restore with pg_restore's refusals said first and its benign transaction_timeout error on servers before 17 set apart (P13.4); globals.go: DumpGlobals, pg_dumpall --globals-only/--roles-only/--tablespaces-only through the same staging (P13.5); quote.go: the command line shown, quoted for POSIX shells or cmd; the rest P13; decisions.md D12
 │   ├── maintenance/         # the Maintenance menu without a screen: VACUUM/ANALYZE/REINDEX/CLUSTER/REFRESH through pgmo's writes on a session of the run's own, its pg_stat_progress_* row (by PID) worded as one sentence, its notices kept
 │   ├── scripting/           # Script As without a screen: per family, the verbs and their pgmo Scripter call; shared with the CLI
 │   ├── sqltext/             # the one PostgreSQL lexer: tokens, statement splitter, StatementAt, statement heads, routine bodies, ASCII folding
@@ -357,7 +358,7 @@ pgms/
 │       ├── update_dialog.go # UpdateDialog: installed vs. latest release, then the releases link or, for Homebrew/APT, the upgrade command
 │       ├── view_props.go    # View Properties (General: owner, check option, security_barrier/invoker; Definition; Columns; Privileges; Comment) and Materialized View Properties (General, Definition, Columns, Storage, Privileges, Comment)
 │       └── viewer_panel.go  # newViewerPanel (gossms's): the containers.GridDetailView the Server Log viewer is built on, its grid wired to the app's copy and cell width
-└── docs/                    # PLAN, testing (lab), verification, ui-rules, db-rules, decisions, open-threads, cli; ico/, release/
+└── docs/                    # testing (lab), verification, ui-rules, db-rules, decisions, open-threads, upstream, cli; ico/, release/
 ```
 
 `internal/tui` is a flat package: every file gets a row here when created

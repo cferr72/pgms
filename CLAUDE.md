@@ -25,8 +25,8 @@ new** (the author, 2026-12-10).
 ## Upstream baseline
 
 pgMS is ported from gossms, gosmo, tuikit and gotuipic at fixed commits.
-`docs/PLAN.md` § Upstream baseline has them; § Checking upstream for changes to
-port has the procedure. Port a test from gossms's file at `origin/main`, not
+`docs/upstream.md` § Upstream baseline has them; § Checking upstream for changes
+to port has the procedure. Port a test from gossms's file at `origin/main`, not
 from the commit's diff, because later commits revise it (W27).
 
 ## Required reading by task
@@ -35,7 +35,8 @@ Read the named document only when the task touches it.
 
 | If touching… | Read first |
 |---|---|
-| What to build next, scope, phase order | `docs/PLAN.md` |
+| What to build next, scope | `docs/open-threads.md` § Open work |
+| Upstream baseline, porting, tuikit change log | `docs/upstream.md` |
 | User-facing behaviour or features | `README.md` |
 | Key bindings | the F1 help (`internal/tui/help_dialog.go`) |
 | The command line (`internal/cli`) | `docs/cli.md` |
@@ -103,7 +104,7 @@ library first.
 **tuikit is shared with goSSMS and other projects: announce, then apply.**
 Tell the author before making a tuikit change — what changes and why,
 whether it is breaking, and its impact on gossms (the author, 2026-12-05);
-record it in `docs/PLAN.md` § tuikit changes. Build and test gossms against
+record it in `docs/upstream.md` § tuikit changes. Build and test gossms against
 it too. Don't create a branch in tuikit: edit the checked-out tree, since the
 author handles git.
 

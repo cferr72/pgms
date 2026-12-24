@@ -5,9 +5,9 @@ Thanks for your interest in pgMS.
 ## Before you start
 
 Open an issue to discuss a feature or a non-trivial fix before sending a pull
-request. Check `docs/PLAN.md` (what is planned and in which order),
-`docs/open-threads.md` (known bugs and deferred scope) and `docs/decisions.md`
-(questions already settled) first.
+request. Check `docs/open-threads.md` (planned work,
+known bugs and deferred scope) and `docs/decisions.md` (questions already
+settled) first.
 
 Read the document that owns the area you touch:
 

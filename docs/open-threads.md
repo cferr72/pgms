@@ -1,8 +1,20 @@
 # Open threads
 
 Work knowingly left undone, deferred scope and what to watch. Close an item by
-deleting it. The plan (what will be done, in order) is `PLAN.md`; this file
-is for what is *not* being done, or is blocked.
+deleting it. § Open work is what is still planned; the rest is what is *not*
+being done, or is blocked.
+
+## Open work
+
+P0–P15 are done; what each left out is in the sections below. IDs such as
+`P8.5` or `W48` name steps of the retired plan (`git log -- docs/PLAN.md`).
+
+- [ ] W48 [pgms] Tag tuikit `main` (399d209 or later; v0.3.0 is too old) and gokit (with `722e108`; v0.0.3 is too old), then bump `go.mod`. v0.1.0 needs both.
+- [ ] P4.13.5 [pgmo] Writes for the remaining families (e.g. FDW — pgmo `OPEN-THREADS.md`).
+- [ ] P16.2 [both] Managed PostgreSQL: AWS IAM, Cloud SQL, managed-service detection, non-superuser layouts, Entra persistence (profiles/history). Entra Browser and Device Code sign-in are in; acceptance pending (§ Minimal Entra MFA).
+- [ ] P16.3 [both] Deferred families: GSSAPI auth, `LISTEN/NOTIFY` viewer, deadlock reports from the log, `pgaudit`, writes for logical replication.
+
+**Exit (v1):** pgms v0.1.0 installable through Homebrew, APT and the release page, built on tagged pgmo and tuikit. Packaging is done; tagging uses the `dev-with-local-pgmo` skill and the check in `upstream.md`.
 
 ## Minimal Entra MFA: acceptance pending
 
@@ -12,20 +24,38 @@ PostgreSQL and MSIT Fabric. Remaining:
 - **Terminal acceptance (T026/T027):** finish the built-executable keyboard, reverse
   focus, Escape and resize checks through a reliable tmux terminal.
 - **Device Code acceptance (T028):** obtain separate successful sign-in and read-only
-  SQL results for Azure and Fabric. Azure reached the local sign-in deadline; Fabric
-  had a user-reported managed-device policy rejection (`530033`) and was cancelled.
-  Confirm an organization-approved configuration before further policy-blocked checks;
+  SQL results for Azure and Fabric. Fabric has been refused by a managed-device
+  policy (`530033`). Confirm an organization-approved configuration before further policy-blocked checks;
   do not bypass Conditional Access or count Browser success as Device Code acceptance.
 
 Production should use a registered app: the SDK's default development client does not
 bypass tenant policy, consent or database role provisioning. A blank Tenant ID is
 `organizations`; guest and resource tenants may need an explicit one. The rest of the
-managed-service work is `PLAN.md` P16.2.
+managed-service work is § Open work P16.2.
 
 ## Environment: what the lab can and cannot do
 
-The clusters are described in `testing.md` (`PLAN.md` § Lab gaps has the
-server settings). Missing:
+`testing.md` is the source of truth for hosts and access. State of all four
+clusters:
+
+- `shared_preload_libraries = 'pg_stat_statements,pg_cron'`, `wal_level = logical`,
+  `cron.database_name = 'radu'`, `cron.use_background_workers = on`; both
+  extensions created in `radu` (`pg_stat_statements` 1.10 on 15/16, 1.11 on 17,
+  1.12 on 18 — a P6.3 version gate; `pg_cron` 1.6).
+- pg_cron jobs fail with "connection failed" (the worker has no SCRAM
+  password): tests that schedule jobs must unschedule them and delete their
+  `cron.job_run_details` rows.
+- No publication, subscription, slot or standby exists; P14 tests create and
+  drop their own (a `pgoutput` slot works on each cluster).
+- `ssl = on` everywhere; `verify-full` needs a CA the client trusts (open).
+- `logging_collector` is set, with `log_destination = 'stderr,csvlog,jsonlog'`,
+  but **a restart is still pending**: the `radu` sudo rule for
+  `pg_ctlcluster` is refused by sudo-rs 0.2.13, so a restart needs the password.
+- Not available (deferred families only): `pgaudit`, `pg_hint_plan`, `pg_partman`.
+- Available and enough for v1: `amcheck`, `pgstattuple`, `pg_buffercache`,
+  `pg_visibility`, `pg_walinspect`, `postgres_fdw`, `dblink`, `file_fdw`, the rest of contrib.
+
+Missing:
 
 - A physical standby: physical replication views (P14.1) are read only on
   primaries with nothing attached.
@@ -106,8 +136,8 @@ TLSv1.3. Left for the author to update (that file is preserved as is).
 - **Sizes in folder lists and a database's record only**: the Databases,
   Schemas, Tables, Materialized Views and Indexes folders' columns (P8.4c2,
   W10). A table's, materialized view's, schema's or index's own record has
-  none (pgmo has `Table.Size`, `MaterializedView.Size`; the schema and index
-  reads are whole-folder only). A schema's Size sums its tables,
+  none (pgmo has `Table.Size`, `MaterializedView.Size`; the schema read is
+  whole-folder only, the index read per table, `Table.IndexSizes`). A schema's Size sums its tables,
   materialized views, sequences and TOAST tables with their indexes;
   `pg_toast`'s repeats the TOAST tables its owners' schemas count.
 - **A partitioned table's size is its own, 0 B**: its rows are in its
@@ -149,7 +179,7 @@ TLSv1.3. Left for the author to update (that file is preserved as is).
   in `pg_stat_activity`, and pgMS cannot yet tell its own backends from
   another pgMS's (a pgmo read of the pool's backend PIDs would). A write
   waiting on a lock spins until Cancel.
-- **Not ported until a sheet needs it**: planned dialogs, page actions.
+- **Not ported until a sheet needs it**: planned dialogs.
 - **Properties is on the tree's context menu only**: not on a Details row's
   menu, not on a key (gossms has neither key).
 - **REVOKE takes away only the connected role's grants** (a superuser's:
@@ -203,9 +233,9 @@ TLSv1.3. Left for the author to update (that file is preserved as is).
   procedure's body are shown read-only; CREATE OR REPLACE is Script As's
   (P10). A routine's arguments, a function's return type and an index's key
   cannot be altered by PostgreSQL at all.
-- **No per-index size on General or Storage**: pgmo has no per-index size
-  read (§ P8.4c); a B-tree's Fragmentation page shows pgstatindex's, read
-  only with pgstattuple installed.
+- **No per-index size on General or Storage**, though pgmo's
+  `Table.IndexSizes` reads it; a B-tree's Fragmentation page shows
+  pgstatindex's, read only with pgstattuple installed.
 - **Fragmentation measures B-trees only**: pgstatindex refuses other
   methods and partitioned indexes, which get a note. pgstattuple's
   `pgstathashindex` and `pgstatginindex` are not in pgmo yet. The read is
@@ -225,8 +255,7 @@ TLSv1.3. Left for the author to update (that file is preserved as is).
   It then waits up to 2 s for the reload to take effect (pgmo
   `ReloadConfigurationAndWait`) so the re-read page is current.
 - **No pending-reload marker**: a line written by hand to a file and not yet
-  reloaded is not flagged (pgmo `OPEN-THREADS.md`, the derived
-  pending-reload). Configuration Files shows the line.
+  reloaded is not flagged. Configuration Files shows the line.
 - **New value is free text** for every type: no picker for a bool or an
   enum. A bool's word and a plain number's range are checked before sending;
   an enum is left to the server, which takes values pg_settings does not list
@@ -312,8 +341,6 @@ TLSv1.3. Left for the author to update (that file is preserved as is).
   warns); New Policy sends what was typed and does not warn first.
 - **Only New Index and New Policy were driven on pg15**; the others on
   pg18. pgmo's `TestLiveObjectWrites` runs every CREATE on pg15 and pg18.
-- **A context menu opened by Shift+F10 has no item selected**: Enter does
-  nothing until ↓ (tuikit's menu, as goSSMS).
 
 ## P9.3 completion: what it leaves out
 
@@ -384,9 +411,6 @@ TLSv1.3. Left for the author to update (that file is preserved as is).
 
 - **Every row is kept** in memory up to Max fetch rows (Options, 0 for
   none; P9.5).
-- **A statement that failed after describing its columns** (a cancelled
-  `SELECT pg_sleep(…)`, a row-time error) leaves its set as a tab, with
-  the rows read before the failure, as goSSMS keeps a partial grid.
 
 ## P9.5 results: what they leave out
 
@@ -563,10 +587,9 @@ TLSv1.3. Left for the author to update (that file is preserved as is).
 
 ## P12.2 EXPLAIN plan viewer: what it leaves out
 
-- **The Text tab guesses two things** the JSON does not hold: a trigger's
-  relation is named only when the triggers are on several tables (the
-  server also names it for one fired on a table the statement did not
-  modify), and "Inner Unique" is written only on a VERBOSE plan.
+- **The Text tab's two guesses** (`docs/decisions.md` § EXPLAIN plan viewer):
+  the server also names a trigger's relation for one fired on a table the
+  statement did not modify.
 - **A large Seq Scan on an estimated plan** is judged by the rows the
   planner expects it to return: a filter that removes most of a large
   table hides it.
@@ -649,8 +672,8 @@ TLSv1.3. Left for the author to update (that file is preserved as is).
   restorehistory has no counterpart read anywhere either).
 - **No delete or prune** from the list: the file keeps the newest 1000; a
   missing file stays listed, marked.
-- **A record without a system identifier** (made before 2026-12-24, or by a
-  role refused `pg_control_system()`) is listed only under the address it was
+- **A record without a system identifier** (an old one, or made by a role
+  refused `pg_control_system()`) is listed only under the address it was
   made at.
 
 ## P14.3 Replication: what it leaves out
@@ -680,6 +703,11 @@ TLSv1.3. Left for the author to update (that file is preserved as is).
   Monitor does: seven short reads per tick, every 10 s by default.
 - **No history**: each reading replaces the last; lag over time would be
   an Activity Monitor–style collector.
+
+## Command line: what it leaves out
+
+- **`script db` has no object groups**: Generate Scripts' Objects page
+  (`scripting.ObjectGroups`) has no option on the command line.
 
 ## Packaging: .sql file association
 

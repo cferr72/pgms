@@ -40,7 +40,7 @@ projects**. `replace github.com/radix29/tuikit => ../tuikit` is active, but:
 
 - **Announce a tuikit change to the author before making it** (2026-12-05):
   what and why, breaking or non-breaking, impact on gossms. Record it in
-  `docs/PLAN.md` § tuikit changes.
+  `docs/upstream.md` § tuikit changes.
 - Then: read `~/go/tuikit/CLAUDE.md`, its `README.md` § Design
   principles and `ARCHITECTURE.md` § Mouse gestures; build and test inside
   `~/go/tuikit` (`go test ./...`, `staticcheck`); then build **gossms** against

@@ -2,17 +2,35 @@
 
 Settled decisions and deliberate exclusions — what stops a settled question
 being reopened. Each entry names what was decided and why. Work knowingly
-left undone is in `open-threads.md`; the plan is `PLAN.md`.
+left undone, and the work still planned, is in `open-threads.md`.
 
 ## Foundations
 
-`PLAN.md` § Settled decisions (D1–D16) is the record.
+Decided with the author on 2026-11-20. The IDs are stable: code cites them.
+
+| # | Decision | Choice | Why |
+|---|---|---|---|
+| D1 | Driver | **pgx v5, native** (`pgxpool` + `pgconn`), not `database/sql` | COPY, notices interleaved with results, per-statement cancel, `LISTEN/NOTIFY`, OIDs and typed decoding. pgmo exposes its own narrow connection interface instead of `*sql.DB`, which is also what `pgmotest` fakes. |
+| D2 | Minimum server | **PostgreSQL 15** | The oldest lab cluster: every version gate is live-testable. PG 14 reaches EOL on 2026-11-12. |
+| D3 | Module layout | Separate modules, **active `replace => ../pgmo`, `../tuikit` and `../gokit`** in pgms `go.mod` during development, commented out to tag | gossms's workflow and skill, unchanged. No `go.work` (both repos ignore it). |
+| D4 | v1 scope beyond the core | **EXPLAIN plan viewer**, **backup/restore through `pg_dump`/`pg_restore`**, **read-only replication view**, **pg_cron jobs** (create, change and delete too), **the command line** | Writes for logical replication are P16.3. |
+| D5 | Naming | Binary `pgms`; display name `pgMS`; config `~/.config/pgms/config.json` (`%APPDATA%\pgms`); `application_name` `pgMS`, `pgMS - Query`, `pgMS - Activity Monitor`; library package `pgmo`, its stdlib-only text layer `pgmo/pgsql`, its test kit `pgmotest` | Mirrors goSSMS / gosmo / `tsql` / `gosmotest`. |
+| D6 | Sibling reuse | **tuikit** (UI), **gotuipic** (picture viewer for `bytea` cells), **homebrew-tap + apt repo** for distribution | No Discord docs for now. |
+| D7 | libpq files | pgms honours **`~/.pgpass` and `~/.pg_service.conf`** (service name in the Connect dialog; password falls back to `.pgpass` when none is saved) **plus** its own AES-256-GCM store, as goSSMS | Matches the lab setup (`docs/testing.md`) and every PostgreSQL user's habits. |
+| D8 | Docs set | Mirror gossms (root + `docs/`), and gosmo for pgmo | `docs/testing.md` is kept as the lab connectivity doc; goSSMS's "how to verify" content goes to `docs/verification.md`. |
+| D9 | Licences | pgmo **MIT** (as gosmo), pgms **GPL-3.0-or-later** (as gossms) | Already the `LICENSE` files in each repo. |
+| D10 | Lab clusters (Q1) | **Reconfigure all four**: preload `pg_stat_statements` and `pg_cron`, install `postgresql-NN-cron`, `wal_level = logical`, `cron.database_name = 'radu'`, `cron.use_background_workers = on` | Every phase live-testable. |
+| D11 | Shared non-TUI helpers (Q2) | **Module `github.com/radix29/gokit`** (`~/go/gokit`): `fileutil`, `textenc`, `textutil`, `export` and the JSON/XML formatters | pgms and gossms both import it (`docs/decisions.md` § gokit). |
+| D12 | `pg_dump` runner (Q3) | pgms `internal/dump` | pgmo stays a pure SQL library. |
+| D13 | Object Explorer (Q4) | One server node; each database expands on its own lazily opened pool (capped, LRU) | SSMS parity. |
+| D14 | Quoting in generated text (Q5) | Quote only when needed (`quote_ident` rule) | What `pg_dump` and PostgreSQL users write. |
+| D15 | Keybindings (Q6) | Identical to goSSMS; PostgreSQL-only actions on free keys only | goSSMS's F1 help is the reference. |
+| D16 | Logo (Q7) | Icons in `docs/ico` | Needed for packaging only. |
 
 ## Dropped goSSMS features
 
 Not carried over because PostgreSQL has no counterpart. Do not re-raise
-without a new PostgreSQL feature to point at (`PLAN.md` § Phase status lists the
-main ones):
+without a new PostgreSQL feature to point at:
 
 - Windows/Kerberos auth in v1 (GSSAPI deferred to P16), named instances and
   SQL Browser.
@@ -25,7 +43,7 @@ main ones):
 - Synonyms, XML schema collections, CLR assemblies (replaced by languages and
   extensions), plan guides, Service Broker (v1).
 - Extended Events and the XEvent viewer; deadlock graphs (v1); Live Query
-  Statistics (replaced by `pg_stat_progress_*`).
+  Statistics (replaced by `pg_stat_progress_*`); missing-index suggestions.
 - SQL Server Agent alerts, operators, categories.
 - Azure SQL Managed Instance and Fabric DW layouts.
 - The `GO` batch separator: PostgreSQL scripts are split on `;`.
@@ -294,9 +312,9 @@ handle's `Address()`), and the reads split as the catalogs do: a database's
 own edges and its edges to roles and tablespaces on `Database`, the shared
 objects' edges among themselves on `Server`, which also names the databases
 holding a role's dependents — no read can resolve another database's
-objects. `SearchDefinitions` matches text as written, case and all: SQL
-case folding is refused by pgmo's guard and would fold ASCII alone in the
-catalog's collation.
+objects. `SearchDefinitions` matches text as written, case and all (it is
+SQL text, not a name): SQL case folding is refused by pgmo's guard and would
+fold ASCII alone in the catalog's collation.
 
 ## Scripter: fixed rendering, OR REPLACE as ALTER, no guard blocks, secrets never scripted
 
@@ -307,8 +325,8 @@ so the server's `pg_get_*` text — taken wherever PostgreSQL renders a part
 — means the same in any session; with `SchemaQualify` off the object's
 schema goes first on that path. `ScriptAlter` is `CREATE OR REPLACE` for the
 kinds PostgreSQL restates whole that way (views, functions, procedures,
-aggregates, triggers, languages) and CREATE for the rest, as gosmo falls back
-for non-module objects. `IfNotExists` uses PostgreSQL's own `IF NOT EXISTS`
+aggregates, triggers, rules, languages, transforms) and CREATE for the rest,
+as gosmo falls back for non-module objects. `IfNotExists` uses PostgreSQL's own `IF NOT EXISTS`
 only: a `DO` block guard would hide what the script does and is not what
 `pg_dump` writes. A role's password cannot be read and a user mapping's is a
 secret: the first is a note, the second `PasswordPlaceholder`, unquoted, so the
@@ -848,27 +866,29 @@ protocol.
   `export.Kind`: decimals as JSON strings, bool `t`/`f` as true/false).
   RowDescription reports a domain's base type, so a domain over int4
   aligns as int4; an enum or other user type is text.
-- **Max fetch rows stops reading and cancels the statement**, on a
-  context of its own so the cancel is pgmo's cancel request (the session
-  survives, 57014 swallowed as asked-for). No cursor and no row-limited
-  portal: the statement runs as typed. The script stops there, as
-  goSSMS's does (a cut set means the run was not seen whole).
-- **Inside a transaction block the cut is a row-limited portal instead**,
-  since any cancel fails the block: `Execute` asks for one
-  row more than the cap and the portal is closed after it, so the
-  transaction goes on. Rejected: a savepoint around the statement, under
-  which a typed statement can fail (`pg_export_snapshot()`). What
-  differs from the cancel: an `INSERT … RETURNING` cut at the cap has done
-  all its work, where a cancelled one is undone; and the server launches no
-  parallel workers. pgconn sends no row limit, so the statement's messages
-  are queued ahead of an empty `ExecParams` (`internal/query/portal.go`).
+- **Max fetch rows stops reading and ends the statement**, which runs as
+  typed, with no cursor. The script stops there, as goSSMS's does (a cut set
+  means the run was not seen whole).
+  - Outside a transaction block it is cancelled, on a context of its own so
+    the cancel is pgmo's cancel request (the session survives, 57014
+    swallowed as asked-for).
+  - Inside one, any cancel would fail the block, so the cut is a row-limited
+    portal: `Execute` asks for one row more than the cap and the portal is
+    closed after it, so the transaction goes on. pgconn sends no row limit, so
+    the statement's messages are queued ahead of an empty `ExecParams`
+    (`internal/query/portal.go`). Rejected: a savepoint around the statement,
+    under which a typed statement can fail (`pg_export_snapshot()`). What
+    differs from the cancel: an `INSERT … RETURNING` cut at the cap has done
+    all its work, where a cancelled one is undone; and the server launches no
+    parallel workers.
 - **A user type's name is read on the tab's own session**, after the run
   (`format_type`): the pool would not see a type the open transaction
   created. Asked only when a set has a type pgx does not name.
 - **Results To Text is psql's aligned format** (border 1): centred
   headers, numbers right, the last column unpadded, `+` where a cell's
   line break goes on, `(n rows)` — a golden test holds it to psql -X's
-  bytes. goSSMS's SSMS look would be foreign to a PostgreSQL user, as
+  bytes (NULL aside, below). goSSMS's SSMS look would be foreign to a
+  PostgreSQL user, as
   Messages are psql's words for the same reason. Columns are cut at
   Options' max text column length, with no ellipsis, as goSSMS does.
 - **NULL is goSSMS's convention**: the grid and text show `NULL` (psql's
@@ -1088,7 +1108,8 @@ protocol.
   sp_WhoIsActive), memory clerks and schedulers have no PostgreSQL
   counterpart here: temp files are `pg_stat_database`'s, the blocking tree
   is pgmo's `BlockingTree`.
-- **No permission prologue**: every statistics view is readable by any role.
+- **No permission gate or prologue**: every statistics view is readable by
+  any role, so the menu items need only an open connection.
   What `pg_stat_activity` withholds without `pg_read_all_stats` (another
   role's state and wait) is counted as `SessionStats.Hidden` — a partial
   picture the dashboard can say so of — not refused as gossms refuses
@@ -1149,8 +1170,6 @@ protocol.
 - **Header names the server as Object Explorer does** (host[:port], the
   profile where there is one) and its release; `ServerConn.Address` is
   `Label` without the user.
-- **No permission gate**: the menu items need only an open connection
-  (every statistics view is readable).
 - **The `dashboard` package is pgms's own**, gossms's shape: the SQL-agnostic
   canvas is already tuikit's `charts`.
 
@@ -1159,8 +1178,8 @@ protocol.
 - **Two tabs, as gossms's two**: Processes (gossms's Sessions, sp_WhoIsActive)
   is `pg_stat_activity` as a grid; Blocking (Block, sp_block) is pgmo's
   `BlockingTree` drawn in its first column, head blockers at the left and each
-  waiter under what it waits on, each process once (§ Command line: monitor
-  sessions, …). gossms's `amProcTab` is ported with its procedures replaced by
+  waiter under what it waits on (§ Command line: monitor sessions, …).
+  gossms's `amProcTab` is ported with its procedures replaced by
   `Server.Sessions`: read when first shown, on R and on each switch; no timer.
 - **The panel's own connection**, not one per tab: gossms gave each
   procedure a connection so a slow one could not delay the dashboards'
@@ -1187,8 +1206,7 @@ protocol.
   query" on 18). Auxiliary processes (checkpointer, background writer,
   walwriter, io workers) are no one's: the server answers false with a
   WARNING, and the status line says the process was not signalled. From 18
-  `pg_signal_autovacuum_worker` signals autovacuum workers. The CLI's `monitor
-  kill` is narrower, on purpose (§ Command line: the write gate).
+  `pg_signal_autovacuum_worker` signals autovacuum workers. The gate is
   `gate.Signal`; the target role's SUPERUSER comes from the capability probe,
   which pgmo's `RoleAccess.Superuser` now reads.
 
@@ -1377,20 +1395,19 @@ viewer unchanged. What the package adds is what a viewer derives:
 - **auto_explain's plan opens**: a lone `{"Query Text", "Plan"}` object is
   one statement with its text (pgmo, `QueryPlan.QueryText`); a UTF-16 file
   with a BOM is decoded first (gokit `textenc`), as gossms reads .sqlplan.
-- **`Rank` gains `RankByEstimate`** for the worst-estimate highlight;
-  gossms's Live Query Statistics and missing indexes have no
-  PostgreSQL counterpart and are not ported. Comparison: § Plan
-  comparison and plan files.
+- **`Rank` gains `RankByEstimate`** for the worst-estimate highlight.
+  Comparison: § Plan comparison and plan files.
 
-## EXPLAIN plan viewer: gossms's planview, four tabs, shares of time
+## EXPLAIN plan viewer: gossms's planview, five tabs, shares of time
 
 `internal/tui/planview` is gossms's planview over `internal/explain`:
 the same control (tab bar, statement selector, graph canvas and Properties
 strip, tree with details, Properties/Node Summary section, search, gesture
 routing, clipboard), its names and keys. What differs is PostgreSQL's:
 
-- **Four tabs**: Plan, Tree, JSON (the document, laid out when it came on
-  one line), Text (keys 1–4). Text is EXPLAIN (FORMAT TEXT) rebuilt from
+- **Five tabs**: Plan, Tree, JSON (the document, laid out when it came on
+  one line), Text, Summary. Commands are toolbar buttons, not letter keys
+  (gossms dropped its letter aliases). Text is EXPLAIN (FORMAT TEXT) rebuilt from
   the JSON (`explain.Plan.Text`), following explain.c's text branches for
   15–18: zero counts and false flags left out, Sort Method/Buckets/
   Batches/Buffers/WAL/Heap Blocks/Hits/Storage/Tuples folded on one line,
@@ -1413,7 +1430,7 @@ routing, clipboard), its names and keys. What differs is PostgreSQL's:
   analyzed; expected, on an estimated plan, which does not say what the
   filter removes), and a sort, hash or hashed aggregate that spilled to
   disk (in the node or a worker). They take gossms's ⚠, warning colour,
-  Status column, `w` jump.
+  Status column, and the toolbar's Next Warning.
 - **Names are FORMAT TEXT's**: a tile shows `DisplayOp` over what it reads
   (the rest of `Label`), a tree row the subplan it heads, `DisplayOp` and
   the rest of `Label`. Tiles are 28 wide (gossms's 20): PostgreSQL's names
@@ -1423,10 +1440,8 @@ routing, clipboard), its names and keys. What differs is PostgreSQL's:
   actual over every loop, the estimate's error ("49× under"), own and total
   time, processes, workers, own buffers, width, parallel, warnings. The
   bottom Properties section lists every key EXPLAIN reported.
-- **Node Summary** sorts by cost, rows, time and estimate error (`e`,
-  `RankByEstimate`).
-- **Not ported**: live query statistics and missing-index suggestions
-  (no PostgreSQL counterpart).
+- **Summary** follows the plan: actual rows, own time and the row
+  estimate's error (`RankByEstimate`) only when analyzed.
 - **The graph layout stays in pgms**: gossms's `graph_layout.go`, ninety lines
   with one tuning constant changed; a tuikit package for two callers is not
   worth an API to keep stable.
@@ -1532,8 +1547,8 @@ menu, File > Save Execution Plan As.... What differs is PostgreSQL's:
   separator: tuikit's FileDialog reads a start path without one as a directory
   and a name to select, so gossms's `filepath.Dir` start opens one level up
   with the folder's name in the File field.
-- **plandemo** is gossms's without `-live` (Live Query Statistics has no
-  counterpart): one PlanView full-screen over a plan file.
+- **plandemo** is gossms's without `-live`: one PlanView full-screen over a
+  plan file.
 
 ## Client tools: one configured directory, else PATH, else the usual install directories
 
@@ -1620,8 +1635,9 @@ menu, File > Save Execution Plan As.... What differs is PostgreSQL's:
   keeps it running; Cancel Restore; Close), Validate (the pg_restore
   command line, no password), an unedited target following the analyzed
   backup, an existing database behind retyping its first four characters.
-  Dropped with RESTORE: msdb's history, the backup sets, file relocation,
-  recovery state, point in time, tail-log backup.
+  Dropped with RESTORE: the backup sets, file relocation, recovery state,
+  point in time, tail-log backup. msdb's history is replaced by pgMS's own
+  (§ Backup history).
 - **The archive is on this machine** (pg_restore reads it where it runs):
   Browse is the local file dialog, and a directory-format dump is picked by
   its toc.dat, which stands for the folder. Its format is read from its
@@ -1661,8 +1677,8 @@ menu, File > Save Execution Plan As.... What differs is PostgreSQL's:
   exist, rather than failing in one just created. `--clean` is refused with
   data alone, as the tools do; `--disable-triggers` is for data alone, the
   one case pg_restore does not ignore it in.
-- **`--role` is folded in the dialog** (typed, as the target is) and exact on
-  the command line, as every name there.
+- **`--role`** folds in the dialog and is exact on the command line (§ Names
+  match exactly).
 - **The command line shown is quoted for the platform's shell**: POSIX, or cmd
   on Windows. Not PowerShell: no one quoting serves both once an argument
   holds a `"`, and cmd's needs no `&`.
@@ -1702,7 +1718,7 @@ menu, File > Save Execution Plan As.... What differs is PostgreSQL's:
   survives a failover, so a backup taken at another address says which. The
   resolved host and port (`ServerConn.ClusterKey`) still match alone: a record
   older than the identifier has none, pg_upgrade gives a server a new one, and
-  a role can be refused it. So the file needed no migration; a different
+  a role can be refused it. A different
   server set up at the same address lists the earlier one's. The user who ran
   it is a field, not part of the match.
 - **gossms's three readers, ported**: View Backup History on a database
@@ -1781,7 +1797,9 @@ After gossms's Index Properties Fragmentation page.
   cascade runs them, with progress in the page's status row
   (gossms's `asyncStatusButton`). Each is offered only while the gate
   permits it (MAINTAIN rights; ANALYZE also the database owner's).
-  Unlike gossms there is no 30 s timeout on an action: a REINDEX takes as
+  Unlike the cascade (§ Maintenance) there is no confirmation, on purpose,
+  as gossms's page: the button is pressed beside the figures that call for
+  it. Unlike gossms there is no 30 s timeout on an action: a REINDEX takes as
   long as it takes; closing the dialog cancels it.
 
 ## Command line: gossms's contract, PostgreSQL's classifier
@@ -1953,8 +1971,7 @@ gossms's `db list`, `db info`, `db space` and `db table-sizes`
 gossms's `object list`, `object search`, `object describe` and
 `object definition` (`docs/cli.md` § Objects).
 
-- **`--in definition` matches the text as written** (pgmo's
-  `SearchDefinitions`): it is SQL text, not a name.
+- **`--in definition` is pgmo's `SearchDefinitions`** (§ Dependencies).
 - **Overloads by argument types, triggers by table.** A schema holds many
   routines of one name and triggers are named per table, so a name alone
   is often ambiguous where gossms's never is. `name(int, text)` resolves
@@ -2060,8 +2077,7 @@ gossms's `script` group (`docs/cli.md` § Scripting).
 - **No scriptError.** gossms's hints were for VIEW DEFINITION and
   encrypted modules; neither exists here (every role reads the catalog
   pgmo scripts from), so `readError`'s mapping stands. gossms's wizard
-  per-object choice is not offered, nor yet pgms's own Generate Scripts
-  object groups (`scripting.ObjectGroups`).
+  per-object choice is not offered.
 
 ## Command line: data top, sample, profile, count and export
 
@@ -2182,8 +2198,8 @@ gossms's `security` reads (`docs/cli.md` § Security).
 - **Client sessions only.** The server would signal an autovacuum worker or
   a WAL sender; gossms refuses system sessions, and `query run --allow
   admin` remains for the deliberate case. The TUI differs on purpose: its
-  Processes and Blocking tabs signal whatever the gate allows, autovacuum
-  workers included, a person having read the row first.
+  tabs signal whatever the gate allows, autovacuum workers included, a person
+  having read the row first.
 - **No permission refusal before the signal**, unlike gossms's VIEW SERVER
   STATE check: another role's session is still listed without
   `pg_read_all_stats`, so an absent pid really is gone.
@@ -2272,9 +2288,9 @@ gossms's rule, over tuikit's `Editor.SetTabExpansion` (the author).
   rather than appended to: a dump file holds one backup.
 - **History is the TUI's `backup_history.json`**, kept by cluster; the
   command line records its backups there, the one config file it writes.
-- **Restore into an existing database needs `--confirm`** whatever the
-  switches (the TUI asks the same); a missing one is created, since the
-  caller named it.
+- **Restore into an existing database needs `--confirm`** (§ Command line:
+  what the writing commands share) whatever the switches; a missing one is
+  created, since the caller named it.
 
 ## Command line: data import
 

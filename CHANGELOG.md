@@ -6,4 +6,4 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-Nothing released yet. Planning and documentation only: see `docs/PLAN.md`.
+Nothing released yet. Planning and documentation only: see `docs/open-threads.md`.
