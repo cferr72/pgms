@@ -30,39 +30,21 @@ goSSMS's SQL Server-specific server-tenant discovery; guest/resource tenants may
 an explicit override. No CLI dependency or disk cache was needed.
 This does not complete the broader P16.2 authentication roadmap.
 
-## Work list: doable with the current lab (2026-12-16)
-
-Items that need nothing the lab lacks (four superuser clusters pg15–pg18, tmux,
-`scripts/wintest.sh`). Each is verified in the built binary (`verification.md`);
-delete an item here when done. Order is a suggestion.
-
-None open.
-
-Not on this list (needs more than the lab has, or the author): a physical standby
-(P14.3), `verify-full`, non-superuser live runs, `track_io_timing`, `pgbench`,
-packaging keys and the v0.1.0 tag (P15.2), macOS/Store installs, the Entra MFA
-acceptance above.
-
-## Version support: the policy
-
-The floor is **PostgreSQL 15** (`PLAN.md` D2), the oldest lab cluster. Every
-gate is held in pgmo's `version_gate.go` and swept on pg15 (`PLAN.md` P1.4,
-P3.8). The gates themselves are recorded in pgmo's `OPEN-THREADS.md`.
-
 ## Environment: what the lab can and cannot do
 
-The clusters are described in `testing.md`. Since the D10 reconfiguration
-(2026-11-20; `PLAN.md` § Lab gaps has the exact state) all four preload
-`pg_stat_statements` and `pg_cron` (both created in `radu`; pg_cron runs jobs
-as background workers) and run `wal_level = logical`. Still missing:
+The clusters are described in `testing.md` (`PLAN.md` § Lab gaps has the
+server settings). Missing:
 
 - A physical standby: physical replication views (P14.1) are read only on
   primaries with nothing attached.
 - `sslmode=verify-full`: TLS is on, but no CA for the server certificate is
   known to the client side.
+- `pgbench`: the client is not installed on the development machine
+  (`pg_wrapper: pgbench was not found in /usr/lib/postgresql/18/bin`), though
+  `testing.md` lists it; `cmd/amdemo/loadtest.sql` is a psql load instead.
 
-`testing.md` does not mention the D10 settings either. Left for the author,
-since that file is preserved as is.
+`testing.md` mentions neither `pg_stat_statements`, pg_cron nor logical
+replication. Left for the author, since that file is preserved as is.
 
 `testing.md`'s note that `sslmode=disable` "assumes the lab clusters have no
 TLS configured" is out of date: every cluster has `ssl = on` and negotiates
@@ -71,51 +53,13 @@ TLSv1.3. Left for the author to update (that file is preserved as is).
 ## Upstream drift
 
 Code copied from gossms (`PLAN.md` P7.2.4) drifts from its source. The
-upstream check (`CLAUDE.md` § Upstream baseline) is how it is caught.
+upstream check (`CLAUDE.md` § Upstream baseline) is how it is caught. What was
+left unported is under its feature's section below (§ P8.4c).
 
-As of 2026-12-23 the baselines are gossms `bb5e423`, gosmo `e4651f1`, tuikit
-`7118a28` and gotuipic `f552036`. What was left unported from the reviewed
-ranges is under its feature's section below (§ P8.4c).
+## P7.4 frame: what is not there
 
-## P7.2.4 leftovers: what the copied code waits for
-
-Copied from gossms `765e0891e2a3` ahead of its callers:
-
-- `emergency_save.go` saves any panel implementing `recoverablePanel`
-  (`Dirty`, `Text`); the query panel does since P9.4.
-- Not ported, no PostgreSQL counterpart: gossms's `tracked.go` (Query Store
-  tracked queries), the auth-method table, Extended Events settings, the
-  `SQLFormatStyle` setting (pgms has one SQL style), and the legacy
-  password and `encrypt` formats (`docs/decisions.md` § Saved connections).
-
-## P7.4 frame: what each later phase adds to it
-
-The frame (`PLAN.md` P7.4) carries gossms's mechanisms but only the menu
-items, keys and help lines whose action exists. Each of these lands with its
-action, in gossms's position, its key added to `helpLines` in the same change
-(`TestHelpListsEveryMenuShortcut`):
-
-- **P8 Object Explorer** (the tree, Refresh/F5 and the icon style landed
-  with P8.1, Group by Schema's View item, Alt+G and title button with
-  P8.3, the Filter pair with P8.4a, the node drag with P8.4b, the Object
-  Explorer Details panel and Ctrl+0 with P8.4c1): the context menus' further
-  items.
-- **P9 Query panel** (Ctrl+N, F5, the Query menu's Execute/Execute at
-  Cursor/Cancel/Reconnect/Refresh IntelliSense, the toolbar's query
-  buttons, the Ctrl+Tab middle stop, the open-transaction prompts, the
-  clipboard arms, the drop's insert and Options' indent landed with P9.4;
-  Results To Text/Grid/File with P9.5; Ctrl+O/S, File > Open/Save/Save
-  As/Export Results, the save prompts and Alt+Shift+F with P9.7):
-  Edit's editor items, Find/Replace (Ctrl+F, F3), Alt+Z; the
-  plan items and toggles (P12); the status bar's "N servers connected"
-  suffix ("N tasks running" landed with P10.3).
-- **Later**: nothing in Help — Check for Updates landed with P15.2.5. Tools > Activity Monitor and
-  the toolbar's 📈 landed with P11.2. Tools > Background Tasks and the `loop.Tasks` registry landed with
-  P10.3, Generate Scripts being the first long-running task.
-
-Options already offers settings nothing reads yet (cell and text lengths,
-max fetch rows, IntelliSense, export formulas): they are saved, and read by
-P9's results and editor as in gossms.
+- **Find/Replace** (Ctrl+F, F3) and **Word Wrap** (Alt+Z): gossms's Edit items.
+- **The status bar's "N servers connected"** suffix.
 
 ## P7.5 Connect dialog: what it does not offer
 
@@ -123,36 +67,25 @@ P9's results and editor as in gossms.
   `connect_timeout` or a different port per host: `config.Connection` has none,
   so a connection string naming one is refused on the Connection String tab
   rather than dropped. A service entry may still set them; pgx applies them.
-- Object Explorer roots have no children until P8's tree; File > Disconnect
-  acts on the selected root.
+
 - The Delete confirmation and History labels name a connection by
   `connectionLabel`; the dedup key stays `GeneratedName`.
 
 ## P7.6 capability probe: what is not read yet
 
-`internal/db` probes and caches (`PLAN.md` P7.6); the gate (P8.6) reads the
-cluster scope (`Capabilities`). The server-node Refresh re-probe and the
-selection's priming of `DatabasePrivileges` landed with P8.1.
-
-- **`DatabasePrivileges` gates two actions**: Rename on a schema
-  (`gate.DatabaseCreate`, P8.7a) and New Schema / New Extension (P8.7b),
-  reading `known` before withholding.
 - A database created outside pgMS is unknown — offered — until a Refresh of
   the server, a databases folder or a database: `DatabasePrivileges` does not
   re-probe for a name it did not see.
 
 ## P8.1 Object Explorer: what the tree leaves out
 
-- **pg_cron** landed with P14.5 as the server's pg_cron folder, and
-  Publications, Subscriptions and Replication with P14.3. A role that may
-  not read `cron.database_name` (neither a superuser nor a member of
-  `pg_read_all_settings`) sees the folder only when connected to pg_cron's
-  database: from any other, nothing tells where the extension is
-  (`Server.Cron` reads the connected one). Its job menus are not gated —
-  pg_cron's EXECUTE grants and row-level security are the server's to
-  refuse — and a job has no Script as or Delete-key path (gossms's Agent
-  jobs have neither). Not driven as a non-superuser in the TUI (pgmo's
-  live tests cover that role).
+- **pg_cron's folder**: a role that may not read `cron.database_name`
+  (neither a superuser nor a member of `pg_read_all_settings`) sees it only
+  when connected to pg_cron's database: from any other, nothing tells where
+  the extension is (`Server.Cron` reads the connected one). Its job menus are
+  not gated — pg_cron's EXECUTE grants and row-level security are the
+  server's to refuse — and a job has no Script as or Delete-key path. Not
+  driven as a non-superuser in the TUI (pgmo's live tests cover that role).
 - **Relation parts** (P8.2): a table's Constraints leave out its NOT NULL
   constraints (from 18 a named row per such column; the column's label says
   "not null") — Table Properties' Constraints page (P8.5) is where they show.
@@ -165,25 +98,10 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   listings take no `ObjectFilter`). A server's foreign tables stay in Foreign
   Tables, not under the server (pgmo has no `ForeignServer.ForeignTables`).
 - **Settings** is a flat list of names (a pending restart marked) in the
-  tree; Details lists values, units, sources and contexts (P8.4c1); they are
-  edited in Server Settings (P8.5d), Properties... on the folder or a setting.
-- **Context menus** are Refresh everywhere, Disconnect on the server, the
-  Filter pair on a filterable folder (P8.4a) and Properties... on schemas,
-  sequences (P8.5a), databases, roles, tablespaces and extensions (P8.5b),
-  tables, views, materialized views, indexes, functions and procedures
-  (P8.5c), the Settings folder and each setting (P8.5d), Rename / Move to
-  Schema / Delete (P8.7a), a folder's New <object>... (P8.7b): New Query (P9)
-  and Script As (P10) join in gossms's positions.
+  tree; values are Details' and the Server Settings sheet's.
 - **The database the selection is in is not bold** (gossms `da2c5ca`,
   `ObjectExplorer.selectedDB` and `TreeNode.Bold`): only the active query
-  tab's database is marked. Found in W44; no step names it.
-
-## P8.3 Group by Schema: what waits for later phases
-
-- **Writes** (P8.7a): `listingParent` is what a write's folder reload goes
-  through (a group has no loader); the rename/Move-to-Schema follow
-  (`ObjectExplorer.Follow`, `landFollow` opening the group the object lands
-  in) is ported.
+  tab's database is marked.
 
 ## P8.4 folder filter: what it does not offer
 
@@ -221,7 +139,7 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   `OPEN-THREADS.md` § databases: summing the tree is a pgmo feature first).
 - **A database's record reads its size on every fetch**: `SpaceByKind`
   stats every file of the database, as `pg_database_size` does; its size and
-  strip land after the rest (W43). The Databases
+  strip land after the rest. The Databases
   folder fans one `Database.Size` per row (8 at a time), not one read for
   all.
 - **ROWS counts estimates** (`n_live_tup`/`n_dead_tup`), up to a second
@@ -235,10 +153,8 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   A function's, procedure's, trigger's and event trigger's definition is
   the object view's (`detail_browser_object_pane.go`, gossms `d049b49`); a
   view's is the composite View Details'.
-- **The object view's definition does not wrap** until P9's Edit > Word
-  Wrap (gossms's `toggleWordWrap` sets it on the editor too); it is
-  highlighted since P9.2, as are the Properties Definition pages and the
-  New View/Routine query editors.
+- **The object view's definition does not wrap** (§ P7.4 frame: no Word
+  Wrap).
 - **A body whose LANGUAGE follows it is coloured as PL/pgSQL**
   (`docs/decisions.md` § Highlighting): the line states only look back, so a
   typed `AS $$ … $$ LANGUAGE plpython3u` reads as SQL. A single-quoted body
@@ -271,7 +187,7 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **Not ported until a sheet needs it**: the renaming General page
   (`propPage.renames`, `commitRename`, the header following a rename — no
   sheet renames, P8.5b's included: Rename is the tree's, P8.7), planned
-  dialogs, page actions. `showReloading` came with P8.5b.
+  dialogs, page actions.
 - **Properties is on the tree's context menu only**: not on a Details row's
   menu, not on a key (gossms has neither key).
 - **REVOKE takes away only the connected role's grants** (a superuser's:
@@ -315,10 +231,11 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P8.5c Table, Index, View, Function Properties: what they leave out
 
-- **Columns and Constraints are read-only**: adding, altering, dropping or
-  commenting a column or a constraint, and VALIDATE CONSTRAINT, are the
-  tree's (P8.7) or New Table's. pgmo has every write (`AlterColumn`,
-  `AddConstraint`, `ValidateConstraint`, `SetColumnComment`…).
+- **Columns and Constraints are read-only**: adding, altering or commenting
+  a column or a constraint, and VALIDATE CONSTRAINT, are offered nowhere
+  (Rename and Delete are the tree's; New Table creates them). pgmo has every
+  write (`AlterColumn`, `AddConstraint`, `ValidateConstraint`,
+  `SetColumnComment`…).
 - **No column privileges editor**: a column's own grants are shown in the
   Columns detail (`GRANT SELECT (col)`), not edited; the Privileges page is
   the table's.
@@ -331,7 +248,7 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **No per-index size on General or Storage**: pgmo has no per-index size
   read (§ P8.4c); a B-tree's Fragmentation page shows pgstatindex's, read
   only with pgstattuple installed.
-- **Fragmentation measures B-trees only** (W12): pgstatindex refuses other
+- **Fragmentation measures B-trees only**: pgstatindex refuses other
   methods and partitioned indexes, which get a note. pgstattuple's
   `pgstathashindex` and `pgstatginindex` are not in pgmo yet. The read is
   exact (every page), not gossms's SAMPLED; a page load is cut at 30 s
@@ -371,8 +288,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 
 ## P8.6 permission gate: what it leaves out
 
-- **Menus**: Rename / Move to Schema / Delete are gated since P8.7a
-  (`gatedObjectItem`), New since P8.7b (`newObjectEntries`).
 - **Member Of locks a row whose role the connected role may not grant**
   (`lockUngrantable`; the page is read-only when it may grant none).
 - **A role created since the probe is unknown, so offered**, as is an object
@@ -462,7 +377,7 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   `App.installCompletion`. The object view and Properties Definition pages
   are read-only and get none.
 - **Per-keystroke cost** is the cursor's statement plus a copy of the
-  script: `sqlparse.SpanCache` (W14, gossms's `PrefixCache` without "GO")
+  script: `sqlparse.SpanCache` (gossms's `PrefixCache` without "GO")
   resumes from the last `;` before both the cursor and the edit; 0.13 ms on a
   5000-statement script against 2.4 ms lexing from the top. Still O(script):
   flattening the lines (`FlattenLinesInto`) on each call. A keystroke that
@@ -574,8 +489,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   DateStyle's timestamptz falls back to text.
 - **Recovered files are not offered at start**: they wait in
   `config.RecoveredDir` for File > Open, as goSSMS has it.
-- **File > Open has no .plan file** (gossms's .sqlplan): the EXPLAIN
-  viewer is P12.
 
 ## P9.8 session settings: what they leave out
 
@@ -645,23 +558,17 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   blocks, with no extends, evictions or writebacks.
 - **Latency timing coverage is unverified**: session settings may differ, so
   the observed ratios can underestimate latency; unavailable intervals are gaps.
-- **`pgbench` is not installed** on the development machine
-  (`pg_wrapper: pgbench was not found in /usr/lib/postgresql/18/bin`),
-  though `testing.md` lists it; P11's 30-minute exit run needs it, or
-  `cmd/amdemo/loadtest.sql` (P11.2), a psql load of short statements.
 
 ## P11.2 dashboards: what they leave out
 
 - **Latency history outliers compress small values**: the adaptive scale
   includes all retained values, so a large outlier can make smaller values
   difficult to see until it leaves history. Scale contraction after removing
-  an outlier was not independently verified visually during B08 acceptance.
+  an outlier was not verified visually.
 - **Latency Sample bars retain a 0–50 ms reference scale**: values beyond
   the scale are clipped as bars, though their numeric readouts remain visible.
 - **No per-relation I/O view on 15** (`pg_statio_*`): it is per database,
-  so a cluster-wide view needs a pool per database; the plan's "`pg_statio_*`
-  on 15" is the cluster's blocks from `pg_stat_database` and
-  `pg_stat_bgwriter` (P11.1) instead. Nor a per-process I/O panel from
+  so a cluster-wide view needs a pool per database (§ P11.1). Nor a per-process I/O panel from
   `SampleDetail.IOByProcess` on 16+, collected but not drawn.
 - **A long statement's work shows when it ends**: a backend reports its
   counters to the cumulative statistics when it goes idle, so one CALL or
@@ -769,7 +676,6 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
 - **Driven on pg18 only**; the session code is live-tested on pg15–pg18
   (`TestLiveExplainEstimated`, `TestLiveActualPlan`).
 
-
 ## P12.4 Plan comparison: what it leaves out
 
 - **Pairing is greedy by sibling order**: an Append whose partitions were
@@ -858,7 +764,7 @@ selection's priming of `DatabasePrivileges` landed with P8.1.
   saying the server withheld sender details, and the "—" cells, are
   unit-tested; pgmo's live suite covers the read.
 - **Properties are read only** and only a publication's and a
-  subscription's (W11): a slot has none, Details shows every field pgmo
+  subscription's: a slot has none, Details shows every field pgmo
   reads. A publication's and subscription's tables are Properties pages,
   not child folders, and their leaf Details stays the record, not gossms's
   list of articles; a publication's comment is shown, not edited. gossms's
