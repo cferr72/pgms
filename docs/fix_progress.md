@@ -35,5 +35,16 @@ not be decided is under § Needs the author.
    (`REVOKE CONNECT … FROM PUBLIC`) was recreated open to every role. The ACL,
    already read for Database Properties, is restated now. Replayed on pg15 and
    pg18.
+7. **A wider pg_dump comparison found seven faults in the whole-database script**
+   (pgmo), all fixed and compared on pg15-pg18 with no difference left
+   (`TestLiveScriptFidelityMore`): a false dependency-loop warning on every
+   partitioned table with a key; a key's fillfactor and index tablespace lost;
+   invalid SQL for a hypothetical-set aggregate over `VARIADIC "any"`; an
+   `ALTER DEFAULT PRIVILEGES … REVOKE` lost, leaving new functions open to
+   PUBLIC; a schema's default privileges set before its objects, which then
+   gained them; a foreign table's extended statistics and a foreign partition's
+   trigger state lost. *Decision:* an invalid index left by a failed `CREATE
+   INDEX CONCURRENTLY` is a note in the script, not an index: pg_dump leaves it
+   out too.
 
 ## Needs the author

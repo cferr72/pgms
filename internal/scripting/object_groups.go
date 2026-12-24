@@ -20,7 +20,7 @@ type ObjectGroup struct {
 
 // ObjectGroups is every group, in pgmo's creation order. Every
 // pgmo.ScriptedKind is in exactly one group but the two that join others
-// (partOfTwo) and the database-wide default privileges, which follow the
+// (partOfTwo) and the default privileges, which follow the
 // Include privileges choice instead.
 var ObjectGroups = []ObjectGroup{
 	{"Schemas", []pgmo.ScriptedKind{pgmo.ScriptedSchema}},
