@@ -60,6 +60,9 @@ func runDumpTool(t *testing.T, ran *[]string, argv ...string) (int, map[string]a
 		return &dump.DumpResult{Bytes: 7}, os.WriteFile(o.Path, []byte("globals"), 0o600)
 	}
 	d.Tools.List = func(_ *dump.Client, _ context.Context, path string) (*dump.Archive, error) {
+		if path == "plain.sql" {
+			return nil, fmt.Errorf("%s is %w", path, dump.ErrPlainScript)
+		}
 		return &dump.Archive{Path: path, Database: "app", Entries: make([]dump.TOCEntry, 2)}, nil
 	}
 	d.Tools.Restore = func(_ *dump.Client, _ context.Context, _ pgmo.ConnectionOptions, _ pgmo.ServerVersion,
@@ -250,5 +253,19 @@ func TestMaintBackupHistoryJoinsAddresses(t *testing.T) {
 	rows := contextSet(t, env, "backups")
 	if len(rows) != 2 || rows[0][len(rows[0])-1] != "10.0.0.1" {
 		t.Errorf("history %v, want the two of this server, the newest from 10.0.0.1", rows)
+	}
+}
+
+// A plain script is psql's to run: pg_dump writes \restrict and COPY FROM
+// stdin into it, which query run refuses.
+func TestMaintRestorePlainScript(t *testing.T) {
+	var ran []string
+	exit, env := runDumpTool(t, &ran, "restore", "app", "--from", "plain.sql", "--allow", "admin")
+	if exit != 2 || len(ran) != 0 {
+		t.Fatalf("exit %d, ran %q; want 2 and nothing run\n%v", exit, ran, env["errors"])
+	}
+	errs := fmt.Sprint(env["errors"])
+	if !strings.Contains(errs, "a plain script is run with psql -f") || strings.Contains(errs, "query run") {
+		t.Errorf("the hint does not name psql -f: %s", errs)
 	}
 }
