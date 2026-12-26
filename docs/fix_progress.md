@@ -57,6 +57,13 @@ PostgreSQL's own regression suite was the corpus:
   verbose EXPLAIN fails on three statements the plain one takes, which is the
   server's own bug (`SELECT array[]::oidvector`).
 - **Copy As INSERT**: the 318 tables of the suite with rows, all equal.
+- **PostgreSQL 19's suite** on a second scratch cluster: 1157 objects scripted and
+  replayed (the same known gap alone), 23,446 statements classed read, 28,228 plans
+  as text with IO and WAL; what differs varies between two runs of the server's.
+- **Object commands, export and import on that suite**: 9,827 runs with only the
+  deliberate refusals; each table's rows equal but for the cases above.
+- **The TUI, driven in tmux**: Find Object, Import Data, Copy Table To, Health
+  Report with Go to Object, Suggest Indexes.
 - **Fuzzing**: the 12 fuzz targets of pgms, pgmo and gokit, 150 s each, clean.
 
 ## Needs the author's decision
