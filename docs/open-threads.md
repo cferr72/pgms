@@ -132,7 +132,8 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 - No sheet for foreign tables, triggers, rules, policies, statistics,
   aggregates, types or domains.
 - REVOKE takes away only the connected role's grants and memberships (no
-  `SET ROLE`); no `GRANTED BY`.
+  `SET ROLE`); no `GRANTED BY` (but the CLI's membership revoke has
+  `--granted-by`).
 - Grantee and membership lists show every role, membership ones with no filter.
 - A database's default tablespace and role-in-database parameters are not
   edited on Database Properties. A role's password state is not shown.
@@ -210,9 +211,9 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 - DML templates on a foreign table are checked as text only.
 - pg_dump ignores Custom Properties (including `role`).
 - A partial Generate Scripts is not closed under dependencies.
-- Maintenance: Object Explorer only; no schema scope, database CLUSTER, foreign
-  table ANALYZE, VERBOSE, PARALLEL, SKIP_LOCKED, INDEX_CLEANUP or TABLESPACE.
-  The progress dialog is modal.
+- Maintenance: no schema scope, database CLUSTER, foreign table ANALYZE,
+  VERBOSE, PARALLEL, SKIP_LOCKED, INDEX_CLEANUP or TABLESPACE. The progress
+  dialog is modal.
 
 ## Activity Monitor, Top Queries and Server Log
 
@@ -220,7 +221,8 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 - No per-relation I/O view; `IOByProcess` is collected but not drawn.
 - A long statement's TPS, tuples and WAL appear only when it ends.
 - Sample names are cut at half the panel; no tooltip.
-- Processes/Blocking: no sort, filter, auto-refresh or open-in-editor.
+- Processes/Blocking: no sort, filter or auto-refresh; a statement opens in a
+  value pane, not a query window.
 - Locks do not pair waiter with holder; an object lock's `classid` is a number.
   Naming relations opens an idle pool per database.
 - Top Queries windows reach back only while the panel is open; Show Plan uses
@@ -260,4 +262,4 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 
 ## Command line
 
-- `script db` has no object groups.
+- `script db --objects` takes no subset of object kinds.
