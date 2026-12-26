@@ -186,6 +186,8 @@ func (a *App) contextMenuItemsForNode(node *explorerNode) []controls.MenuItem {
 	// gossms's Agent menus.
 	items = insertBeforeRefresh(items, a.cronMenuItems(node))
 	items = insertBeforeRefresh(items, a.maintenanceMenuItems(node))
+	// Import Data, Export Data and Copy Table: pgMS's own.
+	items = insertBeforeRefresh(items, a.dataMenuItems(node))
 	items = insertBeforeRefresh(items, a.scriptMenuItems(node))
 	items = insertBeforeRefresh(items, a.objectOpsMenuItems(node))
 	items = insertBeforeRefresh(items, a.filterMenuItems(node))

@@ -355,6 +355,7 @@ const lossyRunMessage = "The file is not valid UTF-8: the characters that could 
 func (p *QueryPanel) startRun(text string, origin query.Origin, exportPath string) {
 	p.clearResults()
 	p.runMode = ResultsModeGrid
+	p.runText = text
 	if exportPath != "" {
 		p.runMode = ResultsModeFile
 	}

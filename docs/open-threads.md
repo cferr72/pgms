@@ -115,6 +115,15 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 - Used by lists only what `pg_depend` records, not function bodies, and follows
   only pgMS's own writes.
 
+## Import, export and copy of data
+
+- Import reads comma- or tab-separated UTF-8 with a header row: no other
+  delimiter, encoding or headerless file.
+- Export Data takes no filter or column list and writes no `.jsonl` (the CLI's
+  `data export` does both).
+- Copy Table copies one table, not a view, and none of its indexes, other
+  constraints, triggers or grants.
+
 ## Properties, Server Settings and the gate
 
 - No "blocked by session N" on the spinner: pgMS cannot tell its own backends

@@ -154,9 +154,9 @@ func (p *QueryPanel) canExportResults() bool {
 }
 
 // gridExportMenuItems contributes Export Results to both grid context menus:
-// OnGridMenuItems (below Copy All on the row-number header cell's) and
-// OnMenuItems (after the grid's own Sort items on a cell's, so the keyboard,
-// Ctrl+Space, reaches it too).
+// OnGridMenuItems (below Copy All on the row-number header cell's) and, below
+// Copy As, OnMenuItems (gridCellMenuItems: after the grid's own Sort items on a
+// cell's, so the keyboard, Ctrl+Space, reaches it too).
 func (p *QueryPanel) gridExportMenuItems() []controls.MenuItem {
 	if !p.canExportResults() {
 		return nil

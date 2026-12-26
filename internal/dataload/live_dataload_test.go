@@ -1,0 +1,226 @@
+//go:build livedb
+
+package dataload
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/radix29/pgmo"
+	"github.com/radix29/pgmo/pgsql"
+)
+
+// livedb is a libpq connection string naming a lab cluster by service
+// (docs/verification.md § Credentials in tests): -livedb 'service=pg18'.
+var livedb = flag.String("livedb", "", "libpq connection string of a live cluster (service=NAME)")
+
+// liveDatabases are two throwaway databases of the cluster, a Server on the
+// connection's own.
+func liveDatabases(t *testing.T) (ctx context.Context, srv *pgmo.Server, one, two string) {
+	t.Helper()
+	if *livedb == "" {
+		t.Skip("no -livedb")
+	}
+	o, err := pgmo.ParseConnectionString(*livedb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	t.Cleanup(cancel)
+	if srv, err = pgmo.Connect(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srv.Close)
+	base := fmt.Sprintf("pgms_test_%08x", rand.Uint32())
+	for _, name := range []string{base + "_a", base + "_b"} {
+		if _, err := srv.CreateDatabase(ctx, pgmo.CreateDatabaseRequest{Name: name}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := srv.Querier().Exec(context.Background(), "DROP DATABASE "+pgsql.QuoteIdent(name)+" WITH (FORCE)"); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	return ctx, srv, base + "_a", base + "_b"
+}
+
+func session(t *testing.T, ctx context.Context, srv *pgmo.Server, database string, settings ...string) *pgmo.Server {
+	t.Helper()
+	s, err := OpenSession(ctx, srv, database, settings...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	return s
+}
+
+func run(t *testing.T, ctx context.Context, s *pgmo.Server, sql string) {
+	t.Helper()
+	for _, stmt := range strings.Split(sql, ";;") {
+		if _, err := s.Querier().Exec(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+}
+
+func scalar(t *testing.T, ctx context.Context, s *pgmo.Server, sql string) string {
+	t.Helper()
+	var v string
+	if err := s.Querier().QueryRow(ctx, "SELECT ("+sql+")::text").Scan(&v); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+	return v
+}
+
+func TestLiveLoad(t *testing.T) {
+	ctx, srv, one, _ := liveDatabases(t)
+	s := session(t, ctx, srv, one)
+	dir := t.TempDir()
+	file := func(name, text string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	// A table made from the file, a column left out and one renamed.
+	path := file("new.csv", "Id,note,skip,at\n1,\"a\nb\",x,2026-01-02\n2,,y,\n3,\"\",z,2026-01-03\n")
+	sample, err := ReadSample(path, CSV, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := LoadSpec{Path: path, Format: CSV, Schema: "public", Table: "New", Plan: &Plan{},
+		Create: &pgmo.CreateTableRequest{Schema: "public", Name: "New"}}
+	for i, name := range sample.Columns {
+		skip := ""
+		if name == "skip" {
+			skip = "left out"
+		} else {
+			spec.Create.Columns = append(spec.Create.Columns, pgmo.ColumnSpec{Name: strings.ToLower(name), Type: sample.Types[i]})
+		}
+		spec.Plan.Add(name, &pgmo.Column{Name: strings.ToLower(name)}, skip)
+	}
+	res, err := Load(ctx, s, spec, nil)
+	if err != nil || res.Rows != 3 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if got := scalar(t, ctx, s, `SELECT string_agg(concat_ws('|', id, coalesce(note, 'NULL'), at), ',' ORDER BY id) FROM "New"`); got != "1|a\nb|2026-01-02,2|NULL,3||2026-01-03" {
+		t.Errorf("loaded %q", got)
+	}
+
+	// A value the server refuses names the file's line, keeps the truncated
+	// rows, and makes no table.
+	bad := file("bad.csv", "id\n1\n\"2\"\nx\n")
+	existing := LoadSpec{Path: bad, Format: CSV, Schema: "public", Table: "New", Plan: &Plan{}, Truncate: true}
+	existing.Plan.Add("id", &pgmo.Column{Name: "id"}, "")
+	if _, err := Load(ctx, s, existing, nil); err == nil || !strings.HasPrefix(err.Error(), "line 4, column id: ") {
+		t.Errorf("a refused value: %v", err)
+	}
+	if got := scalar(t, ctx, s, `SELECT count(*) FROM "New"`); got != "3" {
+		t.Errorf("after a failed load over TRUNCATE: %s rows", got)
+	}
+	existing.Truncate, existing.Table = false, "never"
+	existing.Create = &pgmo.CreateTableRequest{Schema: "public", Name: "never", Columns: []pgmo.ColumnSpec{{Name: "id", Type: "integer"}}}
+	if _, err := Load(ctx, s, existing, nil); err == nil {
+		t.Error("no error")
+	}
+	if got := scalar(t, ctx, s, `SELECT to_regclass('public.never') IS NULL`); got != "true" {
+		t.Error("a failed load left its table behind")
+	}
+
+	// jsonl: a json column keeps its cells' JSON, a skipped object is no fault.
+	run(t, ctx, s, "CREATE TABLE j (t text, d jsonb)")
+	jl := LoadSpec{Path: file("j.jsonl", `{"_resultSet":{"columns":[{"name":"t","key":"t"},{"name":"d","key":"d"},{"name":"o","key":"o"}]}}
+{"t":"x","d":"str","o":{"a":1}}
+{"_summary":{"status":"ok"}}
+`), Format: JSONL, Schema: "public", Table: "j", Plan: &Plan{}}
+	for _, n := range []string{"t", "d", "o"} {
+		skip := ""
+		if n == "o" {
+			skip = "left out"
+		}
+		jl.Plan.Add(n, &pgmo.Column{Name: n}, skip)
+	}
+	if res, err := Load(ctx, s, jl, nil); err != nil || res.Rows != 1 || len(res.Warnings) != 0 {
+		t.Errorf("%+v, %v", res, err)
+	}
+	if got := scalar(t, ctx, s, `SELECT t || d FROM j`); got != `x"str"` {
+		t.Errorf("jsonl loaded %q", got)
+	}
+}
+
+func TestLiveCopyTable(t *testing.T) {
+	ctx, srv, one, two := liveDatabases(t)
+	setup := session(t, ctx, srv, one)
+	run(t, ctx, setup, `CREATE SCHEMA "S";;
+		CREATE FUNCTION public.f() RETURNS int LANGUAGE sql AS 'SELECT 7';;
+		CREATE TABLE "S"."T" ("Id" int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, n numeric(9,3), at timestamptz DEFAULT now(),
+			b bytea, f float8, txt text COLLATE "C" NOT NULL, arr text[], j jsonb, i interval, twice int GENERATED ALWAYS AS ("Id" * 2) STORED,
+			s serial);;
+		INSERT INTO "S"."T" (n, b, f, txt, arr, j, i) SELECT g / 7.0, '\x00ff', g / 3.0, E'a\tb\n\\' || g, ARRAY['x', NULL, 'y"'],
+			'{"k": 1}', '1 mon -2 days' FROM generate_series(1, 5000) g;;
+		INSERT INTO "S"."T" (txt) VALUES ('')`)
+	run(t, ctx, setup, `ALTER DATABASE `+pgsql.QuoteIdent(one)+` SET datestyle = 'German';; ALTER DATABASE `+pgsql.QuoteIdent(two)+` SET datestyle = 'SQL, MDY'`)
+	src, dst := session(t, ctx, srv, one, SourceSettings...), session(t, ctx, srv, two, TargetSettings...)
+	spec := CopySpec{Source: pgmo.ObjectName{Schema: "S", Name: "T"}, Target: pgmo.ObjectName{Schema: "public", Name: "T"},
+		Create: true, Defaults: true, PrimaryKey: true}
+	res, err := CopyTable(ctx, src, dst, spec, nil)
+	if err != nil || res.Rows != 5001 || len(res.Warnings) != 1 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	sum := func(s *pgmo.Server, table string) string {
+		return scalar(t, ctx, s, `SELECT md5(string_agg(md5(x::text), '' ORDER BY x."Id")) FROM `+table+` x`)
+	}
+	run(t, ctx, src, "SET datestyle = 'ISO, YMD'")
+	if a, b := sum(src, `"S"."T"`), sum(dst, `public."T"`); a != b {
+		t.Error("the copy's rows differ from the source's")
+	}
+	if got := scalar(t, ctx, dst, `SELECT nextval(pg_get_serial_sequence('"T"', 'Id'))`); got != "5002" {
+		t.Errorf("the identity's next value is %s, want 5002", got)
+	}
+
+	// Into the table just made: a duplicate key leaves the rows, TRUNCATE
+	// first replaces them.
+	spec.Create = false
+	if _, err := CopyTable(ctx, src, dst, spec, nil); err == nil || !strings.Contains(err.Error(), "duplicate key") {
+		t.Errorf("a second copy: %v", err)
+	}
+	src = session(t, ctx, srv, one, SourceSettings...) // the failed copy ended its session
+	spec.Truncate = true
+	if res, err = CopyTable(ctx, src, dst, spec, nil); err != nil || res.Rows != 5001 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if got := scalar(t, ctx, dst, `SELECT count(*) FROM "T"`); got != "5001" {
+		t.Errorf("%s rows", got)
+	}
+
+	// A copy cancelled, or whose source fails midway, leaves no table.
+	run(t, ctx, setup, `CREATE TABLE late AS SELECT g AS a, repeat('x', 500) AS b FROM generate_series(1, 200000) g`)
+	fail := CopySpec{Source: pgmo.ObjectName{Schema: "public", Name: "late"}, Target: pgmo.ObjectName{Schema: "public", Name: "late"}, Create: true}
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if _, err := CopyTable(cctx, src, dst, fail, func(int64) { cancel() }); err == nil {
+		t.Error("a cancelled copy succeeded")
+	}
+	dst = session(t, ctx, srv, two)
+	if got := scalar(t, ctx, dst, `SELECT to_regclass('public.late') IS NULL`); got != "true" {
+		t.Error("a cancelled copy left its table behind")
+	}
+	src = session(t, ctx, srv, one, append(slices.Clone(SourceSettings), "statement_timeout = '30ms'")...)
+	if _, err := CopyTable(ctx, src, dst, fail, nil); err == nil || !strings.Contains(err.Error(), "statement timeout") {
+		t.Errorf("a source that failed: %v", err)
+	}
+	if got := scalar(t, ctx, dst, `SELECT to_regclass('public.late') IS NULL`); got != "true" {
+		t.Error("a failed copy left its table behind")
+	}
+}

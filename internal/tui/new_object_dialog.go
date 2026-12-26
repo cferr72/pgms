@@ -283,14 +283,12 @@ func (d *newObjectDialog[P]) onConfirmDiscard(_ int, proceed func()) {
 	d.app.confirmDiscardChanges(proceed)
 }
 
-// runPipeline validates the dialog and, if it passes, runs every page's apply
-// in order on a background goroutine, stopping at the first error. runCtx is
-// d.ctx for a real Apply/OK and a pgmo.WithScript context for Script Changes,
-// the only difference between the paths.
-func (d *newObjectDialog[P]) runPipeline(runCtx context.Context, onSuccess func(notes string)) {
+// ready commits every page's fields and runs the checks before a run: preflight,
+// then the rows' own. A refusal is shown with its page, and reported false.
+func (d *newObjectDialog[P]) ready() bool {
 	if d.prefetch == nil {
 		d.SetMessage("Still loading — try again in a moment.", true)
-		return
+		return false
 	}
 	// Here on the UI goroutine: the apply functions run on the pipeline's, so
 	// a page's editor fields must reach its model now (propsheet.Form.SetCommit).
@@ -310,11 +308,22 @@ func (d *newObjectDialog[P]) runPipeline(runCtx context.Context, onSuccess func(
 		}
 		d.SelectPage(page)
 		d.SetMessage(err.Error(), true)
-		return
+		return false
 	}
 	if page, err := d.Validate(); err != nil {
 		d.SelectPage(page)
 		d.SetMessage(err.Error(), true)
+		return false
+	}
+	return true
+}
+
+// runPipeline validates the dialog and, if it passes, runs every page's apply
+// in order on a background goroutine, stopping at the first error. runCtx is
+// d.ctx for a real Apply/OK and a pgmo.WithScript context for Script Changes,
+// the only difference between the paths.
+func (d *newObjectDialog[P]) runPipeline(runCtx context.Context, onSuccess func(notes string)) {
+	if !d.ready() {
 		return
 	}
 	d.app.runApplyPipeline(applyHost{

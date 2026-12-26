@@ -2555,3 +2555,35 @@ a trial on 17 queries (12 got a suggestion, nine as a DBA would make them).
   A partition's index goes on the partitioned table.
 - **The limits are said each time** (`query.SuggestionLimits`): estimates only,
   this statement's values, no expression, partial or trigram index.
+
+## Import Data, Export Data, Copy Table and Copy As
+
+pgMS's own (2026-12-26). `internal/dataload` holds the file readers and the
+column plan, shared with the CLI's `data import`.
+
+- **A load has a session of its own**, not the pool's: pgmo's `InTransaction`
+  reaches the Server's own database alone, and a table made with its load, or
+  emptied before it, must roll back with it.
+- **The file is chosen before the sheet opens**, so the sheet can show its
+  columns, types and first rows.
+- **Types are guessed from the first 100,000 rows**, the narrowest every value
+  fits unchanged: a leading zero makes text, and only ISO dates are dates
+  (`01/02/2026` depends on `DateStyle`). A later value that does not fit fails the
+  load, naming its line. A `.jsonl` names its types itself.
+- **A new table keeps the file's column names exactly**, quoted where needed, so an
+  export loads back; the table's name is made a plain one.
+- **File columns match by exact name, then by case alone**, as a proposal shown
+  before the load. The CLI, which shows none, matches exactly only.
+- **Import is not gated in the menu**: INSERT on the columns loaded is enough, and
+  the tree reads the table's ACL alone.
+- **Copy Table uses COPY's text format**: binary needs the same types, down to an
+  extension's version, on both sides. The source's settings are pg_dump's;
+  `row_security = off` makes a policy an error rather than missing rows.
+- **It copies columns, defaults and the primary key**, no more; a `nextval` default
+  is left out and said so. A new table's identity sequences are moved past the
+  rows; an existing table's are not, as with an import.
+- **Export Data writes Export Results' formats**, formula neutralization included
+  (Tools > Options), so text starting with `=` loads back changed unless that is
+  off.
+- **Copy As INSERT names the table only when the script reads exactly one**;
+  otherwise `table_name`, and the status bar says to replace it.

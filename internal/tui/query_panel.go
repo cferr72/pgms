@@ -73,6 +73,8 @@ type QueryPanel struct {
 	// panel; runMode is the one the run in flight or the last run started
 	// with, which the menu can change mid-run.
 	resultsMode, runMode ResultsMode
+	// runText is the script the last run sent, whose result is on screen.
+	runText string
 
 	// resultsShown is false until the first run, or the first notice a run
 	// attempt leaves (showResultsPane): until then the editor takes the
@@ -279,7 +281,7 @@ func NewQueryPanel(app *App, title string) *QueryPanel {
 		_, ok := p.activeResultSet()
 		return ok && p.resultsMode != ResultsModeText
 	}
-	results.OnMenuItems = p.gridExportMenuItems
+	results.OnMenuItems = p.gridCellMenuItems
 	results.OnGridMenuItems = p.gridExportMenuItems
 	p.editor.OnRightClick = func(x, y int) { app.showClipboardMenu(p.editor, x, y) }
 	// A triple-click, or a double-click on a line number, selects the statement

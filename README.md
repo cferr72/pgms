@@ -43,7 +43,8 @@ installer, client libraries or separate drivers.
   database marked in Object Explorer, Use Database on a database node
   to move it there), Find and Replace, Go to Line, Word Wrap, Format Document, results to
   grid, text or file, notices and errors with SQLSTATE, optionally each result
-  column's type, and Show Value for JSON, arrays and pictures in `bytea` cells.
+  column's type, Copy As `INSERT` statements, an `IN (...)` list or a Markdown
+  table, and Show Value for JSON, arrays and pictures in `bytea` cells.
 - **Find Object** (Ctrl+P): a database's objects by name as you type, by a
   column's name, or by the text of a view's or routine's definition; Enter shows
   one in Object Explorer or opens the definition at the match.
@@ -52,6 +53,11 @@ installer, client libraries or separate drivers.
   sequences about to run out, old transactions, replication slots, security and
   more, by severity, each with its figures and, where there is one, a script to
   fix it that opens in a query window; exported, or as `pgms maint health`.
+- **Import, export and copy of data** from Object Explorer: a `.csv`, `.tsv` or
+  pgMS `.jsonl` file into a table (columns matched and changeable, a preview,
+  TRUNCATE first if ticked) or into a new table with its column types guessed;
+  every row of a table or view to CSV, TSV, JSON or XML; a table to another
+  schema, database or connected server. Each load is one transaction.
 - **Script As** and Generate Scripts for every object family.
 - **Maintenance**: VACUUM (plain, ANALYZE, FREEZE, FULL), ANALYZE, REINDEX
   (and CONCURRENTLY), CLUSTER, REPACK (PostgreSQL 19: plain, ANALYZE, by an
