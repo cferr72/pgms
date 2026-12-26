@@ -23,6 +23,7 @@ neither `open-threads.md` recorded a bug.
 | 8 | pgmo | `TestLiveAutovacuumScoresAndLocks` failed on a busy cluster (a shared catalog scored higher) | it lists the user's tables alone |
 | 9 | pgms | The editor read `LOCK TABLE t IN SHARE UPDATE EXCLUSIVE MODE` as two statements: `EXCLUSIVE` was underlined as an unknown table; so was `COLLATION FOR (…)` in a FROM | neither begins a statement or names a table |
 | 10 | pgms | Copy As IN (...) List of a `regclass`, `regtype`, `regrole`… column failed when run: the names were read as oids | each value is cast to the column's type |
+| 11 | pgms | Suggest Indexes tried indexes on `ctid` and the other system columns, which none can have, and reported them as candidates it could not try | they are left out |
 
 ## Decisions taken
 
@@ -52,6 +53,10 @@ PostgreSQL's own regression suite was the corpus:
   `script`, `profile` and `stats`: only deliberate refusals. Every `ALTER` and
   `DROP and CREATE` script run on a copy left `pg_dump`'s output as it was, or was
   refused by the server for what depends on the object.
+- **Suggest Indexes**: 3,406 statements; no hypothetical index left behind. Its
+  verbose EXPLAIN fails on three statements the plain one takes, which is the
+  server's own bug (`SELECT array[]::oidvector`).
+- **Copy As INSERT**: the 318 tables of the suite with rows, all equal.
 - **Fuzzing**: the 12 fuzz targets of pgms, pgmo and gokit, 150 s each, clean.
 
 ## Needs the author's decision

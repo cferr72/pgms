@@ -83,6 +83,8 @@ func TestCandidatesOfAFilter(t *testing.T) {
 		{"(o.a = ALL ('{1}'::integer[]))", nil},
 		{"(NOT (o.a = 1))", nil},
 		{"(o.a IS NULL)", nil},
+		{"(o.ctid = '(0,1)'::tid)", nil},
+		{"((o.ctid < '(9,1)'::tid) AND (o.a = 1))", []string{"orders (a)"}},
 		{"(o.note = ' AND (o.z = 1)'::text)", []string{"orders (note)"}},
 	} {
 		if got := candidates(t, scanNode(5, c.filter)); !slices.Equal(got, c.want) {
