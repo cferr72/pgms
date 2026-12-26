@@ -61,7 +61,14 @@ func CreateLike(cols []*pgmo.Column, cons []*pgmo.Constraint, spec CopySpec) (pg
 	req := pgmo.CreateTableRequest{Schema: spec.Target.Schema, Name: spec.Target.Name}
 	var notes []string
 	for _, c := range cols {
-		cs := pgmo.ColumnSpec{Name: c.Name, Type: c.Type, Collation: c.Collation, NotNull: c.NotNull,
+		// Rows from before a NOT NULL added NOT VALID (18) may hold NULLs.
+		unchecked := slices.ContainsFunc(cons, func(k *pgmo.Constraint) bool {
+			return k.Kind == pgmo.ConstraintNotNull && !k.Validated && slices.Equal(k.Columns, []string{c.Name})
+		})
+		if unchecked {
+			notes = append(notes, fmt.Sprintf("Column %s allows NULLs: the source's NOT NULL is not validated.", pgsql.QuoteIdent(c.Name)))
+		}
+		cs := pgmo.ColumnSpec{Name: c.Name, Type: c.Type, Collation: c.Collation, NotNull: c.NotNull && !unchecked,
 			Identity: c.Identity, Generated: c.Generated, GenerationExpression: c.GenerationExpression}
 		if c.IdentitySequence != nil {
 			cs.IdentityOptions = identityOptions(c.IdentitySequence, c.Type)

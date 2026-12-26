@@ -335,10 +335,8 @@ func (d Deps) dataImport(ctx context.Context, inv *spec.Invocation) (*output.Res
 			res.Warnings = append(res.Warnings, "The file has no _summary line, which pgms writes last: "+
 				"if pgms wrote it, it was cut short and rows are missing.")
 		}
-		if len(file.Columns()) == 1 && format != dataload.JSONL && read.EmptyCells > 0 {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("A one-column %s file writes a NULL as \"\", the same as "+
-				"an empty string: its %d \"\" cells were read as empty strings, none as NULL. Export to .jsonl to keep NULLs.",
-				format, read.EmptyCells))
+		if note := dataload.OneColumnNote(format, len(file.Columns()), read.EmptyCells); note != "" {
+			res.Warnings = append(res.Warnings, note)
 		}
 	}
 	truncateTable := func(ctx context.Context) error { return table.Truncate(ctx, pgmo.TruncateOptions{}) }

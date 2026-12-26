@@ -117,6 +117,9 @@ func Load(ctx context.Context, srv *pgmo.Server, spec LoadSpec, progress func(ro
 	if CutShort(file) {
 		res.Warnings = append(res.Warnings, "The file has no _summary line, which pgms writes last: rows may be missing.")
 	}
+	if note := OneColumnNote(spec.Format, len(file.Columns()), read.EmptyCells); note != "" {
+		res.Warnings = append(res.Warnings, note)
+	}
 	if spec.Create == nil {
 		if note := IdentityNote(spec.Plan.Identities()); note != "" {
 			res.Warnings = append(res.Warnings, note)

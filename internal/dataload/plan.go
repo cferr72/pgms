@@ -2,6 +2,7 @@ package dataload
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"iter"
 	"regexp"
@@ -108,6 +109,16 @@ func (r *Rows) Read(p *Plan, file File) iter.Seq2[[]any, error] {
 			}
 		}
 	}
+}
+
+// OneColumnNote warns that a .csv or .tsv of one column writes a NULL as "",
+// as it does an empty string: empty of them were read. "" for nothing to say.
+func OneColumnNote(f Format, columns int, empty int64) string {
+	if f == JSONL || columns != 1 || empty == 0 {
+		return ""
+	}
+	return fmt.Sprintf("A one-column %s file writes a NULL as \"\", the same as "+
+		"an empty string: its %d \"\" cells were read as empty strings, none as NULL. Export to .jsonl to keep NULLs.", f, empty)
 }
 
 // RowLines maps a row number to the file line it began on, keeping one entry

@@ -230,6 +230,17 @@ func TestIdentityOptions(t *testing.T) {
 	}
 }
 
+// A NOT NULL never validated may have NULLs under it, which the copy must take.
+func TestCreateLikeUnvalidatedNotNull(t *testing.T) {
+	cols := []*pgmo.Column{{Name: "a", Type: "integer", NotNull: true}, {Name: "b", Type: "integer", NotNull: true}}
+	cons := []*pgmo.Constraint{{Kind: pgmo.ConstraintNotNull, Columns: []string{"a"}},
+		{Kind: pgmo.ConstraintNotNull, Columns: []string{"b"}, Validated: true}}
+	req, notes := CreateLike(cols, cons, CopySpec{Create: true})
+	if req.Columns[0].NotNull || !req.Columns[1].NotNull || len(notes) != 1 || !strings.Contains(notes[0], "Column a allows NULLs") {
+		t.Errorf("%+v, %q", req.Columns, notes)
+	}
+}
+
 // A primary key keeps its deferral, and says what is not copied.
 func TestCreateLikePrimaryKey(t *testing.T) {
 	cons := []*pgmo.Constraint{{Kind: pgmo.ConstraintPrimaryKey, Columns: []string{"a INCLUDE"}, Deferrable: true, InitiallyDeferred: true,
@@ -285,5 +296,14 @@ func TestMatchColumns(t *testing.T) {
 	}
 	if _, err := matchColumns([]*pgmo.Column{col("a", ""), col("A", "")}, target, "app.t"); err == nil || !strings.Contains(err.Error(), `"A"`) {
 		t.Errorf("a column the target lacks: %v", err)
+	}
+}
+
+func TestOneColumnNote(t *testing.T) {
+	if n := OneColumnNote(TSV, 1, 2); !strings.Contains(n, `one-column tsv`) || !strings.Contains(n, "2 ") {
+		t.Errorf("%q", n)
+	}
+	if n := OneColumnNote(JSONL, 1, 2) + OneColumnNote(CSV, 2, 2) + OneColumnNote(CSV, 1, 0); n != "" {
+		t.Errorf("%q", n)
 	}
 }

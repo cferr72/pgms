@@ -151,4 +151,16 @@ INSERT INTO plain VALUES (1), (2)`)
 			t.Errorf("%v: exit %d\n%s", argv, exit, text)
 		}
 	}
+
+	// An export's values read alike in a session with other settings.
+	exec(`CREATE TABLE styled AS SELECT date '2026-02-01' AS d, interval '-1 day -02:03' AS i, float8 '0.1' + 0.2 AS f`)
+	exec("ALTER DATABASE " + name + " SET datestyle = 'SQL, DMY'")
+	exec("ALTER DATABASE " + name + " SET intervalstyle = 'sql_standard'")
+	exec("ALTER DATABASE " + name + " SET extra_float_digits = 0")
+	if exit, text := cli("data", "export", "public.styled", "--out-file", out, "--force"); exit != 0 {
+		t.Fatalf("exit %d\n%s", exit, text)
+	}
+	if b, err := os.ReadFile(out); err != nil || string(b) != "d,i,f\n2026-02-01,-1 days -02:03:00,0.30000000000000004\n" {
+		t.Errorf("exported %q, %v", b, err)
+	}
 }

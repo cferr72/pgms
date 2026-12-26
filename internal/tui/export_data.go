@@ -9,6 +9,7 @@ import (
 	"github.com/radix29/gokit/fileutil"
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgsql"
+	"github.com/radix29/pgms/internal/dataload"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/query"
 	"github.com/radix29/tuikit/controls"
@@ -85,6 +86,10 @@ func exportQuery(ctx context.Context, srv *pgmo.Server, database, text, path str
 		return 0, err
 	}
 	defer sess.Close()
+	if err := exportError(ctx, sess.Execute(ctx, dataload.ExportSettings)); err != nil {
+		st.Abort()
+		return 0, err
+	}
 	sink := &exportSink{st: st, format: f, neutralize: neutralize, progress: progress}
 	if err := exportError(ctx, sess.ExecuteToSink(ctx, text, sink)); err != nil {
 		st.Abort()

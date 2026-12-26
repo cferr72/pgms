@@ -2582,6 +2582,10 @@ column plan, shared with the CLI's `data import`.
 - **It copies columns, defaults and the primary key**, no more; a `nextval` default
   is left out and said so. A new table's identity sequences are moved past the
   rows; an existing table's are not, as with an import.
+- **An exported object's values do not follow the database's settings**
+  (`dataload.ExportSettings`: `DateStyle` ISO, `IntervalStyle` postgres, exact
+  floats; Export Data and `data export <object>`): `01/02/2026` written under one
+  `DateStyle` loads as another day under the next. A script's results do follow them.
 - **Export Data writes Export Results' formats**, formula neutralization included
   (Tools > Options), so text starting with `=` loads back changed unless that is
   off.

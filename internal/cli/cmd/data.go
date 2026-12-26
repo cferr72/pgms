@@ -498,15 +498,16 @@ func (d Deps) dataRows(ctx context.Context, inv *spec.Invocation,
 	if rows < 0 {
 		return nil, usageError(fmt.Sprintf("--rows: %d is negative", rows), "Give the rows to select, or 0 for the columns alone.")
 	}
-	return d.selectRows(ctx, inv, func(cols []*pgmo.Column, object string, f fragments) string {
+	return d.selectRows(ctx, inv, "", func(cols []*pgmo.Column, object string, f fragments) string {
 		return compose(rows, cols, object, f)
 	})
 }
 
 // selectRows is data top, sample and export's object form: --columns and the
 // fragments read and checked, the object resolved, and compose's SELECT
-// streamed to the command's sink.
-func (d Deps) selectRows(ctx context.Context, inv *spec.Invocation,
+// streamed to the command's sink. settings, "" for none, is a script run on the
+// session first.
+func (d Deps) selectRows(ctx context.Context, inv *spec.Invocation, settings string,
 	compose func(cols []*pgmo.Column, object string, f fragments) string) (*output.Result, error) {
 	names, err := readColumnNames(inv)
 	if err != nil {
@@ -547,6 +548,11 @@ func (d Deps) selectRows(ctx context.Context, inv *spec.Invocation,
 	}
 	res.Fields = append(s.fields(), output.Field{Key: "sql", Value: stmt, Verbatim: true})
 	err = d.runDataSelect(ctx, s, res, timeout, func(ctx context.Context, sess Session) *query.Result {
+		if settings != "" {
+			if set := sess.Execute(ctx, settings); set.HasErrors() {
+				return set
+			}
+		}
 		return sess.ExecuteToSink(ctx, stmt, &rowSink{Sink: inv.Sink})
 	})
 	return res, err
