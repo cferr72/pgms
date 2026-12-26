@@ -115,6 +115,10 @@ func TestInListAndMarkdown(t *testing.T) {
 	if text, values, nulls := inList(c); text != "IN (3, 1)" || values != 2 || nulls != 1 {
 		t.Errorf("%s, %d values, %d nulls", text, values, nulls)
 	}
+	reg := copiedCells{set: query.ResultSet{Columns: []string{"r"}, ColumnOIDs: []uint32{2205}, Rows: [][]string{{"pg_class"}}}, rows: []int{0}, cols: []int{0}}
+	if text, _, _ := inList(reg); text != "IN ('pg_class'::regclass)" {
+		t.Error(text)
+	}
 	want := "| n | a\\|b |\n| ---: | --- |\n| 3 | x\\|y<br>z |\n| 1 | &lt;b&gt; |\n| 3 | NULL |\n| NULL |  |\n"
 	if got := markdownTable(c); got != want {
 		t.Errorf("%s\nwant\n%s", got, want)

@@ -143,6 +143,13 @@ func insertStatements(c copiedCells, table string) string {
 // inList is the first column's distinct values, in order, NULLs left out and
 // counted.
 func inList(c copiedCells) (text string, values, nulls int) {
+	// regclass and its kin compare as oid, which 'pg_class' is not.
+	cast := ""
+	if col := c.cols[0]; col < len(c.set.ColumnOIDs) {
+		if typ := query.BuiltinTypeName(c.set.ColumnOIDs[col]); strings.HasPrefix(typ, "reg") {
+			cast = "::" + typ
+		}
+	}
 	seen := map[string]bool{}
 	var list []string
 	for _, row := range c.rows {
@@ -152,7 +159,7 @@ func inList(c copiedCells) (text string, values, nulls int) {
 		}
 		if v := c.literal(row, c.cols[0]); !seen[v] {
 			seen[v] = true
-			list = append(list, v)
+			list = append(list, v+cast)
 		}
 	}
 	return "IN (" + strings.Join(list, ", ") + ")", len(list), nulls

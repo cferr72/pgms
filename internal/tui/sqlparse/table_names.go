@@ -317,8 +317,10 @@ func (s *tableNameScan) subqueries(q *Query) {
 	}
 }
 
-// valueFunctions are the functions a FROM calls without parentheses.
+// valueFunctions are the functions a FROM calls without parentheses, or with a
+// word before them: COLLATION FOR (x).
 var valueFunctions = map[string]bool{
+	"collation":       true,
 	"current_catalog": true, "current_date": true, "current_role": true, "current_schema": true, "current_time": true,
 	"current_timestamp": true, "current_user": true, "localtime": true, "localtimestamp": true, "session_user": true,
 	"system_user": true, "user": true,

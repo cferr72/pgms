@@ -21,6 +21,8 @@ neither `open-threads.md` recorded a bug.
 | 6 | pgms | Export Data and `data export <object>` wrote dates, intervals and floats by the database's settings: a file from a `DMY` database loaded into an `MDY` one swapped day and month silently | the export session pins ISO, `postgres` and exact floats |
 | 7 | pgms | Import Data did not warn, as the CLI does, that a one-column CSV cannot tell NULL from `""` | shared warning |
 | 8 | pgmo | `TestLiveAutovacuumScoresAndLocks` failed on a busy cluster (a shared catalog scored higher) | it lists the user's tables alone |
+| 9 | pgms | The editor read `LOCK TABLE t IN SHARE UPDATE EXCLUSIVE MODE` as two statements: `EXCLUSIVE` was underlined as an unknown table; so was `COLLATION FOR (…)` in a FROM | neither begins a statement or names a table |
+| 10 | pgms | Copy As IN (...) List of a `regclass`, `regtype`, `regrole`… column failed when run: the names were read as oids | each value is cast to the column's type |
 
 ## Decisions taken
 
@@ -41,6 +43,15 @@ PostgreSQL's own regression suite was the corpus:
 - **Safety classifier**: 22,140 statements classed read, none refused by
   `BEGIN READ ONLY` but `lo_open` with the write flag, which writes nothing.
 - **EXPLAIN**: 27,236 plans, JSON rendered as text equals the server's text.
+- **Table names the editor finds**: 51,508 statements against the parse tree;
+  the three wrong ones are fix 9.
+- **Copy Table** and **data export / import**: every table of the suite, rows
+  compared (fixes 5 and 6 came of it; an inheritance child's column order is
+  a known gap of pgmo's).
+- **Object commands**: 9,715 runs of `describe`, `definition`, `dependencies`,
+  `script`, `profile` and `stats`: only deliberate refusals. Every `ALTER` and
+  `DROP and CREATE` script run on a copy left `pg_dump`'s output as it was, or was
+  refused by the server for what depends on the object.
 - **Fuzzing**: the 12 fuzz targets of pgms, pgmo and gokit, 150 s each, clean.
 
 ## Needs the author's decision

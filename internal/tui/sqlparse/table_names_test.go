@@ -20,6 +20,8 @@ var tableNameCases = []struct {
 	{`SELECT * FROM a, public.b x JOIN "c d" ON 1=1 LEFT JOIN db.public.e USING (id)`, []string{"a", "public.b", `"c d"`, "db.public.e"}},
 	{"SELECT (SELECT 1 FROM a) FROM (SELECT * FROM b) d WHERE EXISTS (SELECT 1 FROM s.c)", []string{"b", "a", "s.c"}},
 	{"SELECT 1 FROM a UNION ALL SELECT 2 FROM b ORDER BY 1", []string{"a", "b"}},
+	{"LOCK TABLE a IN SHARE UPDATE EXCLUSIVE MODE; SELECT 1 FROM b", []string{"b"}},
+	{"SELECT * FROM a, collation for ('x'::text) c", []string{"a"}},
 	{"(SELECT 1 FROM a) UNION (SELECT 2 FROM b)", []string{"a", "b"}},
 	{"SELECT 1 FROM a\nSELECT 1 FROM b;\nSELECT 1 FROM c", []string{"a", "b", "c"}},
 	{"SELECT * FROM ONLY a, b *, (c JOIN d ON true); TABLE e", []string{"a", "b", "c", "d", "e"}},
