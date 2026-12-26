@@ -43,7 +43,9 @@ func ReadSample(path string, f Format, limit int) (*Sample, error) {
 	s := &Sample{Columns: file.Columns(), Types: make([]string, len(file.Columns()))}
 	if j, ok := file.(*jsonlImport); ok {
 		j.loose = true
-		copy(s.Types, j.types)
+		for i, t := range j.types {
+			s.Types[i] = columnType(t)
+		}
 	}
 	guesses := make([]typeGuess, len(s.Columns))
 	for {
@@ -74,6 +76,20 @@ func ReadSample(path string, f Format, limit int) (*Sample, error) {
 		}
 	}
 	return s, nil
+}
+
+// columnType is a .jsonl's type name, pg_type's spelling, as a column's type:
+// bit without its length is bit(1) in SQL, and char is character(1).
+func columnType(name string) string {
+	switch name {
+	case "bit":
+		return "bit varying"
+	case "_bit":
+		return "bit varying[]"
+	case "char":
+		return `"char"`
+	}
+	return name
 }
 
 // guessed are the types a column may be given, the narrowest first, each with

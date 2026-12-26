@@ -196,6 +196,55 @@ func TestReadSampleOfJSONL(t *testing.T) {
 	}
 }
 
+// pg_type's bit and char are other types as SQL reads them.
+func TestReadSampleOfJSONLTypes(t *testing.T) {
+	s := sample(t, "f.jsonl", `{"_resultSet":{"columns":[{"name":"a","key":"a","type":"bit"},{"name":"b","key":"b","type":"char"},`+
+		`{"name":"c","key":"c","type":"_bit"},{"name":"d","key":"d","type":"bpchar"}]}}
+{"a":"1010","b":"x","c":"{101}","d":"abc"}
+`, 10)
+	if !slices.Equal(s.Types, []string{"bit varying", `"char"`, "bit varying[]", "bpchar"}) {
+		t.Errorf("%q", s.Types)
+	}
+}
+
+// An identity's options that a new sequence of its type would not have.
+func TestIdentityOptions(t *testing.T) {
+	seq := func(start, increment, low, high, cache int64) *pgmo.IdentitySequence {
+		return &pgmo.IdentitySequence{Start: start, Increment: increment, MinValue: low, MaxValue: high, Cache: cache}
+	}
+	n := func(v int64) *int64 { return &v }
+	for _, c := range []struct {
+		dataType string
+		seq      *pgmo.IdentitySequence
+		want     pgmo.SequenceOptions
+	}{
+		{"smallint", seq(1, 1, 1, 1<<15-1, 1), pgmo.SequenceOptions{}},
+		{"bigint", seq(1, 1, 1, 1<<63-1, 1), pgmo.SequenceOptions{}},
+		{"bigint", seq(1, 1, 1, 1<<31-1, 1), pgmo.SequenceOptions{MaxValue: n(1<<31 - 1)}},
+		{"integer", seq(1, 1, -5, 1<<31-1, 1), pgmo.SequenceOptions{MinValue: n(-5), Start: n(1)}},
+		{"integer", seq(1, 1, 1, 1<<31-1, 20), pgmo.SequenceOptions{Cache: n(20)}},
+	} {
+		if got := identityOptions(c.seq, c.dataType); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s %+v: %+v", c.dataType, *c.seq, got)
+		}
+	}
+}
+
+// A primary key keeps its deferral, and says what is not copied.
+func TestCreateLikePrimaryKey(t *testing.T) {
+	cons := []*pgmo.Constraint{{Kind: pgmo.ConstraintPrimaryKey, Columns: []string{"a INCLUDE"}, Deferrable: true, InitiallyDeferred: true,
+		Definition: `PRIMARY KEY ("a INCLUDE") DEFERRABLE INITIALLY DEFERRED`}}
+	spec := CopySpec{Create: true, PrimaryKey: true}
+	req, notes := CreateLike(nil, cons, spec)
+	if len(notes) != 0 || !req.Constraints[0].Deferrable || !req.Constraints[0].InitiallyDeferred {
+		t.Errorf("%+v, %q", req.Constraints, notes)
+	}
+	cons[0].Definition = "PRIMARY KEY (a) INCLUDE (b)"
+	if _, notes = CreateLike(nil, cons, spec); len(notes) != 1 || !strings.Contains(notes[0], "INCLUDE") {
+		t.Errorf("notes %q", notes)
+	}
+}
+
 // What CreateLike keeps of the source, and what it says it left out.
 func TestCreateLike(t *testing.T) {
 	cols := []*pgmo.Column{

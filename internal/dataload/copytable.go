@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -62,7 +64,7 @@ func CreateLike(cols []*pgmo.Column, cons []*pgmo.Constraint, spec CopySpec) (pg
 		cs := pgmo.ColumnSpec{Name: c.Name, Type: c.Type, Collation: c.Collation, NotNull: c.NotNull,
 			Identity: c.Identity, Generated: c.Generated, GenerationExpression: c.GenerationExpression}
 		if c.IdentitySequence != nil {
-			cs.IdentityOptions = identityOptions(c.IdentitySequence)
+			cs.IdentityOptions = identityOptions(c.IdentitySequence, c.Type)
 		}
 		switch {
 		case c.Default == "" || !spec.Defaults:
@@ -78,28 +80,50 @@ func CreateLike(cols []*pgmo.Column, cons []*pgmo.Constraint, spec CopySpec) (pg
 		for _, c := range cons {
 			if c.Kind == pgmo.ConstraintPrimaryKey {
 				// Unnamed: the server's own name cannot be taken in the schema.
-				req.Constraints = append(req.Constraints, pgmo.ConstraintSpec{Kind: c.Kind, Columns: c.Columns})
+				req.Constraints = append(req.Constraints, pgmo.ConstraintSpec{Kind: c.Kind, Columns: c.Columns,
+					Deferrable: c.Deferrable, InitiallyDeferred: c.InitiallyDeferred})
+				def := quotedName.ReplaceAllString(c.Definition, "")
+				for _, part := range []string{"INCLUDE", "WITHOUT OVERLAPS"} {
+					if strings.Contains(def, " "+part) {
+						notes = append(notes, "The primary key is made without the source's "+part+".")
+					}
+				}
 			}
 		}
 	}
 	return req, notes
 }
 
-// identityOptions are the options of s that are not a new sequence's.
-func identityOptions(s *pgmo.IdentitySequence) pgmo.SequenceOptions {
+// quotedName is a quoted identifier in a constraint's definition.
+var quotedName = regexp.MustCompile(`"(?:[^"]|"")*"`)
+
+// identityOptions are the options of s, an identity column's of type
+// dataType, that are not a new sequence's.
+func identityOptions(s *pgmo.IdentitySequence, dataType string) pgmo.SequenceOptions {
 	var o pgmo.SequenceOptions
 	down := s.Increment < 0
+	most := int64(math.MaxInt64)
+	switch dataType {
+	case "smallint":
+		most = math.MaxInt16
+	case "integer":
+		most = math.MaxInt32
+	}
 	if s.Increment != 1 {
 		o.Increment = &s.Increment
 	}
 	if down || s.MinValue != 1 {
 		o.MinValue = &s.MinValue
 	}
-	if down || !slices.Contains([]int64{1<<15 - 1, 1<<31 - 1, 1<<63 - 1}, s.MaxValue) {
+	if down || s.MaxValue != most {
 		o.MaxValue = &s.MaxValue
 	}
-	if down || s.Start != 1 {
+	// Unsaid, it starts at its MINVALUE.
+	if down || s.Start != s.MinValue {
 		o.Start = &s.Start
+	}
+	if s.Cache > 1 {
+		o.Cache = &s.Cache
 	}
 	if s.Cycle {
 		o.Cycle = &s.Cycle
@@ -256,19 +280,24 @@ func (c *rowCounter) Write(p []byte) (int, error) {
 }
 
 // advanceIdentities moves each new identity column's sequence past the values
-// copied, as the source's is: the first insert would take 1 otherwise. An
-// empty table's stays (setval of NULL does nothing).
+// copied, as the source's is: the first insert would take 1 otherwise. A value
+// the sequence cannot reach (0, a negative one) is passed over, as setval
+// refuses it; with none left it stays (setval of NULL does nothing).
 func advanceIdentities(ctx context.Context, dst *pgmo.Server, table *pgmo.Table, cols []*pgmo.Column) error {
 	for _, c := range cols {
-		last := "max"
-		if c.IdentitySequence != nil && c.IdentitySequence.Increment < 0 {
-			last = "min"
+		last, lo, hi := "max", int64(1), int64(math.MaxInt64)
+		if s := c.IdentitySequence; s != nil {
+			lo, hi = s.MinValue, s.MaxValue
+			if s.Increment < 0 {
+				last = "min"
+			}
 		}
+		col := pgsql.QuoteIdent(c.Name)
 		// dst is one session, so its Querier runs inside the transaction.
 		if _, err := dst.Querier().Exec(ctx, "SELECT pg_catalog.setval(pg_catalog.pg_get_serial_sequence($1, $2)::pg_catalog.regclass, "+
-			"(SELECT pg_catalog."+last+"("+pgsql.QuoteIdent(c.Name)+") FROM "+table.QualifiedName()+"))",
-			table.QualifiedName(), c.Name); err != nil {
-			return fmt.Errorf("restart the sequence of identity column %s: %w", pgsql.QuoteIdent(c.Name), err)
+			"(SELECT pg_catalog."+last+"("+col+") FROM "+table.QualifiedName()+" WHERE "+col+" BETWEEN $3 AND $4))",
+			table.QualifiedName(), c.Name, lo, hi); err != nil {
+			return fmt.Errorf("restart the sequence of identity column %s: %w", col, err)
 		}
 	}
 	return nil
