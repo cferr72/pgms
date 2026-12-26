@@ -189,18 +189,21 @@ func runnable(tree *spec.Tree, path []string) []*spec.Command {
 func groupBody(tree *spec.Tree, group *spec.Command, brief bool) string {
 	conn := connectionOptions(tree)
 	var b strings.Builder
-	b.WriteString(group.Summary + ".")
+	b.WriteString(group.Summary)
+	b.WriteString(".")
 	if len(conn) > 0 {
 		names := slicex.Map(conn, func(o spec.Option) string { return "`" + o.Spelling() + "`" })
-		b.WriteString("\n\nA command that connects also takes the connection options: " + strings.Join(names, ", ") +
-			". `pgms <command> --help` describes them.")
+		b.WriteString("\n\nA command that connects also takes the connection options: ")
+		b.WriteString(strings.Join(names, ", "))
+		b.WriteString(". `pgms <command> --help` describes them.")
 	}
 	for _, c := range runnable(tree, group.Path) {
 		fmt.Fprintf(&b, "\n\n### %s\n\n", c.Name())
 		if c.Description != "" && !brief {
 			b.WriteString(c.Description)
 		} else {
-			b.WriteString(c.Summary + ".")
+			b.WriteString(c.Summary)
+			b.WriteString(".")
 		}
 		fmt.Fprintf(&b, "\n\nClass: %s", c.Class)
 		if hasOption(c, "profile") || hasOption(c, "server") {
@@ -212,7 +215,9 @@ func groupBody(tree *spec.Tree, group *spec.Command, brief bool) string {
 		case hasOption(c, "allow"):
 			b.WriteString(" · the script is checked against `--allow`")
 		}
-		b.WriteString("\n\n```text\n" + usageLine(c) + "\n```")
+		b.WriteString("\n\n```text\n")
+		b.WriteString(usageLine(c))
+		b.WriteString("\n```")
 		if !brief {
 			if len(c.Args) > 0 {
 				b.WriteString("\n")
@@ -238,7 +243,9 @@ func groupBody(tree *spec.Tree, group *spec.Command, brief bool) string {
 			}
 		}
 		if len(c.Examples) > 0 {
-			b.WriteString("\n\n```bash\n" + strings.Join(c.Examples, "\n") + "\n```")
+			b.WriteString("\n\n```bash\n")
+			b.WriteString(strings.Join(c.Examples, "\n"))
+			b.WriteString("\n```")
 		}
 	}
 	return b.String()
@@ -322,7 +329,8 @@ func Environment(res *output.Result, profile string, brief bool) Section {
 		e := res.Errors[0]
 		fmt.Fprintf(&b, "Not available: `%s` — %s", e.Code, e.Message)
 		if e.Hint != "" {
-			b.WriteString("\n\n" + e.Hint)
+			b.WriteString("\n\n")
+			b.WriteString(e.Hint)
 		}
 		s.Body = b.String()
 		return s
@@ -345,9 +353,13 @@ func Environment(res *output.Result, profile string, brief bool) Section {
 		}
 		b.WriteString("|")
 		for _, c := range set.Columns {
-			b.WriteString(" " + c.Name + " |")
+			b.WriteString(" ")
+			b.WriteString(c.Name)
+			b.WriteString(" |")
 		}
-		b.WriteString("\n|" + strings.Repeat("---|", len(set.Columns)) + "\n")
+		b.WriteString("\n|")
+		b.WriteString(strings.Repeat("---|", len(set.Columns)))
+		b.WriteString("\n")
 		rows := set.Rows
 		if brief && len(rows) > briefRows {
 			rows = rows[:briefRows]
@@ -359,7 +371,9 @@ func Environment(res *output.Result, profile string, brief bool) Section {
 				if cell != nil {
 					v = escapeCell(*cell)
 				}
-				b.WriteString(" " + v + " |")
+				b.WriteString(" ")
+				b.WriteString(v)
+				b.WriteString(" |")
 			}
 			b.WriteString("\n")
 		}
@@ -370,7 +384,9 @@ func Environment(res *output.Result, profile string, brief bool) Section {
 	if len(res.Warnings) > 0 {
 		b.WriteString("\nWarnings:\n\n")
 		for _, w := range res.Warnings {
-			b.WriteString("- " + w + "\n")
+			b.WriteString("- ")
+			b.WriteString(w)
+			b.WriteString("\n")
 		}
 	}
 	s.Body = strings.TrimSpace(b.String())

@@ -128,7 +128,9 @@ func insertStatements(c copiedCells, table string) string {
 		if i%insertBatch == 0 {
 			b.WriteString(head)
 		}
-		b.WriteString("  (" + strings.Join(slicex.Map(c.cols, func(col int) string { return c.literal(row, col) }), ", ") + ")")
+		b.WriteString("  (")
+		b.WriteString(strings.Join(slicex.Map(c.cols, func(col int) string { return c.literal(row, col) }), ", "))
+		b.WriteString(")")
 		if i == len(c.rows)-1 || i%insertBatch == insertBatch-1 {
 			b.WriteString(";\n")
 		} else {

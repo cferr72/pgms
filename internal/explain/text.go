@@ -126,14 +126,23 @@ func (w *textWriter) node(n *Node, indent int) {
 	head.WriteString(n.Label())
 	props := n.Properties
 	if _, ok := props.Get("Startup Cost"); ok {
-		head.WriteString("  (cost=" + numText(props, "Startup Cost") + ".." + numText(props, "Total Cost") +
-			" rows=" + numText(props, "Plan Rows") + " width=" + numText(props, "Plan Width") + ")")
+		head.WriteString("  (cost=")
+		head.WriteString(numText(props, "Startup Cost"))
+		head.WriteString("..")
+		head.WriteString(numText(props, "Total Cost"))
+		head.WriteString(" rows=")
+		head.WriteString(numText(props, "Plan Rows"))
+		head.WriteString(" width=")
+		head.WriteString(numText(props, "Plan Width"))
+		head.WriteString(")")
 	}
 	if n.Analyzed {
 		if n.ActualLoops == 0 {
 			head.WriteString(" (never executed)")
 		} else {
-			head.WriteString(" (" + actualText(props) + ")")
+			head.WriteString(" (")
+			head.WriteString(actualText(props))
+			head.WriteString(")")
 		}
 	}
 	w.b.WriteString(head.String())
@@ -510,7 +519,11 @@ func (w *textWriter) workers(n *Node, v any, indent int) {
 		// The first line takes the "Worker N:  " prefix in place of its
 		// indentation.
 		text = strings.TrimPrefix(text, strings.Repeat("  ", indent+1))
-		w.b.WriteString(strings.Repeat("  ", indent) + "Worker " + numText(props, "Worker Number") + ":  " + text)
+		w.b.WriteString(strings.Repeat("  ", indent))
+		w.b.WriteString("Worker ")
+		w.b.WriteString(numText(props, "Worker Number"))
+		w.b.WriteString(":  ")
+		w.b.WriteString(text)
 	}
 }
 

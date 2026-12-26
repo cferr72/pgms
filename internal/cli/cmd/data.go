@@ -335,10 +335,13 @@ func openToken(s string) string {
 func (f fragments) compose() string {
 	var b strings.Builder
 	if f.where != "" {
-		b.WriteString("\nWHERE (" + f.where + "\n)")
+		b.WriteString("\nWHERE (")
+		b.WriteString(f.where)
+		b.WriteString("\n)")
 	}
 	if f.orderBy != "" {
-		b.WriteString("\nORDER BY " + f.orderBy)
+		b.WriteString("\nORDER BY ")
+		b.WriteString(f.orderBy)
 	}
 	return b.String()
 }

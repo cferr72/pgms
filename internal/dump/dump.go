@@ -535,7 +535,8 @@ func serviceWithoutPassword(text, name string) (entry string, found bool) {
 			found = true
 			continue
 		}
-		b.WriteString(line + "\n")
+		b.WriteString(line)
+		b.WriteString("\n")
 	}
 	return b.String(), found
 }

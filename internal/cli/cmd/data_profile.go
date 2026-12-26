@@ -149,7 +149,10 @@ func profileStatement(cols []profiledColumn, object string, f fragments) string 
 	var b strings.Builder
 	b.WriteString("SELECT count(*) AS rows")
 	agg := func(expr, alias string) {
-		b.WriteString(",\n    " + expr + " AS " + alias)
+		b.WriteString(",\n    ")
+		b.WriteString(expr)
+		b.WriteString(" AS ")
+		b.WriteString(alias)
 	}
 	for i, pc := range cols {
 		c := pgsql.QuoteIdent(pc.col.Name)
