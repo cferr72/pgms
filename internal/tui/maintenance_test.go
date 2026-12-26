@@ -87,7 +87,7 @@ func TestMaintenanceMenuPosition(t *testing.T) {
 	a := newTestApp()
 	sc := addTestConn(a, "srv")
 	n := &explorerNode{label: "m", data: nodeData{Type: NodeMaterializedView, Schema: "app", Name: "m", conn: sc}}
-	want := []string{"New Query", "-", "Select Top 1000 Rows", "-", "Maintenance", "-", "Script Materialized View as", "-",
+	want := []string{"New Query", "-", "Select Top 1000 Rows", "-", "Maintenance", "-", "Export Data", "-", "Script Materialized View as", "-",
 		"Rename...", "Move to Schema...", "Delete...", "-", "Refresh", "Properties..."}
 	if got := menuLabels(a.contextMenuItemsForNode(n)); !slices.Equal(got, want) {
 		t.Errorf("materialized view menu = %v, want %v", got, want)

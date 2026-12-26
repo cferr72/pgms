@@ -52,6 +52,8 @@ func everyDialog(a *App) []Dialog {
 		a.newExtensionDialog(),
 		a.newCronJobDialog(),
 		a.newTableDialog(),
+		a.importDataDialog(),
+		a.copyTableDialog(),
 		a.newViewDialog(),
 		a.newMatviewDialog(),
 		a.newFunctionDialog(),

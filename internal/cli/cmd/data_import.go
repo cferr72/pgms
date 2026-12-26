@@ -5,25 +5,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"iter"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/radix29/gokit/slicex"
-	"github.com/radix29/gokit/textenc"
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgsql"
 
 	"github.com/radix29/pgms/internal/cli/connect"
 	"github.com/radix29/pgms/internal/cli/output"
 	"github.com/radix29/pgms/internal/cli/spec"
+	"github.com/radix29/pgms/internal/dataload"
 )
 
 // data_import.go is data import: gossms's data_import.go over COPY. The
@@ -64,7 +60,7 @@ func dataImportCommand(d Deps) *spec.Command {
 			Format: "schema.name", Required: true}},
 		Options: slices.Concat(ConnectOptions(), writeOptions(), []spec.Option{
 			{Name: optInFile, Type: spec.TypeString, Help: "The file to load: .csv, .tsv or .jsonl; - reads stdin (with --in-format)"},
-			{Name: optInFormat, Type: spec.TypeEnum, Enum: importFormats,
+			{Name: optInFormat, Type: spec.TypeEnum, Enum: dataload.Formats,
 				Help: "The file's format when its extension does not name one, or for stdin"},
 			{Name: optTruncateFirst, Type: spec.TypeBool,
 				Help: "TRUNCATE TABLE before loading, in the same transaction: ddl, needs TRUNCATE on the table and --confirm"},
@@ -85,7 +81,7 @@ func dataImportCommand(d Deps) *spec.Command {
 // importInput is --in-file and its format.
 type importInput struct {
 	path   string // "-" is stdin
-	format importFormat
+	format dataload.Format
 }
 
 // readImportInput checks --in-file and settles its format: --in-format, or
@@ -100,16 +96,17 @@ func readImportInput(inv *spec.Invocation) (importInput, error) {
 		return in, usageError("--in-file: empty path", "")
 	}
 	if inv.Given[optInFormat] {
-		in.format = importFormat(inv.Values[optInFormat].(string))
+		in.format = dataload.Format(inv.Values[optInFormat].(string))
 		return in, nil
 	}
 	if in.path == "-" {
 		return in, usageError("--in-file -: stdin has no extension to name its format", "Add --in-format csv, tsv or jsonl.")
 	}
-	switch ext := strings.ToLower(filepath.Ext(in.path)); ext {
-	case ".csv", ".tsv", ".jsonl":
-		in.format = importFormat(ext[1:])
-	case ".json":
+	f, ok := dataload.FormatOf(in.path)
+	switch {
+	case ok:
+		in.format = f
+	case strings.EqualFold(filepath.Ext(in.path), ".json"):
 		return in, usageError("--in-file "+in.path+": .json is not imported",
 			"Export to .jsonl instead — the same rows, one per line, which a load streams.")
 	default:
@@ -121,7 +118,7 @@ func readImportInput(inv *spec.Invocation) (importInput, error) {
 
 // openImportFile opens in and reads its header. The caller closes the
 // returned closer.
-func openImportFile(inv *spec.Invocation, in importInput) (importFile, io.Closer, error) {
+func openImportFile(inv *spec.Invocation, in importInput) (dataload.File, io.Closer, error) {
 	var r io.Reader
 	closer := io.NopCloser(nil)
 	if in.path == "-" {
@@ -140,17 +137,7 @@ func openImportFile(inv *spec.Invocation, in importInput) (importFile, io.Closer
 		}
 		r, closer = f, f
 	}
-	r = textenc.SkipUTF8BOM(r)
-	var file importFile
-	var err error
-	switch in.format {
-	case importCSV:
-		file, err = newCSVImport(r, ',')
-	case importTSV:
-		file, err = newCSVImport(r, '\t')
-	default:
-		file, err = newJSONLImport(r)
-	}
+	file, err := dataload.NewFile(r, in.format)
 	if err != nil {
 		closer.Close()
 		return nil, io.NopCloser(nil), importFileError(in, err)
@@ -160,7 +147,7 @@ func openImportFile(inv *spec.Invocation, in importInput) (importFile, io.Closer
 
 // importFileError is a failure reading the file: USAGE_ERROR naming where.
 func importFileError(in importInput, err error) *output.Error {
-	if ie, ok := errors.AsType[*importError](err); ok {
+	if ie, ok := errors.AsType[*dataload.FileError](err); ok {
 		return usageError(fmt.Sprintf("--in-file %s: %v", in.path, ie), "")
 	}
 	return usageError(fmt.Sprintf("--in-file %s: %v", in.path, err), "")
@@ -191,29 +178,10 @@ func readTruncate(inv *spec.Invocation) (bool, error) {
 	return true, nil
 }
 
-// importColumn is one file column and what the load does with it.
-type importColumn struct {
-	file string
-	col  *pgmo.Column // the table's column it names
-	skip string       // why it is not loaded: "generated"
-}
-
-// importPlan is the file's columns mapped onto the table's.
-type importPlan struct {
-	cols     []importColumn // in file order
-	load     []int          // the file columns loaded, in load order
-	defaults []*pgmo.Column // the table's columns the file does not name
-}
-
-// loadColumns is the destination columns of the load, in load order.
-func (p *importPlan) loadColumns() []string {
-	return slicex.Map(p.load, func(fi int) string { return p.cols[fi].col.Name })
-}
-
 // planImport maps the file's columns onto object's (cols). A file column the
 // table lacks, or two naming one column, is USAGE_ERROR.
-func planImport(fileCols []string, cols []*pgmo.Column, object string) (*importPlan, error) {
-	p := &importPlan{}
+func planImport(fileCols []string, cols []*pgmo.Column, object string) (*dataload.Plan, error) {
+	p := &dataload.Plan{}
 	named := map[*pgmo.Column]bool{}
 	for _, name := range fileCols {
 		i := slices.IndexFunc(cols, func(c *pgmo.Column) bool { return c.Name == name })
@@ -227,20 +195,14 @@ func planImport(fileCols []string, cols []*pgmo.Column, object string) (*importP
 			return nil, usageError(fmt.Sprintf("the file names column %s twice", pgsql.QuoteIdent(name)), "")
 		}
 		named[c] = true
-		ic := importColumn{file: name, col: c}
-		if c.Generated != pgmo.GeneratedNone {
-			ic.skip = "generated"
-		} else {
-			p.load = append(p.load, len(p.cols))
-		}
-		p.cols = append(p.cols, ic)
+		p.Add(name, c, "")
 	}
-	if len(p.load) == 0 {
+	if len(p.Load) == 0 {
 		return nil, usageError("no column of the file can be loaded: each is one the server generates", "")
 	}
 	for _, c := range cols {
 		if !named[c] {
-			p.defaults = append(p.defaults, c)
+			p.Defaults = append(p.Defaults, c)
 		}
 	}
 	return p, nil
@@ -248,113 +210,42 @@ func planImport(fileCols []string, cols []*pgmo.Column, object string) (*importP
 
 // mappingSet is set columns: the file's columns and what each loads into,
 // then the table's columns left to their defaults.
-func (p *importPlan) mappingSet() output.Set {
+func mappingSet(p *dataload.Plan) output.Set {
 	set := output.Set{Name: "columns", Columns: []output.Column{
 		{Name: "file_column", Nullable: true}, {Name: "column"}, {Name: "type"}, {Name: "action"},
 	}}
 	str := func(s string) *string { return &s }
-	for _, ic := range p.cols {
+	for _, ic := range p.Columns {
 		action := "load"
-		if ic.skip != "" {
-			action = "skipped (" + ic.skip + ")"
+		if ic.Skip != "" {
+			action = "skipped (" + ic.Skip + ")"
 		}
-		set.Rows = append(set.Rows, []*string{str(ic.file), str(ic.col.Name), str(ic.col.Type), str(action)})
+		set.Rows = append(set.Rows, []*string{str(ic.File), str(ic.Col.Name), str(ic.Col.Type), str(action)})
 	}
-	for _, c := range p.defaults {
+	for _, c := range p.Defaults {
 		set.Rows = append(set.Rows, []*string{nil, str(c.Name), str(c.Type), str("default")})
 	}
 	set.TotalRowCount = len(set.Rows)
 	return set
 }
 
-// warnings are what the plan makes of the file that the caller may not
+// planWarnings are what the plan makes of the file that the caller may not
 // expect: columns left out, and identity columns taking the file's values.
-func (p *importPlan) warnings() []string {
-	var skipped, identity []string
-	for _, ic := range p.cols {
-		switch {
-		case ic.skip != "":
-			skipped = append(skipped, pgsql.QuoteIdent(ic.file)+" ("+ic.skip+")")
-		case ic.col.Identity != pgmo.IdentityNone:
-			identity = append(identity, pgsql.QuoteIdent(ic.col.Name))
+func planWarnings(p *dataload.Plan) []string {
+	var skipped, out []string
+	for _, ic := range p.Columns {
+		if ic.Skip != "" {
+			skipped = append(skipped, pgsql.QuoteIdent(ic.File)+" ("+ic.Skip+")")
 		}
 	}
-	var out []string
 	if len(skipped) > 0 {
 		out = append(out, "Not loaded — the server writes these columns itself, so the file's values are ignored: "+
 			strings.Join(skipped, ", ")+".")
 	}
-	if len(identity) > 0 {
-		out = append(out, "Identity column "+strings.Join(identity, ", ")+" takes the file's values, and its sequence "+
-			"is not advanced: a later insert can collide with a loaded value until the sequence is restarted past it.")
+	if note := dataload.IdentityNote(p.Identities()); note != "" {
+		out = append(out, note)
 	}
 	return out
-}
-
-// importRows is the load's rows as data import reads them: each file row's
-// loaded cells. count is the rows yielded so far, and emptyCells the empty
-// strings read (a one-column CSV cannot tell them from NULL). lines maps a
-// row's number back to its file line.
-type importRows struct {
-	count, emptyCells int64
-	lines             rowLines
-}
-
-func (r *importRows) rows(p *importPlan, file importFile) iter.Seq2[[]any, error] {
-	return func(yield func([]any, error) bool) {
-		for {
-			cells, isNull, line, err := file.Next()
-			if err == io.EOF {
-				return
-			}
-			if err != nil {
-				yield(nil, err)
-				return
-			}
-			vals := make([]any, len(p.load))
-			for i, fi := range p.load {
-				if isNull[fi] {
-					continue
-				}
-				if cells[fi] == "" {
-					r.emptyCells++
-				}
-				vals[i] = cells[fi]
-			}
-			r.count++
-			r.lines.add(r.count, int64(line))
-			if !yield(vals, nil) {
-				return
-			}
-		}
-	}
-}
-
-// rowLines maps a row number to the file line it began on, keeping one entry
-// for each place the difference between the two changes: a quoted value
-// holding line breaks, or a blank line.
-type rowLines []struct{ row, delta int64 }
-
-func (l *rowLines) add(row, line int64) {
-	if n := len(*l); n == 0 || (*l)[n-1].delta != line-row {
-		*l = append(*l, struct{ row, delta int64 }{row, line - row})
-	}
-}
-
-func (l rowLines) line(row int64) int64 {
-	i := sort.Search(len(l), func(i int) bool { return l[i].row > row })
-	if i == 0 {
-		return row
-	}
-	return row + l[i-1].delta
-}
-
-// jsonColumns marks the json and jsonb columns of cols, and those of a
-// domain over one: the export writes their cells as JSON too.
-func jsonColumns(cols []pgmo.CopyColumn) []bool {
-	return slicex.Map(cols, func(c pgmo.CopyColumn) bool {
-		return c.BaseTypeOID == pgtype.JSONOID || c.BaseTypeOID == pgtype.JSONBOID
-	})
 }
 
 func (d Deps) dataImport(ctx context.Context, inv *spec.Invocation) (*output.Result, error) {
@@ -416,16 +307,16 @@ func (d Deps) dataImport(ctx context.Context, inv *spec.Invocation) (*output.Res
 	if err != nil {
 		return res, err
 	}
-	if j, ok := file.(*jsonlImport); ok {
-		names := slicex.Map(plan.cols, func(ic importColumn) string { return ic.col.Name })
+	if in.format == dataload.JSONL {
+		names := slicex.Map(plan.Columns, func(ic dataload.Column) string { return ic.Col.Name })
 		cc, err := s.dbase.CopyColumns(ctx, pgmo.CopyTarget{Schema: s.obj.Schema, Table: s.obj.Name, Columns: names})
 		if err != nil {
 			return res, readError(err)
 		}
-		j.jsonCols = jsonColumns(cc)
+		dataload.SetJSONColumns(file, dataload.JSONColumns(cc))
 	}
-	res.Warnings = append(res.Warnings, plan.warnings()...)
-	res.Sets = []output.Set{plan.mappingSet()}
+	res.Warnings = append(res.Warnings, planWarnings(plan)...)
+	res.Sets = []output.Set{mappingSet(plan)}
 	format := in.format
 	dry := dryRun(inv)
 	rowsField := output.Field{Key: "rows", Value: "0"}
@@ -437,21 +328,19 @@ func (d Deps) dataImport(ctx context.Context, inv *spec.Invocation) (*output.Res
 		res.Fields = append(res.Fields, rowsField, output.Field{Key: "dryRun", Value: strconv.FormatBool(dry)})
 	}
 
-	read := &importRows{}
-	rows := read.rows(plan, file)
+	read := &dataload.Rows{}
+	rows := read.Read(plan, file)
 	warnFile := func() {
-		if j, ok := file.(*jsonlImport); ok && !j.done {
+		if dataload.CutShort(file) {
 			res.Warnings = append(res.Warnings, "The file has no _summary line, which pgms writes last: "+
 				"if pgms wrote it, it was cut short and rows are missing.")
 		}
-		if len(file.Columns()) == 1 && format != importJSONL && read.emptyCells > 0 {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("A one-column %s file writes a NULL as \"\", the same as "+
-				"an empty string: its %d \"\" cells were read as empty strings, none as NULL. Export to .jsonl to keep NULLs.",
-				format, read.emptyCells))
+		if note := dataload.OneColumnNote(format, len(file.Columns()), read.EmptyCells); note != "" {
+			res.Warnings = append(res.Warnings, note)
 		}
 	}
 	truncateTable := func(ctx context.Context) error { return table.Truncate(ctx, pgmo.TruncateOptions{}) }
-	target := pgmo.CopyTarget{Schema: s.obj.Schema, Table: s.obj.Name, Columns: plan.loadColumns()}
+	target := pgmo.CopyTarget{Schema: s.obj.Schema, Table: s.obj.Name, Columns: plan.LoadColumns()}
 
 	if dry {
 		var sql string
@@ -466,10 +355,10 @@ func (d Deps) dataImport(ctx context.Context, inv *spec.Invocation) (*output.Res
 		for _, err := range rows {
 			if err != nil {
 				finish()
-				return res, importLoadError(in, err, read.lines, s.name())
+				return res, importLoadError(in, err, read.Lines, s.name())
 			}
 		}
-		rowsField.Value = strconv.FormatInt(read.count, 10)
+		rowsField.Value = strconv.FormatInt(read.Count, 10)
 		finish()
 		// pgmo scripts no COPY: its rows are a data stream. This is the
 		// statement it sends.
@@ -503,7 +392,7 @@ func (d Deps) dataImport(ctx context.Context, inv *spec.Invocation) (*output.Res
 		if ctx.Err() == nil && errors.Is(rctx.Err(), context.DeadlineExceeded) {
 			return res, loadTimeoutError(timeout)
 		}
-		return res, importLoadError(in, err, read.lines, s.name())
+		return res, importLoadError(in, err, read.Lines, s.name())
 	}
 	rowsField.Value = strconv.FormatInt(n, 10)
 	finish()
@@ -511,47 +400,24 @@ func (d Deps) dataImport(ctx context.Context, inv *spec.Invocation) (*output.Res
 	return res, nil
 }
 
-// copyContext is the server's CONTEXT for a value COPY could not take: the
-// row and, when it is one value's fault, the column.
-var copyContext = regexp.MustCompile(`(?m)^COPY .*, line (\d+)(?:, column ([^:\n]+))?`)
-
-// dataException is SQLSTATE class 22: a value its column's type refuses.
-const dataException = "22"
-
 const nothingLoaded = "Nothing was loaded: the load is all or nothing."
 
 // importLoadError is a failed load's answer. A file or value fault is
 // USAGE_ERROR naming the file's line and column; any other server error maps
 // as a write's, its hint naming the line when the server named the row.
 // Nothing was loaded, or truncated, either way.
-func importLoadError(in importInput, err error, lines rowLines, table string) *output.Error {
-	fix := "Fix the file and run again. " + nothingLoaded
-	fault := func(e *importError) *output.Error {
-		return usageError(fmt.Sprintf("--in-file %s: %v", in.path, e), fix)
-	}
-	if ie, ok := errors.AsType[*importError](err); ok {
-		return fault(ie)
-	}
-	if ve, ok := errors.AsType[*pgmo.CopyValueError](err); ok {
-		return fault(&importError{line: int(lines.line(ve.Row)), column: pgsql.QuoteIdent(ve.Column), err: errors.New(ve.Reason)})
-	}
-	var at *importError
-	if pe, ok := pgmo.AsPgError(err); ok {
-		if m := copyContext.FindStringSubmatch(pe.Where); m != nil {
-			row, _ := strconv.ParseInt(m[1], 10, 64)
-			at = &importError{line: int(lines.line(row)), column: m[2], err: errors.New(pe.Message)}
-		}
-		if at != nil && strings.HasPrefix(pe.Code, dataException) {
-			return fault(at)
-		}
+func importLoadError(in importInput, err error, lines dataload.RowLines, table string) *output.Error {
+	at, value, ok := dataload.Fault(err, lines)
+	if ok && value {
+		return usageError(fmt.Sprintf("--in-file %s: %v", in.path, at), "Fix the file and run again. "+nothingLoaded)
 	}
 	e := writeError(err)
 	hint := nothingLoaded
 	switch {
 	case e.Code == output.CodePermissionDenied:
 		e.Hint = "A load needs INSERT on the columns loaded, and --truncate-first TRUNCATE on " + table + "."
-	case at != nil:
-		hint = fmt.Sprintf("The row is at line %d of the file. %s", at.line, hint)
+	case ok:
+		hint = fmt.Sprintf("The row is at line %d of the file. %s", at.Line, hint)
 	}
 	e.Hint = strings.TrimSpace(e.Hint + " " + hint)
 	return e

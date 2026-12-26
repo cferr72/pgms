@@ -1471,6 +1471,10 @@ a sequence, function or other kind is exit 2 naming its kind, anything else
   file. An object together with SQL, or `--columns`/`--where`/`--order-by`
   without an object, is exit 2. A failed export leaves an existing file as
   it was.
+  An object's dates, intervals and floats are written the same way whatever
+  the database's `DateStyle`, `IntervalStyle` and `extra_float_digits` (ISO,
+  `postgres`, shortest exact), so the file loads back anywhere; SQL's result
+  follows the session's own settings.
 - **`data import <table>`** loads `--in-file` into a table through `COPY …
   FROM STDIN` (pgmo `Database.CopyFrom`). It is class `write` (§ Writing
   commands); `--truncate-first` makes it `ddl`. The file is what `data

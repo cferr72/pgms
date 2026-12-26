@@ -11,7 +11,8 @@ package sqlparse
 //
 //   - a SELECT after UNION, EXCEPT or INTERSECT, and the main query of a WITH,
 //     an INSERT, or a CREATE ... AS;
-//   - FOR UPDATE, ON DELETE, DO UPDATE, DO SELECT, a MERGE's THEN DELETE;
+//   - FOR UPDATE, ON DELETE, DO UPDATE, DO SELECT, a MERGE's THEN DELETE,
+//     LOCK ... IN SHARE UPDATE EXCLUSIVE MODE;
 //   - a WITH that binds no name: WITH ORDINALITY, WITH TIES, WITH (...);
 //   - a privilege, an event or a name: GRANT SELECT, FOR SELECT, t.update;
 //   - an ALTER's own actions: ALTER TABLE t DROP c, ALTER DEFAULT PRIVILEGES GRANT.
@@ -100,6 +101,9 @@ func leadsDML(toks []Token, i int) bool {
 	case "DELETE":
 		return next("FROM") && !namesColumn(toks, i)
 	case "UPDATE":
+		if i > 0 && identFold(toks[i-1], "share") && i+1 < len(toks) && identFold(toks[i+1], "exclusive") {
+			return false
+		}
 		return (next("ONLY") || i+1 < len(toks) && toks[i+1].Kind == TokenIdent && !identFold(toks[i+1], "of")) &&
 			!namesColumn(toks, i) && !lockingOrAction(toks, i)
 	}

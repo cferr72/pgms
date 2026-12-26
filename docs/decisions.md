@@ -359,7 +359,7 @@ constant-false `Result`, so a bound parameter falsifies the plan. Since the
 simple protocol runs every statement in the text, a second statement is
 refused before anything is sent. Every ungated option is sent explicitly
 true or false, so release defaults (18's `BUFFERS` under `ANALYZE`) never
-change a plan's shape.
+change a plan's shape — but `ANALYZE` only when on (§ What-If Index).
 
 ## Saved connections: libpq fields, a fresh password binding
 
@@ -1599,7 +1599,7 @@ menu, File > Save Execution Plan As.... What differs is PostgreSQL's:
   Close), Validate, the generated destination regenerated only while the
   user has not set one, an existing file asked about. Dropped with BACKUP:
   the backup type, verify, checksum, copy-only, the server's filesystem.
-  Script became nothing: the run is a command, not SQL — Validate shows the
+  No Script: the run is a command, not SQL — Validate shows the
   pg_dump command line instead (no password: the run's own file holds it).
 - **The destination is on this machine** (pg_dump writes where it runs):
   Browse is the local file dialog; the generated name goes in the last
@@ -2392,16 +2392,7 @@ gossms's rule, over tuikit's `Editor.SetTabExpansion` (the author).
 - **`--target-database` answers for ownership and CONNECT only**; whether a
   dump may read every table is not probed.
 
-## PostgreSQL 19, object search, health report, HypoPG: after v0.1.0
-
-None of it is in v0.1.0 (the author, 2026-12-26). Find Object is `Ctrl+P`. "Missing-index
-suggestions" (§ Dropped goSSMS features) is reopened: PostgreSQL still records
-none, but HypoPG can test a proposed index. Its go/no-go
-trial passed, and it is built (§ Index suggestions).
-
 ## PostgreSQL 19: compatibility
-
-Each checked on `pg19` (19.0), 2026-12-26.
 
 - **Wait types `BufferPin` (15–18) and `Buffer` (19) are one class**, "Buffer",
   in the TUI and the CLI's `category`: 19 renamed the type and added the
@@ -2418,7 +2409,7 @@ Each checked on `pg19` (19.0), 2026-12-26.
 
 ## PostgreSQL 19: new features
 
-Each checked on `pg19` (19.0), 2026-12-26, and hidden before 19.
+All hidden before 19.
 
 - **Repack sits beside Vacuum Full and Cluster**, which stay. "Repack
   Concurrently" is greyed, saying why, on what the server refuses: no identity
@@ -2441,7 +2432,7 @@ Each checked on `pg19` (19.0), 2026-12-26, and hidden before 19.
 
 ## Find Object
 
-Tools > Find Object... (`Ctrl+P`), pgMS's own: gossms has none (2026-12-26).
+Tools > Find Object... (`Ctrl+P`), pgMS's own: gossms has none.
 
 - **Enter is one rule**: hits that do not answer the form yet are searched for,
   hits that do are acted on. Names and columns also search 250 ms after the last
@@ -2467,7 +2458,7 @@ Tools > Find Object... (`Ctrl+P`), pgMS's own: gossms has none (2026-12-26).
 
 ## Health Report
 
-pgMS's own: gossms has none (2026-12-26). `internal/health`, for the panel and
+pgMS's own: gossms has none. `internal/health`, for the panel and
 `maint health` alike.
 
 - **Not checked is a result of its own**, listed after the findings and counted
@@ -2492,21 +2483,19 @@ pgMS's own: gossms has none (2026-12-26). `internal/health`, for the panel and
   partitions' figures added up; what is attached cannot be dropped by itself.
 - **The panel runs nothing.** A fix opens as text in a query window under what
   it is for; a choice the user has to make (columns of a key, which way to end a
-  prepared transaction) stays in comments. No script for a password: pgMS never
-  writes a `PASSWORD` clause.
+  prepared transaction) stays in comments. No script for a password: the report's
+  fix scripts write no `PASSWORD` clause.
 - **A run stopped or failed never replaces a whole report.**
 - **Thresholds are not options** (`health.DefaultLimits`) until someone needs
   one changed.
 
 ## What-If Index
 
-pgMS's own: gossms has none (2026-12-26). `query.Session.ExplainWhatIf`, for the
-Query menu, the plan menu and `plan estimated` alike. Each fact was checked on
-pg15 and pg19 with HypoPG 1.4.6.
+pgMS's own: gossms has none. `query.Session.ExplainWhatIf`, for the
+Query menu, the plan menu and `plan estimated` alike.
 
 - **Any `ANALYZE` option turns HypoPG off, `ANALYZE false` included**: it looks
-  for the word, not its value. pgmo sent it always; it now sends `ANALYZE` only
-  when on.
+  for the word, not its value. So pgmo sends `ANALYZE` only when on.
 - **Estimated plans only.** `EXPLAIN ANALYZE` ignores a hypothetical index, so
   the dialog says so and there is no actual form.
 - **The plan before is the session as it is**, the user's own hypothetical and
@@ -2531,10 +2520,9 @@ pg15 and pg19 with HypoPG 1.4.6.
 
 ## Index suggestions
 
-pgMS's own (2026-12-26). `internal/indexadvice` proposes from the plan and the
+pgMS's own. `internal/indexadvice` proposes from the plan and the
 catalog, `query.Session.SuggestIndexes` tests with HypoPG; for Query > Suggest
-Indexes, the plan menu and `plan estimated --suggest-indexes`. The rules passed
-a trial on 17 queries (12 got a suggestion, nine as a DBA would make them).
+Indexes, the plan menu and `plan estimated --suggest-indexes`.
 
 - **One statement at a time.** An advisor over `pg_stat_statements` is out of
   scope.
@@ -2555,3 +2543,39 @@ a trial on 17 queries (12 got a suggestion, nine as a DBA would make them).
   A partition's index goes on the partitioned table.
 - **The limits are said each time** (`query.SuggestionLimits`): estimates only,
   this statement's values, no expression, partial or trigram index.
+
+## Import Data, Export Data, Copy Table and Copy As
+
+pgMS's own. `internal/dataload` holds the file readers and the
+column plan, shared with the CLI's `data import`.
+
+- **A load has a session of its own**, not the pool's: pgmo's `InTransaction`
+  reaches the Server's own database alone, and a table made with its load, or
+  emptied before it, must roll back with it.
+- **The file is chosen before the sheet opens**, so the sheet can show its
+  columns, types and first rows.
+- **Types are guessed from the first 100,000 rows**, the narrowest every value
+  fits unchanged: a leading zero makes text, and only ISO dates are dates
+  (`01/02/2026` depends on `DateStyle`). A later value that does not fit fails the
+  load, naming its line. A `.jsonl` names its types itself.
+- **A new table keeps the file's column names exactly**, quoted where needed, so an
+  export loads back; the table's name is made a plain one.
+- **File columns match by exact name, then by case alone**, as a proposal shown
+  before the load. The CLI, which shows none, matches exactly only.
+- **Import is not gated in the menu**: INSERT on the columns loaded is enough, and
+  the tree reads the table's ACL alone.
+- **Copy Table uses COPY's text format**: binary needs the same types, down to an
+  extension's version, on both sides. The source's settings are pg_dump's;
+  `row_security = off` makes a policy an error rather than missing rows.
+- **It copies columns, defaults and the primary key**, no more; a `nextval` default
+  is left out and said so. A new table's identity sequences are moved past the
+  rows; an existing table's are not, as with an import.
+- **An exported object's values do not follow the database's settings**
+  (`dataload.ExportSettings`: `DateStyle` ISO, `IntervalStyle` postgres, exact
+  floats; Export Data and `data export <object>`): `01/02/2026` written under one
+  `DateStyle` loads as another day under the next. A script's results do follow them.
+- **Export Data writes Export Results' formats**, formula neutralization included
+  (Tools > Options), so text starting with `=` loads back changed unless that is
+  off.
+- **Copy As INSERT names the table only when the script reads exactly one**;
+  otherwise `table_name`, and the status bar says to replace it.

@@ -10,6 +10,7 @@ import (
 	"github.com/radix29/pgms/internal/cli/output"
 	"github.com/radix29/pgms/internal/cli/safety"
 	"github.com/radix29/pgms/internal/cli/spec"
+	"github.com/radix29/pgms/internal/dataload"
 	"github.com/radix29/pgms/internal/query"
 )
 
@@ -87,7 +88,7 @@ func (d Deps) dataExport(ctx context.Context, inv *spec.Invocation) (*output.Res
 		return nil, usageError("an object and "+strings.Join(sqlGiven, ", ")+" both given",
 			"Export either the object or the SQL's result.")
 	}
-	return d.selectRows(ctx, inv, exportStatement)
+	return d.selectRows(ctx, inv, dataload.ExportSettings, exportStatement)
 }
 
 // exportScript is data export's SQL form: query run held at read.

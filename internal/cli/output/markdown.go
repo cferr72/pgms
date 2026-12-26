@@ -63,14 +63,17 @@ func markdownTable(head []string, rows [][]string, ncols int) []string {
 			if i < len(cells) {
 				c = cells[i]
 			}
-			b.WriteString(" " + padCell(c, wd) + " |")
+			b.WriteString(" ")
+			b.WriteString(padCell(c, wd))
+			b.WriteString(" |")
 		}
 		return b.String()
 	}
 	var rule strings.Builder
 	rule.WriteByte('|')
 	for _, wd := range widths {
-		rule.WriteString(strings.Repeat("-", wd+2) + "|")
+		rule.WriteString(strings.Repeat("-", wd+2))
+		rule.WriteString("|")
 	}
 	out := []string{line(head), rule.String()}
 	for _, r := range rows {

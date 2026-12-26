@@ -177,7 +177,8 @@ func commandHelp(tree *spec.Tree, cmd *spec.Command) string {
 		if !a.Required {
 			s = "[" + s + "]"
 		}
-		b.WriteString(" " + s)
+		b.WriteString(" ")
+		b.WriteString(s)
 	}
 	b.WriteString(" [options]\n\n")
 	writeParagraph(&b, cmd)
@@ -204,7 +205,9 @@ func commandHelp(tree *spec.Tree, cmd *spec.Command) string {
 	if len(cmd.Examples) > 0 {
 		b.WriteString("\nExamples:\n")
 		for _, ex := range cmd.Examples {
-			b.WriteString("  " + ex + "\n")
+			b.WriteString("  ")
+			b.WriteString(ex)
+			b.WriteString("\n")
 		}
 	}
 	return b.String()
@@ -217,7 +220,8 @@ func writeParagraph(b *strings.Builder, cmd *spec.Command) {
 	if text == "" {
 		text = cmd.Summary + "."
 	}
-	b.WriteString(text + "\n\n")
+	b.WriteString(text)
+	b.WriteString("\n\n")
 }
 
 func writeCommands(b *strings.Builder, cmds []*spec.Command) {
@@ -260,7 +264,11 @@ func writeRows(b *strings.Builder, rows [][2]string) {
 	}
 	for _, r := range rows {
 		pad := strings.Repeat(" ", width-displaywidth.String(r[0])+2)
-		b.WriteString("  " + r[0] + pad + r[1] + "\n")
+		b.WriteString("  ")
+		b.WriteString(r[0])
+		b.WriteString(pad)
+		b.WriteString(r[1])
+		b.WriteString("\n")
 	}
 }
 

@@ -1,0 +1,309 @@
+package dataload
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/radix29/pgmo"
+)
+
+func readRows(f File) (rows [][]any, lines []int, err error) {
+	for {
+		cells, isNull, line, err := f.Next()
+		if err == io.EOF {
+			return rows, lines, nil
+		}
+		if err != nil {
+			return rows, lines, err
+		}
+		row := make([]any, len(cells))
+		for i, c := range cells {
+			if !isNull[i] {
+				row[i] = c
+			}
+		}
+		rows, lines = append(rows, row), append(lines, line)
+	}
+}
+
+// An empty field is NULL, "" the empty string; a quoted line break moves the
+// later rows' file lines.
+func TestCSVImport(t *testing.T) {
+	f, err := newCSVImport(strings.NewReader("a,b\n\"\",\n\"x\ny\",NULL\n1,2\n\n"), ',')
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, lines, err := readRows(f)
+	want := [][]any{{"", nil}, {"x\ny", "NULL"}, {"1", "2"}}
+	if err != nil || !slices.EqualFunc(rows, want, slices.Equal) || !slices.Equal(lines, []int{2, 3, 5}) {
+		t.Errorf("rows %q, lines %v, %v", rows, lines, err)
+	}
+	for text, part := range map[string]string{
+		"a,b\n1\n":        "1 fields",
+		"a\n1\n\nb\n2\n":  "second result set",
+		"a,\n":            "header field 2 is empty",
+		"":                "the file is empty",
+		"a\n\"unclosed\n": "line",
+	} {
+		f, err := newCSVImport(strings.NewReader(text), ',')
+		if err == nil {
+			_, _, err = readRows(f)
+		}
+		if err == nil || !strings.Contains(err.Error(), part) {
+			t.Errorf("%q: %v, want %q", text, err, part)
+		}
+	}
+}
+
+// A json column takes its cell's JSON text; any other takes a string's
+// value, a number as written and a bool by name.
+func TestJSONLImport(t *testing.T) {
+	f, err := newJSONLImport(strings.NewReader(
+		`{"_resultSet":{"columns":[{"name":"t","key":"t"},{"name":"j","key":"j"}]}}
+{"t":"x","j":"str"}
+{"t":1.50,"j":{"k":[1]}}
+{"t":true,"j":null}
+{"_summary":{}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetJSONColumns(f, []bool{false, true})
+	rows, _, err := readRows(f)
+	want := [][]any{{"x", `"str"`}, {"1.50", `{"k":[1]}`}, {"true", nil}}
+	if err != nil || !slices.EqualFunc(rows, want, slices.Equal) {
+		t.Errorf("rows %q, %v", rows, err)
+	}
+}
+
+// A file pgms wrote with rows or text missing is refused, not loaded in part.
+func TestJSONLImportRefusesACutFile(t *testing.T) {
+	const head = `{"_resultSet":{"columns":[{"name":"t","key":"t"}]}}` + "\n"
+	const row = `{"t":"x"}` + "\n"
+	for text, part := range map[string]string{
+		row + `{"_summary":{"status":"ok","resultSets":[{"rowCount":1,"totalRowCount":9,"truncated":true,"truncatedBy":"max-rows"}]}}`: "line 3: the file holds 1 of 9 rows, cut by --max-rows",
+		row + `{"_summary":{"status":"error","resultSets":[{"rowCount":1,"totalRowCount":1,"truncated":false}]}}`:                      "status error",
+		`{"t":"xxx…[+1,234 chars]"}`: "line 2, column t: the text ends in …[+1,234 chars]",
+		row + `{"_summary":{"status":"ok","resultSets":[{"rowCount":1,"totalRowCount":1,"truncated":false,"truncatedBy":null}]}}`: "",
+		`{"t":"a…[+1 chars] b"}`: "",
+	} {
+		f, err := newJSONLImport(strings.NewReader(head + text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = readRows(f)
+		if part == "" && err != nil || part != "" && (err == nil || !strings.Contains(err.Error(), part)) {
+			t.Errorf("%s: %v, want %q", text, err, part)
+		}
+	}
+}
+
+// A domain over jsonb is exported as JSON, so its cells are read as JSON.
+func TestJSONColumns(t *testing.T) {
+	got := JSONColumns([]pgmo.CopyColumn{
+		{Name: "a", Type: "json", BaseTypeOID: pgtype.JSONOID},
+		{Name: "b", Type: "app.settings", BaseTypeOID: pgtype.JSONBOID},
+		{Name: "c", Type: "jsonb[]", BaseTypeOID: pgtype.JSONBArrayOID},
+		{Name: "d", Type: "text", BaseTypeOID: pgtype.TextOID},
+	})
+	if want := []bool{true, true, false, false}; !slices.Equal(got, want) {
+		t.Errorf("JSONColumns %v, want %v", got, want)
+	}
+}
+
+// A row's line is the file's, whatever quoted line breaks and blank lines came
+// before it.
+func TestRowLines(t *testing.T) {
+	var lines RowLines
+	for row, line := range []int64{2, 3, 6, 7} {
+		lines.Add(int64(row+1), line)
+	}
+	if got := []int64{lines.Line(1), lines.Line(2), lines.Line(3), lines.Line(4)}; !slices.Equal(got, []int64{2, 3, 6, 7}) {
+		t.Errorf("lines %v", got)
+	}
+}
+
+// A new table's column type is the narrowest that takes every value unchanged.
+func TestReadSampleGuessesTypes(t *testing.T) {
+	for want, cells := range map[string][]string{
+		"boolean":                  {"t", "false"},
+		"integer":                  {"0", "-12", "2147483647", ""},
+		"bigint":                   {"1", "2147483648"},
+		"numeric":                  {"1", "2.50", "9223372036854775808"},
+		"double precision":         {"1.5", "1e300", "NaN"},
+		"date":                     {"2026-02-28"},
+		"timestamp":                {"2026-02-28", "2026-02-28 10:20:30.5"},
+		"timestamp with time zone": {"2026-02-28T10:20:30Z", "2026-02-28 10:20:30+02"},
+		"uuid":                     {"6f9619ff-8b86-d011-b42d-00c04fc964ff"},
+		"jsonb":                    {`"{""a"":1}"`, "[]"},
+		"text":                     {"007", "12"},
+	} {
+		s := sample(t, "f.csv", "c,x\n"+strings.Join(cells, ",1\n")+",1\n", 100)
+		if s.Types[0] != want {
+			t.Errorf("%q: %s, want %s", cells, s.Types[0], want)
+		}
+	}
+	for _, cells := range []string{"2026-02-30", "01/02/2026", `""`, "yes", "+1", "1,000.0", "{a}"} {
+		if s := sample(t, "f.tsv", "c\tx\n"+cells+"\t1\n", 100); s.Types[0] != "text" {
+			t.Errorf("%s: %s, want text", cells, s.Types[0])
+		}
+	}
+	// No value at all: nothing to narrow by.
+	if s := sample(t, "f.csv", "c,x\n,1\n", 100); s.Types[0] != "text" || !s.Nulls[0][0] {
+		t.Errorf("a column of NULLs: %s, nulls %v", s.Types[0], s.Nulls)
+	}
+}
+
+// sample is ReadSample of text saved as name.
+func sample(t *testing.T, name, text string, limit int) *Sample {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := FormatOf(path)
+	s, err := ReadSample(path, f, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestReadSampleStopsAtItsLimit(t *testing.T) {
+	if s := sample(t, "f.csv", "c\n1\n2\nx\n", 2); s.Count != 2 || !s.More || s.Types[0] != "integer" {
+		t.Errorf("%+v", s)
+	}
+	if s := sample(t, "f.csv", "c\n1\n2\n", 2); s.Count != 2 || s.More {
+		t.Errorf("a file of the limit's rows: %+v", s)
+	}
+}
+
+// A .jsonl names its types itself, and an object reads before its column is
+// known to be json.
+func TestReadSampleOfJSONL(t *testing.T) {
+	s := sample(t, "f.jsonl", `{"_resultSet":{"columns":[{"name":"a","key":"a","type":"numeric(10,2)"},{"name":"b","key":"b","type":null}]}}
+{"a":"1.50","b":{"k":1}}
+{"_summary":{"status":"ok"}}
+`, 10)
+	if !slices.Equal(s.Types, []string{"numeric(10,2)", "jsonb"}) || !slices.Equal(s.Rows[0], []string{"1.50", `{"k":1}`}) {
+		t.Errorf("%+v", s)
+	}
+}
+
+// pg_type's bit and char are other types as SQL reads them.
+func TestReadSampleOfJSONLTypes(t *testing.T) {
+	s := sample(t, "f.jsonl", `{"_resultSet":{"columns":[{"name":"a","key":"a","type":"bit"},{"name":"b","key":"b","type":"char"},`+
+		`{"name":"c","key":"c","type":"_bit"},{"name":"d","key":"d","type":"bpchar"}]}}
+{"a":"1010","b":"x","c":"{101}","d":"abc"}
+`, 10)
+	if !slices.Equal(s.Types, []string{"bit varying", `"char"`, "bit varying[]", "bpchar"}) {
+		t.Errorf("%q", s.Types)
+	}
+}
+
+// An identity's options that a new sequence of its type would not have.
+func TestIdentityOptions(t *testing.T) {
+	seq := func(start, increment, low, high, cache int64) *pgmo.IdentitySequence {
+		return &pgmo.IdentitySequence{Start: start, Increment: increment, MinValue: low, MaxValue: high, Cache: cache}
+	}
+	n := func(v int64) *int64 { return &v }
+	for _, c := range []struct {
+		dataType string
+		seq      *pgmo.IdentitySequence
+		want     pgmo.SequenceOptions
+	}{
+		{"smallint", seq(1, 1, 1, 1<<15-1, 1), pgmo.SequenceOptions{}},
+		{"bigint", seq(1, 1, 1, 1<<63-1, 1), pgmo.SequenceOptions{}},
+		{"bigint", seq(1, 1, 1, 1<<31-1, 1), pgmo.SequenceOptions{MaxValue: n(1<<31 - 1)}},
+		{"integer", seq(1, 1, -5, 1<<31-1, 1), pgmo.SequenceOptions{MinValue: n(-5), Start: n(1)}},
+		{"integer", seq(1, 1, 1, 1<<31-1, 20), pgmo.SequenceOptions{Cache: n(20)}},
+	} {
+		if got := identityOptions(c.seq, c.dataType); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s %+v: %+v", c.dataType, *c.seq, got)
+		}
+	}
+}
+
+// A NOT NULL never validated may have NULLs under it, which the copy must take.
+func TestCreateLikeUnvalidatedNotNull(t *testing.T) {
+	cols := []*pgmo.Column{{Name: "a", Type: "integer", NotNull: true}, {Name: "b", Type: "integer", NotNull: true}}
+	cons := []*pgmo.Constraint{{Kind: pgmo.ConstraintNotNull, Columns: []string{"a"}},
+		{Kind: pgmo.ConstraintNotNull, Columns: []string{"b"}, Validated: true}}
+	req, notes := CreateLike(cols, cons, CopySpec{Create: true})
+	if req.Columns[0].NotNull || !req.Columns[1].NotNull || len(notes) != 1 || !strings.Contains(notes[0], "Column a allows NULLs") {
+		t.Errorf("%+v, %q", req.Columns, notes)
+	}
+}
+
+// A primary key keeps its deferral, and says what is not copied.
+func TestCreateLikePrimaryKey(t *testing.T) {
+	cons := []*pgmo.Constraint{{Kind: pgmo.ConstraintPrimaryKey, Columns: []string{"a INCLUDE"}, Deferrable: true, InitiallyDeferred: true,
+		Definition: `PRIMARY KEY ("a INCLUDE") DEFERRABLE INITIALLY DEFERRED`}}
+	spec := CopySpec{Create: true, PrimaryKey: true}
+	req, notes := CreateLike(nil, cons, spec)
+	if len(notes) != 0 || !req.Constraints[0].Deferrable || !req.Constraints[0].InitiallyDeferred {
+		t.Errorf("%+v, %q", req.Constraints, notes)
+	}
+	cons[0].Definition = "PRIMARY KEY (a) INCLUDE (b)"
+	if _, notes = CreateLike(nil, cons, spec); len(notes) != 1 || !strings.Contains(notes[0], "INCLUDE") {
+		t.Errorf("notes %q", notes)
+	}
+}
+
+// What CreateLike keeps of the source, and what it says it left out.
+func TestCreateLike(t *testing.T) {
+	cols := []*pgmo.Column{
+		{Name: "id", Type: "integer", NotNull: true, Identity: pgmo.IdentityAlways,
+			IdentitySequence: &pgmo.IdentitySequence{Start: 1, Increment: 1, MinValue: 1, MaxValue: 1<<31 - 1}},
+		{Name: "n", Type: "bigint", Default: "nextval('app.n_seq'::regclass)"},
+		{Name: "at", Type: "date", Default: "now()"},
+		{Name: "g", Type: "integer", Generated: pgmo.GeneratedStored, GenerationExpression: "(id * 2)"},
+	}
+	cons := []*pgmo.Constraint{{Name: "t_pkey", Kind: pgmo.ConstraintPrimaryKey, Columns: []string{"id"}},
+		{Name: "t_check", Kind: pgmo.ConstraintCheck}}
+	spec := CopySpec{Target: pgmo.ObjectName{Schema: "app", Name: "t2"}, Create: true, Defaults: true, PrimaryKey: true}
+	req, notes := CreateLike(cols, cons, spec)
+	if len(notes) != 1 || !strings.Contains(notes[0], "Column n has no default") {
+		t.Errorf("notes %q", notes)
+	}
+	if req.Columns[1].Default != "" || req.Columns[2].Default != "now()" || req.Columns[3].GenerationExpression != "(id * 2)" {
+		t.Errorf("columns %+v", req.Columns)
+	}
+	if !reflect.DeepEqual(req.Columns[0].IdentityOptions, pgmo.SequenceOptions{}) {
+		t.Errorf("a plain identity's options %+v", req.Columns[0].IdentityOptions)
+	}
+	if len(req.Constraints) != 1 || req.Constraints[0].Name != "" || !slices.Equal(req.Constraints[0].Columns, []string{"id"}) {
+		t.Errorf("constraints %+v", req.Constraints)
+	}
+	spec.Defaults, spec.PrimaryKey = false, false
+	if req, notes = CreateLike(cols, cons, spec); req.Columns[2].Default != "" || len(req.Constraints)+len(notes) != 0 {
+		t.Errorf("without them: %+v, %q", req, notes)
+	}
+}
+
+func TestMatchColumns(t *testing.T) {
+	col := func(name string, g pgmo.GeneratedKind) *pgmo.Column { return &pgmo.Column{Name: name, Generated: g} }
+	target := []*pgmo.Column{col("a", ""), col("g", pgmo.GeneratedStored), col("extra", "")}
+	got, err := matchColumns([]*pgmo.Column{col("g", ""), col("a", ""), col("gone", pgmo.GeneratedStored)}, target, "app.t")
+	if err != nil || !slices.Equal(got, []string{"a"}) {
+		t.Errorf("%v, %v", got, err)
+	}
+	if _, err := matchColumns([]*pgmo.Column{col("a", ""), col("A", "")}, target, "app.t"); err == nil || !strings.Contains(err.Error(), `"A"`) {
+		t.Errorf("a column the target lacks: %v", err)
+	}
+}
+
+func TestOneColumnNote(t *testing.T) {
+	if n := OneColumnNote(TSV, 1, 2); !strings.Contains(n, `one-column tsv`) || !strings.Contains(n, "2 ") {
+		t.Errorf("%q", n)
+	}
+	if n := OneColumnNote(JSONL, 1, 2) + OneColumnNote(CSV, 2, 2) + OneColumnNote(CSV, 1, 0); n != "" {
+		t.Errorf("%q", n)
+	}
+}

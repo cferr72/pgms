@@ -1,4 +1,9 @@
-package cmd
+// Package dataload loads rows into a table through COPY: the files a load
+// reads (.csv, .tsv and pgms's .jsonl), how their columns map onto a table's,
+// a new table's column types guessed from a file, and a table copied to
+// another database or server. The command line's data import and the TUI's
+// Import Data and Copy Table share it. No TUI and no CLI dependency.
+package dataload
 
 import (
 	"bufio"
@@ -7,64 +12,128 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/radix29/gokit/export"
-
-	"github.com/radix29/pgms/internal/cli/output"
+	"github.com/radix29/gokit/textenc"
 )
 
-// The files data import reads: what data export (or --out-file) writes as
-// .csv, .tsv and .jsonl, one result set per file.
+// file.go reads the files a load takes: what data export (or --out-file)
+// writes as .csv, .tsv and .jsonl, one result set per file.
 
-// importFormat is an --in-file's format.
-type importFormat string
+// Format is a file's format.
+type Format string
 
 const (
-	importCSV   importFormat = "csv"
-	importTSV   importFormat = "tsv"
-	importJSONL importFormat = "jsonl"
+	CSV   Format = "csv"
+	TSV   Format = "tsv"
+	JSONL Format = "jsonl"
 )
 
-// importFormats is --in-format's enum and the extensions that name each.
-var importFormats = []string{string(importCSV), string(importTSV), string(importJSONL)}
+// Formats are the formats, each also the extension that names it.
+var Formats = []string{string(CSV), string(TSV), string(JSONL)}
 
-// importFile is an input file's columns, then its rows.
-type importFile interface {
+// File is an input file's columns, then its rows.
+type File interface {
 	// Columns is the file's column names, from its header row or its
 	// _resultSet line.
 	Columns() []string
 	// Next is the next row: one cell per column, isNull marking a NULL, and
-	// the line the row began on. io.EOF at the end; any other error is an
-	// *importError.
+	// the line the row began on. io.EOF at the end; any other error is a
+	// *FileError.
 	Next() (cells []string, isNull []bool, line int, err error)
 }
 
-// importError is a file that cannot be read or a cell that cannot be
-// converted: where, and why. Its answer is USAGE_ERROR naming them.
-type importError struct {
-	line   int
-	column string // "" when the fault is the row's, not a cell's
-	err    error
+// ExportSettings is the script a session runs before it writes a table's rows
+// to a file: values another session reads alike, whatever the database's or the
+// role's own settings. 'ISO' keeps the order the session reads dates in.
+const ExportSettings = "SET DateStyle = 'ISO'; SET IntervalStyle = 'postgres'; SET extra_float_digits = 1"
+
+// FileError is a file that cannot be read or a cell that cannot be
+// converted: where, and why.
+type FileError struct {
+	Line   int
+	Column string // "" when the fault is the row's, not a cell's
+	Err    error
 }
 
-func (e *importError) Error() string {
-	if e.column == "" {
-		return fmt.Sprintf("line %d: %v", e.line, e.err)
+func (e *FileError) Error() string {
+	if e.Column == "" {
+		return fmt.Sprintf("line %d: %v", e.Line, e.Err)
 	}
-	return fmt.Sprintf("line %d, column %s: %v", e.line, e.column, e.err)
+	return fmt.Sprintf("line %d, column %s: %v", e.Line, e.Column, e.Err)
 }
 
-func (e *importError) Unwrap() error { return e.err }
+func (e *FileError) Unwrap() error { return e.Err }
 
-func fileErrorf(line int, format string, args ...any) *importError {
-	return &importError{line: line, err: fmt.Errorf(format, args...)}
+// FormatOf is the format path's extension names, ok false for any other.
+func FormatOf(path string) (f Format, ok bool) {
+	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
+	return Format(ext), slices.Contains(Formats, ext)
 }
 
-// recordError is an export.RecordReader failure as an *importError.
+// NewFile reads r as format f, a UTF-8 byte order mark skipped: its columns
+// at once, its rows as Next asks. A header that does not read is a *FileError.
+func NewFile(r io.Reader, f Format) (File, error) {
+	r = textenc.SkipUTF8BOM(r)
+	switch f {
+	case CSV:
+		return newCSVImport(r, export.CSV)
+	case TSV:
+		return newCSVImport(r, export.TSV)
+	case JSONL:
+		return newJSONLImport(r)
+	}
+	return nil, fmt.Errorf("unknown file format %q", string(f))
+}
+
+// Open is NewFile of the file at path. The caller closes the closer, which is
+// nil only with an error.
+func Open(path string, f Format) (File, io.Closer, error) {
+	r, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if fi, err := r.Stat(); err == nil && fi.IsDir() {
+		r.Close()
+		return nil, nil, fmt.Errorf("%s is a directory", path)
+	}
+	file, err := NewFile(r, f)
+	if err != nil {
+		r.Close()
+		return nil, nil, err
+	}
+	return file, r, nil
+}
+
+// SetJSONColumns marks the columns of f loading a json or jsonb column,
+// parallel to its Columns: a .jsonl keeps their cells' JSON form. The other
+// formats have no such difference.
+func SetJSONColumns(f File, json []bool) {
+	if j, ok := f.(*jsonlImport); ok {
+		j.jsonCols = json
+	}
+}
+
+// CutShort reports a .jsonl read to its end that has no _summary line, which
+// pgms writes last: rows may be missing.
+func CutShort(f File) bool {
+	j, ok := f.(*jsonlImport)
+	return ok && !j.done
+}
+
+func fileErrorf(line int, format string, args ...any) *FileError {
+	return &FileError{Line: line, Err: fmt.Errorf(format, args...)}
+}
+
+// recordError is an export.RecordReader failure as a *FileError.
 func recordError(err error) error {
 	if pe, ok := errors.AsType[*export.ParseError](err); ok {
-		return &importError{line: pe.Line, err: pe.Err}
+		return &FileError{Line: pe.Line, Err: pe.Err}
 	}
 	return err
 }
@@ -133,7 +202,11 @@ type jsonlImport struct {
 	// jsonCols marks the columns loading a json or jsonb column, set once
 	// the table is read.
 	jsonCols []bool
-	done     bool
+	// loose reads any value into any column, for a sample taken before the
+	// columns' types are known (ReadSample).
+	loose bool
+	types []string // the columns' type names, "" where the file has none
+	done  bool
 }
 
 func newJSONLImport(r io.Reader) (*jsonlImport, error) {
@@ -150,6 +223,7 @@ func newJSONLImport(r io.Reader) (*jsonlImport, error) {
 			Columns []struct {
 				Name string `json:"name"`
 				Key  string `json:"key"`
+				Type string `json:"type"`
 			} `json:"columns"`
 		} `json:"_resultSet"`
 	}
@@ -161,7 +235,7 @@ func newJSONLImport(r io.Reader) (*jsonlImport, error) {
 		if c.Name == "" || c.Key == "" {
 			return nil, fileErrorf(j.line, "_resultSet column %d has no name or no key", i+1)
 		}
-		j.cols, j.keys = append(j.cols, c.Name), append(j.keys, c.Key)
+		j.cols, j.keys, j.types = append(j.cols, c.Name), append(j.keys, c.Key), append(j.types, c.Type)
 	}
 	j.jsonCols = make([]bool, len(j.cols))
 	return j, nil
@@ -204,7 +278,7 @@ func (j *jsonlImport) Next() ([]string, []bool, int, error) {
 	if summary, ok := obj["_summary"]; ok {
 		// The envelope's summary closes the file; nothing after it is rows.
 		if err := summaryError(summary); err != nil {
-			return nil, nil, 0, &importError{line: j.line, err: err}
+			return nil, nil, 0, &FileError{Line: j.line, Err: err}
 		}
 		j.done = true
 		return nil, nil, 0, io.EOF
@@ -222,12 +296,16 @@ func (j *jsonlImport) Next() ([]string, []bool, int, error) {
 			return nil, nil, 0, fileErrorf(j.line, "no value for key %q", k)
 		}
 		var err error
-		if cells[i], isNull[i], err = jsonCellText(raw, j.jsonCols[i]); err != nil {
-			return nil, nil, 0, &importError{line: j.line, column: j.cols[i], err: err}
+		asJSON := j.jsonCols[i] || j.loose && (raw[0] == '{' || raw[0] == '[')
+		if cells[i], isNull[i], err = jsonCellText(raw, asJSON); err != nil {
+			return nil, nil, 0, &FileError{Line: j.line, Column: j.cols[i], Err: err}
 		}
 	}
 	return cells, isNull, j.line, nil
 }
+
+// statusOK is a _summary line's status for a command that succeeded.
+const statusOK = "ok"
 
 // summaryError refuses a file whose _summary line says rows are missing: a
 // limit of pgms's stdout dropped them, or the command that wrote it failed.
@@ -250,7 +328,7 @@ func summaryError(raw json.RawMessage) error {
 				r.RowCount, r.TotalRowCount, r.TruncatedBy)
 		}
 	}
-	if s.Status != "" && s.Status != string(output.StatusOK) {
+	if s.Status != "" && s.Status != statusOK {
 		return fmt.Errorf("the command that wrote the file did not succeed (status %s): its rows may not be all", s.Status)
 	}
 	return nil

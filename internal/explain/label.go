@@ -86,11 +86,13 @@ func (n *Node) Label() string {
 			b.WriteString(" Backward")
 		}
 		if n.IndexName != "" {
-			b.WriteString(" using " + pgsql.QuoteIdent(n.IndexName))
+			b.WriteString(" using ")
+			b.WriteString(pgsql.QuoteIdent(n.IndexName))
 		}
 	case "Bitmap Index Scan":
 		if n.IndexName != "" {
-			b.WriteString(" on " + pgsql.QuoteIdent(n.IndexName))
+			b.WriteString(" on ")
+			b.WriteString(pgsql.QuoteIdent(n.IndexName))
 		}
 	}
 	object := n.objectName()
@@ -101,12 +103,14 @@ func (n *Node) Label() string {
 	if object != "" {
 		b.WriteByte(' ')
 		if n.Schema != "" {
-			b.WriteString(pgsql.QuoteIdent(n.Schema) + ".")
+			b.WriteString(pgsql.QuoteIdent(n.Schema))
+			b.WriteString(".")
 		}
 		b.WriteString(pgsql.QuoteIdent(object))
 	}
 	if n.Alias != "" && n.Alias != object {
-		b.WriteString(" " + pgsql.QuoteIdent(n.Alias))
+		b.WriteString(" ")
+		b.WriteString(pgsql.QuoteIdent(n.Alias))
 	}
 	return b.String()
 }

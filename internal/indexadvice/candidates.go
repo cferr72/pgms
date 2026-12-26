@@ -167,6 +167,9 @@ type access struct {
 	ors               []condition
 }
 
+// systemColumns take no index. No column of the user's can have such a name.
+var systemColumns = map[string]bool{"ctid": true, "tableoid": true, "xmin": true, "xmax": true, "cmin": true, "cmax": true}
+
 // join is the columns a relation is joined to another by.
 type join struct {
 	to      string
@@ -198,6 +201,9 @@ func (a *access) read(c condition, aliases []string, joinsOnly bool) {
 		return
 	}
 	column := cmp.left.column
+	if systemColumns[column] {
+		return
+	}
 	switch {
 	case len(cmp.right.refs) > 0:
 		if cmp.op != "=" || cmp.any {
@@ -323,7 +329,7 @@ func sortColumns(n *explain.Node, aliases []string) []Column {
 		for _, e := range entries {
 			s, _ := e.(string)
 			key, ok := parseSortKey(s)
-			if !ok || !slices.Contains(aliases, key.alias) {
+			if !ok || !slices.Contains(aliases, key.alias) || systemColumns[key.column] {
 				break
 			}
 			out = append(out, Column{key.column, key.order})

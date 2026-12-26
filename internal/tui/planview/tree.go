@@ -284,9 +284,11 @@ func (v *PlanView) treeRowText(tr treeRow) string {
 		sb.WriteString(" ⇄")
 	}
 	if obj := nodeObject(tr.node); obj != "" {
-		sb.WriteString("  " + obj)
+		sb.WriteString("  ")
+		sb.WriteString(obj)
 	}
-	sb.WriteString("  " + v.tileRowsText(tr.node))
+	sb.WriteString("  ")
+	sb.WriteString(v.tileRowsText(tr.node))
 	return sb.String()
 }
 
