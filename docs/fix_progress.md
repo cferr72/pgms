@@ -46,7 +46,7 @@ PostgreSQL's own regression suite was the corpus:
 ## Needs the author's decision
 
 - **An invalid partitioned index comes back valid from a script** (pgmo
-  `OPEN-THREADS.md` § Scripter fidelity, seen on the regression suite's
+  `~/go/pgmo/OPEN-THREADS.md` § Scripter fidelity, seen on the regression suite's
   `idxpart2_a_idx`). `pg_dump` keeps it `ON ONLY` and attaches what exists.
   Matching it means writing every index under an incomplete one apart from its
   table, against the "made with the parent's" design; completing the index may
