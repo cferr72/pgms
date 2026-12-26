@@ -10,6 +10,28 @@ installer, client libraries or separate drivers.
 > library [pgmo](https://github.com/radix29/pgmo), is in
 > [`docs/open-threads.md`](docs/open-threads.md).
 
+## Installation
+
+Available from the first release.
+
+```bash
+brew install radix29/tap/pgms          # macOS, Linux
+
+# Debian/Ubuntu (amd64, arm64): add the signed APT repository once, then install.
+# The key is shared with goSSMS, hence its name.
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://radix29.github.io/apt/gossms.asc \
+  | sudo tee /etc/apt/keyrings/gossms.asc > /dev/null
+echo "deb [signed-by=/etc/apt/keyrings/gossms.asc] https://radix29.github.io/apt stable main" \
+  | sudo tee /etc/apt/sources.list.d/gossms.list > /dev/null
+sudo apt-get update && sudo apt-get install pgms
+```
+
+**Direct download:** Windows, Linux and macOS archives (amd64 and arm64) at
+**https://github.com/radix29/pgms/releases/latest**. Extract and run `./pgms`
+(`pgms.exe` on Windows). `checksums.txt` is signed with
+[cosign](https://github.com/sigstore/cosign).
+
 ## What it does
 
 - **Connect** to PostgreSQL 15 and later: saved connections with history and

@@ -19,15 +19,13 @@ None recorded.
 
 ## Release: what the first run needs
 
-- **Homebrew deploy key**: add a write-enabled deploy key "pgms release
-  workflow" on `radix29/homebrew-tap` and its private half as
-  `HOMEBREW_TAP_DEPLOY_KEY` on radix29/pgms (which has no secrets). Without it
-  the job fails at checkout, after the release has published.
-- **APT keys**: `APT_REPO_DEPLOY_KEY` (a deploy key on `radix29/apt`, as above)
-  and `APT_REPO_GPG_KEY` (the existing repository key, published as
-  `gossms.asc`). Both are the author's to add.
-- **radix29/apt's README** documents only gossms: add a pgms install section
-  (same key and source line; the `gossms.*` file names stay).
+- **`APT_REPO_GPG_KEY`**: set it on radix29/pgms from the author's copy of the
+  repository key (`468B0CE5…61497D93`, published as `gossms.asc`). Not on the
+  dev machine. The deploy-key secrets are set.
+- **READMEs** for `radix29/apt` and `radix29/homebrew-tap` name pgms; edited in
+  the local checkouts, to be committed and pushed.
+- **Microsoft Store**: the job is commented out in `release.yml`; `msstore.yml`
+  and the MSIX packaging are not ported.
 - **Concurrent pushes to radix29/apt** from gossms and pgms: the second `apt`
   job fails (non-fast-forward); re-run it.
 - **Never run in Actions** (render, commit, verify were dry-run locally).

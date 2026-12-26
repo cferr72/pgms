@@ -637,3 +637,17 @@ jobs:
 
           [ "${fail}" -eq 0 ] || exit 1
           echo "apt repository verified: origin/${branch} carries pgms ${VERSION} for amd64 and arm64."
+
+  # Microsoft Store: off until pgMS has a Partner Center product. To enable,
+  # port gossms's msstore.yml and scripts/package-msix.ps1 (with its manifest),
+  # then uncomment this job.
+  #
+  # microsoft-store:
+  #   name: Microsoft Store
+  #   needs: release
+  #   if: github.ref_type == 'tag'
+  #   permissions:
+  #     contents: read
+  #   uses: ./.github/workflows/msstore.yml
+  #   with:
+  #     tag: ${{ github.ref_name }}
