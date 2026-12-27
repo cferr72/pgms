@@ -2653,7 +2653,8 @@ column plan, shared with the CLI's `data import`.
   the generated ones are left out.
 - **Copy Table uses COPY's text format**: binary needs the same types, down to an
   extension's version, on both sides. The source's settings are pg_dump's;
-  `row_security = off` makes a policy an error rather than missing rows.
+  `row_security = off` makes a policy an error rather than missing rows. Both
+  sides have `lc_monetary = 'C'` too: `12,50 €` reads as 1250 under another locale.
 - **It copies columns, defaults and the primary key**, no more; a `nextval` default
   is left out and said so. A new table's identity sequences are moved past the
   rows; an existing table's are not, as with an import.
