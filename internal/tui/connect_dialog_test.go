@@ -753,6 +753,28 @@ func TestLeavingTheStringTabAppliesIt(t *testing.T) {
 	}
 }
 
+// What the dialog has no field for is refused by keyword, never by a piece of
+// a secret: not a word of a quoted value, nor an unknown keyword, which may be
+// the rest of an unquoted password.
+func TestConnectionStringRefusalShowsNoSecret(t *testing.T) {
+	_, d := newConnectApp(t)
+	d.Show()
+	for in, want := range map[string]string{
+		"host=h sslpassword='s3cretA s3cretB s3cretC=1'": "no field for sslpassword",
+		"host=h password=s3cretA s3cretB!=s3cretC":       "an unknown keyword",
+		"postgres://h/db?password=s3cretA&s3cretB!=x":    "an unknown keyword",
+		"host=h passfile='/a s3cretB' password=s3cretA":  "no field for passfile",
+		"host=a,b port=1,2 password='s3cretA s3cretB'":   "a different port per host",
+	} {
+		err := d.applyConnString(in)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: err = %v, want %q", in, err, want)
+		} else if strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("%q: the refusal shows a piece of the secret: %v", in, err)
+		}
+	}
+}
+
 // The string is rebuilt from the fields when one is left, password masked.
 func TestConnectionStringFollowsTheFields(t *testing.T) {
 	_, d := newConnectApp(t)

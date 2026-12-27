@@ -1,7 +1,7 @@
 # Bug-fix plan
 
 Three bugs found in a review of pgms, pgmo, tuikit and gokit on 2026-12-27.
-All three were reproduced. Bug 1 is fixed (2026-12-27); 2 and 3 are open. Delete
+All three were reproduced. Bugs 1 and 2 are fixed (2026-12-27); 3 is open. Delete
 this file once they are fixed.
 
 | # | Bug | Repos | Severity |
@@ -83,7 +83,7 @@ This changes what `Spans` returns for such text. No signature changes.
 - Live on pg15 and pg19: compare our split of the test table with the value the
   server returns.
 
-## Bug 2: password fragments in connection string errors
+## Bug 2: password fragments in connection string errors (fixed)
 
 ### What happens
 
@@ -109,7 +109,7 @@ are the likely typing mistakes, so the leak happens in ordinary use.
    only when it cannot have been split out of a password.
 3. Remaining limit: text after a stray `&` or space that holds its own `=`
    parses as a keyword, so a message naming that keyword can still show it.
-   Decide in the change whether to name only keywords libpq knows.
+   Decided: only keywords a field controls are named, with their values.
 
 ### Tests
 
@@ -163,7 +163,7 @@ recommended.
 
 ## Recommended implementation order
 
-1. **Bug 2, pgmo.** Smallest change, one file, no dependants to adapt.
+1. (Done) **Bug 2, pgmo.** Smallest change, one file, no dependants to adapt.
 2. (Done) **Bug 1, pgmo `Spans`** and its callers, with the shared test table.
 3. (Done) **Bug 1, pgms lexer**, then `safety`, then the callers that reset the state.
    Do it straight after step 2: `FuzzLexersAgree` fails between the two.

@@ -122,14 +122,25 @@ func (d *ConnectDialog) applyConnString(s string) error {
 	}
 	// What no field holds stays in ConnString as keyword/value text; hosts on
 	// different ports leave host and port both there.
-	for kw := range strings.FieldsSeq(o.ConnString) {
-		switch k, _, _ := strings.Cut(kw, "="); k {
-		case "host":
-		case "port":
+	keywords, err := o.ConnStringKeywords()
+	if err != nil {
+		return err
+	}
+	unknown := false
+	for _, k := range keywords {
+		switch {
+		case k == "host":
+		case k == "port":
 			unsupported = append(unsupported, "a different port per host")
-		default:
+		case pgmo.IsConnectionKeyword(k):
 			unsupported = append(unsupported, k)
+		default:
+			unknown = true
 		}
+	}
+	if unknown {
+		// Not named: it may be a piece of a password written without quotes.
+		unsupported = append(unsupported, "an unknown keyword (a value holding a space needs single quotes)")
 	}
 	if len(unsupported) > 0 {
 		return fmt.Errorf("the dialog has no field for %s", strings.Join(unsupported, ", "))
