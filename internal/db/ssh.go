@@ -62,12 +62,15 @@ func TrustHostKey(e *UnknownHostKeyError) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
+	line := knownhosts.Line([]string{knownhosts.HashHostname(knownhosts.Normalize(e.Address))}, e.Key) + "\n"
+	if old, err := os.ReadFile(path); err == nil && len(old) > 0 && old[len(old)-1] != '\n' {
+		line = "\n" + line // a hand edit left the last line open
+	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	line := knownhosts.Line([]string{knownhosts.HashHostname(knownhosts.Normalize(e.Address))}, e.Key)
-	if _, err := f.WriteString(line + "\n"); err != nil {
+	if _, err := f.WriteString(line); err != nil {
 		f.Close()
 		return err
 	}
@@ -205,8 +208,12 @@ func knownAlgorithms(check ssh.HostKeyCallback, addr string) []string {
 	return algos
 }
 
+// errPasswordSent ends a login that asks for a password after t's was sent.
+var errPasswordSent = errors.New("the SSH server did not accept the password alone")
+
 // sshAuth is t's authentication; close ends what it opened (an agent
-// connection) once the handshake is over.
+// connection) once the handshake is over, or to end it, and can be called
+// more than once.
 func sshAuth(t config.SSHTunnel) (methods []ssh.AuthMethod, close func(), err error) {
 	close = func() {}
 	switch t.Auth {
@@ -214,16 +221,27 @@ func sshAuth(t config.SSHTunnel) (methods []ssh.AuthMethod, close func(), err er
 		if t.Secret == "" {
 			return nil, close, fmt.Errorf("%w: no SSH password", ErrSSHAuth)
 		}
+		// Sent once a login, by either method: a server offering both would
+		// count a refused password twice, and a prompt after an accepted one
+		// wants something else (a one-time code).
+		sent := false
+		password := func() (string, error) {
+			sent = true
+			return t.Secret, nil
+		}
 		answer := func(_, _ string, questions []string, echos []bool) ([]string, error) {
 			switch {
 			case len(questions) == 0:
 				return nil, nil
+			case sent:
+				return nil, errPasswordSent
 			case len(questions) == 1 && !echos[0]:
+				sent = true
 				return []string{t.Secret}, nil
 			}
 			return nil, errors.New("the SSH server asked for more than a password")
 		}
-		return []ssh.AuthMethod{ssh.Password(t.Secret), ssh.KeyboardInteractive(answer)}, close, nil
+		return []ssh.AuthMethod{ssh.PasswordCallback(password), ssh.KeyboardInteractive(answer)}, close, nil
 	case config.SSHAuthKey:
 		signer, err := keySigner(t)
 		if err != nil {
@@ -295,17 +313,22 @@ func openSSH(ctx context.Context, t config.SSHTunnel) (*ssh.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	addr := net.JoinHostPort(t.Host, strconv.Itoa(t.SSHPort()))
+	port := strconv.Itoa(t.SSHPort())
+	// Lowercase for known_hosts, as OpenSSH looks a host up.
+	addr := net.JoinHostPort(strings.ToLower(t.Host), port)
 	cfg := &ssh.ClientConfig{
 		User: t.User, Auth: methods, HostKeyCallback: check,
 		HostKeyAlgorithms: knownAlgorithms(known, addr),
 	}
 	var d net.Dialer
-	nc, err := d.DialContext(ctx, "tcp", addr)
+	nc, err := d.DialContext(ctx, "tcp", net.JoinHostPort(t.Host, port))
 	if err != nil {
 		return nil, fmt.Errorf("could not reach the SSH host %s: %w", addr, err)
 	}
-	stop := context.AfterFunc(ctx, func() { nc.Close() })
+	stop := context.AfterFunc(ctx, func() {
+		nc.Close()
+		closeAuth() // the handshake can be waiting for the agent instead
+	})
 	conn, chans, reqs, err := ssh.NewClientConn(nc, addr, cfg)
 	if !stop() {
 		if err == nil {
@@ -319,6 +342,9 @@ func openSSH(ctx context.Context, t config.SSHTunnel) (*ssh.Client, error) {
 		// interactive attempt the server fails before any prompt ends in
 		// "unexpected message type 51" (USERAUTH_FAILURE) rather than
 		// "unable to authenticate".
+		if errors.Is(err, errPasswordSent) {
+			return nil, fmt.Errorf("%w: %s@%s refused the password, or asks for more than one", ErrSSHAuth, t.User, addr)
+		}
 		if msg := err.Error(); strings.Contains(msg, "unable to authenticate") || strings.Contains(msg, "unexpected message type 51 ") {
 			return nil, fmt.Errorf("%w: %s@%s refused the credentials", ErrSSHAuth, t.User, addr)
 		}
@@ -381,19 +407,31 @@ func (tn *sshTunnel) release() {
 		delete(tunnels.m, tn.key)
 	}
 	tunnels.Unlock()
-	if !last {
-		return
-	}
-	select {
-	case tn.opening <- struct{}{}:
-		if tn.client != nil {
+	for last {
+		select {
+		case tn.opening <- struct{}{}:
+		default:
+			return // a dial that began since: its own release closes the session
+		}
+		// Asked again now that no dial can take the session: one that began
+		// since may be using it.
+		unused := tn.unused()
+		if unused && tn.client != nil {
 			tn.client.Close()
 			tn.client = nil
 		}
 		<-tn.opening
-	default:
-		// A dial that began since: its own release closes the session.
+		// That dial's release may have found opening taken, and left the
+		// session to this one.
+		last = !unused && tn.unused()
 	}
+}
+
+// unused reports whether nothing holds a reference on tn.
+func (tn *sshTunnel) unused() bool {
+	tunnels.Lock()
+	defer tunnels.Unlock()
+	return tn.refs == 0
 }
 
 // session is the live SSH session, opened (again) if there is none, and

@@ -26,10 +26,12 @@ type bastion struct {
 	hostKey ssh.Signer
 	// extraKey is a second host key, of another type, when set.
 	extraKey atomic.Pointer[ssh.Signer]
-	ln       net.Listener
-	refuse   atomic.Bool
-	logins   atomic.Int32
-	conns    chan net.Conn
+	// auth replaces the login's rules when set.
+	auth   atomic.Pointer[ssh.ServerConfig]
+	ln     net.Listener
+	refuse atomic.Bool
+	logins atomic.Int32
+	conns  chan net.Conn
 }
 
 func newBastion(t *testing.T) *bastion {
@@ -71,6 +73,10 @@ func (b *bastion) handle(nc net.Conn) {
 		// Refused before any prompt, as OpenSSH answers when PAM declines.
 		return nil, errors.New("denied")
 	}}
+	if a := b.auth.Load(); a != nil {
+		cfg = &ssh.ServerConfig{PasswordCallback: a.PasswordCallback, PublicKeyCallback: a.PublicKeyCallback,
+			KeyboardInteractiveCallback: a.KeyboardInteractiveCallback}
+	}
 	cfg.AddHostKey(b.hostKey)
 	if k := b.extraKey.Load(); k != nil {
 		cfg.AddHostKey(*k)

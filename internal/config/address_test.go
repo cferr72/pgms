@@ -70,12 +70,21 @@ func TestIdentityKey(t *testing.T) {
 		"service": func(c *Connection) { c.Service = "prod" },
 		"host":    func(c *Connection) { c.Host = "db2" },
 		"port":    func(c *Connection) { c.Port = 5433 },
+		"route":   func(c *Connection) { c.SSH = SSHTunnel{Host: "bastion", User: "u"} },
 	} {
 		c := base
 		mutate(&c)
 		if c.IdentityKey() == key {
 			t.Errorf("another %s keys the same: %q", label, key)
 		}
+	}
+	// Two bastions are two clusters; two spellings of one are not.
+	one, two, again := base, base, base
+	one.SSH = SSHTunnel{Host: "eu", User: "u"}
+	two.SSH = SSHTunnel{Host: "us", User: "u"}
+	again.SSH = SSHTunnel{Host: "EU", Port: 22, User: "u"}
+	if one.IdentityKey() == two.IdentityKey() || one.IdentityKey() != again.IdentityKey() {
+		t.Errorf("bastions eu, us and EU:22 key as %q, %q and %q", one.IdentityKey(), two.IdentityKey(), again.IdentityKey())
 	}
 	// A NUL separates the parts, so no user and service can run together.
 	a := Connection{User: "a", Service: "bc"}

@@ -10,7 +10,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -282,5 +284,139 @@ func TestSSHHostCertificates(t *testing.T) {
 	err := login(b)
 	if _, ok := errors.AsType[*UnknownHostKeyError](err); !ok || strings.Contains(err.Error(), "CHANGED") {
 		t.Errorf("a plain key under a CA line = %v, want the unknown-key prompt", err)
+	}
+}
+
+// A refused password is not sent again to a keyboard-interactive prompt on
+// the same login, which PAM would count as a second failure; a server that
+// offers only the prompt still gets it.
+func TestSSHPasswordSentOnce(t *testing.T) {
+	b := pinned(t)
+	var sent atomic.Int32
+	check := func(pw string) (*ssh.Permissions, error) {
+		sent.Add(1)
+		if pw == "pw" {
+			return nil, nil
+		}
+		return nil, errors.New("denied")
+	}
+	b.auth.Store(&ssh.ServerConfig{
+		PasswordCallback: func(_ ssh.ConnMetadata, pw []byte) (*ssh.Permissions, error) { return check(string(pw)) },
+		KeyboardInteractiveCallback: func(_ ssh.ConnMetadata, ask ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+			answers, err := ask("", "", []string{"Password: "}, []bool{false})
+			if err != nil {
+				return nil, err
+			}
+			return check(answers[0])
+		},
+	})
+	if _, err := openSSH(ctxT(t), b.tunnel("nope")); !errors.Is(err, ErrSSHAuth) {
+		t.Errorf("a wrong password = %v, want ErrSSHAuth", err)
+	}
+	if n := sent.Load(); n != 1 {
+		t.Errorf("the refused password was sent %d times, want 1", n)
+	}
+
+	b.auth.Store(&ssh.ServerConfig{KeyboardInteractiveCallback: b.auth.Load().KeyboardInteractiveCallback})
+	c, err := openSSH(ctxT(t), b.tunnel("pw"))
+	if err != nil {
+		t.Fatalf("keyboard-interactive alone = %v", err)
+	}
+	c.Close()
+}
+
+// An agent that does not answer (a confirmation nobody gives) does not hold
+// the login past its ctx: Cancel would leave the tunnel busy.
+func TestSSHSilentAgentEndsWithContext(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no SSH agent on Windows")
+	}
+	b := pinned(t)
+	b.auth.Store(&ssh.ServerConfig{PublicKeyCallback: func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) {
+		return nil, errors.New("denied")
+	}})
+	sock := filepath.Join(t.TempDir(), "agent")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		if c, err := ln.Accept(); err == nil {
+			_, _ = io.Copy(io.Discard, c)
+			c.Close()
+		}
+	}()
+	t.Setenv("SSH_AUTH_SOCK", sock)
+	route := b.tunnel("")
+	route.Auth = config.SSHAuthAgent
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	within(t, 5*time.Second, "a login waiting for the agent", func() {
+		if _, err := openSSH(ctx, route); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("openSSH = %v, want the deadline", err)
+		}
+	})
+}
+
+// Host names match known_hosts whatever their case, as OpenSSH lowercases
+// them: otherwise a changed key reads as an unknown one, to be trusted.
+func TestSSHHostCaseMatchesKnownHosts(t *testing.T) {
+	clearLibpqEnv(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	b := newBastion(t)
+	_, port, _ := net.SplitHostPort(b.addr)
+	writeKnownHosts(t, knownhosts.Line([]string{knownhosts.Normalize("localhost:" + port)}, ecdsaSigner(t).PublicKey()))
+	b.extraKey.Store(new(ecdsaSigner(t)))
+	route := b.tunnel("pw")
+	route.Host = "LocalHost"
+	if _, err := openSSH(ctxT(t), route); err == nil || !strings.Contains(err.Error(), "CHANGED") {
+		t.Errorf("openSSH = %v, want the changed-key refusal", err)
+	}
+}
+
+// A pin goes on a line of its own after a file with no final line break.
+func TestTrustHostKeyAfterUnterminatedLine(t *testing.T) {
+	clearLibpqEnv(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	b := newBastion(t)
+	path := config.KnownHostsPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := knownhosts.Line([]string{"other"}, ecdsaSigner(t).PublicKey())
+	if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := TrustHostKey(&UnknownHostKeyError{Address: b.addr, Key: b.hostKey.PublicKey()}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := openSSH(ctxT(t), b.tunnel("pw"))
+	if err != nil {
+		t.Fatalf("after pinning: %v", err)
+	}
+	c.Close()
+}
+
+// A dial that begins as the last reference ends keeps the session it got.
+func TestSSHDialDuringLastRelease(t *testing.T) {
+	b := pinned(t)
+	target := echoServer(t)
+	for range 150 {
+		tn := acquireTunnel(b.tunnel("pw"))
+		if _, _, err := tn.session(ctxT(t)); err != nil {
+			t.Fatal(err)
+		}
+		released := make(chan struct{})
+		go func() { defer close(released); tn.release() }()
+		echoThrough(t, tn, target)
+		<-released
+		for len(b.conns) > 0 { // one login, or two when the release came first
+			<-b.conns
+		}
 	}
 }

@@ -63,6 +63,12 @@ func (t SSHTunnel) Endpoint() string {
 	return s
 }
 
+// RouteKey is Endpoint for a key: one spelling per bastion, the host
+// lowercased and the port always there.
+func (t SSHTunnel) RouteKey() string {
+	return t.User + "@" + strings.ToLower(t.Host) + ":" + strconv.Itoa(t.SSHPort())
+}
+
 // SecretUnreadable reports whether Load could not open a saved SSH secret.
 func (t SSHTunnel) SecretUnreadable() bool { return t.Secret == "" && t.sealed != "" }
 

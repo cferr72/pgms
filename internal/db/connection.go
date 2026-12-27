@@ -384,7 +384,7 @@ func (sc *ServerConn) ShortAddress() string {
 func (sc *ServerConn) ClusterKey() string {
 	key := config.InstanceKey(sc.Endpoint())
 	if sc.Opts.UsesSSH() {
-		key += " via " + sc.Opts.SSH.Endpoint()
+		key += " via " + sc.Opts.SSH.RouteKey()
 	}
 	return key
 }
