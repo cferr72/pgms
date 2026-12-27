@@ -3,6 +3,7 @@ package dump
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -384,6 +385,49 @@ func TestRestoreBenignErrors(t *testing.T) {
 	m = readVerbose(strings.NewReader(strings.ReplaceAll(in, "pg_restore:", "pg_dump:")), PgDump, nil, &warnings)
 	if len(m.errs) != 3 {
 		t.Errorf("pg_dump errs %q", m.errs)
+	}
+}
+
+// The server's messages come in its own language (lc_messages): the benign
+// error is told by the statement that failed, a real one by its form.
+func TestRestoreErrorsInServerLanguage(t *testing.T) {
+	benign := "pg_restore: while INITIALIZING:\n" +
+		"pg_restore: error: could not execute query: FEHLER:  unbekannter Konfigurationsparameter »transaction_timeout«\n" +
+		"Command was: SET transaction_timeout = 0;\n"
+	notice := "pg_restore: HINWEIS:  Tabelle »t« existiert nicht, wird übersprungen\n"
+	for _, tc := range []struct{ name, in, failure string }{
+		{"benign", "", ""},
+		{"query", "pg_restore: from TOC entry 214; 1259 63075 TABLE t postgres\n" +
+			"pg_restore: error: could not execute query: FEHLER:  Relation »t« existiert bereits\n" +
+			"Command was: CREATE TABLE public.t (a integer);\n",
+			"TABLE t postgres: could not execute query: FEHLER:  Relation »t« existiert bereits"},
+		{"copy", "pg_restore: error: COPY failed for table \"t\": FEHLER:  doppelter Schlüsselwert\n" +
+			"DETAIL:  Schlüssel »(a)=(1)« existiert bereits.\n",
+			"COPY failed for table \"t\": FEHLER:  doppelter Schlüsselwert DETAIL:  Schlüssel »(a)=(1)« existiert bereits."},
+		{"named so", "pg_restore: error: could not execute query: FEHLER:  Relation »transaction_timeout« existiert bereits\n" +
+			"Command was: CREATE TABLE public.transaction_timeout (a integer);\n",
+			"could not execute query: FEHLER:  Relation »transaction_timeout« existiert bereits"},
+	} {
+		var warnings []string
+		n := 1
+		if tc.in != "" {
+			n = 2
+		}
+		m := readVerbose(strings.NewReader(benign+notice+tc.in+
+			fmt.Sprintf("pg_restore: warning: errors ignored on restore: %d\n", n)), PgRestore, nil, &warnings)
+		if m.onlyBenign() != (tc.failure == "") {
+			t.Errorf("%s: only benign %v, %d server errors", tc.name, m.onlyBenign(), m.serverErrs)
+		}
+		if tc.failure != "" && m.failure() != "1 error(s) ignored on restore, the rest restored; the first: "+tc.failure {
+			t.Errorf("%s: failure %q", tc.name, m.failure())
+		}
+	}
+	// A worker of --jobs whose prefix went to another line.
+	var warnings []string
+	m := readVerbose(strings.NewReader(benign+"could not execute query: FEHLER:  Relation »t« existiert bereits\n"+
+		"pg_restore: warning: errors ignored on restore: 1\n"), PgRestore, nil, &warnings)
+	if m.onlyBenign() {
+		t.Error("only benign errors, beside one without its prefix")
 	}
 }
 
