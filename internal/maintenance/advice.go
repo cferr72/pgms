@@ -23,6 +23,9 @@ func ReindexAdvice(s *pgmo.BTreeIndexStats) (reindex bool, reason string) {
 	switch {
 	case s.LeafPages == 0 || math.IsNaN(s.AvgLeafDensity):
 		return false, "The index has no leaf pages"
+	case s.LeafPages == 1 && s.InternalPages == 0 && s.EmptyPages == 0 && s.DeletedPages == 0:
+		// However few rows it holds, a rebuilt index has a leaf page too.
+		return false, "The index is a single leaf page"
 	case s.AvgLeafDensity < reindexLeafDensityPct:
 		return true, fmt.Sprintf("Leaf density < %d%%", reindexLeafDensityPct)
 	case s.LeafFragmentation > reindexFragmentationPct:

@@ -2050,9 +2050,10 @@ relation after another; one dropped meanwhile is passed over.
   `minPercent`, `minPages`, `indexesMeasured`; set `indexes`: `schema`,
   `table`, `index`, `avg_leaf_density_pct`, `leaf_fragmentation_pct`,
   `leaf_pages`, `deleted_pages`, `size_bytes`, `suggestion` (`rebuild` below
-  50 % density or above 30 % fragmentation, as Index Properties; else
-  `none`). An index that could not be measured is a warning. Needs
-  `pgstattuple` (exit 11) and a superuser or `pg_stat_scan_tables` (exit 9).
+  50 % density or above 30 % fragmentation, as Index Properties; else, and
+  for an index of one leaf page and no other, `none`). An index that could
+  not be measured is a warning. Needs `pgstattuple` (exit 11) and a superuser
+  or `pg_stat_scan_tables` (exit 9).
 
 ### Health report
 
