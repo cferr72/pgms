@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -77,6 +78,10 @@ type ServerConn struct {
 	entra     *entraOwner
 	entraPool *pgxpool.Config
 	entraRoot bool
+	// tunnel is an SSH connection's reference on its shared SSH session,
+	// ended once by Close.
+	tunnel     *sshTunnel
+	tunnelOnce sync.Once
 
 	// closed is atomic: Close runs on the UI goroutine while loaders ask
 	// IsOpen from theirs. Not derived from Server.Context(), so a bare
@@ -104,6 +109,9 @@ func Connect(ctx context.Context, opts config.Connection, role Role) (*ServerCon
 
 // dial is Connect once opts have become co.
 func dial(ctx context.Context, opts config.Connection, co pgmo.ConnectionOptions, role Role) (*ServerConn, error) {
+	if opts.UsesSSH() {
+		return dialSSH(ctx, opts, co, role)
+	}
 	srv, err := pgmo.Connect(ctx, co)
 	if err != nil {
 		return nil, err
@@ -313,6 +321,9 @@ func (sc *ServerConn) Close() {
 	if sc.Server != nil {
 		sc.Server.Close()
 	}
+	if sc.tunnel != nil {
+		sc.tunnelOnce.Do(sc.tunnel.release)
+	}
 }
 
 // IsOpen reports whether sc is non-nil and not yet closed. Safe from any
@@ -368,9 +379,14 @@ func (sc *ServerConn) ShortAddress() string {
 
 // ClusterKey keys the cluster the connection reached: config.InstanceKey of
 // its Endpoint, so two connections to one address share it whatever their
-// fields said.
+// fields said; through an SSH tunnel, plus the route, as the same address
+// behind two bastions is two clusters.
 func (sc *ServerConn) ClusterKey() string {
-	return config.InstanceKey(sc.Endpoint())
+	key := config.InstanceKey(sc.Endpoint())
+	if sc.Opts.UsesSSH() {
+		key += " via " + sc.Opts.SSH.Endpoint()
+	}
+	return key
 }
 
 // Cluster is what the backup history finds the cluster's backups by: its
@@ -416,8 +432,12 @@ func (sc *ServerConn) Endpoint() (host string, port int) {
 
 // Options is ToOptions of the connection's own fields for something else
 // that must reach the same server — pg_dump, another connection: pinned to
-// the Endpoint, since of several hosts another could answer this time.
+// the Endpoint, since of several hosts another could answer this time. An
+// SSH connection has none (ErrToolsDirectOnly).
 func (sc *ServerConn) Options(role Role) (pgmo.ConnectionOptions, error) {
+	if sc.Opts.UsesSSH() {
+		return pgmo.ConnectionOptions{}, ErrToolsDirectOnly
+	}
 	return sc.pinnedOptions(sc.Opts, role)
 }
 

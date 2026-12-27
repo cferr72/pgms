@@ -36,7 +36,8 @@ sudo apt-get update && sudo apt-get install pgms
 
 - **Connect** to PostgreSQL 15 and later: saved connections with history and
   an encrypted password store, libpq service names, `~/.pgpass`, TLS modes
-  (`sslmode`), connection strings and URIs.
+  (`sslmode`), connection strings and URIs, and an
+  [SSH tunnel](#ssh-tunnel) through a bastion host.
 - **Object Explorer** drawn in either of two tree styles, picked per color
   theme in Tools > Options > Tree style: **[+]** expanders (Dark, Light and
   Classic's default) or **lines**, Midnight Commander's connected branches
@@ -190,6 +191,34 @@ Cancel is available during the five-minute sign-in and separate connection phase
 two minutes for HorizonDB preview, 30 seconds for Azure PostgreSQL.
 Acceptance against the live services is still pending
 ([`docs/open-threads.md`](docs/open-threads.md)).
+
+## SSH tunnel
+
+The Connect dialog's **SSH Tunnel** tab reaches a server only a bastion host
+can see: tick **Use SSH tunnel** and give the SSH host, port (22), user and
+authentication: **Password**, **Key File** (OpenSSH format, with its
+passphrase when encrypted; a PuTTY `.ppk` is refused with the `puttygen`
+command that converts it) or **SSH Agent** (`SSH_AUTH_SOCK`; not on Windows).
+**Remember SSH Password/Passphrase** saves the secret sealed like the
+database password. The first tab's Host and Port are the database as the
+bastion sees it (`postgres:5432` in `scripts/ssh_lab.docker.yaml`).
+
+pgMS opens the SSH session itself (no `ssh` client) and runs every
+connection of that server through it: Object Explorer, query windows, other
+databases, monitors and cancel requests; connections with the same SSH
+settings share one session, and a dropped session is replaced on the next
+connect. `pg_dump`, `pg_restore` and `pg_dumpall` are refused on it (they
+would connect around the tunnel), and a copied connection string does not
+include it. The bastion must allow TCP forwarding (`AllowTcpForwarding yes`).
+
+**First connect.** An SSH host pgMS has never seen opens **Unknown SSH Host
+Key** with its key type and `SHA256:` fingerprint; the answer defaults to No.
+Compare the fingerprint with one obtained through a trusted channel (for
+example `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the bastion)
+before answering Yes, which pins the key, hashed, in `known_hosts` beside
+`config.json`. `~/.ssh/known_hosts` and the system file are read, never
+written. A key that later differs is refused, with the `ssh-keygen -R`
+command that removes pgMS's pin; a `@revoked` key is refused.
 
 ## Command line
 

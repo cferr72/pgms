@@ -61,12 +61,40 @@ const aadPrefix = "v1:"
 //     startup parameters; bound so no hand edit there rides on the password.
 //
 // Name and Database are excluded: relabelling or retargeting the database is an
-// ordinary edit and must not invalidate the password.
+// ordinary edit and must not invalidate the password. An SSH connection adds
+// its bastion, SSH port and SSH user (sshAAD); a direct one's AAD is unchanged.
 //
 // NUL-separated so ("a","bc") and ("ab","c") differ.
 func connectionAAD(c Connection) []byte {
-	return fmt.Appendf(nil, "pgms-connection-v1\x00%s\x00%d\x00%s\x00%s\x00%s\x00%s\x00%s",
-		c.Host, c.Port, c.User, c.Service, c.SSLMode, c.SSLRootCert, c.ExtraProperties)
+	return fmt.Appendf(nil, "pgms-connection-v1\x00%s\x00%d\x00%s\x00%s\x00%s\x00%s\x00%s%s",
+		c.Host, c.Port, c.User, c.Service, c.SSLMode, c.SSLRootCert, c.ExtraProperties, sshAAD(c.SSH))
+}
+
+// sshSecretAAD binds the SSH secret as connectionAAD binds the password, and
+// apart from it, so neither ciphertext opens in the other's place.
+func sshSecretAAD(c Connection) []byte {
+	return append(connectionAAD(c), "\x00ssh-secret"...)
+}
+
+// encryptSSHSecret and decryptSSHSecret are encryptPassword and
+// decryptPassword for c.SSH.Secret.
+func encryptSSHSecret(key []byte, c Connection) (string, error) {
+	sealed, err := secret.Seal(key, c.SSH.Secret, sshSecretAAD(c))
+	if err != nil || sealed == "" {
+		return sealed, err
+	}
+	return aadPrefix + sealed, nil
+}
+
+func decryptSSHSecret(key []byte, c Connection) (string, bool) {
+	if c.SSH.Secret == "" {
+		return "", true
+	}
+	encoded, ok := strings.CutPrefix(c.SSH.Secret, aadPrefix)
+	if !ok || encoded == "" {
+		return "", false
+	}
+	return secret.Open(key, encoded, sshSecretAAD(c))
 }
 
 // encryptPassword seals c's password under key (secret.Seal), bound to c via

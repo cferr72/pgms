@@ -85,6 +85,23 @@ per database, opened lazily (P2.2.3). In pgMS:
   scope, `DatabasePrivileges` for every database at once (`pg_database` is
   shared, so no per-database pool is needed to ask).
 
+## SSH tunnel
+
+`internal/db/ssh.go` reaches a server through an SSH bastion with no pgmo
+change: it builds the `pgxpool.Config` itself, its `DialFunc` a channel on
+the bastion's SSH session and its `LookupFunc` the identity (the bastion
+resolves the database host), and hands the pool to `pgmo.NewServer`. pgmo
+opens other databases and query sessions from a copy of that configuration,
+so every dial of the connection goes through the tunnel; a cancel request
+too, as the channel reports the database address as its `RemoteAddr`. Its
+`PrepareConn` drops a connection whose SSH session has ended rather than
+lend it.
+Connections with identical `config.SSHTunnel` values (route, auth, secret)
+share one reference-counted session, replaced when it drops. Host keys are
+checked against the OpenSSH `known_hosts` files and pgMS's own; an unknown
+key is an `*UnknownHostKeyError` the Connect dialog turns into a prompt.
+The route lives in `config.json`, bound into the passwords' AAD.
+
 ## Minimal Entra workspace
 
 `internal/db/entra.go` owns explicit public-cloud Browser/Device Code acquisition.
@@ -213,6 +230,7 @@ pgms/
 │       ├── connect_dialog_draw.go # its layout (two panes or one by terminal width), Custom Properties or Entra guidance, spinner
 │       ├── connect_dialog_history.go # its History pane: saved connections, row labels, Delete and Profile...
 │       ├── connect_dialog_input.go # its keys and mouse: the outer ring (History, the pages, Custom Properties, buttons), one gesture owner per press
+│       ├── connect_dialog_ssh.go # its SSH Tunnel page (config.SSHTunnel) and the Unknown SSH Host Key prompt
 │       ├── copy_table_dialog.go # Copy Table To (a table; pgMS's own): its rows into a new or existing table of any connected server and database, through dataload.CopyTable
 │       ├── device_code_dialog.go # attempt-scoped Entra Device Code prompt: provider URL/code, Copy Code and Cancel Sign-in; no terminal stdout instructions
 │       ├── cron_job_props.go # Job Properties of a pg_cron job (P14.5, gossms's agent_job_props*.go): General (schedule, command, database, user, active through one cron.alter_job; the latest run), History (its runs, the selected one's detail, View Full History)
