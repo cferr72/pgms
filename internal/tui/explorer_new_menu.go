@@ -56,6 +56,11 @@ var newObjectEntries = map[NodeType]newObjectEntry{
 	NodeProcedures:        {label: "New Procedure...", show: (*App).showNewProcedureDialog},
 	NodeDataTypes:         {label: "New Type", sub: typeEntries()},
 	NodeDomains:           {label: "New Domain...", show: (*App).showNewDomainDialog},
+	// Under a foreign data wrapper: the folder carries its wrapper's or
+	// server's owner and ACL. Which roles a mapping may be for the dialog
+	// tells (mappableRoles).
+	NodeForeignServers: {label: "New Foreign Server...", show: (*App).showNewForeignServerDialog, rights: gate.ForeignServerCreateRights()},
+	NodeUserMappings:   {label: "New User Mapping...", show: (*App).showNewUserMappingDialog, rights: gate.UserMappingCreateRights()},
 	// A relation's folders (P8.7c): the folder carries the relation's owner.
 	NodeIndexes:       {label: "New Index...", show: (*App).showNewIndexDialog, rights: gate.IndexCreateRights()},
 	NodeTriggers:      {label: "New Trigger...", show: (*App).showNewTriggerDialog},
@@ -83,9 +88,10 @@ func newObjectEntryFor(d nodeData) (newObjectEntry, bool) {
 }
 
 // newObjectTarget is what the gate asks of node's New item: its database
-// and, on a relation's folder, the relation's owner.
+// and, on the folder of a relation or a foreign object, that object's owner
+// and the ACL the folder carries.
 func newObjectTarget(node *explorerNode) gate.Target {
-	return gate.Target{Database: node.data.DBName, Owner: node.data.Owner}
+	return gate.Target{Database: node.data.DBName, Owner: node.data.Owner, Grants: node.data.Grants}
 }
 
 // newObjectMenuItems is node's New item (or cascade), gated, or nil.

@@ -593,14 +593,14 @@ func foreignServerDetail(s *pgmo.ForeignServer) *nodeDetail {
 	}
 }
 
-// userMappingDetail shows a password option's value masked, as pgmo's
+// userMappingDetail shows a secret option's value masked, as pgmo's
 // script writes a placeholder for it: a secret is not put on screen. The
 // options the server withholds from the connected role read "(hidden)".
 func userMappingDetail(m *pgmo.UserMapping) *nodeDetail {
 	options := make([]pgmo.ParameterSetting, len(m.Options))
 	for i, o := range m.Options {
-		if o.Name == "password" {
-			o.Value = "********"
+		if pgmo.IsSecretOption(o.Name) {
+			o.Value = secretMask
 		}
 		options[i] = o
 	}

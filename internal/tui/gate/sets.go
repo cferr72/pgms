@@ -98,11 +98,24 @@ func InSchemaDropRights() []Right { return []Right{Ownership, SchemaOwnership} }
 // own owner's alone (DropRights).
 func StatisticsDropRights() []Right { return []Right{Ownership, RelationOwnership, SchemaOwnership} }
 
-// UserMappingDropRights are the groups DROP USER MAPPING needs, both passing
-// (AllowsAll): the foreign server's owner drops any mapping of it, and a role
-// its own (Target.Role) with USAGE on the server (Target.Grants) — not one it
+// ForeignServerCreateRights are what permits CREATE SERVER: USAGE on the
+// foreign data wrapper (Target.Grants its ACL).
+func ForeignServerCreateRights() []Right {
+	return []Right{PrivilegeOn(pgmo.PrivilegeUsage, "the foreign data wrapper")}
+}
+
+// UserMappingCreateRights are what permits CREATE USER MAPPING for some role
+// or other: the foreign server's ownership, or USAGE on it (Target.Grants) for
+// one's own. UserMappingRights says for which.
+func UserMappingCreateRights() []Right {
+	return []Right{Ownership, PrivilegeOn(pgmo.PrivilegeUsage, "the foreign server")}
+}
+
+// UserMappingRights are the groups CREATE, ALTER and DROP USER MAPPING need,
+// both passing (AllowsAll): the foreign server's owner writes any mapping of
+// it, and a role its own (Target.Role) with USAGE on the server (Target.Grants) — not one it
 // only holds through membership, nor PUBLIC's.
-func UserMappingDropRights() [][]Right {
+func UserMappingRights() [][]Right {
 	return [][]Right{
 		{Ownership, Self},
 		{Ownership, PrivilegeOn(pgmo.PrivilegeUsage, "the foreign server")},

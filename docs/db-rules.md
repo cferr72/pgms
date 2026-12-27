@@ -64,8 +64,10 @@ PostgreSQL's rules:
     gate withheld until 2026-12-24 (`InSchemaDropRights`). SET SCHEMA also needs CREATE on the new schema
     (the server's to refuse). **DROP STATISTICS** is the statistics object's
     owner's, its table's or its schema's; its rename and move its own owner's alone.
-    **DROP USER MAPPING** is the foreign server's owner's, or the mapped
-    role's own with USAGE on the server — not a member's of the mapped role.
+    **CREATE, ALTER and DROP USER MAPPING** are the foreign server's owner's,
+    or the mapped role's own with USAGE on the server — not a member's of the
+    mapped role (`gate.UserMappingRights`). **CREATE SERVER** needs USAGE on
+    the wrapper, ALTER SERVER and its comment the server's ownership.
     **ALTER SCHEMA … RENAME TO** also needs CREATE on the database ("permission
     denied for database"), read from `DatabasePrivileges` (unknown: offered);
     DROP SCHEMA does not. **ALTER DATABASE … RENAME TO** needs ownership and

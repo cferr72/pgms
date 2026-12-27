@@ -57,7 +57,7 @@ sudo apt-get update && sudo apt-get install pgms
   materialized views, indexes (a B-tree's Fragmentation page: leaf density
   and fragmentation from pgstattuple, a recommendation, and Reindex /
   Reindex Concurrently / Analyze at once), functions, procedures,
-  sequences, types, extensions, tablespaces, foreign data wrappers, event triggers and server settings,
+  sequences, extensions, tablespaces, foreign servers, user mappings and server settings,
   and read-only ones for publications (their tables, column lists, row
   filters and what they publish) and subscriptions (their tables' and sequences' sync
   state);

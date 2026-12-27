@@ -1795,9 +1795,17 @@ D4 keeps v1 read only.
   dialogs say `PUBLIC` or the quoted role, the drag and the Delete dialog
   pgmo's `FOR role SERVER server`. No Rename; Delete has no CASCADE, as
   DROP USER MAPPING has none.
-- **A password option is masked in Details** (`password=********`), as
+- **A password option is masked in Details** (`password=********`,
+  by `pgmo.IsSecretOption`), as
   pgmo's script writes its placeholder: a secret is not put on screen.
   Options the server withholds read `(hidden)`.
+- **Options are edited as name and value, not as a wrapper's own form**: each
+  wrapper takes its own, so the page is the Parameters page's list, a typed
+  name kept as typed and the validator's refusal shown. Every edit of the page
+  is one ALTER. A mapping's secret is typed masked, never read back; withheld
+  options leave the page read-only, since ALTER must say ADD or SET.
+- **New User Mapping lists only the roles the connected one may map** and the
+  server has no mapping for (`mappableRoles`), PUBLIC first.
 - **Script As offers CREATE, DROP and DROP And CREATE** for both:
   PostgreSQL has no CREATE OR REPLACE for either.
 

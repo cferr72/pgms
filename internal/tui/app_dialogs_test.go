@@ -50,6 +50,8 @@ func everyDialog(a *App) []Dialog {
 		a.newDatabaseDialog(),
 		a.newTablespaceDialog(),
 		a.newExtensionDialog(),
+		a.newForeignServerDialog(),
+		a.newUserMappingDialog(),
 		a.newCronJobDialog(),
 		a.newTableDialog(),
 		a.importDataDialog(),

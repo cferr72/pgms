@@ -78,6 +78,12 @@ func TestPropertiesApplyReloadsTheFolderListingTheObject(t *testing.T) {
 			a.showMatviewPropertiesFor(sc, dbName, "app", "m")
 		}, want: in(dbName, NodeMaterializedViews), other: append(in(other, NodeMaterializedViews), in(dbName, NodeViews)...),
 			object: nodeData{Type: NodeMaterializedView, DBName: dbName, Schema: "app", Name: "m"}},
+		{pages: "foreignServerPropPages", open: func(a *App, sc *dbconn.ServerConn) {
+			a.showForeignServerPropertiesFor(sc, dbName, "sv")
+		}, want: in(dbName, NodeForeignServers), other: append(in(other, NodeForeignServers), in(dbName, NodeUserMappings)...),
+			object: nodeData{Type: NodeForeignServer, DBName: dbName, Name: "sv"}},
+		{pages: "userMappingPropPages", open: func(a *App, sc *dbconn.ServerConn) { a.showUserMappingPropertiesFor(sc, dbName, "sv", "") },
+			want: in(dbName, NodeUserMappings), other: append(in(other, NodeUserMappings), in(dbName, NodeForeignServers)...)},
 		{pages: "publicationPropPages", open: func(a *App, sc *dbconn.ServerConn) { a.showPublicationPropertiesFor(sc, dbName, "pub") },
 			none: "read-only"},
 		{pages: "subscriptionPropPages", open: func(a *App, sc *dbconn.ServerConn) { a.showSubscriptionPropertiesFor(sc, dbName, "sub") },

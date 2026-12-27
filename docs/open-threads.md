@@ -7,7 +7,6 @@ being done, or is blocked.
 ## Open work
 
 - [ ] W48 [pgms] Tag tuikit `main` (pgms calls its new editor methods, e.g. `SelectionText`, `CursorColumn`, `CopyLine` and `SetWordRune`) and gokit (with `slicex` and `textenc.Windows1252`), then bump `go.mod`. v0.1.0 needs both; v0.3.0 and v0.0.3 are too old.
-- [ ] P4.13.5 [pgmo] Writes for the remaining families (e.g. FDW — `~/go/pgmo/OPEN-THREADS.md`).
 - [ ] P16.2 [both] Managed PostgreSQL: AWS IAM, Cloud SQL, managed-service detection, non-superuser layouts, Entra persistence (profiles/history).
 - [ ] P16.3 [both] GSSAPI auth, `LISTEN/NOTIFY` viewer, deadlock reports from the log, `pgaudit`, writes for logical replication.
 
@@ -102,8 +101,11 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
   `cron.database_name`. Job menus are not gated; no Script as or Delete key.
 - A table's Constraints folder omits NOT NULL ones; a column has no primary-key
   glyph; INHERITS children stay in Tables.
-- Foreign servers and user mappings have no sheet, New item or filter (pgmo
-  writes no CREATE/ALTER); no foreign tables under a server.
+- Foreign servers and user mappings take no filter (pgmo's reads of a
+  wrapper's servers and a server's mappings take no `ObjectFilter`); no
+  foreign tables under a server. A foreign data wrapper has no sheet or New
+  item, a foreign table no New item, and Import Foreign Schema is not offered,
+  though pgmo writes them all.
 - A relation's folders take no filter and re-read the whole part list (pgmo's
   part reads take no `ObjectFilter`). No Extension Member filter row.
 - A dropped routine inserts its name without its signature.
@@ -284,8 +286,6 @@ Before v0.1.0:
 After v0.1.0:
 
 - [ ] W113 [pgms] Drive the rest of § Not driven live.
-- [ ] W118 [pgmo] P4.13.5: writes for the remaining families; then the foreign
-  server and user mapping sheets and New items (§ Object Explorer).
 - [ ] W119 [both] P16.3: `LISTEN/NOTIFY` viewer and deadlock reports first;
   GSSAPI, `pgaudit` and logical replication writes need a lab that has them.
 - [ ] W120 [both] P16.2: managed PostgreSQL (AWS IAM, Cloud SQL, service

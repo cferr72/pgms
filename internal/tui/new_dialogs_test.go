@@ -79,6 +79,7 @@ func TestNewObjectMenuItems(t *testing.T) {
 		NodeFunctions: "New Function...", NodeProcedures: "New Procedure...", NodeDataTypes: "New Type",
 		NodeDomains: "New Domain...", NodeIndexes: "New Index...", NodeTriggers: "New Trigger...",
 		NodePolicies: "New Policy...", NodeEventTriggers: "New Event Trigger...",
+		NodeForeignServers: "New Foreign Server...", NodeUserMappings: "New User Mapping...",
 		NodeTemplateDatabases: "", NodeSystemRoles: "", NodeSchema: "", NodeSequence: "", NodeSystemTables: "",
 		NodeSystemFunctions: "", NodeAggregates: "", NodeForeignTables: "", NodeColumns: "", NodeConstraints: "",
 		NodeRules: "", NodeStatistics: "", NodePartitions: "",

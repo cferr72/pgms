@@ -23,6 +23,8 @@ var pageGates = []string{"gated", "gatedBy", "ownerGated", "privilegesGated"}
 
 // ungatedPages are the functions whose load returns an apply ungated.
 var ungatedPages = map[string]string{
+	"pageUserMappingOptions": "the server shows the options only to a role that may alter them, and a page with them withheld writes nothing",
+
 	"pageSettings": "gated per parameter by the server's own answer (docs/db-rules.md)",
 }
 
