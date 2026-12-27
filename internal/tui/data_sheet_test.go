@@ -125,6 +125,26 @@ func TestImportNewTable(t *testing.T) {
 	}
 }
 
+// The \copy a script gives reads money as pgMS does, and says so only then.
+func TestImportScriptSetsMoney(t *testing.T) {
+	const setting = "-- SET lc_monetary = 'C';\n-- \\copy "
+	d := openImport(t, "t.csv", "a,b\n1,2\n", nil)
+	if got, err := jobScript(t, &d.dataSheet); err != nil || strings.Contains(got, "lc_monetary") {
+		t.Errorf("without money: %v\n%s", err, got)
+	}
+	text(t, d.forms[importColumnsPage], "Data type", "Money")
+	if got, err := jobScript(t, &d.dataSheet); err != nil || !strings.Contains(got, setting) {
+		t.Errorf("a new money column: %v\n%s", err, got)
+	}
+
+	// An existing column may hold it through a domain.
+	d = openImport(t, "t.csv", "a,b\n1,2\n", []*pgmo.Column{{Name: "a", Type: "app.amount"}, {Name: "b", Type: "integer"}})
+	d.prefetch.money = map[string]bool{"a": true}
+	if got, err := jobScript(t, &d.dataSheet); err != nil || !strings.Contains(got, setting) {
+		t.Errorf("a domain over money: %v\n%s", err, got)
+	}
+}
+
 func TestImportNewTableRefuses(t *testing.T) {
 	d := openImport(t, "t.csv", "a,b\n1,2\n", nil, pgmo.UsedName{Schema: "app", Name: "t"})
 	if _, err := jobScript(t, &d.dataSheet); err == nil || !strings.Contains(err.Error(), "already exists") {
