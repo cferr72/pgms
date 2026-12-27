@@ -138,6 +138,39 @@ func TestPreparedAndHiddenTransactions(t *testing.T) {
 	}
 }
 
+// A standby's copy of a primary's slot is always inactive and cannot be
+// dropped there; once promoted, it is a slot as any other.
+func TestSyncedSlots(t *testing.T) {
+	slot := func(name, restart, status string, synced bool) []any {
+		return []any{name, "logical", "pgoutput", uint32(5), "app", false, false, int32(0), int64(0), int64(700), restart, restart,
+			status, nil, false, nil, at, false, "", synced, synced, "2/0", at}
+	}
+	for _, standby := range []bool{true, false} {
+		f := pgmotest.New(t)
+		f.On("pg_replication_slots", pgmotest.Rows(slot("copy", "1/FFFFFF00", "reserved", true), slot("behind", "1/0", "extended", true),
+			slot("gone", "1/FFFFFF00", "lost", true), slot("own", "1/FFFFFF00", "reserved", false)))
+		r := checkWith(t, f, "replication-slots", time.Second, func(r *reader) { r.rep.Standby = standby })
+		want := []string{"behind", "gone", "own"}
+		if !standby {
+			want = []string{"behind", "copy", "gone", "own"}
+		}
+		var got []string
+		for _, f := range r.Findings {
+			got = append(got, f.Object.Name)
+		}
+		slices.Sort(got)
+		if r.Reason != "" || !slices.Equal(got, want) {
+			t.Errorf("standby %v: %v (%s), want %v", standby, got, r.Reason, want)
+		}
+		for _, f := range r.Findings {
+			own := !standby || f.Object.Name == "own"
+			if own != strings.Contains(f.Fix, "pg_drop_replication_slot") || own == strings.Contains(f.Explanation, "synchronized from the primary") {
+				t.Errorf("standby %v: %s: %s\n%s", standby, f.Object.Name, f.Explanation, f.Fix)
+			}
+		}
+	}
+}
+
 // Requested checkpoints are judged against the timed ones, and by enough of
 // both.
 func TestCheckpoints(t *testing.T) {

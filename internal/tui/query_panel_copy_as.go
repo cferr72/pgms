@@ -144,11 +144,15 @@ func insertStatements(c copiedCells, table string) string {
 // counted.
 func inList(c copiedCells) (text string, values, nulls int) {
 	// regclass and its kin compare as oid, which 'pg_class' is not.
-	cast := ""
+	// A real is compared with a bare 0.1 as double precision, which it does
+	// not equal; quoted, the number is read as a real.
+	cast, real := "", false
 	if col := c.cols[0]; col < len(c.set.ColumnOIDs) {
-		if typ := query.BuiltinTypeName(c.set.ColumnOIDs[col]); strings.HasPrefix(typ, "reg") {
+		typ := query.BuiltinTypeName(c.set.ColumnOIDs[col])
+		if strings.HasPrefix(typ, "reg") {
 			cast = "::" + typ
 		}
+		real = typ == "float4"
 	}
 	seen := map[string]bool{}
 	var list []string
@@ -157,7 +161,11 @@ func inList(c copiedCells) (text string, values, nulls int) {
 			nulls++
 			continue
 		}
-		if v := c.literal(row, c.cols[0]); !seen[v] {
+		v := c.literal(row, c.cols[0])
+		if real && !strings.HasPrefix(v, "'") {
+			v = "'" + v + "'"
+		}
+		if !seen[v] {
 			seen[v] = true
 			list = append(list, v+cast)
 		}

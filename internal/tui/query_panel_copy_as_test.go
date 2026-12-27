@@ -119,6 +119,13 @@ func TestInListAndMarkdown(t *testing.T) {
 	if text, _, _ := inList(reg); text != "IN ('pg_class'::regclass)" {
 		t.Error(text)
 	}
+	for oid, want := range map[uint32]string{700: "IN ('0.1', 'NaN', '-1.5e+30')", 701: "IN (0.1, 'NaN', -1.5e+30)"} {
+		float := copiedCells{set: query.ResultSet{Columns: []string{"f"}, ColumnOIDs: []uint32{oid},
+			Rows: [][]string{{"0.1"}, {"NaN"}, {"0.1"}, {"-1.5e+30"}}}, rows: []int{0, 1, 2, 3}, cols: []int{0}}
+		if text, values, _ := inList(float); text != want || values != 3 {
+			t.Errorf("type %d: %s, %d values, want %s", oid, text, values, want)
+		}
+	}
 	want := "| n | a\\|b |\n| ---: | --- |\n| 3 | x\\|y<br>z |\n| 1 | &lt;b&gt; |\n| 3 | NULL |\n| NULL |  |\n"
 	if got := markdownTable(c); got != want {
 		t.Errorf("%s\nwant\n%s", got, want)
