@@ -16,6 +16,8 @@ func TestStarAt(t *testing.T) {
 		{"SELECT DISTINCT ON (a, f(b)) *| FROM t", item},
 		{"SELECT a, f(b, c), d[1, 2], *| FROM t", item},
 		{"SELECT a IS DISTINCT FROM b, *| FROM t", item},
+		{"SELECT f(a) WITHIN GROUP (ORDER BY b), *| FROM t", item},
+		{"SELECT a AS order, *| FROM t", item},
 		{"SELECT *|, a FROM t", item},
 		{"SELECT *| UNION SELECT 1", item},
 		{"SELECT 1 FROM (SELECT *|) x", item},
