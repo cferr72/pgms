@@ -6,9 +6,11 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/radix29/pgmo"
+	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/tuikit/propsheet"
 )
 
@@ -19,9 +21,7 @@ import (
 // the others keep their edits. Script Changes runs the same closures under
 // pgmo.WithScript.
 //
-// Not ported: watchBlocking (the spinner naming the session a write waits on —
-// pgMS cannot yet tell its own backend from another pgMS's,
-// docs/open-threads.md § Properties, Server Settings and the gate), the planned runs, and
+// Not ported: the planned runs, and
 // gossms's permission advice (PostgreSQL's refusal already names the object and
 // the privilege; the gate is P8.6).
 
@@ -218,6 +218,7 @@ func (d *PropDialog) runPipeline(runCtx context.Context, noChanges func(), onSuc
 	}
 	d.app.runApplyPipeline(applyHost{
 		sheet:    d.PropertySheet,
+		sc:       d.sc,
 		run:      &d.run,
 		spinner:  "animating the properties spinner",
 		work:     "applying property changes",
@@ -234,11 +235,12 @@ func (d *PropDialog) runPipeline(runCtx context.Context, noChanges func(), onSuc
 }
 
 // applyHost is what runApplyPipeline needs of the dialog running it: the sheet
-// whose spinner and message it drives, the dialog's Cancel switch, the log
-// labels for the spinner and the goroutine, and the panic handler that releases
-// the applying latch.
+// whose spinner and message it drives, the connection watchBlocking asks, the
+// dialog's Cancel switch, the log labels for the spinner and the goroutine, and
+// the panic handler that releases the applying latch.
 type applyHost struct {
 	sheet    *propsheet.PropertySheet
+	sc       *db.ServerConn
 	run      *applyRun
 	spinner  string
 	work     string
@@ -252,7 +254,8 @@ type applyHost struct {
 // when onDone runs.
 func (a *App) runApplyPipeline(h applyHost, runCtx context.Context, fns []propApply,
 	onDone func(runCtx context.Context, progress applyProgress, err error, notes string)) {
-	h.sheet.StartApplying(pipelineLabel(runCtx))
+	label := pipelineLabel(runCtx)
+	h.sheet.StartApplying(label)
 	h.sheet.SetMessage("", false)
 	notes := &applyNotes{}
 	runCtx = h.run.start(context.WithValue(runCtx, applyNotesKey{}, notes))
@@ -260,6 +263,7 @@ func (a *App) runApplyPipeline(h applyHost, runCtx context.Context, fns []propAp
 
 	done := make(chan struct{})
 	a.animateUntil(h.spinner, propsheet.ApplyingSpinner.Period, done)
+	a.watchBlocking(h.sc, label, done, h.sheet.SetApplyingLabel)
 	a.safegoRepair(h.work, h.panicked, func() {
 		defer close(done)
 		defer stop()
@@ -269,6 +273,93 @@ func (a *App) runApplyPipeline(h applyHost, runCtx context.Context, fns []propAp
 			onDone(runCtx, progress, runErr, notes.text())
 		})
 	})
+}
+
+// How long a run goes before watchBlocking first asks the server whether it is
+// waiting on another session, how often it asks again, and how long one asking
+// may take.
+const (
+	blockedCheckAfter   = 2 * time.Second
+	blockedCheckEvery   = 2 * time.Second
+	blockedCheckTimeout = 3 * time.Second
+)
+
+// watchBlocking says beside the spinner when the run behind done has stopped to
+// wait on another session, and on which. Without it a run held by a lock
+// elsewhere — an open transaction in another session — spins with no sign of
+// why, and only Cancel ends it. From blockedCheckAfter on it reads which of
+// sc's own backends wait (pgmo's BackendPIDs: the pools' and the sessions a
+// load opens) every blockedCheckEvery until done closes, and setLabel gets the
+// blocker, or base once the wait is over.
+//
+// setLabel runs on the UI goroutine and is skipped once done has closed: the
+// run's own completion, posted before done closes, has cleared the spinner, and
+// a report arriving after it would retitle the next run's.
+func (a *App) watchBlocking(sc *db.ServerConn, base string, done <-chan struct{}, setLabel func(string)) {
+	if sc == nil || sc.Server == nil {
+		return
+	}
+	srv := sc.Server
+	started := time.Now()
+	a.safego("watching a run for blocking", func() {
+		shown := base
+		timer := time.NewTimer(blockedCheckAfter)
+		defer timer.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-timer.C:
+			}
+			ctx, cancel := context.WithTimeout(srv.Context(), blockedCheckTimeout)
+			blocked, err := srv.BlockedBackends(ctx, srv.BackendPIDs())
+			cancel()
+			if err == nil {
+				if label := blockedLabel(base, blocked, time.Since(started)); label != shown {
+					shown = label
+					a.postAndWake(func() {
+						select {
+						case <-done:
+						default:
+							setLabel(label)
+						}
+					})
+				}
+			}
+			timer.Reset(blockedCheckEvery)
+		}
+	})
+}
+
+// blockedLabel is the spinner label for a run that has been going for running:
+// the blocker of the longest wait that can be the run's, or base when none is.
+// blocked is every waiting backend of the connection, longest wait first, so it
+// can include another run's. A wait longer than the run began before it and is
+// not the run's (a second of slack covers the clocks). A blocker with no
+// process is a prepared transaction.
+func blockedLabel(base string, blocked []pgmo.BlockedBackend, running time.Duration) string {
+	for _, b := range blocked {
+		if b.WaitTime > running+time.Second {
+			continue
+		}
+		label := fmt.Sprintf("Blocked %ds by ", int(b.WaitTime.Seconds()))
+		if b.BlockerPID == 0 {
+			return label + "a prepared transaction"
+		}
+		label += fmt.Sprintf("session %d", b.BlockerPID)
+		who := b.BlockerRole
+		if b.BlockerClient != "" {
+			who += "@" + b.BlockerClient
+		}
+		if b.BlockerApplication != "" {
+			who = strings.TrimPrefix(who+", "+b.BlockerApplication, ", ")
+		}
+		if who != "" {
+			label += " (" + who + ")"
+		}
+		return label
+	}
+	return base
 }
 
 // applyFailed reports a pipeline that stopped at runErr and reloads every page

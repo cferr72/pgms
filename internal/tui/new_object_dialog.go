@@ -328,6 +328,7 @@ func (d *newObjectDialog[P]) runPipeline(runCtx context.Context, onSuccess func(
 	}
 	d.app.runApplyPipeline(applyHost{
 		sheet:    d.PropertySheet,
+		sc:       d.sc,
 		run:      &d.run,
 		spinner:  "animating the create dialog spinner",
 		work:     "creating the object",

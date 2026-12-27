@@ -62,6 +62,15 @@ func TestLockRows(t *testing.T) {
 	if got := cell(t, r, 1, colWaitAge); got != "00:00:42" || cell(t, r, 1, colGranted) != "f" {
 		t.Errorf("waiter: wait_age %q granted %q", got, cell(t, r, 1, colGranted))
 	}
+	if cell(t, r, 0, colBlocks) != "101" || cell(t, r, 0, colBlockedBy) != "NULL" {
+		t.Errorf("holder: blocks %q, blocked_by %q", cell(t, r, 0, colBlocks), cell(t, r, 0, colBlockedBy))
+	}
+	if cell(t, r, 1, colBlocks) != "NULL" || cell(t, r, 1, colBlockedBy) != "100" {
+		t.Errorf("waiter: blocks %q, blocked_by %q", cell(t, r, 1, colBlocks), cell(t, r, 1, colBlockedBy))
+	}
+	if cell(t, r, 2, colBlocks) != "NULL" || cell(t, r, 2, colBlockedBy) != "NULL" {
+		t.Errorf("the waiter's held lock pairs: %v", r.set.Rows[2])
+	}
 	if cell(t, r, 0, colObjID) != "NULL" || cell(t, r, 2, colObjID) != "7" || cell(t, r, 2, colClassID) != "0" {
 		t.Errorf("object columns: %v / %v", r.set.Rows[0], r.set.Rows[2])
 	}
@@ -77,6 +86,34 @@ func TestLockRows(t *testing.T) {
 	}
 	if need := lockNeed(amLocks()); !slices.Equal(need["app"], []pgmo.OID{16400}) || len(need) != 1 {
 		t.Errorf("need %v", need)
+	}
+}
+
+// A held lock lists each process waiting for it, a prepared transaction's
+// too; not a worker of its own parallel query.
+func TestLockBlocks(t *testing.T) {
+	lock := func(pid int, vxid, mode string, granted bool) *pgmo.Lock {
+		return &pgmo.Lock{PID: pid, LockType: "relation", Mode: mode, Granted: granted, RelationOID: 16400,
+			Page: -1, Tuple: -1, VirtualTransaction: vxid}
+	}
+	w1, w2 := lock(11, "2/1", "AccessExclusiveLock", false), lock(12, "3/1", "RowExclusiveLock", false)
+	waiters := []*pgmo.Lock{w1, w2}
+	by := sessionsByPID([]*pgmo.Session{{PID: 10, LeaderPID: 10}, {PID: 11, LeaderPID: 10}, {PID: 12}})
+	for _, tc := range []struct {
+		name string
+		held *pgmo.Lock
+		by   map[int]*pgmo.Session
+		want []int
+	}{
+		{"both", lock(20, "9/1", "ShareLock", true), by, []int{11, 12}},
+		{"the conflicting alone", lock(20, "9/1", "RowExclusiveLock", true), by, []int{11}},
+		{"a prepared transaction", lock(0, "-1/812", "ShareLock", true), by, []int{11, 12}},
+		{"its own parallel worker", lock(10, "1/1", "ShareLock", true), by, []int{12}},
+		{"no processes read", lock(10, "1/1", "ShareLock", true), nil, []int{11, 12}},
+	} {
+		if got := lockBlocks(tc.held, waiters, tc.by); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: blocks %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

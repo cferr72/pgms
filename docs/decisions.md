@@ -1240,6 +1240,11 @@ as a grid), so these are pgMS's own, built as Processes' `amProcTab` is.
   them for the type; `wait_age` from `waitstart`, on the server's clock. A
   prepared transaction's lock has a NULL pid and no process. Waiting Only
   (W, off) narrows to the awaited locks; the monitor's own are left out.
+- **Waiter and holder name each other**: an awaited lock's `blocked_by` is its
+  process's (`pg_blocking_pids`: holders and the queue ahead), a held lock's
+  `blocks` the processes awaiting that object in a conflicting mode (pgmo's
+  `Lock.Blocks`, from the one `pg_locks` read). A waiter queued ahead holds
+  nothing, so only `blocked_by` names it.
 - **Progress is one grid for six views**, in PID order — a CLUSTER or VACUUM
   FULL rebuilding indexes shows in two, so twice. The phase and its counts
   read as the maintenance dialog's sentence (`maintenance.…Step`, one wording;

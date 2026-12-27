@@ -124,8 +124,8 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 
 ## Properties, Server Settings and the gate
 
-- No "blocked by session N" on the spinner: pgMS cannot tell its own backends
-  apart (needs a pgmo read of the pool's PIDs).
+- "Blocked by session N" on the spinner cannot tell this run's wait from that
+  of another statement of the same connection begun after it.
 - No Properties on a Details row or a key; no server Properties sheet.
 - No sheet for foreign tables, triggers, rules, policies, statistics,
   aggregates, types or domains.
@@ -221,8 +221,7 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 - Sample names are cut at half the panel; no tooltip.
 - Locks/Progress: no sort or filter. A statement opened from the grid is cut
   at the server's `track_activity_query_size`, unmarked.
-- Locks do not pair waiter with holder; an object lock's `classid` is a number.
-  Naming relations opens an idle pool per database.
+- Locks: an object lock's `classid` is a number. Naming relations opens an idle pool per database.
 - Top Queries windows reach back only while the panel is open; Show Plan uses
   pgMS's login and `search_path`; pgMS's own reads are counted; no footer or
   toolbar keyboard path; reopening does not re-point the panel.
@@ -284,9 +283,6 @@ Before v0.1.0:
 After v0.1.0:
 
 - [ ] W113 [pgms] Drive the rest of § Not driven live.
-- [ ] W115 [both] Pair lock waiter with holder; "blocked by session N" on the
-  spinner, with a pgmo read of the pool's PIDs (§ Properties, § Activity
-  Monitor).
 - [ ] W116 [pgms] Completion: stop flattening the script on every keystroke
   (§ Editor and completion).
 - [ ] W117 [pgms] Import: delimiter, encoding and headerless files; Export Data:
