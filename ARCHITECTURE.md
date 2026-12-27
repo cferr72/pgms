@@ -455,7 +455,7 @@ Direct requires:
 | [github.com/radix29/gokit](https://github.com/radix29/gokit) | Shared stdlib-only helpers extracted from goSSMS (D11): fileutil (OpenLog included), secret (pgms.key and password sealing), textenc, textutil, slicex, export, JSON/XML formatting |
 | [github.com/radix29/gotuipic](https://github.com/radix29/gotuipic) | Picture viewer for `bytea` cells and image files |
 | [github.com/jackc/pgx/v5](https://github.com/jackc/pgx) | The driver pgmo connects through; `internal/query` uses `pgconn` for notices, command tags and cancel |
-| [github.com/clipperhouse/displaywidth](https://github.com/clipperhouse/displaywidth) | Terminal column width outside tcell (the CLI) |
+| [github.com/clipperhouse/displaywidth](https://github.com/clipperhouse/displaywidth) | Terminal column width outside tcell (the CLI, and the error caret in `internal/query`) |
 | [github.com/Azure/azure-sdk-for-go/sdk/azidentity](https://github.com/Azure/azure-sdk-for-go) (with `azcore`) | Microsoft Entra Browser and Device Code sign-in |
 | [github.com/jackc/pgservicefile](https://github.com/jackc/pgservicefile) | libpq service file lookups |
 | [golang.org/x/image](https://pkg.go.dev/golang.org/x/image) | Picture formats beyond the standard library's |

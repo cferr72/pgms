@@ -1,7 +1,7 @@
 # Bug fix plan (2026-12-27)
 
-Three bugs from a review of pgms, pgmo, tuikit and gokit. B1 and B2 are fixed;
-B3 is open. Delete this file once all three are fixed.
+Three bugs from a review of pgms, pgmo, tuikit and gokit. All three are
+fixed, so this file can be deleted.
 
 | # | Repo | Bug | Effect | Evidence |
 |---|---|---|---|---|
@@ -111,6 +111,8 @@ precision` take it, and the comment documents it for text columns.
 ±Infinity; a live `CopyFrom` of 1000000.0 into a `money` column on pg15 and pg19.
 
 ## B3: the error caret is misplaced after wide characters
+
+**Fixed 2026-12-27**, as planned.
 
 **Where:** `internal/query/messages.go:63` (`writeCaret`).
 

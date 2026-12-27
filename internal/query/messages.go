@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/clipperhouse/displaywidth"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/radix29/pgms/internal/sqltext"
 )
@@ -59,14 +60,17 @@ func errorMessage(pe *pgconn.PgError, st sqltext.Statement, origin Origin) Messa
 }
 
 // writeCaret writes psql's LINE n: pair: line text, then a caret under its
-// character col.
+// character col. col counts runes; the indent is the display width of the text
+// before it, since a CJK character or an emoji takes two columns and a combining
+// mark none.
 func writeCaret(b *strings.Builder, n int, text string, col int) {
 	label := "LINE " + strconv.Itoa(n) + ": "
 	b.WriteString("\n")
 	b.WriteString(label)
 	b.WriteString(text)
 	b.WriteString("\n")
-	b.WriteString(strings.Repeat(" ", len(label)+col))
+	before := string([]rune(text)[:col])
+	b.WriteString(strings.Repeat(" ", len(label)+displaywidth.String(before)))
 	b.WriteString("^")
 }
 
