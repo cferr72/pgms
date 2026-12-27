@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -24,6 +25,8 @@ import (
 // P8.5c reuses the page for a routine's SET clauses (ALTER FUNCTION … SET)
 // and for a relation's storage parameters (ALTER TABLE … SET (…)): no storage
 // parameter is list-quoted, so Values hands each value back whole.
+// foreign_options.go reuses it for a foreign server's and a user mapping's
+// OPTIONS, whose secrets are typed masked and never shown.
 
 // paramEdit is one parameter default as loaded and as the page now says.
 type paramEdit struct {
@@ -74,7 +77,23 @@ type paramsSpec struct {
 	// setValue, when set, takes each set in place of set: the value as
 	// typed, unsplit (a New dialog's, collected into its CREATE).
 	setValue func(name, value string)
+
+	// noun names one item, "" for "parameter"; minRows is how many the grid
+	// has room for at least, 0 for 3.
+	noun    string
+	minRows int
+	// sameName compares names, nil for sameParamName.
+	sameName func(a, b string) bool
+	// secret reports a name whose value is masked in the grid and typed in a
+	// masked field, where empty keeps the stored one; nil for none.
+	secret func(name string) bool
+	// write, when set, takes the page's edits whole in place of set and
+	// reset: a statement that names each option once.
+	write func(ctx context.Context, resets, sets []*paramEdit) error
 }
+
+// secretMask stands for a secret's value wherever one would be shown.
+const secretMask = "********"
 
 // sameParamName compares parameter names as the server does
 // (guc_name_compare): case-insensitively, a custom name's case included.
@@ -99,23 +118,31 @@ func paramEdits(spec paramsSpec) []*paramEdit {
 // (PendingEdits.Taken), so no two writes name one setting.
 func parametersForm(spec paramsSpec) (*propsheet.Form, propApply) {
 	loaded := paramEdits(spec)
+	noun := cmp.Or(spec.noun, "parameter")
+	title := strings.ToUpper(noun[:1]) + noun[1:]
+	sameName := spec.sameName
+	if sameName == nil {
+		sameName = sameParamName
+	}
+	isSecret := func(e *paramEdit) bool { return spec.secret != nil && spec.secret(e.name) }
 	edits := propsheet.NewPendingEdits(loaded,
 		func(a, b string) bool {
 			sa, na, _ := strings.Cut(a, "\x00")
 			sb, nb, _ := strings.Cut(b, "\x00")
-			return sa == sb && sameParamName(na, nb)
+			return sa == sb && sameName(na, nb)
 		},
 		func(e *paramEdit) string { return paramKey(e.scope, e.name) },
 		(*paramEdit).changed,
 		func(e *paramEdit) { e.cur = e.orig })
 
 	scoped := spec.scopes != nil
-	headers := []string{"Parameter", "Value"}
+	headers := []string{title, "Value"}
 	if scoped {
 		headers = []string{"Database", "Parameter", "Value"}
 	}
-	selected := propsheet.Static("Parameter", "")
+	selected := propsheet.Static(title, "")
 	value := propsheet.Text("Value", "", 40)
+	secretValue := propsheet.Password("New secret value", 40)
 	var addScope *propsheet.SelectRow
 	if scoped {
 		addScope = propsheet.Select("Add for", append([]string{paramAllDatabases}, spec.scopes...), 0)
@@ -124,51 +151,80 @@ func parametersForm(spec paramsSpec) (*propsheet.Form, propApply) {
 	}
 
 	list := propsheet.NewListEditor(propsheet.ListEditorSpec[*paramEdit]{
-		Noun:       "parameter",
-		NameLabel:  "New parameter",
+		Noun:       noun,
+		NameLabel:  "New " + noun,
 		NameWidth:  32,
 		Headers:    headers,
-		GridHeight: min(max(len(loaded), 3)+2, 10),
+		GridHeight: min(max(len(loaded), cmp.Or(spec.minRows, 3))+2, 10),
 		Items:      edits.Visible,
 		Cells: func(e *paramEdit) []string {
 			name := e.name
 			if e.IsNew {
 				name += " (new)"
 			}
-			if scoped {
-				return []string{paramScopeLabel(e.scope), name, e.cur}
+			shown := e.cur
+			if shown != "" && isSecret(e) {
+				shown = secretMask
 			}
-			return []string{name, e.cur}
+			if scoped {
+				return []string{paramScopeLabel(e.scope), name, shown}
+			}
+			return []string{name, shown}
 		},
 		Show: func(e *paramEdit) {
 			if e == nil {
 				selected.SetValue("")
 				value.SetValue("")
 				value.SetReadOnly(true)
+				secretValue.SetValue("")
+				secretValue.SetEnabled(false)
 				return
+			}
+			secret := isSecret(e)
+			secretValue.SetEnabled(secret)
+			secretValue.SetValue("")
+			if secret && e.changed() {
+				secretValue.SetValue(e.cur)
 			}
 			label := e.name
 			if scoped {
 				label += " — " + paramScopeLabel(e.scope)
 			}
 			selected.SetValue(label)
-			value.SetValue(e.cur)
-			value.SetReadOnly(false)
+			if secret {
+				value.SetValue(secretMask)
+			} else {
+				value.SetValue(e.cur)
+			}
+			value.SetReadOnly(secret)
 		},
-		Commit: func(e *paramEdit) { e.cur = value.Value() },
+		Commit: func(e *paramEdit) {
+			if isSecret(e) {
+				e.cur = cmp.Or(secretValue.Value(), e.orig)
+				return
+			}
+			e.cur = value.Value()
+		},
 		Add: func(name string) (string, bool) {
 			name = strings.TrimSpace(name)
 			if name == "" {
-				return "Type the parameter's name.", false
+				return "Type the " + noun + "'s name.", false
 			}
 			scope := ""
 			if addScope != nil && addScope.Selected() > 0 {
 				scope = addScope.Value()
 			}
 			if edits.Taken(paramKey(scope, name)) {
-				return name + " is already listed for " + paramScopeLabel(scope) + " (Ctrl+Z restores one being removed): change its value instead.", false
+				where := ""
+				if scoped || spec.noun == "" {
+					where = " for " + paramScopeLabel(scope)
+				}
+				return name + " is already listed" + where + " (Ctrl+Z restores one being removed): change its value instead.", false
 			}
 			edits.Add(&paramEdit{scope: scope, name: name})
+			if spec.secret != nil && spec.secret(name) {
+				return "Type " + name + "'s value in New secret value above.", true
+			}
 			return "Type " + name + "'s value in Value above.", true
 		},
 		Remove: func(e *paramEdit) (string, bool) {
@@ -179,7 +235,7 @@ func parametersForm(spec paramsSpec) (*propsheet.Form, propApply) {
 		Revert: edits.Revert,
 	})
 	// The grid shows the value as it is typed, not once the selection moves.
-	onDetailEdit([]propsheet.Row{value}, func() {
+	onDetailEdit([]propsheet.Row{value, secretValue}, func() {
 		if list.Current() == nil {
 			return // a Revert puts the row back after its item is gone
 		}
@@ -194,10 +250,13 @@ func parametersForm(spec paramsSpec) (*propsheet.Form, propApply) {
 	rows := append(slices.Clone(spec.lead),
 		propsheet.Section(heading),
 		list.GridRow(),
-		propsheet.Section("Selected parameter"),
+		propsheet.Section("Selected "+noun),
 		selected,
 		value,
 	)
+	if spec.secret != nil {
+		rows = append(rows, secretValue)
+	}
 	addRemove := list.AddRemoveRows()
 	if addScope != nil {
 		// The scope picker beside the name it adds: after the section heading.
@@ -208,6 +267,9 @@ func parametersForm(spec paramsSpec) (*propsheet.Form, propApply) {
 
 	apply := func(ctx context.Context) error {
 		resets, sets := paramWrites(edits.All())
+		if spec.write != nil {
+			return spec.write(ctx, resets, sets)
+		}
 		for _, e := range resets {
 			if err := spec.reset(ctx, e.scope, e.name); err != nil {
 				return err

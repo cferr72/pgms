@@ -86,6 +86,7 @@ func (d *ConnectDialog) HandleMouse(ev *tcell.EventMouse) bool {
 		d.tabs.HandleMouseWithFresh(ev, false)
 		d.history.HandleMouse(ev)
 		d.fExtraProps.HandleMouse(ev)
+		d.ddTheme.HandleMouse(ev)
 		d.afterInput(d.focusedWidget())
 		return true
 	}
@@ -97,6 +98,13 @@ func (d *ConnectDialog) HandleMouse(ev *tcell.EventMouse) bool {
 	defer d.afterInput(before)
 	if d.gesture.Route(ev, d.routeMouse) {
 		return true
+	}
+	if d.ddTheme.OverlayActive() {
+		d.gesture.Arm(ev, d.ddTheme)
+		// The list ignores right-clicks; what is underneath must too.
+		if d.ddTheme.HandleMouse(ev) || ev.Buttons() == tcell.Button2 {
+			return true
+		}
 	}
 	// The Connection String editor has its own menu; other fields use the
 	// app's clipboard route.

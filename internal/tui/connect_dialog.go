@@ -44,7 +44,7 @@ const (
 	connectOnePaneWidth = connectRightWidth + 4
 	// border + history pane + rule + gap + right pane + border.
 	connectTwoPaneWidth = connectHistoryPane + connectRightWidth + 5
-	connectDialogHeight = 24
+	connectDialogHeight = 27
 	connectDialogTitle  = "Connect to Server"
 	// connectStringRows is the Connection String row's height: its label and
 	// the editor's lines under it.
@@ -110,7 +110,8 @@ const (
 
 // ConnectDialog is the "Connect to Server" modal dialog: a History list on
 // the left, and on the right a tabbed pane (the fields, or the connection
-// string) over a Custom Properties section both tabs share.
+// string) over the Custom Properties and Appearance (Theme) sections every tab
+// shares.
 type ConnectDialog struct {
 	dialogs.ModalDialog
 	app *App
@@ -148,6 +149,11 @@ type ConnectDialog struct {
 	// fExtraProps is Custom Properties: runtime parameters as key=value
 	// entries (db.ParseExtraProperties).
 	fExtraProps *editor.Editor
+
+	// ddTheme is the app's color theme, not part of the connection: a pick
+	// applies and saves it at once, whatever becomes of the dialog.
+	ddTheme     *widgets.DropDown
+	themeChoice *widgets.DropDownBinding[config.ColorTheme]
 
 	// fConnStr is the Connection String tab: the fields as one keyword/value
 	// string (db.BuildConnectionString, password masked), editable. connStrBuilt
@@ -197,6 +203,7 @@ type ConnectDialog struct {
 	paneRuleX        int
 	historyHeaderY   int
 	extraPropsLabelY int
+	themeLabelY      int
 	layoutRect       core.Rect
 
 	// focusIdx == len(focusable) is the button row, the stop after the last
@@ -264,6 +271,9 @@ func NewConnectDialog(app *App) *ConnectDialog {
 	d.fExtraProps.SetGutterVisible(false)
 	d.fExtraProps.SetWrapMode(true)
 
+	d.ddTheme = widgets.NewDropDown(label("Theme"), nil, connectValueWidth)
+	d.themeChoice = widgets.BindDropDown(d.ddTheme, config.AllColorThemes(), config.ColorThemeName)
+
 	d.fConnStr = editor.NewEditor(nil)
 	d.fConnStr.SetGutterVisible(false)
 	d.fConnStr.SetWrapMode(true)
@@ -292,6 +302,17 @@ func NewConnectDialog(app *App) *ConnectDialog {
 	d.sslChoice.OnChange = func(pgmo.SSLMode) { d.refreshConnStr() }
 	d.serviceChoice.OnChange = func(string) { d.refreshConnStr() }
 	d.cbRemember.OnChange = func(bool) { d.refreshConnStr() }
+	// As Options applies it, rebuild included (the tree's style follows it).
+	d.themeChoice.OnChange = func(t config.ColorTheme) {
+		app.cfg.Theme = t
+		applyColorTheme(app.screen, t)
+		app.explorer.rebuild()
+		app.saveConfig(func(err error) {
+			if err != nil {
+				app.logStatus("save config: %v", err)
+			}
+		})
+	}
 
 	d.history = controls.NewListBox()
 	d.history.OnSelect = func(i int) { d.applyHistory(i) }
@@ -411,6 +432,7 @@ func (d *ConnectDialog) rebuildFocusable() {
 	if !d.usingEntra() {
 		list = append(list, d.fExtraProps)
 	}
+	list = append(list, d.ddTheme)
 	d.focusable = list
 	if onButtons {
 		// A resize switching the pane mode is no reason to leave the buttons.
@@ -724,6 +746,7 @@ func (d *ConnectDialog) Show() {
 	// succeeded or was cancelled closed the dialog with it still there, so
 	// Enter would close instead of connecting.
 	d.ButtonGroup().SetFocusedID(connectBtnConnect)
+	d.themeChoice.Select(d.app.cfg.Theme)
 	if !d.usingEntra() {
 		d.setService(d.service())
 	}
@@ -827,6 +850,7 @@ func (d *ConnectDialog) Hide() {
 	d.cancelInput()
 	d.tabs.Focus(false)
 	d.fExtraProps.Focus(false)
+	d.ddTheme.Focus(false)
 	d.stopConnecting()
 	d.target, d.targetThen = nil, nil
 	d.rebuildRows()
@@ -839,7 +863,7 @@ func (d *ConnectDialog) Hide() {
 // (showConnStrMenu); nothing is taken under an open list or mid-connect,
 // when only Cancel answers.
 func (d *ConnectDialog) FocusClipboardTargetAt(x, y int) bool {
-	if d.connecting || d.tabs.OverlayActive() {
+	if d.connecting || d.tabs.OverlayActive() || d.ddTheme.OverlayActive() {
 		return false
 	}
 	if form, ok := d.tabs.ActiveContent().(*propsheet.Form); ok && form != d.connStrPage && form.FocusCopyableAt(x, y) {

@@ -32,6 +32,11 @@ func TestDataImportRefusedBeforeConnecting(t *testing.T) {
 		{append(load[:len(load):len(load)], "--truncate-first", "--allow", "ddl"), 7, "--confirm app.t"},
 		{append(load[:len(load):len(load)], "--truncate-first", "--confirm", "app.t", "--allow", "ddl"), 7, "write"},
 		{[]string{"data", "import", "app.t", "-p", "dev", "--in-file", file("e.csv", ""), "--allow", "write"}, 2, "empty"},
+		{append(load[:len(load):len(load)], "--columns", "id", "--allow", "write"), 2, "--no-header"},
+		{append(load[:len(load):len(load)], "--delimiter", ";;", "--allow", "write"), 2, "not a delimiter"},
+		{append(load[:len(load):len(load)], "--encoding", "latin", "--allow", "write"), 2, "windows-1252"},
+		{[]string{"data", "import", "app.t", "-p", "dev", "--in-file", file("t.jsonl", ""), "--no-header", "--allow", "write"}, 2, "describes a .csv"},
+		{[]string{"data", "import", "app.t", "-p", "dev", "--in-file", file("l.csv", "\xe9\n"), "--allow", "write"}, 2, "--encoding"},
 	} {
 		h := newQueryHarness(t)
 		r, _ := runData(t, h, c.argv...)

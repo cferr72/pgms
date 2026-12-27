@@ -19,7 +19,7 @@ list/search/describe/definition/dependencies/indexes/stats`, `query
 classify/run/parse`,
 `plan estimated/actual`, `script object/db`, `data
 top/sample/profile/count/export`, `monitor
-sessions/blocking/waits/top-queries/kill` and `security roles
+sessions/blocking/waits/top-queries/deadlocks/kill` and `security roles
 list/role-members/permissions/grant/revoke/role add-member/role remove-member`, `maint
 backup/backup-globals/backup-history/restore/checkdb/vacuum/repack/update-stats/index-rebuild/index-fragmentation/health` and `job
 list/show/history/create/set/stop/delete`; the formats `text`, `json`,
@@ -29,7 +29,7 @@ list/show/history/create/set/stop/delete`; the formats `text`, `json`,
 does. gossms's
 `--continue-on-error`, `--statistics`,
 `plan cached`, `server memory`, `server volumes`, `db files`, `db
-log-usage`, `monitor querystore`, `monitor deadlocks`, `job start` and `security
+log-usage`, `monitor querystore`, `job start` and `security
 logins list/users list` are not ported.
 
 Code: `cmd/pgms/main.go` (mode switch), `internal/cli` (`Main`, help),
@@ -694,6 +694,7 @@ second Ctrl+C kills the process.
 | `data import <table>` | write | Load a file with COPY; `--truncate-first` is ddl (§ Data) |
 | `monitor sessions` / `monitor blocking` | read | § Monitoring |
 | `monitor waits` / `monitor top-queries` | read | Record, then the sets (§ Monitoring) |
+| `monitor deadlocks` | read | Record: the files and window read; sets `deadlocks`, `processes` (§ Monitoring) |
 | `monitor kill <pid> --confirm <pid>` | admin | Record: `action`, `dryRun`, `sql` (dry run), `signalled`, `ended` (after a real terminate); set `session` (§ Monitoring) |
 | `security roles list` / `security role-members <role>` | read | § Security |
 | `security permissions <role>` | read | Record: `role`, `type`, `superuser`, `scope`, `mode`, `memberOf`; set `permissions` (§ Security) |
@@ -1500,7 +1501,9 @@ a sequence, function or other kind is exit 2 naming its kind, anything else
   the writer's NULL convention (an empty field NULL, `""` the empty string),
   or pgms's `.jsonl`. A UTF-8 byte order mark is dropped. `.json` is
   refused: export to `.jsonl`. `--in-format` names the format for
-  `--in-file -` (stdin, not with `--password-stdin`) or another extension. A
+  `--in-file -` (stdin, not with `--password-stdin`) or another extension.
+  `--delimiter`, `--encoding` and `--no-header` read a `.csv`/`.tsv` from
+  elsewhere (below). A
   second result set, a wrong field count or a malformed field is exit 2
   naming the line, and so is a `.jsonl` with rows or text missing: its
   `_summary` says a limit cut the rows or the command failed, or a cell ends
@@ -1513,6 +1516,15 @@ a sequence, function or other kind is exit 2 naming its kind, anything else
     `GENERATED ALWAYS` too, and a warning says its sequence did not move.
     Set `columns`: `file_column`, `column`, `type`, `action` (`load`,
     `skipped (generated)`, `default`).
+  - **Files from elsewhere** (`.csv`/`.tsv`; exit 2 with a `.jsonl`).
+    `--delimiter` is one ASCII character, or `tab`. `--encoding` names one of
+    those an unknown name's hint lists; without it a UTF-16 byte order mark is
+    honoured and anything else is UTF-8. Text that is not in the encoding is
+    exit 2 naming the line, on `--dry-run` too. `--no-header` reads the first
+    row as data: the file's fields load into the table's columns in order,
+    generated ones left out, or into those `--columns` names (only with
+    `--no-header`; matched as `data top`'s); another number of fields is exit
+    2. `file_column` is then `column1`, `column2`, …
   - **Values** go as text and the server parses each as its column's type.
     A refused one (SQLSTATE class 22) is exit 2, `line n, column c: …`, `n`
     the file's line. A constraint violation is `SQL_ERROR`, its hint naming
@@ -1619,8 +1631,23 @@ and Top Queries' reads. Every `monitor` command is `read` but `kill`, `admin`.
   reset (`deallocations`) are warned: those statements' history is gone.
 - **Not ported.** `monitor querystore`: PostgreSQL has no Query Store
   (pg_stat_statements is the one history; it has no time windows or
-  plans). `monitor deadlocks`: PostgreSQL records a deadlock only in the
-  server log (`server log --search deadlock`).
+  plans).
+- **`deadlocks`.** PostgreSQL records a deadlock only as the log entry of the
+  statement it ended, so this reads the server log (§ Server log: its files,
+  formats, access and exits): every file of the format last written since the
+  window began, each one's last 16 MB (warned). `--since` and `--until` are
+  read as `server log`'s `--since`; the default is the last 24 hours. `--top`
+  (default 20) keeps the newest; `deadlocksInWindow` counts them all. An entry
+  is a deadlock's by SQLSTATE 40P01, in the stderr format without one by its
+  message. Set `deadlocks`: `n`, `time` (in log_timezone), `victim`, its `user`,
+  `database` and `application`, `processes` (how many), `relations`, `context`.
+  Set `processes`, in the cycle's order: `n`, `pid`, `victim`, `lock_mode`,
+  `resource`, `blocked_by`, `query`. A wait for a row is one for the other's
+  transaction, so `relations` is NULL and `context` names the victim's row.
+  OIDs are named from today's catalogs, the OID kept beside. A detail not in
+  English or missing leaves the row without processes, warned. A deadlock whose
+  error a function caught is not logged. gossms's `--deadlock-format` and
+  `--deadlock-file` have no counterpart: there is no graph to hand over.
 - **`kill <pid>`.** A writing command (§ Writing commands), `admin`, with
   `--confirm <pid>` exactly as given. `pg_terminate_backend`, or with
   `--cancel` `pg_cancel_backend`: the statement fails, the session stays.

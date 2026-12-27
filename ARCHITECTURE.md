@@ -22,7 +22,8 @@ never worked around silently.
 
 **Invariant: `internal/cli` must not reach `internal/tui`, tcell, or any
 tuikit package** — goSSMS's `TestNoTUIImports` holds it
-(`internal/cli/imports_test.go`).
+(`internal/cli/imports_test.go`). The other way, `internal/tui` may use the
+UI-free `internal/cli/output`: Export Data's `.jsonl` is that package's.
 
 ## Which document owns what
 
@@ -158,7 +159,7 @@ pgms/
 │   ├── config/              # saved connections (JSON in the user config dir /pgms/), profiles, AES-256-GCM password store (pgms.key), libpq service/pgpass lookups (D7), the local backup history (backup_history.json, P13.6)
 │   ├── db/                  # pgmo connection wrapper: config.Connection → pgmo.ConnectionOptions, per-role application_name, Custom Properties, the Connect preview, PasswordSource (D7); capability probe cached per connection over a keyed single-flight (flight.go)
 │   ├── activity/            # Activity Monitor collection over pgmo's pg_stat_* readings: differencing, wait-event categories, 30-minute store, collectors
-│   ├── dataload/            # rows into a table through COPY: the .csv/.tsv/.jsonl readers, the column plan and the file line behind a failure (cli data import, TUI Import Data), column types guessed from a file (sample.go), a table copied to another database or server (copytable.go). No TUI/CLI deps
+│   ├── dataload/            # rows into a table through COPY: the .csv/.tsv/.jsonl readers, a .csv's delimiter, encoding and header (options.go), an export's SELECT (select.go), the column plan and the file line behind a failure (cli data import, TUI Import Data), column types guessed from a file (sample.go), a table copied to another database or server (copytable.go). No TUI/CLI deps
 │   ├── query/               # script executor: a Session per query tab (pgmo OpenSession), statements sent one by one (extended protocol), result sets, notices, command tags, psql-worded errors, transaction state, cancel; Max fetch rows (stop reading, cancel the statement; inside a transaction block a row-limited portal, portal.go), a RowSink for Results To File, column kinds per type OID (cells stay the server's text); plans on the session itself (plan.go: ExplainEstimated, WithActualPlan — EXPLAIN ANALYZE in a rolled-back block or savepoint — merged into one EXPLAIN JSON document with each statement's Query Text); parse.go: Parse, the syntax check through the protocol's Parse message
 │   ├── topology/            # Replication Topology without a screen: collects each monitored server's replication observations and correlates them into nodes and links (model.go, collector.go)
 │   ├── explain/             # parses EXPLAIN (FORMAT JSON) into an operator tree; derived figures and warnings; the plan as FORMAT TEXT; plan comparison. No TUI/DB deps
@@ -168,8 +169,8 @@ pgms/
 │   ├── indexadvice/         # the B-tree indexes worth testing for a statement, out of its EXPLAIN (VERBOSE) and its tables' catalog facts (Candidates), and the pick among tested ones (Best); query.Session.SuggestIndexes does the testing
 │   ├── objsearch/           # the name typed to search objects by, qualified or not, read into pgmo's filter; shared by Find Object and `object search`
 │   ├── scripting/           # Script As without a screen: per family, the verbs and their pgmo Scripter call; shared with the CLI
-│   ├── serverlog/           # a server log file read as entries (its last 16 MB, an unfinished last entry held back) and followed; shared by the Server Log viewer and `server log`
-│   ├── sqltext/             # the one PostgreSQL lexer: tokens, statement splitter, StatementAt, statement heads, CREATE INDEX statements, routine bodies, ASCII folding
+│   ├── serverlog/           # a server log file read as entries (its last 16 MB, an unfinished last entry held back) and followed; shared by the Server Log viewer and `server log`; deadlock.go: the deadlocks among them decoded, their locks' OIDs named, also for `monitor deadlocks`
+│   ├── sqltext/             # the one PostgreSQL lexer: tokens, statement splitter, StatementAt, statement heads, typed fragments, CREATE INDEX statements, routine bodies, ASCII folding
 │   ├── format/              # Format Document: the PostgreSQL SQL style; JSON and XML come from gokit
 │   ├── version/             # pgms version metadata (ldflags → BuildInfo → "(devel)"; InstallChannel: Store/Homebrew/APT/release)
 │   ├── cli/                 # the command line (P16, docs/cli.md): Main, help, tree.go; spec (the tree as data), args (parser), connect (options → config.Connection, failures → exit codes), output (envelope, renderers, Sink), safety (the PostgreSQL classifier; funcs_gen.go and keywords_gen.go from scripts/gen-safety-funcs.sh; calls.go the function calls in a statement, settings.go SET and set_config, names.go names as the server compares them; writes.go the table writes --max-rows-affected checks, on the server in cmd/query_writes.go), audit (audit.jsonl), agent (guide, schema), cmd (profile, query, plan handlers)
@@ -185,11 +186,12 @@ pgms/
 │       ├── activity_monitor.go # Activity Monitor panel (Tools menu, toolbar 📈, a server's context menu, footer Monitor): tabs, the one collector feed (rate, Pause, Retry), its own RoleActivityMonitor connection, layout; showActivityMonitorFor
 │       ├── activity_monitor_canvas.go # the History and Sample pages: a charts.ChartCanvas per tab (canvasFor) bound to its size, amCanvasKey, renderer, scrolling and the pinned chart column
 │       ├── activity_monitor_draw.go # its one TabGroup (tabBar: pages, header with the [⟳] button, tool row, collector text)
+│       ├── activity_monitor_filter.go # the order and filter of Processes and Blocking (procView): the header sort, the "/" field over the status bar, the rows rebuilt from the read on screen
 │       ├── activity_monitor_history.go # the store → dashboard.HistoryView: series per panel, KPIs, chart and wait colours
 │       ├── activity_monitor_input.go # its keys (the group's Tab and page keys, then P, R, +/-, I/S/W/A) and mouse (all through the group)
-│       ├── activity_monitor_locks.go # pg_locks and pg_stat_progress_* reads → the Locks and Progress grids' rows, each joined to its process; relations of other databases named (relNames)
+│       ├── activity_monitor_locks.go # pg_locks and pg_stat_progress_* reads → the Locks and Progress grids' rows, each joined to its process; a lock's waiters and holders paired (blocked_by, blocks); relations of other databases named (relNames)
 │       ├── activity_monitor_processes.go # a pg_stat_activity read → the Processes and Blocking grids' rows (procRows): NULLs, ages on the server's clock, the blocking tree drawn
-│       ├── activity_monitor_proctab.go # the Processes, Blocking, Locks and Progress tabs (amProcTab, gossms's Sessions/Block): read on show and R, Idle/System, Waiting Only and Auto Refresh switches, clipped values previewed on hover (Processes: the query), Cancel Query / Terminate Session gated on gate.SignalRights; each a TabGroup page (focus, clipboard, overlays)
+│       ├── activity_monitor_proctab.go # the Processes, Blocking, Locks and Progress tabs (amProcTab, gossms's Sessions/Block): read on show and R, Idle/System, Waiting Only and Auto Refresh switches, Open in Query Window, clipped values previewed on hover (Processes: the query), Cancel Query / Terminate Session gated on gate.SignalRights; each a TabGroup page (focus, clipboard, overlays)
 │       ├── activity_monitor_sample.go # the newest sample → dashboard.SampleView: bars, top wait events, busiest databases
 │       ├── activity_monitor_stats.go # the Lock Stats and Recovery tabs' rows (PostgreSQL 19: pg_stat_lock, pg_stat_recovery), the server's own state: no process, no signals
 │       ├── activity_monitor_toolbar.go # its rate (a ChoiceSelector)/Pause/Retry row (a process tab's switches), placed by the group with the title's Refresh; the first-load spinner, header()
@@ -229,9 +231,9 @@ pgms/
 │       ├── connect_dialog_buttons.go # its button row: the native ButtonGroup's actions and gates, Connect from the form
 │       ├── connect_dialog_connecting.go # its attempt: the connecting state, spinner and cancel
 │       ├── connect_dialog_connstr.go # its Connection String page: the masked string built from the fields, the typed string parsed back (pgmo.ParseConnectionString), its right-click menu
-│       ├── connect_dialog_draw.go # its layout (two panes or one by terminal width), Custom Properties or Entra guidance, spinner
+│       ├── connect_dialog_draw.go # its layout (two panes or one by terminal width), Custom Properties or Entra guidance, Theme, spinner
 │       ├── connect_dialog_history.go # its History pane: saved connections, row labels, Delete and Profile...
-│       ├── connect_dialog_input.go # its keys and mouse: the outer ring (History, the pages, Custom Properties, buttons), one gesture owner per press
+│       ├── connect_dialog_input.go # its keys and mouse: the outer ring (History, the pages, Custom Properties, Theme, buttons), one gesture owner per press
 │       ├── connect_dialog_ssh.go # its SSH Tunnel page (config.SSHTunnel) and the Unknown SSH Host Key prompt
 │       ├── copy_table_dialog.go # Copy Table To (a table; pgMS's own): its rows into a new or existing table of any connected server and database, through dataload.CopyTable
 │       ├── device_code_dialog.go # attempt-scoped Entra Device Code prompt: provider URL/code, Copy Code and Cancel Sign-in; no terminal stdout instructions
@@ -263,6 +265,8 @@ pgms/
 │       ├── emergency_save.go # unsaved query text to config.RecoveredDir on a UI-goroutine panic (EmergencySave) or SIGHUP/SIGTERM (SaveOnSignal)
 │       ├── explorer_drag.go # the node drag toward a query editor: isDraggableNode, explorerDragText (D14 quoting, schema objects qualified), dropExplorerNode (inserts at the drop point in the query editor), the ghost
 │       ├── extension_props.go # Extension Properties: General (SET SCHEMA when relocatable, UPDATE TO a reachable version), Members (read-only), Comment
+│       ├── foreign_options.go # the Options page of a foreign server and a user mapping: prop_parameters.go's list editor over OPTIONS, names exact, every edit in one ALTER (optionChanges), a user mapping's secrets masked
+│       ├── foreign_server_props.go # Foreign Server Properties (General: owner, version; Options; Privileges; Comment) and User Mapping Properties (General read-only; Options, or the note standing for withheld ones)
 │       ├── explorer_filter.go # the folder filter's model: filterProps per folder type, nodeFilter → pgmo.ObjectFilter (objectFilter, server-side only), savedFilters by IdentityKey/database/type, applyNodeFilter
 │       ├── explorer_group_schema.go # Group by Schema (Alt+G, View menu, the explorer's title button): a grouped folder's flat list re-parented under one NodeSchemaGroup per schema, in place, no query; listingParent
 │       ├── explorer_dependencies.go # the Used by folder of a relation, routine, aggregate, sequence, type, domain and foreign server (gossms 97294eb): pgmo's Dependents grouped per object, the note standing for none, a reference's icon type and read-only definition
@@ -277,7 +281,8 @@ pgms/
 │       ├── explorer_reveal.go # a Find Object hit's place in the tree: locateObject reads the nodes it is listed under (a partition through its ancestors, a trigger or column through its relation) and the object as its folder's loader makes it; Reveal walks them as Details drills, reading a stale folder once more and naming a filter that hides it
 │       ├── explorer_cron.go # pg_cron in Object Explorer (P14.5, gossms's Agent node): the server's pg_cron folder where installed, its Jobs and Job History, the jobs' menus (Enable/Disable, View History, Delete Job..., New Job...)
 │       ├── explorer_server.go # cluster-scope loaders: server folders, Databases (Template Databases first), Roles (Login/Group/System), Tablespaces, Settings
-│       ├── export_data.go  # Export Data (a relation; pgMS's own): every row streamed to CSV, TSV, JSON or XML on a session of its own, as a Background Task
+│       ├── export_data.go  # Export Data (a relation; pgMS's own): rows streamed to CSV, TSV, JSON, XML or the CLI's .jsonl (internal/cli/output) on a session of its own, as a Background Task
+│       ├── export_data_dialog.go # Export Data's sheet (Choose Rows and Columns): WHERE, ORDER BY, the columns ticked and the format; the SELECT as the script
 │       ├── format_document.go # Edit > Format Document (Alt+Shift+F): the selection's lines or the whole text through internal/format, a selection guarded in the whole document, large texts off the UI goroutine (formatRun, abandonStaleFormat)
 │       ├── filter_dialog.go # Filter Settings (a propsheet.FormDialog): one propsheet.FieldsRow per filterable property, a Name (and Schema): operator dropdown and value field, a value refused when it folds to no name
 │       ├── find_object_dialog.go # Find Object (Tools, Ctrl+P, a database's context menu; pgMS's own): one database's objects by name, column or definition text; debounced and latest-only; Show in Object Explorer, Open Definition with the match selected, Script As, Properties
@@ -290,10 +295,11 @@ pgms/
 │       ├── health_panel.go  # Health Report (Tools, a database's context menu; pgMS's own): one panel per connection and database over internal/health on the log viewer's shell (viewer_panel.go); the run in the background with its progress, Stop, and a report kept until the next is whole
 │       ├── health_panel_actions.go # its toolbar and cell menu: Go to Object (healthObjectSteps, Reveal), Open Fix Script in a query window, Show Passed, Check Bloat, Export of every check
 │       ├── health_panel_rows.go # its rows (findings by severity, then what was not checked, then the passed), the details pane's text and the export's table
-│       ├── import_data_dialog.go # Import Data (a table) and Import File to New Table (the Tables folder): the file asked first, then General, Columns (the mapping, or the new table's columns with guessed types) and Preview; \copy as the script
+│       ├── import_data_dialog.go # Import Data (a table) and Import File to New Table (the Tables folder): the file asked first, then General (delimiter, encoding and header row: a change reads the file again), Columns (the mapping, or the new table's columns with guessed types) and Preview; \copy as the script
 │       ├── help_dialog.go   # F1 help: the keyboard and mouse reference (helpLines) in a tuikit TextDialog
 │       ├── latest.go        # latest: alias of tuikit's loop.Latest, the latest-only load lifecycle
 │       ├── log_viewer.go    # Server Log viewer (P11.6, gossms's Log File Viewer): one panel per connection over pgmo's server log — state (format, selected files, follow tail) and construction on tuikit's GridDetailView
+│       ├── log_viewer_deadlocks.go # its deadlock reports (Deadlocks, D): the log narrowed to the deadlocks' entries in columns of their own, and the cycle drawn in the details pane
 │       ├── log_viewer_draw.go # its draw and the details pane's text (the entry's every field and text)
 │       ├── log_viewer_files.go # its Format and File selectors, the merge checklist (tuikit's staged ChecklistSelector), Export; Tools > Server Log and the server menu's entry (showLogViewerFor)
 │       ├── log_viewer_input.go # its own keys (F5, F for Follow, Esc in the filter) around the composition's, and the flush of a held follow step
@@ -305,6 +311,7 @@ pgms/
 │       ├── new_cron_job_dialog.go # New Job (pg_cron): name, schedule, command, database, user, active — one cron.schedule or cron.schedule_in_database
 │       ├── new_database_dialog.go # New Database: General (name, owner, template, tablespace, strategy, encoding and locale), Options (connections, Is template) — one CREATE DATABASE — Privileges, Comment
 │       ├── new_extension_dialog.go # New Extension: an extension the database has not installed, its version, schema and CASCADE (the control file's facts shown), Comment; an untrusted one refused to a non-superuser
+│       ├── new_foreign_server_dialog.go # New Foreign Server (a wrapper's Foreign Servers: name, type, version, Options — one CREATE SERVER — Privileges, Comment, the owner last) and New User Mapping (a server's User Mappings: a role the connected one may map, mappableRoles, and Options)
 │       ├── new_in_schema.go # what the P8.7c New dialogs for an object in a schema share: the prefetch (schemas, pgmo UsedNames, roles), the Name/Schema rows and their check (taken per namespace, CREATE on the schema), typed name lists (SplitIdentifiers), relFolderDialog for a relation's folder
 │       ├── new_index_dialog.go # New Index (a table's or materialized view's Indexes): General (name or the server's, method, UNIQUE, NULLS NOT DISTINCT, CONCURRENTLY, INCLUDE, WHERE), Columns (keys or (expressions), order, nulls, opclass, collation), Storage — one CREATE INDEX — Comment; readRelation, shared with Trigger and Policy
 │       ├── new_object_dialog.go # newObjectDialog[P]: the shell every New dialog is built on — one prefetch building every page, OK/Apply/Script Changes running each page's apply in order, a half-done create reported (createFailed); dbFolderDialog for a database's folder
@@ -320,10 +327,13 @@ pgms/
 │       ├── new_trigger_dialog.go # New Trigger (a table's, view's or foreign table's Triggers: timing, events, UPDATE OF, row/statement, WHEN, a function returning trigger and its arguments, constraint trigger, transition tables; TRIGGER on the relation from its ACL) and New Event Trigger (event by version, tags, a function returning event_trigger) — one CREATE — Comment
 │       ├── new_type_dialog.go # New Type ▸ Enum (labels, ordered) / Composite (attributes) / Range (subtype and its options), and New Domain (base type, collation, default, NOT NULL, CHECKs) — one CREATE — Privileges, Comment
 │       ├── new_view_dialog.go # New View (columns, check option, security barrier/invoker, the query) and New Materialized View (columns, WITH NO DATA, the query, Storage) — one CREATE — Privileges, Comment
+│       ├── notifications_panel.go # Notifications (Tools, a database's context menu; pgMS's own): a LISTEN/NOTIFY viewer per connection and database on the log viewer's shell, over a pgmo.Listener — opening, changing and losing the session, what arrives
+│       ├── notifications_panel_rows.go # its inbox between the session's goroutine and the UI's, grid, filter, summary line, details (JSON laid out) and export table
+│       ├── notifications_panel_toolbar.go # its toolbar (Listen..., Channels, Reconnect, Clear, Export), keys and mouse; writeTextTable, shared with the Health Report's export
 │       ├── object_explorer.go # Object Explorer pane: explorerNode, the TreeView driven by a controls.TreeModel (rows, Reload, SetChildren, selection survival by nodeKey), ReloadFolders and ReloadListing after a write, roots per connection, node paths
 │       ├── options_dialog.go # Tools > Options (icons, color theme, cell/text lengths, indent, fetch rows, IntelliSense, export) and applyColorTheme
 │       ├── panel_title.go   # connectionHeader, and the ⟳ title HeaderBar a TitleFrame panel keeps (newRefreshHeader, setRefreshHeader, panelHeader)
-│       ├── prop_apply.go    # the Properties OK/Apply/Script Changes pipeline: dirty pages' applies in order, pgmo's statement observer telling which reached the server (those reload), Details staleness; the script opened in a query window on the dialog's connection and database
+│       ├── prop_apply.go    # the Properties OK/Apply/Script Changes pipeline: dirty pages' applies in order, pgmo's statement observer telling which reached the server (those reload), Details staleness; the spinner naming the session a run waits on (watchBlocking); the script opened in a query window on the dialog's connection and database
 │       ├── prop_comment.go  # the Comment page every sheet shows (COMMENT ON; clearing removes it): commentPage for an object its owner writes, over commentForm
 │       ├── prop_dialog.go   # PropDialog: the Properties dialog over tuikit's propsheet.PropertySheet — propPage, show and its reloading forms, page loads (latest per page, repair on panic), requireConn
 │       ├── prop_grid_helpers.go # helpers Properties pages share: redrawGrid/resetGrid, autoAlignFormGrids, the Owner picker's stand-in
@@ -449,4 +459,5 @@ Direct requires:
 | [github.com/Azure/azure-sdk-for-go/sdk/azidentity](https://github.com/Azure/azure-sdk-for-go) (with `azcore`) | Microsoft Entra Browser and Device Code sign-in |
 | [github.com/jackc/pgservicefile](https://github.com/jackc/pgservicefile) | libpq service file lookups |
 | [golang.org/x/image](https://pkg.go.dev/golang.org/x/image) | Picture formats beyond the standard library's |
+| [golang.org/x/text](https://pkg.go.dev/golang.org/x/text) | Encodings of an imported `.csv` or `.tsv` |
 | [golang.org/x/term](https://pkg.go.dev/golang.org/x/term) | Terminal detection and password prompts (the CLI) |

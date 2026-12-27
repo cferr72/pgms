@@ -213,6 +213,9 @@ func TestLoadMissingFileReturnsEmptyConfig(t *testing.T) {
 	if len(cfg.Connections) != 0 {
 		t.Errorf("len(Connections) = %d, want 0", len(cfg.Connections))
 	}
+	if cfg.Theme != ThemeDark {
+		t.Errorf("Theme = %s, want Dark", ColorThemeName(cfg.Theme))
+	}
 	if cfg.MaxCellLength != DefaultMaxCellLength {
 		t.Errorf("MaxCellLength = %d, want default %d", cfg.MaxCellLength, DefaultMaxCellLength)
 	}

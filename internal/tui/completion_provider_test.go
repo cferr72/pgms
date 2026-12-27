@@ -131,7 +131,7 @@ func completeIn(t *testing.T, inv *completionInventory, text string) ([]editor.C
 		return nil, -1
 	}
 	items := finishItems(c.candidates(pos, inv), pos)
-	return items, pos.cur.ReplaceFrom - len([]rune(before[:strings.LastIndexByte(before, '\n')+1]))
+	return items, pos.replaceCol()
 }
 
 func itemRows(items []editor.CompletionItem) []string {
@@ -501,7 +501,7 @@ func completionEditor(t *testing.T, text string) *editor.Editor {
 		if !ok {
 			return nil, req.Col
 		}
-		return finishItems(c.candidates(pos, testInventory()), pos), pos.cur.ReplaceFrom - strings.LastIndexByte(before, '\n') - 1
+		return finishItems(c.candidates(pos, testInventory()), pos), pos.replaceCol()
 	})
 	qp.editor.SetText(before + after)
 	row, col := strings.Count(before, "\n"), len(before)-strings.LastIndexByte(before, '\n')-1
@@ -575,5 +575,46 @@ func TestCompletionQuotedTypeIsACatalogName(t *testing.T) {
 	items, _ := complete(t, `SELECT x::"int|`)
 	if got := itemRows(items); !slices.Equal(got, []string{"int4|type"}) || items[0].Text != `"int4"` {
 		t.Errorf(`::"int = %+v`, items)
+	}
+}
+
+// Deep in a script the provider reads only the cursor's statement (W116): the
+// items and the replaced column are those of the statement alone, whatever is
+// around it, first cold and then as the next keystroke's revision.
+func TestCompletionInALongScript(t *testing.T) {
+	inv := testInventory()
+	for _, stmt := range []string{
+		"SELECT * FROM ord|",
+		"SELECT o.|\nFROM orders o",
+		"SELECT *\nFROM \"ord|\"",
+		"SELECT 1 FROM \"ord|",
+		"SELECT *| FROM orders",
+		"CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql AS $$\nBEGIN\n  PERFORM 1;\n  SELECT * FROM ord|;\nEND $$",
+		"CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql AS $$\nBEGIN\n  PERFORM \"ord| $$",
+		"CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$\nSELECT 1; SELECT * FROM ord|$$",
+	} {
+		want, wantCol := completeIn(t, inv, stmt+";\n")
+		if len(want) == 0 {
+			t.Fatalf("%s: nothing offered, so this proves nothing", stmt)
+		}
+		before, after, _ := strings.Cut(strings.Repeat("SELECT 'x;', \"y\" FROM t;\n", 3000)+stmt+";\n"+strings.Repeat("SELECT 2 FROM t;\n", 3000), "|")
+		var lines [][]rune
+		for l := range strings.SplitSeq(before+after, "\n") {
+			lines = append(lines, []rune(l))
+		}
+		row := strings.Count(before, "\n")
+		req := editor.CompletionRequest{Lines: lines, Row: row, Col: len(before) - strings.LastIndexByte(before, '\n') - 1}
+		c := &sqlCompletion{app: newTestApp()}
+		for version := range uint64(2) {
+			req.Text = editor.TextRevision{Doc: c, Version: 1 + version, DirtyFrom: row}
+			pos, ok := c.positionAt(req)
+			if !ok {
+				t.Fatalf("%s: version %d completes nothing", stmt, 1+version)
+			}
+			got := finishItems(c.candidates(pos, inv), pos)
+			if !slices.Equal(got, want) || pos.replaceCol() != wantCol {
+				t.Errorf("%s: version %d: %q from column %d, want %q from %d", stmt, 1+version, itemRows(got), pos.replaceCol(), itemRows(want), wantCol)
+			}
+		}
 	}
 }

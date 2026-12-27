@@ -174,7 +174,7 @@ func TestCompletionArgumentTypedInFull(t *testing.T) {
 		if !ok {
 			return nil, req.Col
 		}
-		return finishItems(c.candidates(pos, inv), pos), pos.cur.ReplaceFrom
+		return finishItems(c.candidates(pos, inv), pos), pos.replaceCol()
 	})
 	ed.SetText("SELECT f(1, )")
 	ed.SelectRange(0, 12, 0, 12)

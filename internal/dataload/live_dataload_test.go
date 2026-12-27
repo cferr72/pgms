@@ -95,7 +95,7 @@ func TestLiveLoad(t *testing.T) {
 
 	// A table made from the file, a column left out and one renamed.
 	path := file("new.csv", "Id,note,skip,at\n1,\"a\nb\",x,2026-01-02\n2,,y,\n3,\"\",z,2026-01-03\n")
-	sample, err := ReadSample(path, CSV, 100)
+	sample, err := ReadSample(path, CSV, Options{}, 100)
 	if err != nil {
 		t.Fatal(err)
 	}

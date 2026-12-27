@@ -12,7 +12,7 @@ import (
 
 // buildTools rebuilds the shared Refresh and the active tab's controls: on a
 // dashboard the rate selector and Pause (Retry once the collector stopped),
-// on a process tab its switches.
+// on a process tab its switches and, on Processes and Blocking, Filter.
 func (am *ActivityMonitor) buildTools() {
 	am.tools.Cells = am.tools.Cells[:0]
 	refresh := &am.refreshTools.Cells[0]
@@ -89,6 +89,9 @@ func (am *ActivityMonitor) buildProcTools(pt *amProcTab) {
 			Disabled: pt.busy,
 			Action:   func() { pt.toggleOption(i) },
 		})
+	}
+	if pt.sessionList() {
+		am.tools.Cells = append(am.tools.Cells, controls.ToolCell{ID: amFilterID, Label: "Filter...", Action: pt.openFilter})
 	}
 	am.layoutTools()
 	am.syncLoading()

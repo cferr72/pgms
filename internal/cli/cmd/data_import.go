@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,6 +34,8 @@ const (
 	optInFile        = "in-file"
 	optInFormat      = "in-format"
 	optTruncateFirst = "truncate-first"
+	optDelimiter     = "delimiter"
+	optHeader        = "header" // given as --no-header
 )
 
 func dataImportCommand(d Deps) *spec.Command {
@@ -42,8 +45,13 @@ func dataImportCommand(d Deps) *spec.Command {
 		Description: "Streams --in-file into the table through COPY FROM STDIN, the way psql's \\copy loads. The file " +
 			"is what data export writes: .csv or .tsv with a header row (NULL an empty field, the empty string \"\"; " +
 			"a byte order mark is ignored), or pgms's .jsonl (a _resultSet line, one object per row, a _summary " +
-			"line); one that a limit such as --max-rows cut, or that a failed command wrote, is exit 2; one result set per file. --in-format names the format for stdin (--in-file -) or another " +
-			"extension. File columns are matched to the table's by name, exactly; a name the table lacks is exit 2. " +
+			"line); one that a limit such as --max-rows cut, or that a failed command wrote, is exit 2; one result set per file. " +
+			"A .csv or .tsv from elsewhere: --delimiter for fields separated by another character, --encoding for text " +
+			"that is not UTF-8 (without it, a UTF-16 byte order mark is honoured), --no-header for a file whose first " +
+			"row is data. --in-format names the format for stdin (--in-file -) or another " +
+			"extension. File columns are matched to the table's by name, exactly; a name the table lacks is exit 2; " +
+			"with --no-header they are the table's columns in order, generated ones left out, or those --columns names, " +
+			"and the file must have as many. " +
 			"The table's columns missing from the file take their defaults; generated columns in the file are skipped " +
 			"with a warning, so an export loads back; an identity column in the file keeps the file's values, GENERATED " +
 			"ALWAYS too, and its sequence is not advanced. The server parses each value as its column's type; one it " +
@@ -62,6 +70,15 @@ func dataImportCommand(d Deps) *spec.Command {
 			{Name: optInFile, Type: spec.TypeString, Help: "The file to load: .csv, .tsv or .jsonl; - reads stdin (with --in-format)"},
 			{Name: optInFormat, Type: spec.TypeEnum, Enum: dataload.Formats,
 				Help: "The file's format when its extension does not name one, or for stdin"},
+			{Name: optDelimiter, Type: spec.TypeString,
+				Help: "What separates a .csv's or .tsv's fields: one ASCII character, or tab (default: the format's)"},
+			{Name: optEncoding, Type: spec.TypeString,
+				Help: "A .csv's or .tsv's encoding: windows-1252, iso-8859-1, utf-16le...; an unknown name lists them " +
+					"(default: by its byte order mark, UTF-8 without one)"},
+			{Name: optHeader, Type: spec.TypeBool, Default: "true",
+				Help: "The .csv's or .tsv's first row names its columns; --no-header reads it as data"},
+			columnsOption("With --no-header: the table columns the file's fields load into, in the file's order, " +
+				"comma-separated (default: every column but the generated ones)"),
 			{Name: optTruncateFirst, Type: spec.TypeBool,
 				Help: "TRUNCATE TABLE before loading, in the same transaction: ddl, needs TRUNCATE on the table and --confirm"},
 			{Name: optConfirm, Type: spec.TypeString, Help: "The table, as given: accepts --truncate-first"},
@@ -73,20 +90,58 @@ func dataImportCommand(d Deps) *spec.Command {
 		Examples: []string{
 			"pgms data import -p dev sales.customer --in-file customers.csv --allow write --dry-run",
 			"pgms data import -p dev sales.customer --in-file customers.jsonl --allow write",
+			"pgms data import -p dev sales.customer --in-file bank.csv --delimiter ';' --encoding windows-1252 --no-header " +
+				"--columns id,name --allow write",
 			"pgms data import -p dev sales.customer --in-file customers.csv --truncate-first --confirm sales.customer --allow ddl",
 		},
 	}
 }
 
-// importInput is --in-file and its format.
+// importInput is --in-file, its format and how it is written.
 type importInput struct {
-	path   string // "-" is stdin
-	format dataload.Format
+	path    string // "-" is stdin
+	format  dataload.Format
+	options dataload.Options
+	columns []string // --columns, nil when not given
 }
 
-// readImportInput checks --in-file and settles its format: --in-format, or
-// the extension.
+// readImportInput checks --in-file and the options saying how it is written.
 func readImportInput(inv *spec.Invocation) (importInput, error) {
+	in, err := readImportFormat(inv)
+	if err != nil {
+		return in, err
+	}
+	if in.format == dataload.JSONL {
+		for _, n := range []string{optDelimiter, optEncoding, optHeader, optColumns} {
+			if inv.Given[n] {
+				return in, usageError("--"+n+" describes a .csv or .tsv file",
+					"A .jsonl is read as pgms writes it: UTF-8, its columns named.")
+			}
+		}
+	}
+	if inv.Given[optDelimiter] {
+		if in.options.Delimiter, err = dataload.ParseDelimiter(inv.Values[optDelimiter].(string)); err != nil {
+			return in, usageError("--delimiter: "+err.Error(), "")
+		}
+	}
+	if inv.Given[optEncoding] {
+		in.options.Encoding = strings.ToLower(inv.Values[optEncoding].(string))
+		if _, ok := dataload.EncodingByName(in.options.Encoding); !ok {
+			return in, usageError(fmt.Sprintf("--encoding %q: not an encoding data import reads", in.options.Encoding),
+				"Use one of "+strings.Join(dataload.EncodingNames(), ", ")+".")
+		}
+	}
+	in.options.NoHeader = !inv.Values[optHeader].(bool)
+	if inv.Given[optColumns] && !in.options.NoHeader {
+		return in, usageError("--columns: only with --no-header", "The header row names the file's columns.")
+	}
+	in.columns, err = readColumnNames(inv)
+	return in, err
+}
+
+// readImportFormat checks --in-file and settles its format: --in-format, or
+// the extension.
+func readImportFormat(inv *spec.Invocation) (importInput, error) {
 	if !inv.Given[optInFile] {
 		return importInput{}, usageError("data import needs --in-file",
 			"Name the file to load (.csv, .tsv or .jsonl), or - for stdin with --in-format.")
@@ -137,7 +192,7 @@ func openImportFile(inv *spec.Invocation, in importInput) (dataload.File, io.Clo
 		}
 		r, closer = f, f
 	}
-	file, err := dataload.NewFile(r, in.format)
+	file, err := dataload.NewFile(r, in.format, in.options)
 	if err != nil {
 		closer.Close()
 		return nil, io.NopCloser(nil), importFileError(in, err)
@@ -148,9 +203,18 @@ func openImportFile(inv *spec.Invocation, in importInput) (dataload.File, io.Clo
 // importFileError is a failure reading the file: USAGE_ERROR naming where.
 func importFileError(in importInput, err error) *output.Error {
 	if ie, ok := errors.AsType[*dataload.FileError](err); ok {
-		return usageError(fmt.Sprintf("--in-file %s: %v", in.path, ie), "")
+		err = ie
 	}
-	return usageError(fmt.Sprintf("--in-file %s: %v", in.path, err), "")
+	return usageError(fmt.Sprintf("--in-file %s: %v", in.path, err), encodingHint(err))
+}
+
+// encodingHint is what to do about text that is not in the encoding the file
+// was read as, "" for any other failure.
+func encodingHint(err error) string {
+	if errors.Is(err, dataload.ErrEncoding) {
+		return "Name the file's encoding with --encoding (windows-1252, utf-16le, ...)."
+	}
+	return ""
 }
 
 // readTruncate is --truncate-first and its --confirm, checked before
@@ -202,6 +266,39 @@ func planImport(fileCols []string, cols []*pgmo.Column, object string) (*dataloa
 	}
 	for _, c := range cols {
 		if !named[c] {
+			p.Defaults = append(p.Defaults, c)
+		}
+	}
+	return p, nil
+}
+
+// planHeaderless maps a file without a header row onto object's columns (cols)
+// by position: those named, or every column the server does not generate.
+func planHeaderless(fileCols, named []string, cols []*pgmo.Column, object string) (*dataload.Plan, error) {
+	into := slices.DeleteFunc(slices.Clone(cols), func(c *pgmo.Column) bool { return c.Generated != pgmo.GeneratedNone })
+	if named != nil {
+		var err error
+		if into, err = matchColumns(named, cols, object); err != nil {
+			return nil, err
+		}
+	}
+	if len(fileCols) != len(into) {
+		what := object + " takes"
+		hint := "Name the columns the file's fields load into, in order, with --columns."
+		if named != nil {
+			what, hint = "--columns names", ""
+		}
+		return nil, usageError(fmt.Sprintf("the file has %d columns, and %s %d", len(fileCols), what, len(into)), hint)
+	}
+	p := &dataload.Plan{}
+	for i, c := range into {
+		p.Add(fileCols[i], c, "")
+	}
+	if len(p.Load) == 0 {
+		return nil, usageError("no column of the file can be loaded: each is one the server generates", "")
+	}
+	for _, c := range cols {
+		if !slices.Contains(into, c) {
 			p.Defaults = append(p.Defaults, c)
 		}
 	}
@@ -303,7 +400,12 @@ func (d Deps) dataImport(ctx context.Context, inv *spec.Invocation) (*output.Res
 	if err != nil {
 		return res, readError(err)
 	}
-	plan, err := planImport(file.Columns(), cols, s.name())
+	var plan *dataload.Plan
+	if in.options.NoHeader {
+		plan, err = planHeaderless(file.Columns(), in.columns, cols, s.name())
+	} else {
+		plan, err = planImport(file.Columns(), cols, s.name())
+	}
 	if err != nil {
 		return res, err
 	}
@@ -409,7 +511,8 @@ const nothingLoaded = "Nothing was loaded: the load is all or nothing."
 func importLoadError(in importInput, err error, lines dataload.RowLines, table string) *output.Error {
 	at, value, ok := dataload.Fault(err, lines)
 	if ok && value {
-		return usageError(fmt.Sprintf("--in-file %s: %v", in.path, at), "Fix the file and run again. "+nothingLoaded)
+		return usageError(fmt.Sprintf("--in-file %s: %v", in.path, at),
+			cmp.Or(encodingHint(at), "Fix the file and run again.")+" "+nothingLoaded)
 	}
 	e := writeError(err)
 	hint := nothingLoaded

@@ -176,6 +176,9 @@ func (lv *LogViewer) export() {
 	case len(lv.sel) == 1:
 		name = strings.TrimSuffix(lv.sel[0], "."+logFileExt(lv.sel[0])) + ".txt"
 	}
+	if lv.deadlocks {
+		name = "deadlocks-" + name
+	}
 	lv.app.fileDialog().ShowSave("Export Log", name, func(path string) {
 		// Rendered on the UI goroutine, with only the write off it: filterShown
 		// reuses shown's backing array.

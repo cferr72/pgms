@@ -154,7 +154,7 @@ func TestAgentContextMissingPermissions(t *testing.T) {
 	}
 	got := rows(newContextFake())
 	if len(got) != 3 || got[0][0] != "pg_read_all_settings (role)" || got[0][1] != "cluster" ||
-		got[1][0] != "pg_monitor (role)" || got[1][2] != "server log" ||
+		got[1][0] != "pg_monitor (role)" || got[1][2] != "server log, monitor deadlocks" ||
 		got[2][0] != "ADMIN OPTION on a role, or CREATEROLE" {
 		t.Errorf("missing_permissions %v", got)
 	}

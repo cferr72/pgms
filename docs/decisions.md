@@ -366,8 +366,9 @@ change a plan's shape — but `ANALYZE` only when on (§ What-If Index).
 `config.Connection` is libpq's target, not gossms's: `Host` (name, address,
 socket directory or comma list), `Port` (0 defers to the service/`PGPORT`/
 5432 chain and is spelled 5432 in names and keys), `Database`, `User`,
-`Password`, `Service`, `SSLMode` (`pgmo.SSLMode`, "" defers), `SSLRootCert`
-and `ExtraProperties` (runtime parameters). No auth method is saved: the
+`Password`, `Service`, `SSLMode` (`pgmo.SSLMode`, "" defers), `SSLRootCert`,
+`ExtraProperties` (runtime parameters) and `SSH` (the bastion route, with
+its sign-in method). No PostgreSQL auth method is saved: the
 server picks it, and a password is never "required" (peer, trust, `.pgpass`
 all sign in without one), so gossms's `NeedsPassword` has no counterpart. The
 one choice pgMS offers, Entra, is runtime-only (§ Entra sign-in). A connection
@@ -376,16 +377,43 @@ whole, so a password in it is sealed like any other.
 
 The generated name (dedup key) is `host,port,database,user`, plus
 ` (service NAME)` when a service is set — the service can supply every
-field left empty. `InstanceKey` lowercases host names but not socket
-directories; `IdentityKey` adds the user and the service.
+field left empty — and ` via user@bastion[:port] (auth)` over SSH.
+`InstanceKey` lowercases host names but not socket
+directories; `IdentityKey` adds the user, the service and the SSH route.
 
 Passwords are AES-256-GCM under `pgms.key` with the AAD
-`pgms-connection-v1` binding host, port, user, service, sslmode, sslrootcert
-and the extra properties (not the name, the database, Remember Password or
-the profile), behind the prefix `v1:`. pgms has no earlier format, so
-gossms's v2/v3/unprefixed fallbacks and `NeedsReseal` are not ported: an
-unprefixed value never opens. A later binding takes `v2:` and keeps opening
-`v1:`.
+`pgms-connection-v1` binding host, port, user, service, sslmode, sslrootcert,
+the extra properties and, over SSH, the bastion, its port and user (not the
+name, the database, Remember Password or the profile), behind the prefix
+`v1:`. The SSH secret is sealed the same way, under its own binding. pgms has
+no earlier format, so gossms's v2/v3/unprefixed fallbacks and `NeedsReseal`
+are not ported: an unprefixed value never opens. A later binding takes `v2:`
+and keeps opening `v1:`.
+
+## SSH tunnel: pgMS's own SSH session, never a direct dial
+
+The Connect dialog's SSH Tunnel tab (`internal/db/ssh.go`; how it works is in
+`ARCHITECTURE.md` § SSH tunnel).
+
+- **pgMS speaks SSH itself** (`x/crypto/ssh`), with no `ssh` client: every
+  connection of the server, cancel requests included, is a channel the bastion
+  opens to the database host, which the bastion resolves.
+- **One bastion to one database host**: a service, a host list or a socket
+  directory could name a server the tunnel does not reach, so each is refused.
+  Entra over a tunnel is refused.
+- **The client tools are refused**: `pg_dump`, `pg_restore` and `pg_dumpall`
+  would connect around the tunnel. A copied connection string does not include
+  it.
+- **Host keys**: the user's and the system's OpenSSH `known_hosts` are read,
+  never written. An unknown key is asked about in the TUI (No the default) and
+  pinned, hashed, in pgMS's own file; a changed or revoked key is refused. The
+  command line never trusts a new key.
+- **A refused password is not sent again** until a new connect: pgx retries a
+  failed dial and a monitor keeps refreshing, which could lock the account. So
+  the session signs in before the first dial, and a server asking for more than
+  a password is refused.
+- **The SSH agent is not supported on Windows**: a key file or a password.
+- **Saving** the route and its secret is § Saved connections.
 
 ## Entra sign-in: runtime-only, a server-root connection
 
@@ -1179,10 +1207,21 @@ protocol.
 
 - **Two tabs, as gossms's two**: Processes (gossms's Sessions, sp_WhoIsActive)
   is `pg_stat_activity` as a grid; Blocking (Block, sp_block) is pgmo's
-  `BlockingTree` drawn in its first column, head blockers at the left and each
-  waiter under what it waits on (§ Command line: monitor sessions, …).
+  `BlockingTree` drawn in its first column (§ Command line: monitor
+  sessions, …).
   gossms's `amProcTab` is ported with its procedures replaced by
-  `Server.Sessions`: read when first shown, on R and on each switch; no timer.
+  `Server.Sessions`: read when first shown, on R and on each switch; no timer
+  of its own.
+- **Auto Refresh (A) on both, off at first**: these lists are read and acted
+  on. As Progress's, it re-reads per dashboard sample. The cursor stays on
+  its process (PID and start time), and a read that lands under an open menu
+  or popup is dropped.
+- **Sort and filter rebuild the rows** from the read on screen rather than
+  permute them: Blocking sorts siblings and its filter keeps the blockers above
+  a match, so its tree lines are drawn for the order shown. Ages sort by
+  length, NULLs last in either direction. Both outlive a refresh, not the panel.
+- **Open in Query Window** connects to the watched server, in the process's
+  database, and does not run the statement; Show Value stays unconnected.
 - **The panel's own connection**, not one per tab: gossms gave each
   procedure a connection so a slow one could not delay the dashboards'
   tick; a `pg_stat_activity` read is a moment and the connection is a pool.
@@ -1229,18 +1268,23 @@ as a grid), so these are pgMS's own, built as Processes' `amProcTab` is.
   them for the type; `wait_age` from `waitstart`, on the server's clock. A
   prepared transaction's lock has a NULL pid and no process. Waiting Only
   (W, off) narrows to the awaited locks; the monitor's own are left out.
+- **Waiter and holder name each other**: an awaited lock's `blocked_by` is its
+  process's (`pg_blocking_pids`: holders and the queue ahead), a held lock's
+  `blocks` the processes awaiting that object in a conflicting mode (pgmo's
+  `Lock.Blocks`, from the one `pg_locks` read). A waiter queued ahead holds
+  nothing, so only `blocked_by` names it.
 - **Progress is one grid for six views**, in PID order — a CLUSTER or VACUUM
   FULL rebuilding indexes shows in two, so twice. The phase and its counts
   read as the maintenance dialog's sentence (`maintenance.…Step`, one wording;
   COPY's bytes and rows and a base backup's streamed bytes added); `done` is
   the counted share, NULL for a phase that counts nothing. A command the
   server hides from the role shows its PID, command and database alone.
-- **Auto Refresh, on the Progress tab only, on at first**: progress is
+- **Auto Refresh, on at first on Progress**: progress is
   what moves. It rides the dashboards' collector — a re-read per sample
   while the tab shows — so it has the panel's rate and stops with its
   Pause, with no timer of its own; skipped while a read is in flight or
   the grid's menu or value popup is open (a new source closes both). Locks has
-  none: a lock list changes under the reader too fast to act on.
+  none: it is read when shown and on R.
 - **Relations of other databases are named in their own database**:
   pg_locks and pg_stat_progress_* are cluster-wide but a name is only in
   its database's catalog, and the panel's connection is on one. The OIDs a
@@ -1280,8 +1324,7 @@ statement. What differs is PostgreSQL's:
   has `$N`, which only 16+ can plan unbound (a bound value would fold into
   the plan, § EXPLAIN); a parameterised statement on 15 is refused with the
   reason, a parameter-free one planned. Statements EXPLAIN cannot take are
-  refused by their first keyword (a CREATE without AS too). The plan opens
-  in a `PlanPanel`.
+  refused by their first keyword (a CREATE without AS too).
 - **Open in Query Window** gives the normalised text, on its database, to
   fill in and run — not Show Plan's route: the query window's extended
   protocol cannot send an unbound `$1` ("bind message
@@ -1348,6 +1391,38 @@ What differs is PostgreSQL's:
 - **The Filter field keeps its room** while the row is twice its width:
   a file name fills the File selector, and the buttons going behind More
   costs less than the filter going (gossms drops the field first).
+
+## Deadlock reports: the server log narrowed, not a panel
+
+PostgreSQL keeps no deadlock graph; its one record is the log entry of the
+statement it ended (40P01), whose DETAIL has the cycle and, in the log alone,
+each process's query.
+
+- **A view of the Server Log viewer** (Deadlocks, D), not a panel of its own: the
+  files, merge, Follow, filter and export are the log's, and switching back keeps
+  the cursor on the entry, with what led up to it around it.
+- **The details pane shows the cycle in place of Message, Detail and Hint**, which
+  say the same without the names. An entry that does not decode shows them.
+- **OIDs are named from today's catalogs, the OID kept beside**: the relation may
+  have been dropped, or its database be closed to the role.
+- **English only**: the detail is translated by `lc_messages` and has no
+  structured form. SQLSTATE still finds the entry in csvlog and jsonlog.
+- **`monitor deadlocks`** is gossms's without `--deadlock-format` and
+  `--deadlock-file`: there is no graph document to hand over.
+
+## Notifications: a session that only listens
+
+- **Its own session** (pgmo `Listener`), opened with the first channel and closed
+  with the last: a query tab's session is read only while it runs something, so
+  a notification there shows with the next run (`db-rules.md`).
+- **It does not send**: NOTIFY is a statement for a query window.
+- **Channels are typed as identifiers** (`FoldIdent`), as LISTEN takes them;
+  `pg_notify('Orders', …)` is received by `"Orders"`, which the prompt says.
+- **A lost session is not reopened by itself**: the server keeps nothing for an
+  absent listener, so an automatic reconnect would hide a gap. The status line
+  says since when, and Reconnect (F5) listens to the same channels.
+- **Times are this machine's**: a notification carries none. The newest 10,000
+  are kept. Channels are not saved between runs.
 
 ## EXPLAIN plan model: gossms's showplan over pgmo's parser
 
@@ -1779,11 +1854,17 @@ D4 keeps v1 read only.
   dialogs say `PUBLIC` or the quoted role, the drag and the Delete dialog
   pgmo's `FOR role SERVER server`. No Rename; Delete has no CASCADE, as
   DROP USER MAPPING has none.
-- **A password option is masked in Details** (`password=********`), as
+- **A password option is masked in Details** (`password=********`,
+  by `pgmo.IsSecretOption`), as
   pgmo's script writes its placeholder: a secret is not put on screen.
   Options the server withholds read `(hidden)`.
-- **Script As offers CREATE, DROP and DROP And CREATE** for both:
-  PostgreSQL has no CREATE OR REPLACE for either.
+- **Options are edited as name and value, not as a wrapper's own form**: each
+  wrapper takes its own, so the page is the Parameters page's list, a typed
+  name kept as typed and the validator's refusal shown. Every edit of the page
+  is one ALTER. A mapping's secret is typed masked, never read back; withheld
+  options leave the page read-only, since ALTER must say ADD or SET.
+- **New User Mapping lists only the roles the connected one may map** and the
+  server has no mapping for (`mappableRoles`), PUBLIC first.
 
 ## Index Fragmentation: pgstatindex, actions through Maintenance
 
@@ -2113,11 +2194,11 @@ gossms's `data` group but `data import` (`docs/cli.md` § Data).
 
 gossms's `monitor` group but `kill` (`docs/cli.md` § Monitoring).
 
-- **No permission refusal.** gossms asked for VIEW SERVER STATE first
-  because without it the DMVs hid the other sessions and an empty list read
-  as "nothing running". PostgreSQL keeps another role's rows and withholds
-  their details, so the rows stay, `details_hidden` marks them, and a
-  warning counts them; `pg_read_all_stats` joins `agent context`'s list.
+- **No permission refusal** (as § Activity collection). gossms asked for VIEW
+  SERVER STATE first because without it the DMVs hid the other sessions and an
+  empty list read as "nothing running". PostgreSQL keeps another role's rows
+  and withholds their details, so the rows stay, `details_hidden` marks them,
+  and a warning counts them; `pg_read_all_stats` joins `agent context`'s list.
 - **Ages against the server's clock.** pgmo's `Session.SampledAt` is
   `statement_timestamp()`, so `xact_ms`/`query_ms` never mix the client's
   clock with the server's.
@@ -2139,8 +2220,8 @@ gossms's `monitor` group but `kill` (`docs/cli.md` § Monitoring).
   `--by`; gossms's `--avg` is `mean-time` alone (pgmo ranks no other mean),
   `--plan-database` is `--statement-database`. Missing extension or module
   is pgmo's `ErrUnsupported`, exit 11.
-- **Not ported:** `querystore` (no Query Store), `deadlocks` (only in the
-  server log: `server log --search deadlock`). `kill` is a writing command (§
+- **Not ported:** `querystore` (no Query Store). `deadlocks` reads the server
+  log (§ Deadlock reports). `kill` is a writing command (§
   Command line: the write gate).
 
 ## Command line: security roles list, role-members and permissions
@@ -2427,7 +2508,7 @@ All hidden before 19.
   says is due. A score above 1 with nothing due is a table autovacuum is off for.
 - **Actual plans always ask for `IO`** on 19: it costs nothing the
   `BUFFERS` count does not, and Node Properties shows every key EXPLAIN reports.
-- **New settings need no list**: completion and Server Properties read
+- **New settings need no list**: completion and Server Settings read
   `pg_settings`.
 
 ## Find Object
@@ -2564,6 +2645,12 @@ column plan, shared with the CLI's `data import`.
   before the load. The CLI, which shows none, matches exactly only.
 - **Import is not gated in the menu**: INSERT on the columns loaded is enough, and
   the tree reads the table's ACL alone.
+- **A file's encoding is its byte order mark's or the one chosen, never guessed**
+  (gokit `textenc`'s rule). Text that does not decode is refused with its line
+  rather than loaded with U+FFFD; a real U+FFFD in a UTF-16 file is refused with
+  it. The sheet opens on a file that does not read, so the encoding can be chosen.
+- **A headerless file's columns go by position**, as COPY without a column list:
+  the generated ones are left out.
 - **Copy Table uses COPY's text format**: binary needs the same types, down to an
   extension's version, on both sides. The source's settings are pg_dump's;
   `row_security = off` makes a policy an error rather than missing rows.
@@ -2574,8 +2661,18 @@ column plan, shared with the CLI's `data import`.
   (`dataload.ExportSettings`: `DateStyle` ISO, `IntervalStyle` postgres, exact
   floats; Export Data and `data export <object>`): `01/02/2026` written under one
   `DateStyle` loads as another day under the next. A script's results do follow them.
+- **Export Data's cascade writes everything; Choose Rows and Columns is a sheet**
+  with the CLI's `--where`, `--order-by` and `--columns`. A `;` or an open quote is
+  refused; what the condition calls is the user's own, as in a query window.
+- **Its `.jsonl` is the CLI's writer** (`internal/cli/output`), so there is one
+  format to read back.
 - **Export Data writes Export Results' formats**, formula neutralization included
   (Tools > Options), so text starting with `=` loads back changed unless that is
   off.
 - **Copy As INSERT names the table only when the script reads exactly one**;
   otherwise `table_name`, and the status bar says to replace it.
+
+## Default theme
+
+pgMS starts in **Dark**, where goSSMS starts in Classic since `9507de1` (the
+author, 2026-12-27).

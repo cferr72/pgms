@@ -112,6 +112,7 @@ func (d *dataSheet[P]) scriptJob() {
 func (d *dataSheet[P]) pipeline(ctx context.Context, work string, fn propApply, landed func()) {
 	d.app.runApplyPipeline(applyHost{
 		sheet:    d.PropertySheet,
+		sc:       d.job.sc,
 		run:      &d.run,
 		spinner:  "animating the load dialog spinner",
 		work:     work,

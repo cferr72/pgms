@@ -77,7 +77,7 @@ func TestProfileStatement(t *testing.T) {
 		{col: &pgmo.Column{Name: "Note"}, agg: profileAgg{distinct: true, min: "min", max: "max", length: "char_length"}},
 		{col: &pgmo.Column{Name: "p"}},
 	}
-	got := profileStatement(cols, "app.t", fragments{where: "x > 1"})
+	got := profileStatement(cols, "app.t", fragments{Where: "x > 1"})
 	want := `SELECT count(*) AS rows,
     count(*) - count("Note") AS nulls_0,
     count(DISTINCT "Note") AS distinct_0,

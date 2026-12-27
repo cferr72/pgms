@@ -64,8 +64,10 @@ PostgreSQL's rules:
     gate withheld until 2026-12-24 (`InSchemaDropRights`). SET SCHEMA also needs CREATE on the new schema
     (the server's to refuse). **DROP STATISTICS** is the statistics object's
     owner's, its table's or its schema's; its rename and move its own owner's alone.
-    **DROP USER MAPPING** is the foreign server's owner's, or the mapped
-    role's own with USAGE on the server — not a member's of the mapped role.
+    **CREATE, ALTER and DROP USER MAPPING** are the foreign server's owner's,
+    or the mapped role's own with USAGE on the server — not a member's of the
+    mapped role (`gate.UserMappingRights`). **CREATE SERVER** needs USAGE on
+    the wrapper, ALTER SERVER and its comment the server's ownership.
     **ALTER SCHEMA … RENAME TO** also needs CREATE on the database ("permission
     denied for database"), read from `DatabasePrivileges` (unknown: offered);
     DROP SCHEMA does not. **ALTER DATABASE … RENAME TO** needs ownership and
@@ -189,7 +191,11 @@ PostgreSQL's rules:
 - A `LISTEN`ing tab's notifications go to Messages in psql's words, after the
   statement they were read with. Always give the session an `OnNotification`:
   without one pgx buffers them for ever and nothing shows (W66). Nothing reads
-  an idle tab, so one that arrives then shows with the next run.
+  an idle tab, so one that arrives then shows with the next run; the
+  Notifications panel's session (pgmo `Listener`) is always read.
+- Break off a wait for a notification with a read deadline, as pgmo's `Listener`
+  does, never by ending its context: that is a cancel request here, and an idle
+  server answers none, so the wait goes on for 5 s and the session is closed.
 - Cancel is the statement's context ending: on a session pgmo opened the
   server gets a cancel request, the statement fails with 57014
   (`pgmo.IsQueryCanceled`) and the session survives with its state (inside a

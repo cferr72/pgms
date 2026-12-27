@@ -18,12 +18,14 @@ import (
 // also gates the grid's Cancel Query and Terminate Session.
 
 // The Locks tab's columns: pg_locks' names, then wait_age (derived from
-// waitstart) and the process's from pg_stat_activity.
+// waitstart), the two that pair a waiter with its holders (blocked_by,
+// blocks) and the process's from pg_stat_activity.
 const (
 	colLockType    = "locktype"
 	colMode        = "mode"
 	colGranted     = "granted"
 	colWaitAge     = "wait_age"
+	colBlocks      = "blocks"
 	colRelation    = "relation"
 	colPage        = "page"
 	colTuple       = "tuple"
@@ -36,7 +38,8 @@ const (
 	colFastPath    = "fastpath"
 )
 
-var lockColumns = []string{colPID, colLockType, colMode, colGranted, colWaitAge, colDatabase, colRelation,
+var lockColumns = []string{colPID, colLockType, colMode, colGranted, colWaitAge, colBlockedBy, colBlocks,
+	colDatabase, colRelation,
 	colPage, colTuple, colVirtualXID, colXID, colClassID, colObjID, colObjSubID, colVirtualXact, colFastPath,
 	colRole, colApplication, colState, colQuery}
 
@@ -137,11 +140,14 @@ func sessionsByPID(sessions []*pgmo.Session) map[int]*pgmo.Session {
 // first). A lock's object columns are set as pg_locks sets them for its
 // type; the process's columns come from sessions, NULL for a process
 // sessions did not return (ended between the reads, or a prepared
-// transaction's lock, which has no PID).
+// transaction's lock, which has no PID). An awaited lock's blocked_by is its
+// process's (a process awaits one lock at a time), a held one's blocks the
+// processes waiting for it.
 func lockRows(locks []*pgmo.Lock, sessions []*pgmo.Session, names relNames, waiting bool, now time.Time) procRows {
 	at := readTime(sessions, now)
 	by := sessionsByPID(sessions)
 	r := newRows(lockColumns, colPID, colWaitAge, colPage, colTuple, colXID, colClassID, colObjID, colObjSubID)
+	waiters := slices.DeleteFunc(slices.Clone(locks), func(l *pgmo.Lock) bool { return l == nil || l.Granted })
 	for _, l := range locks {
 		if l == nil || l.IsCurrent || (waiting && l.Granted) {
 			continue
@@ -152,26 +158,50 @@ func lockRows(locks []*pgmo.Lock, sessions []*pgmo.Session, names relNames, wait
 		row[1], row[2], row[3] = l.LockType, l.Mode, boolText(l.Granted)
 		if !l.Granted {
 			row[4] = age(at, l.WaitStart)
+			if s != nil {
+				row[5] = pidList(s.BlockedBy)
+			}
 		}
-		row[5] = l.Database
-		row[6] = names.relation(l.Database, l.RelationOID, l.RelationSchema, l.RelationName)
-		row[7], row[8] = nonNegative(l.Page), nonNegative(l.Tuple)
-		row[9] = l.VirtualXID
+		row[6] = pidList(lockBlocks(l, waiters, by))
+		row[7] = l.Database
+		row[8] = names.relation(l.Database, l.RelationOID, l.RelationSchema, l.RelationName)
+		row[9], row[10] = nonNegative(l.Page), nonNegative(l.Tuple)
+		row[11] = l.VirtualXID
 		if l.TransactionID != 0 {
-			row[10] = strconv.FormatUint(uint64(l.TransactionID), 10)
+			row[12] = strconv.FormatUint(uint64(l.TransactionID), 10)
 		}
 		if l.LockType == "object" || l.LockType == "advisory" {
-			row[11] = strconv.FormatUint(uint64(l.ClassID), 10)
-			row[12] = strconv.FormatUint(uint64(l.ObjID), 10)
-			row[13] = strconv.Itoa(l.ObjSubID)
+			row[13] = strconv.FormatUint(uint64(l.ClassID), 10)
+			row[14] = strconv.FormatUint(uint64(l.ObjID), 10)
+			row[15] = strconv.Itoa(l.ObjSubID)
 		}
-		row[14], row[15] = l.VirtualTransaction, boolText(l.FastPath)
+		row[16], row[17] = l.VirtualTransaction, boolText(l.FastPath)
 		if s != nil {
-			row[16], row[17], row[18], row[19] = s.Role, s.ApplicationName, s.State, s.Query
+			row[18], row[19], row[20], row[21] = s.Role, s.ApplicationName, s.State, s.Query
 		}
 		r.addRow(row, s, l.PID)
 	}
 	return r
+}
+
+// lockBlocks are the processes waiting for l among waiters, the awaited locks,
+// in their order; none for a lock no one waits for. The waiters queued ahead
+// of one are in its blocked_by alone: they hold nothing. Processes of one
+// parallel query do not block each other.
+func lockBlocks(l *pgmo.Lock, waiters []*pgmo.Lock, by map[int]*pgmo.Session) []int {
+	leader := func(pid int) int {
+		if s := by[pid]; s != nil && s.LeaderPID != 0 {
+			return s.LeaderPID
+		}
+		return pid
+	}
+	var pids []int
+	for _, w := range waiters {
+		if l.Blocks(w) && leader(l.PID) != leader(w.PID) {
+			pids = append(pids, w.PID)
+		}
+	}
+	return pids
 }
 
 // progressRow is one command in progress before it is a row, for the

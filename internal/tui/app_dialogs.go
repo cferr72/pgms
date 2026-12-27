@@ -127,13 +127,20 @@ func (a *App) newTablespaceDialog() *NewTablespaceDialog {
 	return dialogOf(a, NewNewTablespaceDialog)
 }
 func (a *App) newExtensionDialog() *NewExtensionDialog { return dialogOf(a, NewNewExtensionDialog) }
-func (a *App) newCronJobDialog() *NewCronJobDialog     { return dialogOf(a, NewNewCronJobDialog) }
-func (a *App) newTableDialog() *NewTableDialog         { return dialogOf(a, NewNewTableDialog) }
-func (a *App) importDataDialog() *ImportDataDialog     { return dialogOf(a, NewImportDataDialog) }
-func (a *App) copyTableDialog() *CopyTableDialog       { return dialogOf(a, NewCopyTableDialog) }
-func (a *App) newViewDialog() *NewViewDialog           { return dialogOf(a, NewNewViewDialog) }
-func (a *App) newMatviewDialog() *NewMatviewDialog     { return dialogOf(a, NewNewMatviewDialog) }
-func (a *App) newFunctionDialog() *NewFunctionDialog   { return dialogOf(a, NewNewFunctionDialog) }
+func (a *App) newForeignServerDialog() *NewForeignServerDialog {
+	return dialogOf(a, NewNewForeignServerDialog)
+}
+func (a *App) newUserMappingDialog() *NewUserMappingDialog {
+	return dialogOf(a, NewNewUserMappingDialog)
+}
+func (a *App) newCronJobDialog() *NewCronJobDialog   { return dialogOf(a, NewNewCronJobDialog) }
+func (a *App) newTableDialog() *NewTableDialog       { return dialogOf(a, NewNewTableDialog) }
+func (a *App) importDataDialog() *ImportDataDialog   { return dialogOf(a, NewImportDataDialog) }
+func (a *App) exportDataDialog() *ExportDataDialog   { return dialogOf(a, NewExportDataDialog) }
+func (a *App) copyTableDialog() *CopyTableDialog     { return dialogOf(a, NewCopyTableDialog) }
+func (a *App) newViewDialog() *NewViewDialog         { return dialogOf(a, NewNewViewDialog) }
+func (a *App) newMatviewDialog() *NewMatviewDialog   { return dialogOf(a, NewNewMatviewDialog) }
+func (a *App) newFunctionDialog() *NewFunctionDialog { return dialogOf(a, NewNewFunctionDialog) }
 func (a *App) newProcedureDialog() *NewProcedureDialog {
 	return dialogOf(a, NewNewProcedureDialog)
 }

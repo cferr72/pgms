@@ -28,6 +28,7 @@ type fakeLog struct {
 	canList   bool
 	canName   bool
 	canRotate bool
+	extra     func(*pgmotest.Fake) // further rules, for what a test reads besides
 }
 
 const fakeLogPrefix = "%m [%p] %q%u@%d "
@@ -61,6 +62,9 @@ func (l *fakeLog) appendTo(path, text string) {
 
 // install answers pgmo's server log reads on f.
 func (l *fakeLog) install(f *pgmotest.Fake) {
+	if l.extra != nil {
+		l.extra(f)
+	}
 	b := uint32(pgtype.BoolOID)
 	tx := uint32(pgtype.TextOID)
 	f.On("pg_catalog.pg_rotate_logfile()', 'EXECUTE'", func(pgmotest.Query) pgmotest.Result {

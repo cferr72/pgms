@@ -24,6 +24,9 @@ type procRows struct {
 	set      query.ResultSet
 	sessions []*pgmo.Session
 	pids     []int
+	// matched and total are a filtered session tab's processes: those the
+	// filter found (not the blockers kept above them) and all it looked at.
+	matched, total int
 	// aligns right-aligns the PID and age columns.
 	aligns []controls.ColumnAlign
 }
@@ -67,14 +70,23 @@ func readTime(sessions []*pgmo.Session, now time.Time) time.Time {
 
 // processRows is the Processes tab: every process the read returned but the
 // reading one (the monitor's own), idle client sessions only when idle is
-// set, in PID order.
-func processRows(sessions []*pgmo.Session, idle bool, now time.Time) procRows {
+// set, those v's filter finds in v's order (PID order for none).
+func processRows(sessions []*pgmo.Session, idle bool, v procView, now time.Time) procRows {
 	at := readTime(sessions, now)
 	r := newProcRows(colPID)
+	var shown []*pgmo.Session
 	for _, s := range sessions {
 		if s == nil || s.IsCurrent || (!idle && s.State == "idle") {
 			continue
 		}
+		r.total++
+		if v.matches(s.PID, s, at) {
+			shown = append(shown, s)
+		}
+	}
+	r.matched = len(shown)
+	slices.SortStableFunc(shown, func(a, b *pgmo.Session) int { return v.compare(a.PID, a, b.PID, b) })
+	for _, s := range shown {
 		r.add(strconv.Itoa(s.PID), s, s.PID, at)
 	}
 	return r
@@ -83,10 +95,31 @@ func processRows(sessions []*pgmo.Session, idle bool, now time.Time) procRows {
 // blockingRows is the Blocking tab: pgmo.BlockingTree drawn as an indented
 // tree in its first column, head blockers at the left, each waiter under
 // what it waits on, once: blocked_by has its other blockers. Empty when
-// nothing blocks.
-func blockingRows(sessions []*pgmo.Session, now time.Time) procRows {
+// nothing blocks. v's order sorts the head blockers, and the waiters under
+// each: the tree stays one. v's filter keeps what it finds and the blockers
+// above it.
+func blockingRows(sessions []*pgmo.Session, v procView, now time.Time) procRows {
 	at := readTime(sessions, now)
 	r := newProcRows(colBlockTree)
+	var arrange func(ns []*pgmo.BlockingNode) []*pgmo.BlockingNode
+	arrange = func(ns []*pgmo.BlockingNode) []*pgmo.BlockingNode {
+		var kept []*pgmo.BlockingNode
+		for _, n := range ns {
+			found := v.matches(n.PID, n.Session, at)
+			r.total++
+			if found {
+				r.matched++
+			}
+			n.Blocked = arrange(n.Blocked)
+			if found || len(n.Blocked) > 0 {
+				kept = append(kept, n)
+			}
+		}
+		slices.SortStableFunc(kept, func(a, b *pgmo.BlockingNode) int {
+			return v.compare(a.PID, a.Session, b.PID, b.Session)
+		})
+		return kept
+	}
 	var walk func(n *pgmo.BlockingNode, prefix, branch string)
 	walk = func(n *pgmo.BlockingNode, prefix, branch string) {
 		r.add(prefix+branch+strconv.Itoa(n.PID), n.Session, n.PID, at)
@@ -107,7 +140,7 @@ func blockingRows(sessions []*pgmo.Session, now time.Time) procRows {
 			walk(c, next, b)
 		}
 	}
-	for _, root := range pgmo.BlockingTree(sessions) {
+	for _, root := range arrange(pgmo.BlockingTree(sessions)) {
 		walk(root, "", "")
 	}
 	return r
@@ -137,11 +170,16 @@ func (r *procRows) add(first string, s *pgmo.Session, pid int, at time.Time) {
 	row := make([]string, len(r.set.Columns))
 	row[0] = first
 	if s != nil {
-		copy(row[1:], []string{s.Database, s.Role, s.ApplicationName, clientText(s), s.BackendType,
-			s.State, s.WaitEventType, s.WaitEvent, pidList(s.BlockedBy),
-			age(at, s.XactStart), age(at, s.StateChange), s.Query})
+		copy(row[1:], sessionCells(s, at))
 	}
 	r.addRow(row, s, pid)
+}
+
+// sessionCells is s's value for each of procColumns, "" for a NULL.
+func sessionCells(s *pgmo.Session, at time.Time) []string {
+	return []string{s.Database, s.Role, s.ApplicationName, clientText(s), s.BackendType,
+		s.State, s.WaitEventType, s.WaitEvent, pidList(s.BlockedBy),
+		age(at, s.XactStart), age(at, s.StateChange), s.Query}
 }
 
 // addRow appends row, the process it shows (nil for none read) and its PID

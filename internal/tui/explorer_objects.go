@@ -293,16 +293,17 @@ var loadEventTriggersChildren = familyLoader((*pgmo.Database).EventTriggers, pgm
 var loadForeignDataWrappersChildren = familyLoader((*pgmo.Database).ForeignDataWrappers, pgmo.ObjectFilter{}, NodeServer,
 	func(l loaderCtx, dbName string, w *pgmo.ForeignDataWrapper) *explorerNode {
 		n := l.node(memberLabel(w.Name, w.Extension), NodeForeignDataWrapper, "", w.Name, dbName)
-		n.data.Extension = w.Extension
+		n.data.Extension, n.data.Grants = w.Extension, w.Privileges
 		owned(n, w.Owner, w.IsSystem).detail = foreignDataWrapperDetail(w)
 		return n
 	})
 
 // loadForeignDataWrapperChildren is a wrapper's Foreign Servers folder,
-// carrying the wrapper's name.
+// carrying the wrapper's name, owner and grants (what New Foreign Server is
+// gated on).
 func loadForeignDataWrapperChildren(l loaderCtx, node *explorerNode) ([]*explorerNode, error) {
 	f := l.folder(NodeForeignServers, node.data.DBName)
-	f.data.Name = node.data.Name
+	f.data.Name, f.data.Owner, f.data.Grants = node.data.Name, node.data.Owner, node.data.Grants
 	return []*explorerNode{f}, nil
 }
 
@@ -322,7 +323,7 @@ func loadForeignServersChildren(l loaderCtx, node *explorerNode) ([]*explorerNod
 }
 
 // loadForeignServerChildren is a server's User Mappings folder, carrying
-// the server's name, owner and grants (what a mapping's drop is gated on),
+// the server's name, owner and grants (what a mapping's create and drop are gated on),
 // and its Used by, the foreign tables on it among them.
 func loadForeignServerChildren(l loaderCtx, node *explorerNode) ([]*explorerNode, error) {
 	f := l.folder(NodeUserMappings, node.data.DBName)
@@ -333,7 +334,7 @@ func loadForeignServerChildren(l loaderCtx, node *explorerNode) ([]*explorerNode
 
 // loadUserMappingsChildren lists the folder's server's user mappings,
 // PUBLIC's first, each labelled with its role. A mapping's drop is gated on
-// its server's owner and grants (gate.UserMappingDropRights).
+// its server's owner and grants (gate.UserMappingRights).
 func loadUserMappingsChildren(l loaderCtx, node *explorerNode) ([]*explorerNode, error) {
 	dbName, server := node.data.DBName, node.data.Name
 	return listChildren(

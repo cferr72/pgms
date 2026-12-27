@@ -1,5 +1,5 @@
 # pgms
-[![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat&logo=discord&logoColor=white)](https://discord.gg/KX3JS7jYP)
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat&logo=discord&logoColor=white)](https://discord.gg/JKdf7NQucR)
 
 PostgreSQL Management Studio
 
@@ -40,6 +40,8 @@ sudo apt-get update && sudo apt-get install pgms
   an encrypted password store, libpq service names, `~/.pgpass`, TLS modes
   (`sslmode`), connection strings and URIs, and an
   [SSH tunnel](#ssh-tunnel) through a bastion host.
+- **Color themes**: Dark by default; change it in Tools > Options or on the
+  Connect dialog.
 - **Object Explorer** drawn in either of two tree styles, picked per color
   theme in Tools > Options > Tree style: **[+]** expanders (Dark, Light and
   Classic's default) or **lines**, Midnight Commander's connected branches
@@ -55,7 +57,7 @@ sudo apt-get update && sudo apt-get install pgms
   materialized views, indexes (a B-tree's Fragmentation page: leaf density
   and fragmentation from pgstattuple, a recommendation, and Reindex /
   Reindex Concurrently / Analyze at once), functions, procedures,
-  sequences, types, extensions, tablespaces, foreign data wrappers, event triggers and server settings,
+  sequences, extensions, tablespaces, foreign servers, user mappings and server settings,
   and read-only ones for publications (their tables, column lists, row
   filters and what they publish) and subscriptions (their tables' and sequences' sync
   state);
@@ -79,9 +81,11 @@ sudo apt-get update && sudo apt-get install pgms
   more, by severity, each with its figures and, where there is one, a script to
   fix it that opens in a query window; exported, or as `pgms maint health`.
 - **Import, export and copy of data** from Object Explorer: a `.csv`, `.tsv` or
-  pgMS `.jsonl` file into a table (columns matched and changeable, a preview,
-  TRUNCATE first if ticked) or into a new table with its column types guessed;
-  every row of a table or view to CSV, TSV, JSON or XML; a table to another
+  pgMS `.jsonl` file into a table (any common delimiter, encoding, with or
+  without a header row; columns matched and changeable, a preview, TRUNCATE first
+  if ticked) or into a new table with its column types guessed; a table or view,
+  whole or by WHERE, ORDER BY and columns, to CSV, TSV, JSON, XML or `.jsonl`; a
+  table to another
   schema, database or connected server. Each load is one transaction.
 - **Script As** and Generate Scripts for every object family.
 - **Maintenance**: VACUUM (plain, ANALYZE, FREEZE, FULL), ANALYZE, REINDEX
@@ -92,7 +96,10 @@ sudo apt-get update && sudo apt-get install pgms
 - **Activity Monitor** over `pg_stat_activity`, locks, blocking, I/O,
   waits and command progress (`pg_stat_progress_*`), and on PostgreSQL 19 lock
   statistics and recovery status, with cancel and terminate; top queries from `pg_stat_statements`;
-  the server log.
+  the server log, followed as it is written, and the deadlocks it records, each
+  as its cycle: who waited for which lock, held by whom, running what.
+- **Notifications**: what a database's sessions `NOTIFY` on the channels you
+  choose, shown as it arrives, filtered and exported.
 - **EXPLAIN viewer**: estimated and actual plans as a graph, a tree, JSON,
   text and a sortable node summary; saved and opened as `.json`, and two plans
   compared node by node. What-If Index plans a query as if other indexes
@@ -251,7 +258,7 @@ the safety classes — is [`docs/cli.md`](docs/cli.md).
 
 ## Links
 
-- [Discord server](https://discord.gg/KX3JS7jYP)
+- [Discord server](https://discord.gg/JKdf7NQucR)
 
 ## License
 

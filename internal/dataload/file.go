@@ -23,7 +23,8 @@ import (
 )
 
 // file.go reads the files a load takes: what data export (or --out-file)
-// writes as .csv, .tsv and .jsonl, one result set per file.
+// writes as .csv, .tsv and .jsonl, one result set per file, and any other
+// .csv or .tsv its Options describe (options.go).
 
 // Format is a file's format.
 type Format string
@@ -76,24 +77,37 @@ func FormatOf(path string) (f Format, ok bool) {
 	return Format(ext), slices.Contains(Formats, ext)
 }
 
-// NewFile reads r as format f, a UTF-8 byte order mark skipped: its columns
-// at once, its rows as Next asks. A header that does not read is a *FileError.
-func NewFile(r io.Reader, f Format) (File, error) {
-	r = textenc.SkipUTF8BOM(r)
+// NewFile reads r as format f, written as o says, a byte order mark skipped:
+// its columns at once, its rows as Next asks. A header that does not read is a
+// *FileError.
+func NewFile(r io.Reader, f Format, o Options) (File, error) {
 	switch f {
-	case CSV:
-		return newCSVImport(r, export.CSV)
-	case TSV:
-		return newCSVImport(r, export.TSV)
+	case CSV, TSV:
+		r, enc, err := decoded(r, o.Encoding)
+		if err != nil {
+			return nil, err
+		}
+		return newCSVImport(r, f.delimiter(o), enc, o.NoHeader)
 	case JSONL:
-		return newJSONLImport(r)
+		return newJSONLImport(textenc.SkipUTF8BOM(r))
 	}
 	return nil, fmt.Errorf("unknown file format %q", string(f))
 }
 
+// delimiter is what separates a .csv's or .tsv's fields under o.
+func (f Format) delimiter(o Options) byte {
+	switch {
+	case o.Delimiter != 0:
+		return o.Delimiter
+	case f == TSV:
+		return export.TSV
+	}
+	return export.CSV
+}
+
 // Open is NewFile of the file at path. The caller closes the closer, which is
 // nil only with an error.
-func Open(path string, f Format) (File, io.Closer, error) {
+func Open(path string, f Format, o Options) (File, io.Closer, error) {
 	r, err := os.Open(path)
 	if err != nil {
 		return nil, nil, err
@@ -102,7 +116,7 @@ func Open(path string, f Format) (File, io.Closer, error) {
 		r.Close()
 		return nil, nil, fmt.Errorf("%s is a directory", path)
 	}
-	file, err := NewFile(r, f)
+	file, err := NewFile(r, f, o)
 	if err != nil {
 		r.Close()
 		return nil, nil, err
@@ -138,58 +152,103 @@ func recordError(err error) error {
 	return err
 }
 
-// csvImport reads a .csv or .tsv: a header row naming the columns, then the
-// rows, with RecordReader's NULL convention (an empty field NULL, "" the
-// empty string).
+// csvImport reads a .csv or .tsv: a header row naming the columns, unless the
+// file has none, then the rows, with RecordReader's NULL convention (an empty
+// field NULL, "" the empty string).
 type csvImport struct {
-	rr   *export.RecordReader
-	cols []string
+	rr       *export.RecordReader
+	cols     []string
+	encoding string // what the file was read as
+	// first is a headerless file's first row, read to count the columns.
+	first *csvRow
+	// width names the row the columns were counted on, for a message.
+	width string
 }
 
-func newCSVImport(r io.Reader, sep rune) (*csvImport, error) {
-	rr := export.NewRecordReader(r, sep)
-	cells, _, err := rr.Read()
+type csvRow struct {
+	cells  []string
+	isNull []bool
+	line   int
+}
+
+func newCSVImport(r io.Reader, sep byte, encoding string, noHeader bool) (*csvImport, error) {
+	c := &csvImport{rr: export.NewRecordReader(r, rune(sep)), encoding: encoding, width: "the header row"}
+	cells, isNull, err := c.rr.Read()
 	switch {
+	case err == io.EOF && noHeader:
+		return nil, fileErrorf(1, "the file is empty")
 	case err == io.EOF:
 		return nil, fileErrorf(1, "the file is empty: it needs a header row naming the columns")
 	case err != nil:
 		return nil, recordError(err)
+	case len(cells) == 0 && noHeader:
+		return nil, fileErrorf(1, "a blank line where the first row belongs")
 	case len(cells) == 0:
 		return nil, fileErrorf(1, "a blank line where the header row naming the columns belongs")
 	}
-	for i, c := range cells {
-		if c == "" {
+	if noHeader {
+		c.width = "the first row"
+		c.first = &csvRow{cells: cells, isNull: isNull, line: c.rr.Line()}
+		for i := range cells {
+			c.cols = append(c.cols, fmt.Sprintf("column%d", i+1))
+		}
+		return c, nil
+	}
+	for i, name := range cells {
+		if name == "" {
 			return nil, fileErrorf(1, "header field %d is empty: every column needs a name", i+1)
 		}
+		if err := checkText(name, encoding); err != nil {
+			return nil, &FileError{Line: 1, Err: err}
+		}
 	}
-	return &csvImport{rr: rr, cols: cells}, nil
+	c.cols = cells
+	return c, nil
 }
 
 func (c *csvImport) Columns() []string { return c.cols }
 
 func (c *csvImport) Next() ([]string, []bool, int, error) {
-	cells, isNull, err := c.rr.Read()
+	row, err := c.read()
 	if err != nil {
-		return nil, nil, 0, recordError(err)
+		return nil, nil, 0, err
 	}
-	line := c.rr.Line()
-	if len(cells) == 0 {
+	if len(row.cells) == 0 {
 		// A blank line separates result sets: only blank lines may follow.
 		for {
-			more, _, err := c.rr.Read()
+			more, err := c.read()
 			if err != nil {
-				return nil, nil, 0, recordError(err)
+				return nil, nil, 0, err
 			}
-			if len(more) > 0 {
-				return nil, nil, 0, fileErrorf(c.rr.Line(),
-					"a second result set after the blank line on line %d: import one set per file", line)
+			if len(more.cells) > 0 {
+				return nil, nil, 0, fileErrorf(more.line,
+					"a second result set after the blank line on line %d: import one set per file", row.line)
 			}
 		}
 	}
-	if len(cells) != len(c.cols) {
-		return nil, nil, 0, fileErrorf(line, "%d fields, and the header row has %d", len(cells), len(c.cols))
+	if len(row.cells) != len(c.cols) {
+		return nil, nil, 0, fileErrorf(row.line, "%d fields, and %s has %d", len(row.cells), c.width, len(c.cols))
 	}
-	return cells, isNull, line, nil
+	for i, cell := range row.cells {
+		if err := checkText(cell, c.encoding); err != nil {
+			return nil, nil, 0, &FileError{Line: row.line, Column: c.cols[i], Err: err}
+		}
+	}
+	return row.cells, row.isNull, row.line, nil
+}
+
+// read is the next record: a headerless file's first, then the reader's.
+func (c *csvImport) read() (csvRow, error) {
+	if c.first != nil {
+		row := *c.first
+		c.first = nil
+		return row, nil
+	}
+	cells, isNull, err := c.rr.Read()
+	if err != nil {
+		return csvRow{}, recordError(err)
+	}
+	return csvRow{cells: cells, isNull: isNull, line: c.rr.Line()}, nil
 }
 
 // jsonlImport reads pgms's jsonl: a _resultSet line naming the columns

@@ -363,7 +363,7 @@ func (d Deps) maintBackupHistory(ctx context.Context, inv *spec.Invocation) (*ou
 	var since time.Time
 	if inv.Given[optSince] {
 		s := inv.Values[optSince].(string)
-		if since, _, err = parseSince(s, time.Local); err != nil {
+		if since, _, err = parseLogTime(optSince, s, time.Local); err != nil {
 			return nil, usageError(fmt.Sprintf("--since %q is not a date", s),
 				"Give YYYY-MM-DD, YYYY-MM-DDTHH:MM or YYYY-MM-DDTHH:MM:SS, in this machine's time zone, or add a zone (Z, +01:00).")
 		}

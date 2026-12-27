@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/radix29/gokit/export"
-	"github.com/radix29/gokit/fileutil"
 	"github.com/radix29/pgmo/pgsql"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/health"
@@ -244,7 +243,7 @@ func (p *HealthPanel) export(f export.Format, ext string) {
 		neutralize := !p.app.cfg.ExportKeepFormulas
 		p.app.setStatus("Exporting the health report to " + path + "...")
 		p.app.safego("exporting the health report", func() {
-			err := writeHealthTable(path, f, table, neutralize)
+			err := writeTextTable(path, f, healthExportColumns, table, neutralize)
 			p.app.postAndWake(func() {
 				if err != nil {
 					p.app.setStatus(fmt.Sprintf("Export failed: %v", err))
@@ -254,19 +253,6 @@ func (p *HealthPanel) export(f export.Format, ext string) {
 			})
 		})
 	})
-}
-
-func writeHealthTable(path string, f export.Format, t healthTable, neutralize bool) error {
-	st, err := fileutil.CreateStream(path, 0o644)
-	if err != nil {
-		return err
-	}
-	kinds := make([]export.Kind, len(healthExportColumns)) // all text
-	if err := export.WriteTable(st, f, healthExportColumns, kinds, t, neutralize); err != nil {
-		st.Abort()
-		return err
-	}
-	return st.Commit()
 }
 
 // fileNameRune keeps a database's name to what every file system takes.

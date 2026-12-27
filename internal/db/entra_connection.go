@@ -362,17 +362,22 @@ func openEntraServer(ctx context.Context, owner *entraOwner, cfg *pgxpool.Config
 	stop := context.AfterFunc(owner.ctx, cancel)
 	defer func() { stop(); cancel() }()
 	cfg.ConnConfig.RuntimeParams["application_name"] = role.ApplicationName()
+	// A child's pool is opened from a copy of this one's configuration: taken
+	// before Track, so its connections are not recorded as this server's too.
+	inherited := cfg.Copy()
+	backends := &pgmo.Backends{}
+	backends.Track(&cfg.ConnConfig.Config)
 	pool, err := pgxpool.NewWithConfig(request, cfg)
 	if err != nil {
 		return nil, errors.New("the Entra connection pool could not be opened")
 	}
-	srv, err := pgmo.NewServer(request, pool)
+	srv, err := pgmo.NewServer(request, pool, pgmo.WithBackends(backends))
 	if err != nil {
 		pool.Close()
 		return nil, owner.connectionError(err, root)
 	}
 	sc := newServerConn(request, opts, srv, role)
-	sc.entra, sc.entraPool, sc.entraRoot = owner, cfg.Copy(), root
+	sc.entra, sc.entraPool, sc.entraRoot = owner, inherited, root
 	owner.mu.Lock()
 	err = owner.check(request, time.Time{}, false)
 	owner.mu.Unlock()

@@ -159,7 +159,7 @@ func TestHealthFixScript(t *testing.T) {
 func TestHealthExport(t *testing.T) {
 	p := healthTestPanel(t)
 	path := filepath.Join(t.TempDir(), "r.csv")
-	if err := writeHealthTable(path, export.FormatCSV, newHealthTable(p.rep), true); err != nil {
+	if err := writeTextTable(path, export.FormatCSV, healthExportColumns, newHealthTable(p.rep), true); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(path)

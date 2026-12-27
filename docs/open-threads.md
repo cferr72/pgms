@@ -7,9 +7,8 @@ being done, or is blocked.
 ## Open work
 
 - [ ] W48 [pgms] Tag tuikit `main` (pgms calls its new editor methods, e.g. `SelectionText`, `CursorColumn`, `CopyLine` and `SetWordRune`) and gokit (with `slicex` and `textenc.Windows1252`), then bump `go.mod`. v0.1.0 needs both; v0.3.0 and v0.0.3 are too old.
-- [ ] P4.13.5 [pgmo] Writes for the remaining families (e.g. FDW — `~/go/pgmo/OPEN-THREADS.md`).
 - [ ] P16.2 [both] Managed PostgreSQL: AWS IAM, Cloud SQL, managed-service detection, non-superuser layouts, Entra persistence (profiles/history).
-- [ ] P16.3 [both] GSSAPI auth, `LISTEN/NOTIFY` viewer, deadlock reports from the log, `pgaudit`, writes for logical replication.
+- [ ] P16.3 [both] GSSAPI auth, `pgaudit`, writes for logical replication.
 
 **Exit (v1):** pgms v0.1.0 installable through Homebrew, APT and the release page, built on tagged pgmo and tuikit. Tagging uses the `dev-with-local-pgmo` skill and the check in `upstream.md`; § Release below is what the first run needs.
 
@@ -21,9 +20,7 @@ None recorded.
 
 - **`APT_REPO_GPG_KEY`**: set it on radix29/pgms from the author's copy of the
   repository key (`468B0CE5…61497D93`, published as `gossms.asc`). Not on the
-  dev machine. The deploy-key secrets are set.
-- **READMEs** for `radix29/apt` and `radix29/homebrew-tap` name pgms; edited in
-  the local checkouts, to be committed and pushed.
+  dev machine.
 - **Microsoft Store**: the job is commented out in `release.yml`; `msstore.yml`
   and the MSIX packaging are not ported.
 - **Concurrent pushes to radix29/apt** from gossms and pgms: the second `apt`
@@ -102,8 +99,11 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
   `cron.database_name`. Job menus are not gated; no Script as or Delete key.
 - A table's Constraints folder omits NOT NULL ones; a column has no primary-key
   glyph; INHERITS children stay in Tables.
-- Foreign servers and user mappings have no sheet, New item or filter (pgmo
-  writes no CREATE/ALTER); no foreign tables under a server.
+- Foreign servers and user mappings take no filter (pgmo's reads of a
+  wrapper's servers and a server's mappings take no `ObjectFilter`); no
+  foreign tables under a server. A foreign data wrapper has no sheet or New
+  item, a foreign table no New item, and Import Foreign Schema is not offered,
+  though pgmo writes them all.
 - A relation's folders take no filter and re-read the whole part list (pgmo's
   part reads take no `ObjectFilter`). No Extension Member filter row.
 - A dropped routine inserts its name without its signature.
@@ -115,17 +115,16 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 
 ## Import, export and copy of data
 
-- Import reads comma- or tab-separated UTF-8 with a header row: no other
-  delimiter, encoding or headerless file.
-- Export Data takes no filter or column list and writes no `.jsonl` (the CLI's
-  `data export` does both).
+- Import reads no East Asian multi-byte encoding (Shift_JIS, GB18030, Big5,
+  EUC-KR), and the TUI picks files by extension alone: `.csv`, `.tsv`, `.jsonl`.
+- Export Data's WHERE and ORDER BY fields have no completion.
 - Copy Table copies one table, not a view, and none of its indexes, other
   constraints, triggers or grants.
 
 ## Properties, Server Settings and the gate
 
-- No "blocked by session N" on the spinner: pgMS cannot tell its own backends
-  apart (needs a pgmo read of the pool's PIDs).
+- "Blocked by session N" on the spinner cannot tell this run's wait from that
+  of another statement of the same connection begun after it.
 - No Properties on a Details row or a key; no server Properties sheet.
 - No sheet for foreign tables, triggers, rules, policies, statistics,
   aggregates, types or domains.
@@ -162,7 +161,9 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 
 ## Editor and completion
 
-- Completion is O(script) per keystroke (lines are flattened each call).
+- Completion reads the cursor's statement only, but the script from its top
+  after a key that makes two edits (typing over a selection), and all of a New
+  Function PL/pgSQL body on each key.
 - In a New dialog's editor Tab leaves the editor (tuikit `propsheet.EditorRow`).
   Ctrl+R reloads in the query panel only.
 - Not resolved: `U&"…"` names, a parenthesised join's alias, temporary tables.
@@ -207,6 +208,10 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 - No tree nodes for casts, operators, collations, text search objects,
   languages. No ALTER script for foreign tables, sequences, types, domains.
 - DML templates on a foreign table are checked as text only.
+- An invalid partitioned index comes back valid from a script (see
+  `~/go/pgmo/OPEN-THREADS.md` § Scripter fidelity). `pg_dump` keeps it `ON ONLY`;
+  matching it means writing every index under an incomplete one apart from its
+  table.
 - pg_dump ignores Custom Properties (including `role`).
 - A partial Generate Scripts is not closed under dependencies.
 - Maintenance: no schema scope, database CLUSTER, foreign table ANALYZE,
@@ -219,15 +224,17 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 - No per-relation I/O view; `IOByProcess` is collected but not drawn.
 - A long statement's TPS, tuples and WAL appear only when it ends.
 - Sample names are cut at half the panel; no tooltip.
-- Processes/Blocking: no sort, filter or auto-refresh; a statement opens in a
-  value pane, not a query window.
-- Locks do not pair waiter with holder; an object lock's `classid` is a number.
-  Naming relations opens an idle pool per database.
+- Locks/Progress: no sort or filter. A statement opened from the grid is cut
+  at the server's `track_activity_query_size`, unmarked.
+- Locks: an object lock's `classid` is a number. Naming relations opens an idle pool per database.
 - Top Queries windows reach back only while the panel is open; Show Plan uses
   pgMS's login and `search_path`; pgMS's own reads are counted; no footer or
   toolbar keyboard path; reopening does not re-point the panel.
 - Server Log: old stderr files are parsed with today's `log_line_prefix`; no
-  severity selector, tree nodes or footer action.
+  severity selector, tree nodes or footer action. Deadlocks read the files
+  selected, the current one at first; a detail not in English shows as text.
+- Notifications: channels are not remembered, no automatic reconnect, no
+  footer action.
 
 ## EXPLAIN
 
@@ -261,3 +268,32 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 ## Command line
 
 - `script db --objects` takes no subset of object kinds.
+
+## Recommended implementation list
+
+In order. W107–W112 and W48 lead to v0.1.0; the rest follows it. The detail of
+each is in the section named.
+
+Before v0.1.0:
+
+- [ ] W107 [pgms] Drive the TUI on Windows (§ Not driven live).
+- [ ] W108 [pgms] Entra terminal checks, T026/T027 (§ Entra sign-in).
+- [ ] W48 Tag tuikit and gokit, then bump `go.mod` (§ Open work); tag pgmo too.
+- [ ] W109 [author] Set `APT_REPO_GPG_KEY` (§ Release).
+- [ ] W110 [pgms] First release run: tag v0.1.0 and watch the never-run jobs;
+  re-run the `apt` job if gossms pushed at the same time (§ Release).
+- [ ] W111 [pgms] On real installs, check APT and Homebrew install, Check for
+  Updates and the Linux `.sql` association (§ Release).
+- [ ] W112 [pgms] Entra Device Code on Azure and Fabric, T028; not a blocker if
+  no approved configuration exists (§ Entra sign-in).
+
+After v0.1.0:
+
+- [ ] W113 [pgms] Drive the rest of § Not driven live.
+- [ ] W119 [both] P16.3: GSSAPI, `pgaudit` and logical replication writes, which
+  need a lab that has them.
+- [ ] W120 [both] P16.2: managed PostgreSQL (AWS IAM, Cloud SQL, service
+  detection, Entra persistence).
+
+Store packaging (Microsoft Store, a macOS `.app`/Cask, a Windows `.sql`
+association) is left out until wanted.

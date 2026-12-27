@@ -69,6 +69,9 @@ var logGridColumns = []string{logColTime.header, logColSeverity.header, logColMe
 // are what a narrow panel squeezes (Message keeps the cell cap; the details
 // pane has it whole).
 func (lv *LogViewer) columns() []logColumn {
+	if lv.deadlocks {
+		return lv.deadlockColumns()
+	}
 	cols := []logColumn{logColTime}
 	if lv.multiFile() {
 		cols = append(cols, logColFile)
@@ -129,7 +132,8 @@ func (lv *LogViewer) refreshShown(keep bool) {
 	lv.setStatus(lv.summary())
 }
 
-// filterShown narrows entries to shown: a case-insensitive substring over
+// filterShown narrows entries to shown: the deadlocks alone when they are asked
+// for, then a case-insensitive substring over
 // the severity, SQLSTATE, the messages, statement, role, database,
 // application and process. Empty shows everything.
 func (lv *LogViewer) filterShown() {
@@ -137,7 +141,10 @@ func (lv *LogViewer) filterShown() {
 	needle := strings.ToLower(strings.TrimSpace(lv.filter.Value()))
 	lv.shown = lv.shown[:0]
 	for _, r := range lv.entries {
-		if needle == "" || logEntryMatches(r.entry, needle) {
+		if lv.deadlocks && r.deadlock == nil {
+			continue
+		}
+		if needle == "" || logEntryMatches(r.entry, needle) || deadlockMatches(r.deadlock, needle) {
 			lv.shown = append(lv.shown, r)
 		}
 	}
@@ -152,6 +159,8 @@ func (lv *LogViewer) gridRows(cols []logColumn) [][]string {
 func (lv *LogViewer) summary() string {
 	var s string
 	switch {
+	case lv.deadlocks:
+		s = lv.deadlockSummary()
 	case len(lv.entries) == 0:
 		s = fmt.Sprintf("%s — no entries", lv.scopeLabel())
 	case len(lv.shown) == len(lv.entries):

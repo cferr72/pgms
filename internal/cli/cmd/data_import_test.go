@@ -38,6 +38,29 @@ func TestPlanImport(t *testing.T) {
 	}
 }
 
+// Without a header row the file's columns are the table's by position, or those
+// --columns names.
+func TestPlanHeaderless(t *testing.T) {
+	cols := []*pgmo.Column{{Name: "id", Type: "integer"}, {Name: "g", Type: "integer", Generated: pgmo.GeneratedStored}, {Name: "d", Type: "date"}}
+	file := []string{"column1", "column2"}
+	p, err := planHeaderless(file, nil, cols, "app.t")
+	if err != nil || !slices.Equal(p.LoadColumns(), []string{"id", "d"}) || len(p.Defaults) != 1 {
+		t.Errorf("by position: %+v, %v", p, err)
+	}
+	p, err = planHeaderless(file, []string{"d", "id"}, cols, "app.t")
+	if err != nil || !slices.Equal(p.LoadColumns(), []string{"d", "id"}) {
+		t.Errorf("named: %+v, %v", p, err)
+	}
+	for _, named := range [][]string{{"id"}, {"id", "nope"}, {"id", "id"}} {
+		if _, err := planHeaderless(file, named, cols, "app.t"); err == nil {
+			t.Errorf("--columns %v: no error", named)
+		}
+	}
+	if _, err := planHeaderless(file[:1], nil, cols, "app.t"); err == nil {
+		t.Error("a file narrower than the table: no error")
+	}
+}
+
 func TestImportLoadError(t *testing.T) {
 	var lines dataload.RowLines
 	for row, line := range []int64{2, 3, 6, 7} {

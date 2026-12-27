@@ -57,7 +57,7 @@ func dataExportCommand(d Deps) *spec.Command {
 // exportStatement is data export's SELECT of an object: data top's without
 // LIMIT.
 func exportStatement(cols []*pgmo.Column, object string, f fragments) string {
-	return "SELECT " + selectList(cols) + "\nFROM " + object + f.compose()
+	return dataload.SelectStatement(object, columnNames(cols), f)
 }
 
 func (d Deps) dataExport(ctx context.Context, inv *spec.Invocation) (*output.Result, error) {

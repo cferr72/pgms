@@ -67,19 +67,32 @@ func (d *TopologyDashboard) handleFilterKey(ev *tcell.EventKey) {
 // placeFilter puts the field on the footer row, leaving room for its hint
 // where it can.
 func (d *TopologyDashboard) placeFilter() {
-	d.filter.SetBounds(d.bounds.X+1, d.bounds.Bottom()-1)
-	chrome := d.filter.Bounds().W - d.filter.Width()
-	d.filter.SetWidth(max(topologyFilterMinWidth, min(topologyFilterWidth, d.bounds.W-2-chrome-core.DisplayWidth(topologyFilterHint)-2)))
+	placeFooterFilter(d.filter, d.bounds)
 }
 
 func (d *TopologyDashboard) drawFilter(s tcell.Screen) {
-	row := core.Rect{X: d.bounds.X, Y: d.bounds.Bottom() - 1, W: d.bounds.W, H: 1}
+	drawFooterFilter(s, d.filter, d.bounds, theme.StyleStatusBar())
+}
+
+// placeFooterFilter puts a filter field on area's last row, leaving room for
+// its hint where it can (Topology, Activity Monitor's session tabs).
+func placeFooterFilter(f *widgets.InputField, area core.Rect) {
+	f.SetBounds(area.X+1, area.Bottom()-1)
+	chrome := f.Bounds().W - f.Width()
+	f.SetWidth(max(topologyFilterMinWidth, min(topologyFilterWidth, area.W-2-chrome-core.DisplayWidth(topologyFilterHint)-2)))
+}
+
+// drawFooterFilter draws a field placeFooterFilter placed, and its hint, on
+// ground.
+func drawFooterFilter(s tcell.Screen, f *widgets.InputField, area core.Rect, ground tcell.Style) {
+	row := core.Rect{X: area.X, Y: area.Bottom() - 1, W: area.W, H: 1}
 	clipped := core.NewClipScreen(s)
 	clipped.SetClip(row)
-	d.filter.SetToolbarGround(theme.StyleStatusBar())
-	d.filter.Draw(clipped)
-	x := d.filter.Bounds().Right() + 2
-	core.DrawTextClipped(clipped, x, row.Y, max(0, row.Right()-1-x), theme.StyleStatusBar(), topologyFilterHint)
+	core.FillRect(clipped, row, ' ', ground)
+	f.SetToolbarGround(ground)
+	f.Draw(clipped)
+	x := f.Bounds().Right() + 2
+	core.DrawTextClipped(clipped, x, row.Y, max(0, row.Right()-1-x), ground, topologyFilterHint)
 }
 
 // topologyRowMatchesFilter reports whether row matches every term of filter:

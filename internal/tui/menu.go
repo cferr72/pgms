@@ -125,6 +125,7 @@ func (a *App) buildMenus() []controls.Menu {
 			{Label: "Top Queries", Action: a.showTopQueries, Enabled: a.activityMonitorEnabled},
 			{Label: "Health Report", Action: a.showHealthReport, Enabled: a.activityMonitorEnabled},
 			{Label: "Server Log", Action: a.showServerLog, Enabled: a.activityMonitorEnabled},
+			{Label: "Notifications", Action: a.showNotifications, Enabled: a.activityMonitorEnabled},
 			{Divider: true},
 			{Label: "Background Tasks", Action: func() { a.tasksDialog().Show() }},
 			{Divider: true},

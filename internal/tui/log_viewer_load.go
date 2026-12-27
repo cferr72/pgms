@@ -183,6 +183,7 @@ func readServerLog(app *App, ctx context.Context, sc *db.ServerConn, format pgmo
 	}
 	files := slicex.Map(r.sel, func(name string) *pgmo.LogFile { return logFileNamed(r.files, name) })
 	r.rows, r.errs, r.clips, r.tail = readLogFiles(app, ctx, info, files, r.sel)
+	nameLogDeadlocks(ctx, sc.Server, r.rows)
 	// Follow continues the newest file selected (sel is newest first), and
 	// only while the collector writes it.
 	if r.tail != nil && !info.IsCurrent(files[0]) {
@@ -297,7 +298,7 @@ func (t *logTail) rows(entries []*pgmo.LogEntry) []logRow {
 		} else {
 			t.last = at
 		}
-		out = append(out, logRow{entry: e, file: t.file.Name, at: at})
+		out = append(out, logRow{entry: e, file: t.file.Name, at: at, deadlock: serverlog.DecodeDeadlock(e)})
 	}
 	return out
 }
@@ -406,6 +407,7 @@ func (lv *LogViewer) followStep() {
 // start.
 func followLog(ctx context.Context, sc *db.ServerConn, t *logTail) *logFollow {
 	r := &logFollow{tail: t}
+	defer func() { nameLogDeadlocks(ctx, sc.Server, r.rows) }()
 	info, err := sc.Server.ServerLog(ctx)
 	if err != nil {
 		r.err = err

@@ -59,9 +59,10 @@ type sqlCompletion struct {
 	language func() string
 	// routine, set with language, is that routine's parameters and result.
 	routine func() sqlparse.PLRoutine
-	buf     []rune
-	// spans finds the cursor's statement without lexing the script from
-	// the top on every keystroke (W14). Live across calls, never reset.
+	// buf backs the text of a host that is one PL/pgSQL body (statementAt).
+	buf []rune
+	// spans finds the cursor's statement without lexing (W14) or joining (W116)
+	// the script on every keystroke. Live across calls, never reset.
 	spans sqlparse.SpanCache
 }
 
@@ -90,7 +91,10 @@ var loadingCompletionItem = editor.CompletionItem{Label: "Loading suggestions...
 
 // completionPosition is what the provider's phases share about the cursor.
 type completionPosition struct {
+	// buf is the lines around the cursor's statement, not the script
+	// (sqlparse.StatementText); every offset here is in it.
 	buf   []rune
+	row   int // where the cursor's line starts in buf
 	upTo  int // the cursor's offset in buf
 	cur   sqlparse.Cursor
 	scope sqlparse.Scope
@@ -116,6 +120,9 @@ type completionPosition struct {
 	replaceAfter int
 }
 
+// replaceCol is the column the replaced span starts at.
+func (pos *completionPosition) replaceCol() int { return pos.cur.ReplaceFrom - pos.row }
+
 // provide answers one editor call.
 func (c *sqlCompletion) provide(req editor.CompletionRequest) ([]editor.CompletionItem, int) {
 	if c.app.cfg.IntelliSenseDisabled || c.off != nil && c.off() {
@@ -129,9 +136,8 @@ func (c *sqlCompletion) provide(req editor.CompletionRequest) ([]editor.Completi
 	if !ok {
 		return nil, req.Col
 	}
-	replaceCol := pos.cur.ReplaceFrom - sqlparse.OffsetForCursor(req.Lines, req.Row, 0)
 	inv := c.app.completionInventoryFor(sc, database, c.since, c.ed)
-	return finishItems(c.candidates(pos, inv), pos), replaceCol
+	return finishItems(c.candidates(pos, inv), pos), pos.replaceCol()
 }
 
 // finishItems fits the candidates to the span they replace. After a typed '"'
@@ -194,16 +200,13 @@ func closesName(buf []rune, upTo, end int) bool {
 // when nothing completes here: a literal or comment, mid-word, a name that
 // starts on an earlier row.
 func (c *sqlCompletion) positionAt(req editor.CompletionRequest) (*completionPosition, bool) {
-	c.buf = sqlparse.FlattenLinesInto(c.buf, req.Lines)
-	buf := c.buf
-	upTo := sqlparse.OffsetForCursor(req.Lines, req.Row, req.Col)
-	rev := sqlparse.TextRevision{Doc: req.Text.Doc, Version: req.Text.Version, DirtyFrom: req.Text.DirtyFrom}
-	start, end, body, routine, ok := c.statementAt(req.Lines, upTo, rev)
+	text, body, routine, ok := c.statementAt(req)
 	if !ok {
 		return nil, false
 	}
+	buf, start, end, upTo := text.Buf, text.Start, text.End, text.At
 	pre := sqlparse.Tokenize(buf, start, upTo)
-	pos := &completionPosition{buf: buf, upTo: upTo}
+	pos := &completionPosition{buf: buf, row: text.Row, upTo: upTo}
 	forward := upTo
 	switch pre.State {
 	case sqltext.ModeNormal:
@@ -224,7 +227,7 @@ func (c *sqlCompletion) positionAt(req editor.CompletionRequest) (*completionPos
 		return nil, false
 	}
 	pos.cur = sqlparse.CursorAt(buf, pre, upTo)
-	if pos.cur.ReplaceFrom < sqlparse.OffsetForCursor(req.Lines, req.Row, 0) {
+	if pos.replaceCol() < 0 {
 		return nil, false
 	}
 	if forward < len(buf) {
@@ -263,42 +266,47 @@ func (c *sqlCompletion) positionAt(req editor.CompletionRequest) (*completionPos
 	return pos, true
 }
 
-// statementAt is the bounds in c.buf of the statement at upTo: the script's, or
-// the one inside the routine's body upTo is in, with body set in a PL/pgSQL one.
-// with the routine it is of. ok is false in a language completion does not read.
-func (c *sqlCompletion) statementAt(lines [][]rune, upTo int, rev sqlparse.TextRevision) (start, end int, body *sqlparse.PLStatement, routine sqlparse.PLRoutine, ok bool) {
-	buf, lang := c.buf, sqltext.LangSQL
+// statementAt is the statement at the cursor: the script's, or the one inside
+// the routine's body the cursor is in, with body set in a PL/pgSQL one, with the
+// routine it is of. ok is false in a language completion does not read.
+func (c *sqlCompletion) statementAt(req editor.CompletionRequest) (text sqlparse.StatementText, body *sqlparse.PLStatement, routine sqlparse.PLRoutine, ok bool) {
+	lang := sqltext.LangSQL
 	if c.language != nil {
 		lang = sqltext.LanguageOf([]rune(c.language()))
 	}
-	if lang == sqltext.LangSQL {
-		start, end = c.spans.Span(lines, buf, upTo, rev)
+	switch lang {
+	case sqltext.LangSQL:
+		rev := sqlparse.TextRevision{Doc: req.Text.Doc, Version: req.Text.Version, DirtyFrom: req.Text.DirtyFrom}
+		text = c.spans.Span(req.Lines, req.Row, req.Col, rev)
 		if c.language != nil {
-			return start, end, nil, routine, true
+			return text, nil, routine, true
 		}
-		from, to, in, inBody := sqltext.BodyAt(buf, start, end, upTo)
+		from, to, in, inBody := sqltext.BodyAt(text.Buf, text.Start, text.End, text.At)
 		if !inBody {
-			return start, end, nil, routine, true
+			return text, nil, routine, true
 		}
 		if in == sqltext.LangSQL {
-			start, end = sqltext.StatementSpan(buf[from:to], upTo-from)
-			return from + start, from + end, nil, routine, true
+			start, end := sqltext.StatementSpan(text.Buf[from:to], text.At-from)
+			text.Start, text.End = from+start, from+end
+			return text, nil, routine, true
 		}
 		if in == sqltext.LangPLpgSQL {
-			routine = sqlparse.PLRoutineAt(buf, start, from)
+			routine = sqlparse.PLRoutineAt(text.Buf, text.Start, from)
 		}
-		start, end, lang = from, to, in
-	} else {
-		start, end = 0, len(buf)
+		text.Start, text.End, lang = from, to, in
+	case sqltext.LangPLpgSQL:
+		text = sqlparse.WholeText(c.buf, req.Lines, req.Row, req.Col)
+		c.buf = text.Buf
 		if c.routine != nil {
 			routine = c.routine()
 		}
 	}
 	if lang != sqltext.LangPLpgSQL {
-		return 0, 0, nil, routine, false
+		return text, nil, routine, false
 	}
-	s := sqlparse.PLStatementAt(buf, start, end, upTo)
-	return s.Start, s.End, &s, routine, true
+	s := sqlparse.PLStatementAt(text.Buf, text.Start, text.End, text.At)
+	text.Start, text.End = s.Start, s.End
+	return text, &s, routine, true
 }
 
 // candidates picks the answer for pos.
