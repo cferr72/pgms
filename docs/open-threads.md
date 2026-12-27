@@ -123,6 +123,8 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 - Export Data's WHERE and ORDER BY fields have no completion.
 - Copy Table copies one table, not a view, and none of its indexes, other
   constraints, triggers or grants.
+- A guessed column type covers only the rows sampled: a later number with more
+  digits than `double precision` holds is rounded in such a column, unreported.
 
 ## Properties, Server Settings and the gate
 

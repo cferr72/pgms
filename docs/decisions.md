@@ -2637,7 +2637,8 @@ column plan, shared with the CLI's `data import`.
   columns, types and first rows.
 - **Types are guessed from the first 100,000 rows**, the narrowest every value
   fits unchanged: a leading zero makes text, and only ISO dates are dates
-  (`01/02/2026` depends on `DateStyle`). A later value that does not fit fails the
+  (`01/02/2026` depends on `DateStyle`). `double precision` is guessed only where
+  it keeps every digit, else `numeric`. A later value that does not fit fails the
   load, naming its line. A `.jsonl` names its types itself.
 - **A new table keeps the file's column names exactly**, quoted where needed, so an
   export loads back; the table's name is made a plain one.

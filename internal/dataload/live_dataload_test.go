@@ -176,6 +176,50 @@ func TestLiveLoad(t *testing.T) {
 	}
 }
 
+// A column of the guessed type gives back the file's numbers, and takes every
+// value the guess let through.
+func TestLiveLoadKeepsNumbers(t *testing.T) {
+	ctx, srv, one, _ := liveDatabases(t)
+	s := session(t, ctx, srv, one)
+	for i, cells := range [][]string{
+		{"9007199254740993", "1e3"},
+		{"12345678901234567890", "1e5"},
+		{"0.12345678901234567890", "1e-7", "NaN", "-Infinity"},
+		{"1e-400"},
+		{"9e131071", "0.1e131072", "1e-16383", "0e9999"},
+		{"1.5", "1e300", "5e-324", "0.30000000000000004", "NaN"},
+	} {
+		path := filepath.Join(t.TempDir(), "n.csv")
+		// want is the number's text, after a = that keeps the column text.
+		var text strings.Builder
+		text.WriteString("v,want\n")
+		for _, c := range cells {
+			text.WriteString(c + ",=" + c + "\n")
+		}
+		if err := os.WriteFile(path, []byte(text.String()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sample, err := ReadSample(path, CSV, Options{}, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		table := fmt.Sprintf("n%d", i)
+		spec := LoadSpec{Path: path, Format: CSV, Schema: "public", Table: table, Plan: &Plan{},
+			Create: &pgmo.CreateTableRequest{Schema: "public", Name: table}}
+		for i, name := range sample.Columns {
+			spec.Create.Columns = append(spec.Create.Columns, pgmo.ColumnSpec{Name: name, Type: sample.Types[i]})
+			spec.Plan.Add(name, &pgmo.Column{Name: name}, "")
+		}
+		if _, err := Load(ctx, s, spec, nil); err != nil {
+			t.Errorf("%q as %s: %v", cells, sample.Types[0], err)
+			continue
+		}
+		if got := scalar(t, ctx, s, "SELECT count(*) FROM "+table+" WHERE v::text::numeric = substr(want, 2)::numeric"); got != fmt.Sprint(len(cells)) {
+			t.Errorf("%q as %s: %s values kept", cells, sample.Types[0], got)
+		}
+	}
+}
+
 func TestLiveCopyTable(t *testing.T) {
 	ctx, srv, one, two := liveDatabases(t)
 	setup := session(t, ctx, srv, one)

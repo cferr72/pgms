@@ -100,7 +100,9 @@ func columnType(name string) string {
 // guessed are the types a column may be given, the narrowest first, each with
 // the test of a value it takes unchanged: a number with a leading zero (a
 // postal code) is text, since a numeric column would drop it. Dates are ISO's
-// alone: 01/02/2026 names two days, by the server's DateStyle.
+// alone: 01/02/2026 names two days, by the server's DateStyle. numeric comes
+// twice: for plain numbers, then for those with an exponent, or beside a NaN,
+// that double precision would round.
 var guessed = []struct {
 	name string
 	fits func(string) bool
@@ -110,6 +112,7 @@ var guessed = []struct {
 	{"bigint", func(s string) bool { return isInteger(s, 64) }},
 	{"numeric", plainNumber.MatchString},
 	{"double precision", isFloat},
+	{"numeric", isNumeric},
 	{"date", func(s string) bool { d, ok := parseMoment(s); return ok && !d.time }},
 	{"timestamp", func(s string) bool { d, ok := parseMoment(s); return ok && !d.zone }},
 	{"timestamp with time zone", func(s string) bool { _, ok := parseMoment(s); return ok }},
@@ -166,15 +169,71 @@ func isInteger(s string, bits int) bool {
 	return err == nil
 }
 
+// isFloat reports a number that double precision gives back as it is, zeros at
+// its ends aside: 1e300, but not 9007199254740993 or 1e-400.
 func isFloat(s string) bool {
-	if s == "NaN" || s == "Infinity" || s == "-Infinity" {
+	if isNonFinite(s) {
 		return true
 	}
-	if !export.IsJSONNumber(s) {
+	d, ok := parseDecimal(s)
+	if !ok {
 		return false
 	}
-	_, err := strconv.ParseFloat(s, 64)
-	return err == nil
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return false
+	}
+	kept, ok := parseDecimal(strconv.FormatFloat(f, 'e', -1, 64))
+	return ok && kept.digits == d.digits && (d.digits == "" || kept.point == d.point)
+}
+
+// The digits numeric holds before the decimal point and after it.
+const (
+	numericWhole    = 131072
+	numericFraction = 16383
+)
+
+func isNumeric(s string) bool {
+	if isNonFinite(s) {
+		return true
+	}
+	d, ok := parseDecimal(s)
+	return ok && d.point <= numericWhole && d.scale <= numericFraction
+}
+
+// isNonFinite reports a value both double precision and numeric take besides
+// the numbers.
+func isNonFinite(s string) bool {
+	return s == "NaN" || s == "Infinity" || s == "-Infinity"
+}
+
+// decimal is a number's text taken apart, its sign aside.
+type decimal struct {
+	digits string // the significant ones, "" for zero
+	point  int    // where the decimal point is, counted from digits' start
+	scale  int    // the digits written after the point, the exponent applied
+}
+
+func parseDecimal(s string) (decimal, bool) {
+	if !export.IsJSONNumber(s) {
+		return decimal{}, false
+	}
+	mantissa, exponent := strings.TrimPrefix(s, "-"), 0
+	if i := strings.IndexAny(mantissa, "eE"); i >= 0 {
+		// 32 bits: past any type's range, and no sum below overflows.
+		e, err := strconv.ParseInt(mantissa[i+1:], 10, 32)
+		if err != nil {
+			return decimal{}, false
+		}
+		mantissa, exponent = mantissa[:i], int(e)
+	}
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	return decimal{
+		digits: strings.TrimRight(digits, "0"),
+		point:  len(digits) - len(fraction) + exponent,
+		scale:  len(fraction) - exponent,
+	}, true
 }
 
 // moment is what an ISO date or timestamp says besides its date.

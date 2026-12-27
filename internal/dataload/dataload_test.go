@@ -172,22 +172,36 @@ func TestFaultReadsTheServersContext(t *testing.T) {
 
 // A new table's column type is the narrowest that takes every value unchanged.
 func TestReadSampleGuessesTypes(t *testing.T) {
-	for want, cells := range map[string][]string{
-		"boolean":                  {"t", "false"},
-		"integer":                  {"0", "-12", "2147483647", ""},
-		"bigint":                   {"1", "2147483648"},
-		"numeric":                  {"1", "2.50", "9223372036854775808"},
-		"double precision":         {"1.5", "1e300", "NaN"},
-		"date":                     {"2026-02-28"},
-		"timestamp":                {"2026-02-28", "2026-02-28 10:20:30.5"},
-		"timestamp with time zone": {"2026-02-28T10:20:30Z", "2026-02-28 10:20:30+02"},
-		"uuid":                     {"6f9619ff-8b86-d011-b42d-00c04fc964ff"},
-		"jsonb":                    {`"{""a"":1}"`, "[]"},
-		"text":                     {"007", "12"},
+	for _, c := range []struct {
+		want  string
+		cells []string
+	}{
+		{"boolean", []string{"t", "false"}},
+		{"integer", []string{"0", "-12", "2147483647", ""}},
+		{"bigint", []string{"1", "2147483648"}},
+		{"numeric", []string{"1", "2.50", "9223372036854775808"}},
+		{"double precision", []string{"1.5", "1e300", "NaN"}},
+		{"double precision", []string{"0.30000000000000004", "-1.50E+3", "0e0", "5e-324", "-Infinity"}},
+		{"numeric", []string{"9007199254740993", "1e3"}},
+		{"numeric", []string{"12345678901234567890", "1e5"}},
+		{"numeric", []string{"0.12345678901234567890", "1e-7"}},
+		{"numeric", []string{"9007199254740993", "1.5", "NaN", "Infinity"}},
+		{"numeric", []string{"1e-400"}},
+		{"numeric", []string{"9e131071", "1e-16383"}},
+		{"text", []string{"1e131072"}},
+		{"text", []string{"1.0e-16383"}},
+		{"text", []string{"1e200000"}},
+		{"text", []string{"1e99999999999999999999"}},
+		{"date", []string{"2026-02-28"}},
+		{"timestamp", []string{"2026-02-28", "2026-02-28 10:20:30.5"}},
+		{"timestamp with time zone", []string{"2026-02-28T10:20:30Z", "2026-02-28 10:20:30+02"}},
+		{"uuid", []string{"6f9619ff-8b86-d011-b42d-00c04fc964ff"}},
+		{"jsonb", []string{`"{""a"":1}"`, "[]"}},
+		{"text", []string{"007", "12"}},
 	} {
-		s := sample(t, "f.csv", "c,x\n"+strings.Join(cells, ",1\n")+",1\n", 100)
-		if s.Types[0] != want {
-			t.Errorf("%q: %s, want %s", cells, s.Types[0], want)
+		s := sample(t, "f.csv", "c,x\n"+strings.Join(c.cells, ",1\n")+",1\n", 100)
+		if s.Types[0] != c.want {
+			t.Errorf("%q: %s, want %s", c.cells, s.Types[0], c.want)
 		}
 	}
 	for _, cells := range []string{"2026-02-30", "01/02/2026", `""`, "yes", "+1", "1,000.0", "{a}"} {
