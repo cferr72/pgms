@@ -317,6 +317,45 @@ func TestDuplicateIndexes(t *testing.T) {
 	}
 }
 
+// An index that the first of its shape does not cover may be needless for
+// another one kept.
+func TestDuplicateIndexesBelowKept(t *testing.T) {
+	index := func(oid pgmo.OID, name string, change func(*pgmo.IndexInfo)) *pgmo.IndexInfo {
+		x := &pgmo.IndexInfo{OID: oid, Name: name, Unique: true, Immediate: true, Valid: true}
+		if change != nil {
+			change(x)
+		}
+		return x
+	}
+	deferred := index(1, "deferred", func(x *pgmo.IndexInfo) { x.Immediate, x.Constraint = false, "deferred" })
+	for _, c := range []struct {
+		name string
+		all  []*pgmo.IndexInfo
+		want []string // each reported, and what it is the same as
+	}{
+		{"two unique ones", []*pgmo.IndexInfo{deferred, index(2, "a", nil), index(3, "b", nil)}, []string{"b same as a"}},
+		{"three, and a plain one", []*pgmo.IndexInfo{deferred, index(2, "a", nil), index(3, "b", nil), index(4, "c", nil),
+			index(5, "plain", func(x *pgmo.IndexInfo) { x.Unique = false })},
+			[]string{"b same as a", "c same as a", "plain same as deferred"}},
+		{"one unique one", []*pgmo.IndexInfo{deferred, index(2, "a", nil)}, nil},
+		{"the replica identity and one like it, beside the primary key", []*pgmo.IndexInfo{
+			index(1, "pkey", func(x *pgmo.IndexInfo) { x.Primary, x.Immediate, x.Constraint = true, false, "pkey" }),
+			index(2, "identity", func(x *pgmo.IndexInfo) { x.ReplicaIdentity = true }), index(3, "b", nil)}, []string{"b same as identity"}},
+	} {
+		r := &reader{}
+		r.indexes.done, r.indexes.v = true, c.all
+		found, _, err := duplicateIndexes(t.Context(), r)
+		var got []string
+		for _, f := range found {
+			same, _, _ := strings.Cut(f.Evidence, ",")
+			got = append(got, f.Object.Name+" "+same)
+		}
+		if err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%s: reports %q, want %q (%v)", c.name, got, c.want, err)
+		}
+	}
+}
+
 // The scores' view lists materialized views among the tables; the finding
 // says which it is, so the panel looks for it where it is.
 func TestAutovacuumScoreKinds(t *testing.T) {

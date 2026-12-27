@@ -157,6 +157,8 @@ func TestLiveHealthDatabase(t *testing.T) {
 		`CREATE UNIQUE INDEX big_u_nnd ON big (u) NULLS NOT DISTINCT`,
 		`CREATE INDEX big_id_plain ON big (id)`,
 		`CREATE INDEX "Odd ""name" ON big (b)`,
+		// Two alike, neither covered by the deferrable key above them.
+		`CREATE TABLE late (id integer PRIMARY KEY, u integer UNIQUE DEFERRABLE)`, `CREATE UNIQUE INDEX late_u ON late (u)`, `CREATE UNIQUE INDEX late_u_again ON late (u)`,
 		`CREATE TABLE dup (x integer PRIMARY KEY, y integer)`, `INSERT INTO dup VALUES (1, 1), (2, 1)`,
 		`CREATE TABLE used (id integer PRIMARY KEY, k integer)`, `INSERT INTO used SELECT g, g FROM generate_series(1, 5000) g`,
 		`CREATE INDEX used_k ON used (k)`, `ANALYZE used`,
@@ -217,7 +219,7 @@ func TestLiveHealthDatabase(t *testing.T) {
 	}
 	for id, want := range map[string][]string{
 		"invalid-indexes":        public("dup_y"),
-		"duplicate-indexes":      public("big_a_again", "big_u_plain", "big_u", "big_id_plain"),
+		"duplicate-indexes":      public("big_a_again", "big_u_plain", "big_u", "big_id_plain", "late_u_again"),
 		"unindexed-foreign-keys": public("ref", "half", "ref2"),
 		"no-primary-key":         public("nopk", "pnopk"),
 		"sequence-limit":         public("ser_id_seq", "idn_id_seq", "capped", "short", "down"),

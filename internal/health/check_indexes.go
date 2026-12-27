@@ -114,11 +114,14 @@ func duplicateIndexes(ctx context.Context, r *reader) ([]Finding, string, error)
 		slices.SortStableFunc(g, func(a, b *pgmo.IndexInfo) int {
 			return cmp.Or(-cmp.Compare(keepRank(a), keepRank(b)), cmp.Compare(a.OID, b.OID))
 		})
-		keep := g[0]
+		kept := g[:1:1]
 		for _, x := range g[1:] {
-			if !covers(keep, x) {
+			i := slices.IndexFunc(kept, func(keep *pgmo.IndexInfo) bool { return covers(keep, x) })
+			if i < 0 {
+				kept = append(kept, x)
 				continue
 			}
+			keep := kept[i]
 			f := Finding{Severity: Warning, Object: indexObject(x), Fix: dropIndex(x),
 				Evidence: fmt.Sprintf("same as %s, %s", pgsql.QuoteIdent(keep.Name), size(x.Bytes)),
 				Explanation: fmt.Sprintf("It has the columns, operator classes, collations, order and predicate of %s, "+
