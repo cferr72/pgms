@@ -457,7 +457,7 @@ func (d Deps) dataImport(ctx context.Context, inv *spec.Invocation) (*output.Res
 		for _, err := range rows {
 			if err != nil {
 				finish()
-				return res, importLoadError(in, err, read.Lines, s.name())
+				return res, importLoadError(in, err, read.Lines, target)
 			}
 		}
 		rowsField.Value = strconv.FormatInt(read.Count, 10)
@@ -494,7 +494,7 @@ func (d Deps) dataImport(ctx context.Context, inv *spec.Invocation) (*output.Res
 		if ctx.Err() == nil && errors.Is(rctx.Err(), context.DeadlineExceeded) {
 			return res, loadTimeoutError(timeout)
 		}
-		return res, importLoadError(in, err, read.Lines, s.name())
+		return res, importLoadError(in, err, read.Lines, target)
 	}
 	rowsField.Value = strconv.FormatInt(n, 10)
 	finish()
@@ -508,8 +508,8 @@ const nothingLoaded = "Nothing was loaded: the load is all or nothing."
 // USAGE_ERROR naming the file's line and column; any other server error maps
 // as a write's, its hint naming the line when the server named the row.
 // Nothing was loaded, or truncated, either way.
-func importLoadError(in importInput, err error, lines dataload.RowLines, table string) *output.Error {
-	at, value, ok := dataload.Fault(err, lines)
+func importLoadError(in importInput, err error, lines dataload.RowLines, target pgmo.CopyTarget) *output.Error {
+	at, value, ok := dataload.Fault(err, target.Table, lines)
 	if ok && value {
 		return usageError(fmt.Sprintf("--in-file %s: %v", in.path, at),
 			cmp.Or(encodingHint(at), "Fix the file and run again.")+" "+nothingLoaded)
@@ -518,7 +518,8 @@ func importLoadError(in importInput, err error, lines dataload.RowLines, table s
 	hint := nothingLoaded
 	switch {
 	case e.Code == output.CodePermissionDenied:
-		e.Hint = "A load needs INSERT on the columns loaded, and --truncate-first TRUNCATE on " + table + "."
+		e.Hint = "A load needs INSERT on the columns loaded, and --truncate-first TRUNCATE on " +
+			pgsql.QualifiedName(target.Schema, target.Table) + "."
 	case ok:
 		hint = fmt.Sprintf("The row is at line %d of the file. %s", at.Line, hint)
 	}

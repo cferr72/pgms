@@ -1,8 +1,8 @@
 # Bug-fix plan
 
 Three bugs found in a review of pgms, pgmo, tuikit and gokit on 2026-12-27.
-All three were reproduced; bug 1 (W1, W2 and its live check) is fixed, 2 and 3
-are not. Delete this file once they are.
+All three were reproduced; bugs 1 and 2 (W1 to W3 and their live checks) are
+fixed, 3 is not. Delete this file once it is.
 
 | # | Bug | Repo | Severity |
 |---|---|---|---|

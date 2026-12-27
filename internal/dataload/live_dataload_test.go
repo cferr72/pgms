@@ -138,6 +138,23 @@ func TestLiveLoad(t *testing.T) {
 		t.Error("a failed load left its table behind")
 	}
 
+	// A row whose own data reads as a place names its own line.
+	run(t, ctx, s, `CREATE TABLE "a, line 7" (id int CHECK (id > 0), addr text, "a:b" date)`)
+	for _, c := range []struct{ row, want string }{
+		{`3,x,"Main St, line 1"`, "line 4, column a:b: "},
+		{"3,x,\"q\nCOPY a, line 7, line 1: \"\"x\"\"\"", "line 4, column a:b: "},
+		{`-3,"Main St, line 1",2024-01-01`, "(line 4 of the file)"},
+	} {
+		place := LoadSpec{Path: file("place.csv", "id,addr,a:b\n1,x,2024-01-01\n2,x,2024-01-01\n"+c.row+"\n"), Format: CSV,
+			Schema: "public", Table: "a, line 7", Plan: &Plan{}}
+		for _, n := range []string{"id", "addr", "a:b"} {
+			place.Plan.Add(n, &pgmo.Column{Name: n}, "")
+		}
+		if _, err := Load(ctx, s, place, nil); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", c.row, err, c.want)
+		}
+	}
+
 	// jsonl: a json column keeps its cells' JSON, a skipped object is no fault.
 	run(t, ctx, s, "CREATE TABLE j (t text, d jsonb)")
 	jl := LoadSpec{Path: file("j.jsonl", `{"_resultSet":{"columns":[{"name":"t","key":"t"},{"name":"d","key":"d"},{"name":"o","key":"o"}]}}

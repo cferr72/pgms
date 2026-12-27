@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/radix29/pgmo"
 )
@@ -127,6 +128,45 @@ func TestRowLines(t *testing.T) {
 	}
 	if got := []int64{lines.Line(1), lines.Line(2), lines.Line(3), lines.Line(4)}; !slices.Equal(got, []int64{2, 3, 6, 7}) {
 		t.Errorf("lines %v", got)
+	}
+}
+
+// The server's CONTEXT quotes names and data as they are: neither is taken for
+// the row's place.
+func TestFaultReadsTheServersContext(t *testing.T) {
+	lines := RowLines{{row: 1, delta: 1}}
+	for _, c := range []struct {
+		name, table, where string
+		line               int // 0: no place
+		column             string
+	}{
+		{"a row", "t", "COPY t, line 3: \"-3\tMain St, line 1\t2024-01-01\"", 4, ""},
+		{"a value", "t", `COPY t, line 3, column d: "Main St, line 1"`, 4, "d"},
+		{"a null", "t", "COPY t, line 3, column d: null input", 4, "d"},
+		{"the line alone", "t", "COPY t, line 3", 4, ""},
+		{"a value of two lines", "t", "COPY t, line 3, column d: \"q\nCOPY t, line 1: \"x\"\"", 4, "d"},
+		{"a value cut short", "t", "COPY t, line 3, column d: \"q\nCOPY t, line 1...\"", 4, "d"},
+		{"a table named like a place", "a, line 7", `COPY a, line 7, line 3, column d: "x"`, 4, "d"},
+		{"a table named like a pattern", "a.(b", `COPY a.(b, line 3: "x"`, 4, ""},
+		{"a table's name that is not UTF-8", "a\xff", "COPY a\xff, line 3: \"x\"", 4, ""},
+		{"a column named like a place", "t", `COPY t, line 3, column a, line 7: "x"`, 4, "a, line 7"},
+		{"a column with a colon", "t", `COPY t, line 3, column a:b: "x: y"`, 4, "a:b"},
+		{"a trigger", "t", "SQL statement \"INSERT INTO u\"\nPL/pgSQL function f() line 1 at SQL statement\nCOPY t, line 3: \"x\"", 4, ""},
+		{"a trigger's statement", "t", "SQL statement \"SELECT 1/0 /* x\nCOPY t, line 1: \"z\" */\"\nPL/pgSQL function f() line 1 at EXECUTE\nCOPY t, line 3: \"x\"", 4, ""},
+		{"another table's COPY", "t", `COPY u, line 3: "x"`, 0, ""},
+		{"no COPY", "t", "PL/pgSQL function f() line 1 at RAISE", 0, ""},
+		{"nothing", "t", "", 0, ""},
+	} {
+		at, value, ok := Fault(&pgconn.PgError{Code: "22007", Message: "refused", Where: c.where}, c.table, lines)
+		if c.line == 0 {
+			if ok {
+				t.Errorf("%s: %+v, want no place", c.name, at)
+			}
+			continue
+		}
+		if !ok || !value || at.Line != c.line || at.Column != c.column {
+			t.Errorf("%s: %+v, value %v, ok %v, want line %d, column %q", c.name, at, value, ok, c.line, c.column)
+		}
 	}
 }
 
