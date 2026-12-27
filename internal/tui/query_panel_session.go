@@ -21,7 +21,8 @@ import (
 // query_panel_session.go is the session half of the query panel's connection
 // bar (P9.8): the database (a picker that reconnects the tab — PostgreSQL has
 // no USE), the header's action as in gossms b95c04e, and at its right the
-// transaction state, search_path, statement_timeout and Autocommit
+// transaction state (an open one is the header's Badge, tranMark),
+// search_path, statement_timeout and Autocommit
 // (sessionStrip). Database switching is gossms's
 // query_panel_database.go at 1613e24866d7 (Use Database on a database node,
 // the active window's database emphasised in Object Explorer), its USE

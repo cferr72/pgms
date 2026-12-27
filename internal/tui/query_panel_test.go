@@ -106,7 +106,7 @@ func TestQueryConnectionHeader(t *testing.T) {
 		if want := strings.TrimSpace(left + " " + action); !strings.Contains(row, want) || !strings.Contains(row, state) {
 			t.Errorf("%s: row %q lacks %q or %q", name, row, want, state)
 		}
-		if state == "" && strings.Contains(row, "idle") {
+		if state == "" && (strings.Contains(row, "idle") || strings.Contains(row, "TRAN")) {
 			t.Errorf("%s: row %q shows a transaction state", name, row)
 		}
 	}
@@ -116,8 +116,8 @@ func TestQueryConnectionHeader(t *testing.T) {
 	qp.connectingTo, qp.connectingDB = "", ""
 	for tx, want := range map[query.TxStatus]string{
 		query.TxIdle:   "idle",
-		query.TxActive: "in transaction",
-		query.TxFailed: "in failed transaction",
+		query.TxActive: " TRAN ",
+		query.TxFailed: " TRAN FAILED ",
 	} {
 		fakeSession(qp, tx)
 		check(want, "srv | alice (4242) |", "app ▾", want)

@@ -175,7 +175,7 @@ func (p *QueryPanel) closeConnection() {
 }
 
 // endTransactionTimeout bounds the COMMIT or ROLLBACK a close, reconnect or
-// quit prompt issues.
+// quit prompt or the Query menu issues.
 const endTransactionTimeout = 30 * time.Second
 
 // endTransaction commits or rolls back the session's open transaction in
@@ -184,7 +184,8 @@ const endTransactionTimeout = 30 * time.Second
 // the session and lose the work the user asked to keep. A COMMIT of a
 // failed transaction is such a failure (the server rolled it back). A
 // failed rollback goes on to then regardless: ending the session rolls
-// back anyway.
+// back anyway. A nil then is the Query menu's Commit or Rollback Transaction
+// (gossms 12a7e7b): the session goes on, so a failed rollback is alerted too.
 func (p *QueryPanel) endTransaction(commit bool, then func()) {
 	sess := p.session
 	ctx, cancel := context.WithTimeout(p.conn.Server.Context(), endTransactionTimeout)
@@ -214,30 +215,8 @@ func (p *QueryPanel) endTransaction(commit bool, then func()) {
 					p.settings = settings
 				}
 			}
-			switch {
-			case err != nil && commit && errors.Is(err, query.ErrCommitRolledBack):
-				p.app.setStatus("Commit failed — the transaction had failed and was rolled back")
-				p.app.alertDialog().ShowAlert("Commit Failed",
-					fmt.Sprintf("The transaction in %s had failed, so COMMIT rolled it back: nothing it did was kept.\n\nThe window was left open.", p.Title()))
-				return
-			case err != nil && commit && lost:
-				p.closeConnection()
-				p.app.setStatus(p.lostConnectionGuidance())
-				title, fate := "Commit Failed", "and the server rolled the transaction back."
-				if errors.Is(err, query.ErrCommitUnknown) {
-					title, fate = "Commit Not Confirmed", "so the transaction may have been committed or rolled back: check the data."
-				}
-				next := "The window was left open; use Query > Reconnect to start a new session."
-				if p.conn != nil && p.conn.IsEntra() {
-					next = entraRecoveryMessage
-				}
-				p.app.alertDialog().ShowAlert(title, fmt.Sprintf("The transaction in %s could not be committed: %v\n\nThe connection to the server was lost, %s %s",
-					p.Title(), err, fate, next))
-				return
-			case err != nil && commit:
-				p.app.setStatus("Commit failed — " + p.Title() + " was left open")
-				p.app.alertDialog().ShowAlert("Commit Failed",
-					fmt.Sprintf("The transaction in %s could not be committed: %v\n\nThe window was left open; the transaction is still there to deal with.", p.Title(), err))
+			if err != nil && (commit || then == nil) {
+				p.endTransactionFailed(sess, commit, state.Tx, lost, err)
 				return
 			}
 			done := "Rolled back"
@@ -245,9 +224,54 @@ func (p *QueryPanel) endTransaction(commit bool, then func()) {
 				done = "Committed"
 			}
 			p.app.setStatus(fmt.Sprintf("%s the open transaction in %s", done, p.Title()))
-			then()
+			if then != nil {
+				then()
+			}
 		})
 	})
+}
+
+// endTransactionFailed reports a COMMIT or ROLLBACK on sess that failed with
+// err and left the window open; tx is the state the server reported after it.
+func (p *QueryPanel) endTransactionFailed(sess *query.Session, commit bool, tx query.TxStatus, lost bool, err error) {
+	title, noun, past := "Rollback Failed", "Rollback", "rolled back"
+	if commit {
+		title, noun, past = "Commit Failed", "Commit", "committed"
+	}
+	if p.session != sess {
+		// Closed meanwhile, which ended the session: no window to deal with it in.
+		p.app.setStatus(fmt.Sprintf("%s was closed before its open transaction was confirmed %s", p.Title(), past))
+		return
+	}
+	alert := func(rest string) {
+		p.app.alertDialog().ShowAlert(title,
+			fmt.Sprintf("The transaction in %s could not be %s: %v\n\n%s", p.Title(), past, err, rest))
+	}
+	switch {
+	case errors.Is(err, query.ErrCommitRolledBack):
+		p.app.setStatus("Commit failed — the transaction had failed and was rolled back")
+		p.app.alertDialog().ShowAlert(title,
+			fmt.Sprintf("The transaction in %s had failed, so COMMIT rolled it back: nothing it did was kept.\n\nThe window was left open.", p.Title()))
+	case lost:
+		p.closeConnection()
+		p.app.setStatus(p.lostConnectionGuidance())
+		fate := "and the server rolled the transaction back."
+		if errors.Is(err, query.ErrCommitUnknown) {
+			title, fate = "Commit Not Confirmed", "so the transaction may have been committed or rolled back: check the data."
+		}
+		next := "The window was left open; use Query > Reconnect to start a new session."
+		if p.conn != nil && p.conn.IsEntra() {
+			next = entraRecoveryMessage
+		}
+		alert("The connection to the server was lost, " + fate + " " + next)
+	case tx.Open():
+		p.app.setStatus(noun + " failed — " + p.Title() + " was left open")
+		alert("The window was left open; the transaction is still there to deal with.")
+	default:
+		// A COMMIT the server refuses (a deferred constraint) ends the transaction.
+		p.app.setStatus(noun + " failed — the server rolled the transaction back")
+		alert("The server rolled the transaction back: nothing it did was kept. The window was left open.")
+	}
 }
 
 // clearResultData releases the result's rows and the views and runs derived
@@ -436,10 +460,17 @@ func (p *QueryPanel) launch(what, status string, prog *query.Progress,
 				p.app.setStatus(closedPanelResultStatus(p.Title(), cancelled))
 				return
 			}
+			hadTx := p.tx.Open()
 			lost := p.noteSessionState(sess, res)
 			finish(res, cancelled)
-			if lost {
+			switch {
+			case lost:
 				p.app.setStatus(p.lostConnectionGuidance())
+			case !hadTx && p.tx == query.TxActive && !p.manualCommit:
+				// First, so a narrow status bar cuts the run's summary and not this.
+				// Not with Autocommit off, where every transaction is left open. A
+				// failed one has its own message (setResult).
+				p.app.setStatus("Transaction left open — " + p.app.statusText)
 			}
 		})
 	})

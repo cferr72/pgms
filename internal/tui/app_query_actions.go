@@ -493,6 +493,10 @@ func (a *App) queryMenu() controls.Menu {
 		{Divider: true},
 	}, a.sessionMenuItems()...), []controls.MenuItem{
 		{Divider: true},
+		{Label: "Commit Transaction", Action: a.commitActiveTransaction, Enabled: a.canCommitActive,
+			Note: "failed: roll back", NoteWhen: a.canRollbackActive},
+		{Label: "Rollback Transaction", Action: a.rollbackActiveTransaction, Enabled: a.canRollbackActive},
+		{Divider: true},
 		{Label: "Refresh IntelliSense Cache", Shortcut: "Ctrl+R", Action: a.refreshCompletionCache, Enabled: anyPanel},
 		{Divider: true},
 		{Label: "Estimated Execution Plan", Action: a.showEstimatedExecutionPlan, Enabled: anyPanel},
@@ -552,6 +556,47 @@ func (a *App) queryToolbar() []controls.ToolbarButton {
 // state is from before the run, which closing cancels anyway.
 func (p *QueryPanel) hasOpenTransaction() bool {
 	return p.tx.Open() && p.connected() && !p.executing
+}
+
+// canCommitActive enables Query > Commit Transaction: the active query panel is
+// idle in a transaction that has not failed (COMMIT of a failed one rolls it
+// back).
+func (a *App) canCommitActive() bool {
+	return a.canRollbackActive() && a.activeQueryPanel().tx == query.TxActive
+}
+
+// canRollbackActive enables Query > Rollback Transaction, a failed one's too.
+func (a *App) canRollbackActive() bool {
+	qp := a.activeQueryPanel()
+	return qp != nil && qp.connectingTo == "" && qp.hasOpenTransaction()
+}
+
+// commitActiveTransaction runs Query > Commit Transaction.
+func (a *App) commitActiveTransaction() {
+	if a.canCommitActive() {
+		a.activeQueryPanel().endTransaction(true, nil)
+	}
+}
+
+// rollbackActiveTransaction runs Query > Rollback Transaction, which asks first:
+// the work cannot be had back. A failed transaction asks too, since ROLLBACK TO
+// a savepoint could still save part of it.
+func (a *App) rollbackActiveTransaction() {
+	if !a.canRollbackActive() {
+		return
+	}
+	qp := a.activeQueryPanel()
+	sess := qp.session
+	msg := fmt.Sprintf("Roll back the open transaction in %s? Its uncommitted changes are lost.", qp.Title())
+	if qp.tx == query.TxFailed {
+		msg = fmt.Sprintf("The transaction in %s has failed. Roll all of it back? Its uncommitted changes are lost.", qp.Title())
+	}
+	a.confirmDialog().ShowConfirmDefaultNo("Rollback Transaction", msg, func(yes bool) {
+		// The session can be lost behind the question.
+		if yes && qp.session == sess && qp.hasOpenTransaction() {
+			qp.endTransaction(false, nil)
+		}
+	})
 }
 
 // confirmOpenTransaction asks SSMS's "There are uncommitted transactions"

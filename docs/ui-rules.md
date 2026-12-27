@@ -40,13 +40,16 @@ Added as code lands.
   reconnects the tab; the status bar shows the database from the session
   (`current_database()`), never from what the picker last asked for.
 - **Transaction state is shown, not guessed**: the connection bar reads it from
-  pgconn's `TxStatus` after each statement (`I`, `T`, `E`).
+  pgconn's `TxStatus` after each statement (`I`, `T`, `E`). An open one is
+  `tranMark`'s `TRAN` / `TRAN FAILED`, the header's `Badge` and in the tab list
+  (gossms `12a7e7b`); Query > Commit and Rollback Transaction end it and keep
+  the session (`endTransaction` with a nil `then`).
 - **A query tab's connection bar is one persistent `controls.HeaderBar`**
   (gossms `b95c04e`): the database is its action, `sessionStrip` its
   `RightContent` (the transaction state, then the session cells). Give it
   presses through `pressHeader`, which also says why a greyed database is
   withheld. The strip measures itself: when the row is short the cells fold
-  behind More before the state shortens to `TxStatus`' own words, and the
+  behind More after a failed transaction's hint goes, the badge stays, and the
   Query menu has every control. Its cells are drawn `DrawOnGround`, not as
   toolbar chips: a selected chip has the active title's ground in Dark. Tests:
   `TestQueryConnectionHeader`, `TestSessionControlsShareTheHeaderRow`,

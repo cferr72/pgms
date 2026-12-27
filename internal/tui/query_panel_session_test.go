@@ -54,7 +54,7 @@ func clickApp(a *App, x, y int) {
 
 // The database, the transaction state and the session cells share the title
 // row without overlapping, whatever the width, and the editor starts under
-// it. The state outlasts the cells, which fold behind More.
+// it. The badge outlasts the cells, which fold behind More, and the hint.
 func TestSessionControlsShareTheHeaderRow(t *testing.T) {
 	a, qp := newQueryApp(t)
 	fakeSession(qp, query.TxFailed)
@@ -70,14 +70,15 @@ func TestSessionControlsShareTheHeaderRow(t *testing.T) {
 		prev := action.Right()
 		if r := qp.toolRect; r.W > 0 {
 			strip := qp.connectionHeader.RightContent.(*sessionStrip)
-			if strip.rect.X <= prev || r.X <= strip.rect.X+core.DisplayWidth(strip.state) || r.Right() > 2+w {
+			if strip.rect.X <= prev || strip.state != "" && r.X <= strip.rect.X+core.DisplayWidth(strip.state) || r.Right() > 2+w {
 				t.Fatalf("width %d: cells %+v overlap the state %+v %q or the action %+v", w, r, strip.rect, strip.state, action)
 			}
 			folded = folded || !qp.sessionTools.More.Rect.IsZero()
 			whole = whole || len(qp.sessionTools.Hidden) == 0
-			shortened = shortened || strip.state == qp.tx.String()
+			shortened = shortened || strip.state == ""
 		}
-		if w >= 60 && !strings.Contains(screenOf(a).Row(3), "in failed transaction") {
+		// The badge is at the right edge: past the 120-column screen in a wider panel.
+		if w >= 60 && w <= 118 && !strings.Contains(screenOf(a).Row(3), "TRAN FAILED") {
 			t.Fatalf("width %d: row %q lost the transaction state", w, screenOf(a).Row(3))
 		}
 	}

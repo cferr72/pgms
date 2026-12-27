@@ -15,7 +15,7 @@ anywhere under `~/go`. **"gotuikit" is `github.com/radix29/tuikit` at
 | Repo | Module | Path | Baseline commit | Commit date | Nearest tag |
 |---|---|---|---|---|---|
 | gosmo | `github.com/radix29/gosmo` | `~/go/gosmo` | `0428b8c20cdd267d0eb7ec72636ccc6c5dfcfad3` | 2026-12-26 12:34:52 +01:00 | `v0.6.2-71-g0428b8c` |
-| gossms | `github.com/radix29/gossms` | `~/go/gossms` | `02f19014eeae8f18da361741df7087dfbfc2ff1c` | 2026-12-27 14:13:43 +01:00 | `v1.0.3-239-g02f1901` |
+| gossms | `github.com/radix29/gossms` | `~/go/gossms` | `730c96dcbbaf4de65113db6c8cc30ed3f6cc7a61` | 2026-12-27 21:01:20 +01:00 | `v1.0.3-244-g730c96d` |
 | tuikit | `github.com/radix29/tuikit` | `~/go/tuikit` | `b5f05886569af4e2513ee933c81189079bc46019` | 2026-12-26 12:34:59 +01:00 | `v0.3.0-87-gb5f0588` |
 | gotuipic | `github.com/radix29/gotuipic` | `~/go/gotuipic` | `f552036a8246efc21015e3b1ff123491650bcf1a` | 2026-11-26 15:38:17 +01:00 | `v0.0.4-1-gf552036` (pgms and gossms require v0.0.4) |
 
@@ -29,7 +29,7 @@ Run periodically, and before each pgmo/pgms release:
 ```bash
 cd ~/go
 git -C gosmo  fetch -q && git -C gosmo  log --oneline --no-merges 0428b8c20cdd..origin/main
-git -C gossms fetch -q && git -C gossms log --oneline --no-merges 02f19014eeae..origin/main
+git -C gossms fetch -q && git -C gossms log --oneline --no-merges 730c96dcbbaf..origin/main
 git -C tuikit fetch -q && git -C tuikit log --oneline --no-merges b5f05886569a..origin/main
 git -C gotuipic fetch -q && git -C gotuipic log --oneline --no-merges f552036a8246..origin/main
 # detail for one commit, excluding tests and SQL Server-only files:
@@ -56,8 +56,9 @@ why, breaking or not, impact on gossms), then logged here until a tag holds it.
 |---|---|---|---|---|
 | T22 | `propsheet.ListEditor` refuses a name typed but never added; new `propsheet.NotAdded(noun, button)` is that validator, for a page's own Add field (`4c45ca0`) | OK dropped the name and reported success, in pgms and gossms alike; pgms's own wrapper is gone (W104) | No: additive, but a form with such a name now fails `Validate` | Fixes the same loss there (its plan's C20, done) |
 | T23 | `controls.GridData.Compare`, an optional ascending comparison per column for the native sort; nil is today's order, blanks stay last | A cell alone cannot tell the version `1.13` from the decimal, so Details sorted it before `1.5` | No: additive | None: gossms does not set it |
+| T24 | `controls.HeaderBar.Badge`, a short alert-coloured mark at the right edge that keeps its width (`e3c2935`, made for gossms) | The open-transaction mark | No: additive | gossms's own `TRAN n` |
 
-Changes through T23 are on tuikit `main`; the tag they wait for is W48
+Changes through T24 are on tuikit `main`; the tag they wait for is W48
 (`open-threads.md` § Open work).
 
 Stdlib-only helpers belong in `gokit` (`decisions.md` D11), not tuikit.
@@ -71,6 +72,7 @@ when the next full review is logged. A partial review says which commits it took
 
 | Date | Repo | Reviewed range | Ported | n/a | Notes |
 |---|---|---|---|---|---|
+| 2026-12-27 | gossms | `02f1901..730c96d` (2) | `12a7e7b` (Commit and Rollback Transaction, the open-transaction mark, "Transaction left open") | `12a7e7b`'s count, `TRAN ?` and `NOEXEC` check: `TxStatus` comes with every reply and blocks do not nest. `cad3341`'s per-platform argument lists, positional binding and `sys`/`dbo` lookup | Already in pgms: `cad3341`'s system routine names and arguments (the catalog snapshot includes `pg_catalog`). pgms's own: Commit is withheld in a failed transaction, and "left open" is not said with Autocommit off. Next to review: `67f8949` (#258, the active query target in the status bar) |
 | 2026-12-27 | gossms | `9f3f133..02f1901` (11) | `9507de1` (Theme on the Connect dialog; not its Classic default, `decisions.md` § Default theme), `b6b09dc` (the key tests `gokit/secret` already has) | `3092959` (readability only), `1af578b`, `7859b48` (docs) | Already in pgms, where gossms took them from: `08958ab`, `4615bcd`, `de7d9be`, `08ee8e4`, `9636bb4`'s idea (PostgreSQL has no module signatures) and `9734966`'s warnings and Compare Showplan folder. `9734966`'s lost-link hang is go-mssqldb's message stream; pgx returns the read error |
 | 2026-12-27 | gosmo | `76f425c..0428b8c` (3) | — | `6e7fbb5` (signatures, startup procedures) | Already in pgmo: `c36ada7` (`WithNotices`), `b2a9dbd` (the row-scan, sweep and script-change guards) |
 | 2026-12-27 | tuikit | `a02af6e..b5f0588` (3) | — | `533a67e`, `6db2962` (go.sum, a test screen's `EventQ`) | `4c45ca0` is T22, in use since W104 |

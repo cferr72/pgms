@@ -987,7 +987,8 @@ protocol.
 ## Session settings: in the connection bar, set_config, psql's AUTOCOMMIT off
 
 - **In the connection bar** (the author): the database is the header's action,
-  as in gossms; the transaction state, search_path, Timeout and Autocommit are
+  as in gossms; the transaction state (an open one as the header's badge,
+  gossms `12a7e7b`), search_path, Timeout and Autocommit are
   at its right, each a value on its cell. The Query menu reaches each control
   through the same gate, for the keyboard. The app's icon Toolbar holds no
   values.

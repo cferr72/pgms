@@ -76,6 +76,22 @@ func (p *QueryPanel) updateConnectionHeader() {
 	// The connection bar marks where keys go: lit only while the editor, not
 	// the results, holds the panel's focus.
 	h.Active = p.editorHasFocus()
+	h.Badge = p.tranMark()
+}
+
+// tranMark is the open-transaction mark of the connection bar and the tab
+// drop-down (gossms 12a7e7b): "TRAN", "TRAN FAILED" once a statement in it
+// failed, "" with none open and while connecting or disconnected.
+func (p *QueryPanel) tranMark() string {
+	switch {
+	case p.connectingTo != "" || !p.connected():
+		return ""
+	case p.tx == query.TxFailed:
+		return "TRAN FAILED"
+	case p.tx.Open():
+		return "TRAN"
+	}
+	return ""
 }
 
 // connInfoParts is the connection bar's text, "server | user (pid) |", and the
@@ -147,7 +163,8 @@ const listNameMax = len("255.255.255.255:65535")
 
 // ListTitle is the panel's label in the tab bar's drop-down (layout.ListTitled):
 // its short tab title alone says nothing there, so it adds what the connection
-// bar shows first, the backend PID and the profile or server, shortened.
+// bar shows first, the backend PID and the profile or server, shortened. An
+// open transaction's mark goes before the server, which is cut off first.
 func (p *QueryPanel) ListTitle() string {
 	if p.conn == nil {
 		return ""
@@ -155,6 +172,9 @@ func (p *QueryPanel) ListTitle() string {
 	title := p.Title()
 	if p.pid != 0 {
 		title += fmt.Sprintf(" (%d)", p.pid)
+	}
+	if mark := p.tranMark(); mark != "" {
+		title += " " + mark
 	}
 	return title + " " + p.headerServerName(listNameMax)
 }
@@ -174,22 +194,18 @@ func (p *QueryPanel) ListPreview() string {
 	return strings.Join(out, "\n")
 }
 
-// txState is the session's transaction state for the connection bar: in full,
-// with a failed one's way on, and short for a narrow panel. Both are "" while
-// there is no session to have one.
+// txState is what the connection bar's strip says of the transaction beside
+// the badge (tranMark): "idle" with none open, a failed one's way on, which a
+// narrow panel leaves out (short), and nothing for an open one. Both are ""
+// while there is no session to have one.
 func (p *QueryPanel) txState() (full, short string) {
-	if p.connectingTo != "" || !p.connected() {
+	switch {
+	case p.connectingTo != "" || !p.connected() || p.tx == query.TxActive:
 		return "", ""
+	case p.tx == query.TxFailed:
+		return "ROLLBACK to continue", ""
 	}
-	return txStateText(p.tx), p.tx.String()
-}
-
-// txStateText is the connection bar's transaction state.
-func txStateText(tx query.TxStatus) string {
-	if tx == query.TxFailed {
-		return "in failed transaction — ROLLBACK to continue"
-	}
-	return tx.String()
+	return p.tx.String(), p.tx.String()
 }
 
 // notConnectedMessage is runQuery's notice when connected() is false:
