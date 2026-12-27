@@ -1,7 +1,7 @@
 # Bug fix plan (2026-12-27)
 
-Three bugs from a review of pgms, pgmo, tuikit and gokit. B1 is fixed; B2 and
-B3 are open. Delete this file once all three are fixed.
+Three bugs from a review of pgms, pgmo, tuikit and gokit. B1 and B2 are fixed;
+B3 is open. Delete this file once all three are fixed.
 
 | # | Repo | Bug | Effect | Evidence |
 |---|---|---|---|---|
@@ -76,6 +76,9 @@ text is valid in both forms (`1,234`), read as C.
 settings entry.
 
 ## B2: a float for a money column is sent in exponent form
+
+**Fixed 2026-12-27** in pgmo, as planned. `TestLiveCopyMoneyFloats` loads a
+`money` column and a domain over it on pg15 and pg19.
 
 **Where:** `~/go/pgmo/copy_value.go`, `CopyColumn.floatText`.
 
