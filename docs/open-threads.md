@@ -219,8 +219,8 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 - No per-relation I/O view; `IOByProcess` is collected but not drawn.
 - A long statement's TPS, tuples and WAL appear only when it ends.
 - Sample names are cut at half the panel; no tooltip.
-- Processes/Blocking: no sort, filter or auto-refresh; a statement opens in a
-  value pane, not a query window.
+- Locks/Progress: no sort or filter. A statement opened from the grid is cut
+  at the server's `track_activity_query_size`, unmarked.
 - Locks do not pair waiter with holder; an object lock's `classid` is a number.
   Naming relations opens an idle pool per database.
 - Top Queries windows reach back only while the panel is open; Show Plan uses
@@ -284,8 +284,6 @@ Before v0.1.0:
 After v0.1.0:
 
 - [ ] W113 [pgms] Drive the rest of § Not driven live.
-- [ ] W114 [pgms] Processes/Blocking: sort, filter, auto-refresh, open a
-  statement in a query window (§ Activity Monitor).
 - [ ] W115 [both] Pair lock waiter with holder; "blocked by session N" on the
   spinner, with a pgmo read of the pool's PIDs (§ Properties, § Activity
   Monitor).

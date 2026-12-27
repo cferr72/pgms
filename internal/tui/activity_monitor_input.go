@@ -12,11 +12,19 @@ const hScrollStep = 4
 // amRefreshID names the shared Refresh cell, for R and F5.
 const amRefreshID = "refresh"
 
+// amFilterID names a session tab's Filter cell, for /.
+const amFilterID = "filter"
+
 // HandleKey routes keys for the active tab: the group first (Tab cycles
 // the tabs, an open grid popup takes everything, the page its own keys),
 // then F5 and the panel's letter shortcuts. Unhandled keys return false, including
 // a scroll key at its boundary, so the keyboard can always leave.
 func (am *ActivityMonitor) HandleKey(ev *tcell.EventKey) bool {
+	// An open filter takes every key, the tabs' and the shortcuts' too.
+	if pt := am.procTab(); pt != nil && pt.filterEditing {
+		pt.handleFilterKey(ev)
+		return true
+	}
 	if am.tabBar().HandleKey(ev) {
 		return true
 	}
@@ -27,6 +35,11 @@ func (am *ActivityMonitor) HandleKey(ev *tcell.EventKey) bool {
 		// every key.
 		am.refreshTools.RunID(amRefreshID)
 		return true
+	case tcell.KeyEscape:
+		if pt := am.procTab(); pt != nil && pt.view.filter != "" {
+			pt.setFilter("")
+			return true
+		}
 	case tcell.KeyRune:
 		if ev.Modifiers()&(tcell.ModCtrl|tcell.ModAlt) == 0 {
 			return am.handleRune(core.EvRune(ev))
@@ -42,6 +55,10 @@ func (am *ActivityMonitor) handleRune(r rune) bool {
 	if pt := am.procTab(); pt != nil {
 		if i := pt.optionByKey(r); i >= 0 {
 			am.tools.RunID(pt.optionID(i))
+			return true
+		}
+		if r == '/' && pt.sessionList() {
+			am.tools.RunID(amFilterID)
 			return true
 		}
 	}
@@ -69,5 +86,12 @@ func (am *ActivityMonitor) handleRune(r rune) bool {
 // HandleMouse delegates the header's refresh button, the strip, the tool
 // row, the page and captured gestures to the group.
 func (am *ActivityMonitor) HandleMouse(ev *tcell.EventMouse) bool {
-	return am.tabBar().HandleMouse(ev)
+	bar := am.tabBar()
+	// A press outside an open filter applies it, as Enter, and does what it
+	// does; a selection dragged out of the field is still the field's.
+	if pt := am.procTab(); pt != nil && pt.filterEditing && !bar.MouseCaptured() &&
+		ev.Buttons()&(tcell.Button1|tcell.Button2) != 0 && !pt.filter.Bounds().Contains(ev.Position()) {
+		pt.closeFilter()
+	}
+	return bar.HandleMouse(ev)
 }

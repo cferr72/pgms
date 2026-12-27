@@ -95,7 +95,7 @@ func procCol(r procRows, name string) int { return slices.Index(r.set.Columns, n
 func TestProcessRows(t *testing.T) {
 	ss := ptrs(amSessions())
 	late := amT0.Add(time.Hour) // the client's clock, ahead: unused
-	r := processRows(ss, false, late)
+	r := processRows(ss, false, procView{}, late)
 	if want := []int{100, 101, 102, 103, 250}; !slices.Equal(r.pids, want) {
 		t.Fatalf("pids %v, want %v", r.pids, want)
 	}
@@ -123,7 +123,7 @@ func TestProcessRows(t *testing.T) {
 		t.Errorf("aligns %v", r.aligns)
 	}
 
-	if all := processRows(ss, true, late); !slices.Contains(all.pids, 200) {
+	if all := processRows(ss, true, procView{}, late); !slices.Contains(all.pids, 200) {
 		t.Error("Idle Sessions on left out the idle session")
 	}
 }
@@ -131,7 +131,7 @@ func TestProcessRows(t *testing.T) {
 // Blocking draws pgmo.BlockingTree: head blockers at the left, each waiter
 // under what it waits on.
 func TestBlockingRowsDrawsTheTree(t *testing.T) {
-	r := blockingRows(ptrs(amSessions()), amT0)
+	r := blockingRows(ptrs(amSessions()), procView{}, amT0)
 	tree := slicex.Map(r.set.Rows, func(row []string) string { return row[0] })
 	want := []string{"100", "├─ 101", "└─ 102", "   └─ 103"}
 	if !slices.Equal(tree, want) {
@@ -140,7 +140,7 @@ func TestBlockingRowsDrawsTheTree(t *testing.T) {
 	// A waiter with waiters of its own above its last sibling keeps the
 	// sibling's line running past its own branch.
 	mid := blockingRows(ptrs([]pgmo.Session{{PID: 1}, {PID: 2, BlockedBy: []int{1}}, {PID: 3, BlockedBy: []int{1}},
-		{PID: 4, BlockedBy: []int{2}}}), amT0)
+		{PID: 4, BlockedBy: []int{2}}}), procView{}, amT0)
 	midTree := slicex.Map(mid.set.Rows, func(row []string) string { return row[0] })
 	if want := []string{"1", "├─ 2", "│  └─ 4", "└─ 3"}; !slices.Equal(midTree, want) {
 		t.Errorf("tree %q, want %q", midTree, want)
@@ -148,11 +148,11 @@ func TestBlockingRowsDrawsTheTree(t *testing.T) {
 	if r.set.Columns[0] != colBlockTree || r.sessions[3].PID != 103 || r.pids[3] != 103 {
 		t.Errorf("columns %v, row 3 %d", r.set.Columns, r.pids[3])
 	}
-	if got := blockingRows(ptrs(amSessions()[4:]), amT0); len(got.set.Rows) != 0 {
+	if got := blockingRows(ptrs(amSessions()[4:]), procView{}, amT0); len(got.set.Rows) != 0 {
 		t.Errorf("no blocking drew %d rows", len(got.set.Rows))
 	}
 	// A blocker the read did not return is its PID alone.
-	alone := blockingRows(ptrs([]pgmo.Session{{PID: 7, BlockedBy: []int{5}, State: "active"}}), amT0)
+	alone := blockingRows(ptrs([]pgmo.Session{{PID: 7, BlockedBy: []int{5}, State: "active"}}), procView{}, amT0)
 	if alone.pids[0] != 5 || alone.sessions[0] != nil || !alone.set.IsNull(0, 1) {
 		t.Errorf("an unread blocker: pid %d, session %v", alone.pids[0], alone.sessions[0])
 	}
@@ -298,7 +298,7 @@ func TestProcessMenuGatesTheSignals(t *testing.T) {
 
 	am.setTab(amTabProcesses)
 	items := am.procs.menuItems()
-	if len(items) != 2 || items[0].Enabled() || items[0].Note != "no process" {
+	if len(items) != 3 || items[2].Enabled() || items[0].Enabled() || items[0].Note != "no process" {
 		t.Fatalf("before a read: %+v", items)
 	}
 	drainUntil(t, am.app, func() bool { return !am.procs.sampleAt.IsZero() }, "the read")

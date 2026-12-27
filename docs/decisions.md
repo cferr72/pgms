@@ -1182,7 +1182,18 @@ protocol.
   `BlockingTree` drawn in its first column, head blockers at the left and each
   waiter under what it waits on (§ Command line: monitor sessions, …).
   gossms's `amProcTab` is ported with its procedures replaced by
-  `Server.Sessions`: read when first shown, on R and on each switch; no timer.
+  `Server.Sessions`: read when first shown, on R and on each switch; no timer
+  of its own.
+- **Auto Refresh (A) on both, off at first**: these lists are read and acted
+  on. As Progress's, it re-reads per dashboard sample. The cursor stays on
+  its process (PID and start time), and a read that lands under an open menu
+  or popup is dropped.
+- **Sort and filter rebuild the rows** from the read on screen rather than
+  permute them: Blocking sorts siblings and its filter keeps the blockers above
+  a match, so its tree lines are drawn for the order shown. Ages sort by
+  length, NULLs last in either direction. Both outlive a refresh, not the panel.
+- **Open in Query Window** connects to the watched server, in the process's
+  database, and does not run the statement; Show Value stays unconnected.
 - **The panel's own connection**, not one per tab: gossms gave each
   procedure a connection so a slow one could not delay the dashboards'
   tick; a `pg_stat_activity` read is a moment and the connection is a pool.
@@ -1235,7 +1246,7 @@ as a grid), so these are pgMS's own, built as Processes' `amProcTab` is.
   COPY's bytes and rows and a base backup's streamed bytes added); `done` is
   the counted share, NULL for a phase that counts nothing. A command the
   server hides from the role shows its PID, command and database alone.
-- **Auto Refresh, on the Progress tab only, on at first**: progress is
+- **Auto Refresh, on at first on Progress**: progress is
   what moves. It rides the dashboards' collector — a re-read per sample
   while the tab shows — so it has the panel's rate and stops with its
   Pause, with no timer of its own; skipped while a read is in flight or

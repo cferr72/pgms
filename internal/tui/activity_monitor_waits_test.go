@@ -166,7 +166,7 @@ func TestWaitTypesCoverEveryType(t *testing.T) {
 // cell only, and keeps the read's NULLs.
 func TestBlockingWaitHints(t *testing.T) {
 	all := ptrs(amSessions())
-	r := blockingRows(all, amT0)
+	r := blockingRows(all, procView{}, amT0)
 	src := sessionWaitHints(r, all, nil)
 	wait := slices.Index(r.set.Columns, colWaitEvent)
 	row101 := slices.Index(r.pids, 101)
@@ -194,7 +194,7 @@ func TestProcessesWaitHints(t *testing.T) {
 		WaitEventType: "Lock", WaitEvent: "advisory", State: "active", Query: "SELECT pg_advisory_lock(1)",
 		BackendType: "client backend", BlockedBy: []int{200}})
 	all := ptrs(sessions)
-	r := processRows(all, false, amT0)
+	r := processRows(all, false, procView{}, amT0)
 	if slices.Contains(r.pids, 200) {
 		t.Fatal("fixture: the idle blocker 200 is on the tab")
 	}

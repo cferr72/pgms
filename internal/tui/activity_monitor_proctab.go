@@ -19,6 +19,7 @@ import (
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/theme"
+	"github.com/radix29/tuikit/widgets"
 )
 
 // procReadTimeout bounds one pg_stat_activity read: a moment on any server,
@@ -66,6 +67,7 @@ type amProcOption struct {
 const (
 	procOptIdle = iota
 	procOptSystem
+	procOptAuto
 )
 
 // processOptions are the Processes tab's switches, all off at first: idle
@@ -74,7 +76,12 @@ const (
 var processOptions = []amProcOption{
 	{Label: "Idle Sessions", Key: 'i'},
 	{Label: "System Processes", Key: 's'},
+	{Label: "Auto Refresh", Key: 'a'},
 }
+
+// blockingOptions are the Blocking tab's. Auto Refresh is off at first here
+// and on Processes: these lists are read and acted on, not watched.
+var blockingOptions = []amProcOption{{Label: "Auto Refresh", Key: 'a'}}
 
 // lockOptions are the Locks tab's: off shows every lock, held and awaited.
 var lockOptions = []amProcOption{{Label: "Waiting Only", Key: 'w'}}
@@ -84,8 +91,9 @@ var lockOptions = []amProcOption{{Label: "Waiting Only", Key: 'w'}}
 // progress moves at the panel's rate (and stops with its Pause).
 var progressOptions = []amProcOption{{Label: "Auto Refresh", Key: 'a', On: true}}
 
-// The options' indexes on the Locks and Progress tabs.
+// The options' indexes on the Blocking, Locks and Progress tabs.
 const (
+	blockOptAuto    = 0
 	lockOptWaiting  = 0
 	progressOptAuto = 0
 )
@@ -96,7 +104,8 @@ const (
 // pg_stat_activity read for its processes; and over pg_stat_lock (Lock Stats)
 // and pg_stat_recovery (Recovery), which name none. gossms's amProcTab, whose helper
 // procedures are pgmo reads here: read when first shown and on Refresh; no
-// timer but Progress's Auto Refresh, which follows the dashboards' samples.
+// timer but Auto Refresh (Processes, Blocking, Progress), which follows the
+// dashboards' samples.
 //
 // Both read on the panel's own connection (ActivityMonitor.feedConn), a
 // pool: a read is a moment, so it does not hold up the collector's tick the
@@ -115,6 +124,17 @@ type amProcTab struct {
 	status   string
 	busy     bool
 	sampleAt time.Time
+	// autoRead marks the read in flight as Auto Refresh's, not the user's.
+	autoRead bool
+
+	// last is the read on screen and view the order and filter it shows in,
+	// on Processes and Blocking (activity_monitor_filter.go); filter is the
+	// field that edits it, filterBefore what Esc brings back.
+	last          procResult
+	view          procView
+	filter        *widgets.InputField
+	filterEditing bool
+	filterBefore  string
 
 	// rect is the tab's page in the panel's group; focused its inner focus,
 	// which the group sets.
@@ -128,6 +148,8 @@ func (am *ActivityMonitor) newProcTab(kind amProcKind) *amProcTab {
 	switch kind {
 	case procProcesses:
 		pt.options = processOptions
+	case procBlocking:
+		pt.options = blockingOptions
 	case procLocks:
 		pt.options = lockOptions
 	case procProgress:
@@ -136,6 +158,10 @@ func (am *ActivityMonitor) newProcTab(kind amProcKind) *amProcTab {
 	pt.on = make([]bool, len(pt.options))
 	for i, o := range pt.options {
 		pt.on[i] = o.On
+	}
+	if pt.sessionList() {
+		pt.filter = widgets.NewInputField("Filter:", topologyFilterWidth, false)
+		pt.filter.OnChange = pt.setFilter
 	}
 	return pt
 }
@@ -246,11 +272,15 @@ func (pt *amProcTab) newGrid() *controls.DataGrid {
 	if !pt.kind.serverState() {
 		g.OnMenuItems = pt.menuItems
 	}
+	if pt.sessionList() {
+		g.OnSortRequest = pt.sortBy
+	}
 	return g
 }
 
 // menuItems is the grid's own part of its cell menu, for the selected row's
-// process: Cancel Query and Terminate Session (gossms's Kill Process). Both
+// process: Cancel Query and Terminate Session (gossms's Kill Process), then
+// Open in Query Window. The two signals
 // are disabled with a note on a row that names none, and gated on the
 // process's role (gate.SignalRights): a superuser's process and one with no
 // role are a superuser's to signal. A blocker the read did not return has
@@ -265,12 +295,12 @@ func (pt *amProcTab) menuItems() []controls.MenuItem {
 			it.Enabled = func() bool { return false }
 			it.Note = "no process"
 		}
-		return []controls.MenuItem{cancel, term}
+		return []controls.MenuItem{cancel, term, pt.openQueryItem(s)}
 	}
 	cancel.Action = func() { pt.lookUpProcess(pid, procCancel) }
 	term.Action = func() { pt.lookUpProcess(pid, procTerminate) }
 	if s == nil {
-		return []controls.MenuItem{cancel, term}
+		return []controls.MenuItem{cancel, term, pt.openQueryItem(s)}
 	}
 	// Gated on the probed Object Explorer connection: the panel's own is the
 	// same login, and no one probes it.
@@ -278,7 +308,35 @@ func (pt *amProcTab) menuItems() []controls.MenuItem {
 	return []controls.MenuItem{
 		gate.Item(cancel, pt.am.conn, t, gate.SignalRights()...),
 		gate.Item(term, pt.am.conn, t, gate.SignalRights()...),
+		pt.openQueryItem(s),
 	}
+}
+
+// openQueryItem opens s's statement in a query window connected to the
+// watched server, in s's database, not run (Top Queries' Open in Query
+// Window). Show Value has it unconnected, to read.
+func (pt *amProcTab) openQueryItem(s *pgmo.Session) controls.MenuItem {
+	it := controls.MenuItem{Label: "Open in Query Window"}
+	switch {
+	case s == nil:
+		it.Note = "no process"
+	case s.DetailsHidden:
+		it.Note = "statement withheld from this role"
+	case strings.TrimSpace(s.Query) == "":
+		it.Note = "no statement"
+	case s.Database == "":
+		it.Note = "no database"
+	}
+	if it.Note != "" {
+		it.Enabled = func() bool { return false }
+		return it
+	}
+	it.Action = func() {
+		if pt.am.app.requireConn(pt.am.conn) {
+			pt.am.app.openQueryWithText(pt.am.conn, s.Database, s.Query)
+		}
+	}
+	return it
 }
 
 // procSignal is which of the two signals a menu item sends.
@@ -482,8 +540,8 @@ type procResult struct {
 	descsOf *pgmo.Server
 }
 
-// view names what the tab reads, for its status line and its goroutine.
-func (pt *amProcTab) view() string {
+// source names what the tab reads, for its status line and its goroutine.
+func (pt *amProcTab) source() string {
 	switch pt.kind {
 	case procLocks:
 		return "pg_locks"
@@ -515,8 +573,8 @@ func (pt *amProcTab) refresh() {
 		}
 		return
 	}
-	pt.busy = true
-	pt.setStatus("Reading " + pt.view() + "...")
+	pt.busy, pt.autoRead = true, false
+	pt.setStatus("Reading " + pt.source() + "...")
 	pt.am.buildTools()
 
 	// Every tab but Processes without System Processes reads every
@@ -528,7 +586,7 @@ func (pt *amProcTab) refresh() {
 	}
 	kind := pt.kind
 	descs := pt.am.waitDescsOf != conn.Server
-	pt.am.app.safegoRepair("reading "+pt.view(), pt.panicRepair, func() {
+	pt.am.app.safegoRepair("reading "+pt.source(), pt.panicRepair, func() {
 		ctx, cancel := context.WithTimeout(conn.Server.Context(), procReadTimeout)
 		defer cancel()
 		res, err := readProcTab(ctx, conn.Server, kind, scope, descs)
@@ -619,13 +677,22 @@ func (pt *amProcTab) applyResult(res procResult, err error, at time.Time) {
 		pt.setStatus(errorLine(err.Error()))
 		return
 	}
-	pt.sampleAt = at
+	if pt.autoRead && pt.grid.OverlayActive() {
+		// A menu or popup opened while Auto Refresh was reading: new rows would
+		// close it under the user. The next sample reads again.
+		pt.setStatus(pt.summary(pt.last))
+		return
+	}
+	pt.sampleAt, pt.last = at, res
 	if res.descsOf != nil {
 		pt.am.waitDescs, pt.am.waitDescsOf = res.descs, res.descsOf
 	}
+	if pt.sessionList() {
+		pt.showSessions()
+		pt.setStatus(pt.summary(res))
+		return
+	}
 	switch pt.kind {
-	case procBlocking:
-		pt.rows = blockingRows(res.sessions, at)
 	case procLocks:
 		pt.rows = lockRows(res.locks, res.sessions, res.names, pt.on[lockOptWaiting], at)
 	case procProgress:
@@ -634,8 +701,6 @@ func (pt *amProcTab) applyResult(res procResult, err error, at time.Time) {
 		pt.rows = lockStatRows(res.lockStats)
 	case procRecovery:
 		pt.rows = recoveryRows(res.recovery)
-	default:
-		pt.rows = processRows(res.sessions, pt.on[procOptIdle], at)
 	}
 	// Re-applied per result, like QueryPanel.renderActiveTab, so Options'
 	// max cell length reaches this grid.
@@ -651,7 +716,7 @@ func (pt *amProcTab) applyResult(res procResult, err error, at time.Time) {
 	// With its lock waits' hints (activity_monitor_waits.go).
 	var source controls.RowSource = pt.rows.set
 	switch pt.kind {
-	case procProcesses, procBlocking, procProgress:
+	case procProgress:
 		source = sessionWaitHints(pt.rows, res.sessions, pt.am.waitDescs)
 	case procLocks:
 		source = lockWaitHints(pt.rows, res.sessions)
@@ -664,16 +729,33 @@ func (pt *amProcTab) applyResult(res procResult, err error, at time.Time) {
 	pt.setStatus(pt.summary(res))
 }
 
-// autoRefresh is a dashboard sample's nudge: the Progress tab re-reads when
-// it shows with Auto Refresh on and no read in flight — and not while its
+// autoOption is the index of the tab's Auto Refresh switch, -1 for none.
+func (pt *amProcTab) autoOption() int {
+	switch pt.kind {
+	case procProcesses:
+		return procOptAuto
+	case procBlocking:
+		return blockOptAuto
+	case procProgress:
+		return progressOptAuto
+	}
+	return -1
+}
+
+// autoRefresh is a dashboard sample's nudge: the showing tab re-reads when
+// it has Auto Refresh on and no read in flight — and not while its
 // grid's menu or value popup is open, which a new source would dismiss
 // under the user.
 func (am *ActivityMonitor) autoRefresh() {
 	pt := am.procTab()
-	if pt != am.prog || !pt.on[progressOptAuto] || pt.busy || pt.grid == nil || pt.grid.OverlayActive() {
+	if pt == nil || pt.busy || pt.grid == nil || pt.grid.OverlayActive() {
+		return
+	}
+	if i := pt.autoOption(); i < 0 || !pt.on[i] {
 		return
 	}
 	pt.refresh()
+	pt.autoRead = pt.busy
 }
 
 // summary is the status line after a read: the rows and when. The
@@ -683,6 +765,13 @@ func (pt *amProcTab) summary(res procResult) string {
 	read := len(res.sessions)
 	at := pt.sampleAt.Format("15:04:05")
 	n := len(pt.rows.set.Rows)
+	if f := strings.TrimSpace(pt.view.filter); f != "" {
+		what := "process(es)"
+		if pt.kind == procBlocking {
+			what = "process(es) blocking or blocked"
+		}
+		return fmt.Sprintf("%d of %d %s match %q  %s", pt.rows.matched, pt.rows.total, what, f, at)
+	}
 	switch pt.kind {
 	case procBlocking:
 		if n == 0 {
@@ -736,6 +825,9 @@ func (pt *amProcTab) SetBounds(x, y, w, h int) {
 	if pt.grid != nil {
 		pt.grid.SetBounds(pt.rect.X, pt.rect.Y, pt.rect.W, pt.rect.H)
 	}
+	if pt.filter != nil {
+		placeFooterFilter(pt.filter, pt.rect)
+	}
 }
 
 // Bounds implements controls.TabContent.
@@ -745,17 +837,23 @@ func (pt *amProcTab) Bounds() core.Rect { return pt.rect }
 func (pt *amProcTab) Focused() bool { return pt.focused }
 
 // Focus implements core.Focusable: the group's inner focus, passed to the
-// grid.
+// grid, or to the filter while it is open.
 func (pt *amProcTab) Focus(v bool) {
 	pt.focused = v
+	if pt.filter != nil {
+		pt.filter.Focus(v && pt.filterEditing)
+	}
 	if pt.grid != nil {
-		pt.grid.Focus(v)
+		pt.grid.Focus(v && !pt.filterEditing)
 	}
 }
 
 // FocusedClipboardTarget implements core.ClipboardHost; nil (not a typed
 // nil) before the grid exists.
 func (pt *amProcTab) FocusedClipboardTarget() core.ClipboardTarget {
+	if pt.filterEditing {
+		return pt.filter
+	}
 	if pt.grid == nil {
 		return nil
 	}
@@ -776,6 +874,9 @@ func (pt *amProcTab) DrawContent(s tcell.Screen) {
 		return
 	}
 	pt.grid.Draw(s)
+	if pt.filterEditing {
+		drawFooterFilter(s, pt.filter, pt.rect, theme.StyleGridStatus())
+	}
 }
 
 // DrawOverlay draws the grid's menu and value popup.
@@ -796,6 +897,9 @@ func (pt *amProcTab) HandleKey(ev *tcell.EventKey) bool {
 
 // HandleMouse implements core.MouseHandler.
 func (pt *amProcTab) HandleMouse(ev *tcell.EventMouse) bool {
+	if pt.filterEditing && (pt.filter.HandleMouse(ev) || pt.filter.Bounds().Contains(ev.Position())) {
+		return true
+	}
 	return pt.grid != nil && pt.grid.HandleMouse(ev)
 }
 

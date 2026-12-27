@@ -1,5 +1,5 @@
 # pgms
-[![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat&logo=discord&logoColor=white)](https://discord.gg/KX3JS7jYP)
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat&logo=discord&logoColor=white)](https://discord.gg/JKdf7NQucR)
 
 PostgreSQL Management Studio
 
@@ -253,7 +253,7 @@ the safety classes — is [`docs/cli.md`](docs/cli.md).
 
 ## Links
 
-- [Discord server](https://discord.gg/KX3JS7jYP)
+- [Discord server](https://discord.gg/JKdf7NQucR)
 
 ## License
 

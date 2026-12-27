@@ -111,8 +111,8 @@ type ActivityMonitor struct {
 
 	// procs and blk are grids over one pg_stat_activity read each, locks
 	// over pg_locks and prog over pg_stat_progress_*, on the panel's
-	// connection once it exists; only prog refreshes by itself (Auto
-	// Refresh).
+	// connection once it exists; procs, blk and prog can refresh by
+	// themselves (Auto Refresh).
 	procs *amProcTab
 	blk   *amProcTab
 	locks *amProcTab
@@ -348,7 +348,8 @@ func (am *ActivityMonitor) Close() {
 	am.waitDescs, am.waitDescsOf = nil, nil
 	for _, pt := range am.procTabs() {
 		pt.grid = nil
-		pt.rows = procRows{}
+		pt.rows, pt.last = procRows{}, procResult{}
+		pt.closeFilter()
 		pt.sampleAt = time.Time{}
 	}
 	am.store.Reset()
@@ -589,6 +590,9 @@ func (am *ActivityMonitor) visibleTabs() []amTab {
 func (am *ActivityMonitor) setTab(t amTab) {
 	if t == am.tab || !slices.Contains(am.visibleTabs(), t) {
 		return
+	}
+	if pt := am.procTab(); pt != nil {
+		pt.closeFilter()
 	}
 	am.tab = t
 	am.rateChoice.Invalidate()
