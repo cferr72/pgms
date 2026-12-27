@@ -782,6 +782,32 @@ var selectListEnders = map[string]bool{
 	"WINDOW": true, "LIMIT": true, "OFFSET": true, "FETCH": true, "FOR": true, "RETURNING": true,
 }
 
+// endsSelectList reports whether tokens[i] is a word that ends the select list
+// before it, not one inside an item: IS DISTINCT FROM, WITHIN GROUP,
+// COLLATION FOR (...), a label after AS.
+func endsSelectList(tokens []Token, i int) bool {
+	t := tokens[i]
+	if t.Kind != TokenKeyword || !selectListEnders[t.Text] && !setOperators[t.Text] {
+		return false
+	}
+	if i == 0 {
+		return true
+	}
+	prev := tokens[i-1]
+	switch {
+	case prev.Kind == TokenKeyword && prev.Text == "AS":
+		// "a AS FROM t" is an alias not typed yet: after a label the item ends.
+		return i+1 == len(tokens) || !endsItem(tokens[i+1:])
+	case t.Text == "FROM":
+		return !IsDistinctFrom(tokens, i)
+	case t.Text == "GROUP":
+		return !identFold(prev, "within")
+	case t.Text == "FOR":
+		return !identFold(prev, "collation") || i+1 == len(tokens) || tokens[i+1].Kind != TokenParenOpen
+	}
+	return true
+}
+
 // parseSelectList parses from just past SELECT (or RETURNING) to the list's
 // end, leaving p.i on the terminator.
 func (p *queryParser) parseSelectList(q *Query, returning bool) []SelectItem {
@@ -790,11 +816,12 @@ func (p *queryParser) parseSelectList(q *Query, returning bool) []SelectItem {
 	}
 	var items []SelectItem
 	var item []Token
+	brackets := 0 // an array's or subscript's, whose commas separate no items
 	flush := func() {
 		if it, ok := classifySelectItem(item); ok {
 			items = append(items, it)
 		}
-		item = item[:0]
+		item, brackets = item[:0], 0
 	}
 	for p.i < len(p.toks) {
 		t := p.toks[p.i]
@@ -802,13 +829,13 @@ func (p *queryParser) parseSelectList(q *Query, returning bool) []SelectItem {
 		case t.Kind == TokenParenClose:
 			flush()
 			return items
-		case t.Kind == TokenKeyword && (selectListEnders[t.Text] || setOperators[t.Text]) && !returning:
+		case !returning && endsSelectList(p.toks, p.i):
 			flush()
 			return items
-		case t.Kind == TokenKeyword && setOperators[t.Text] || p.atOnConflict():
+		case returning && t.Kind == TokenKeyword && setOperators[t.Text] || p.atOnConflict():
 			flush()
 			return items
-		case t.Kind == TokenComma:
+		case t.Kind == TokenComma && brackets == 0:
 			flush()
 			p.i++
 		case t.Kind == TokenParenOpen:
@@ -820,6 +847,12 @@ func (p *queryParser) parseSelectList(q *Query, returning bool) []SelectItem {
 				item = append(item, p.toks[p.i-1])
 			}
 		default:
+			switch {
+			case t.Kind == TokenOther && t.Text == "[":
+				brackets++
+			case t.Kind == TokenOther && t.Text == "]":
+				brackets = max(brackets-1, 0)
+			}
 			item = append(item, t)
 			p.i++
 		}

@@ -214,6 +214,19 @@ func TestCompletionColumns(t *testing.T) {
 	if got := itemRows(items); !slices.Equal(got, []string{"customer|text", "id|integer, not null", "one|column", "total|numeric"}) {
 		t.Errorf("derived d. = %q", got)
 	}
+	// Of an array's elements none is a column.
+	items, _ = complete(t, "SELECT d.| FROM (SELECT ARRAY[id, total, 1] AS a, customer FROM orders) d")
+	if got := itemRows(items); !slices.Equal(got, []string{"a|column", "customer|text"}) {
+		t.Errorf("array d. = %q", got)
+	}
+	// An alias not typed yet leaves the FROM after it one, as a bracket not
+	// closed yet does.
+	for _, q := range []string{"SELECT o.|, id AS FROM orders o", "SELECT o.|, ARRAY[id, 1 FROM orders o"} {
+		items, _ = complete(t, q)
+		if got := itemRows(items); !slices.Contains(got, "customer|text") {
+			t.Errorf("%s: o. = %q", q, got)
+		}
+	}
 	// A set-returning function's OUT columns, renamed by an alias list.
 	items, _ = complete(t, "SELECT t.| FROM order_totals() AS t(oid)")
 	if got := itemRows(items); !slices.Equal(got, []string{"amount|numeric", "oid|integer"}) {

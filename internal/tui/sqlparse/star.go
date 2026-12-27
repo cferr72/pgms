@@ -59,7 +59,7 @@ func startsItem(tokens []Token) bool {
 		i := openParen(tokens[:n-1])
 		return is(i-1, "ON") && is(i-2, "DISTINCT") && is(i-3, "SELECT")
 	case TokenComma:
-		return inItemList(tokens[:n-1])
+		return inItemList(tokens)
 	}
 	return false
 }
@@ -77,10 +77,10 @@ func inItemList(tokens []Token) bool {
 				return false
 			}
 			depth--
-		case t.Kind != TokenKeyword || depth > 0 || IsDistinctFrom(tokens, i):
+		case t.Kind != TokenKeyword || depth > 0:
 		case t.Text == "SELECT" || t.Text == "RETURNING":
 			return true
-		case selectListEnders[t.Text] || setOperators[t.Text] || t.Text == "SET":
+		case endsSelectList(tokens, i) || t.Text == "SET":
 			return false
 		}
 	}
