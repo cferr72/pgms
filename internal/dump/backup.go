@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -552,7 +553,7 @@ type toolMessages struct {
 	errs     []string
 	errCount int
 	// benign counts the lines holding a benignError, serverErrs those
-	// holding any other server error ("ERROR:  "): counted in whole lines,
+	// holding any other serverError: counted in whole lines,
 	// whatever prefix the line has, since pg_restore --jobs's workers write
 	// their prefixes and their messages to one stderr in separate writes —
 	// a prefix can end up on another line than its message, never a message
@@ -611,14 +612,30 @@ func (m *toolMessages) onlyBenign() bool {
 	return m.readErr == nil && m.ignored > 0 && m.benign > 0 && m.serverErrs == 0
 }
 
-// benignError reports whether a pg_restore error is one that changes
-// nothing restored: pg_restore 17 and later opens every session with SET
-// transaction_timeout = 0, a setting a server before 17 does not have, so a
-// restore into one always fails it — once per connection — and pgMS's client
-// is the newest.
-func benignError(msg string) bool {
-	return strings.Contains(msg, `unrecognized configuration parameter "transaction_timeout"`)
+// benignError reports whether msg, the line of pg_restore's just read from r,
+// is an error that changes nothing restored: pg_restore 17 and later opens
+// every session with SET transaction_timeout = 0, a setting a server before 17
+// does not have, so a restore into one always fails it — once per connection —
+// and pgMS's client is the newest. The server words it in its own language
+// (lc_messages), keeping the setting's name: the statement, which pg_restore
+// writes on the next line, tells it from another error with that name.
+func benignError(msg string, r *bufio.Reader) bool {
+	if strings.Contains(msg, `unrecognized configuration parameter "transaction_timeout"`) {
+		return true
+	}
+	if !strings.Contains(msg, "transaction_timeout") {
+		return false
+	}
+	const statement = "Command was: SET transaction_timeout = "
+	next, _ := r.Peek(len(statement))
+	return string(next) == statement
 }
+
+// serverError matches a line holding an error of the server's after what
+// pg_restore says it was doing ("could not execute query: ERROR:  …"). libpq
+// writes the severity, in the server's language, a colon and two spaces; a
+// notice's opens its line.
+var serverError = regexp.MustCompile(`: [^\s:]+:  `)
 
 // toolLine is raw without the tool's "tool: " prefix, ok false for a line
 // without one (a continuation). pg_restore --jobs's workers write to one
@@ -715,15 +732,15 @@ func readVerbose(r io.Reader, tool Tool, progress func(string), warnings *[]stri
 			}
 			break
 		}
-		if tool == PgRestore && benignError(raw) {
+		if tool == PgRestore && benignError(raw, br) {
 			m.benign++
 			inErr, entry = false, ""
 			continue
 		}
-		if strings.Contains(raw, "ERROR:  ") {
+		line, ok := toolLine(raw, tool)
+		if serverError.MatchString(line) {
 			m.serverErrs++
 		}
-		line, ok := toolLine(raw, tool)
 		if !ok {
 			// A continuation of the line before: libpq's indented second line,
 			// the server's DETAIL and HINT; anything else ends the error.
