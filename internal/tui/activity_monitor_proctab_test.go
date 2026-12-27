@@ -170,8 +170,10 @@ type amProcServer struct {
 	waitEvents [][]any
 }
 
+// newAMProcServer connects to newAMProcFake's Fake, which holds no locks.
 func newAMProcServer(t *testing.T, ss []pgmo.Session) (*db.ServerConn, *amProcServer) {
 	f, srv := newAMProcFake(t, ss)
+	f.On("pg_locks", func(pgmotest.Query) pgmotest.Result { return pgmotest.Result{Types: amLockTypes} })
 	return &db.ServerConn{Server: f.Server()}, srv
 }
 

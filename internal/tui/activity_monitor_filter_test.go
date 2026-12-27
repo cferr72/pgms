@@ -183,6 +183,8 @@ func TestSessionTabFilterField(t *testing.T) {
 	if amPress(am, tcell.KeyRune, "/"); am.locks.filterEditing {
 		t.Error("Locks opened a filter it does not have")
 	}
+	// The read the Locks tab started must not outlive the test.
+	drainUntil(t, am.app, func() bool { return !am.locks.sampleAt.IsZero() }, "the locks' read")
 }
 
 // Auto Refresh is off at first; on, a dashboard sample re-reads the tab. A
