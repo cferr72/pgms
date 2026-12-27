@@ -14,9 +14,9 @@ anywhere under `~/go`. **"gotuikit" is `github.com/radix29/tuikit` at
 
 | Repo | Module | Path | Baseline commit | Commit date | Nearest tag |
 |---|---|---|---|---|---|
-| gosmo | `github.com/radix29/gosmo` | `~/go/gosmo` | `76f425cba04506b88115d1c268fae02fdebb5539` | 2026-12-25 11:13:30 +01:00 | `v0.6.2-67-g76f425c` |
-| gossms | `github.com/radix29/gossms` | `~/go/gossms` | `9f3f133d91ab3e580d5c3f7e79ad0c124b3589ef` | 2026-12-26 00:58:24 +01:00 | `v1.0.3-225-g9f3f133` |
-| tuikit | `github.com/radix29/tuikit` | `~/go/tuikit` | `a02af6ea7c634698dc2024c0e648ae1ad7127297` | 2026-12-26 00:01:23 +01:00 | `v0.3.0-83-ga02af6e` |
+| gosmo | `github.com/radix29/gosmo` | `~/go/gosmo` | `0428b8c20cdd267d0eb7ec72636ccc6c5dfcfad3` | 2026-12-26 12:34:52 +01:00 | `v0.6.2-71-g0428b8c` |
+| gossms | `github.com/radix29/gossms` | `~/go/gossms` | `02f19014eeae8f18da361741df7087dfbfc2ff1c` | 2026-12-27 14:13:43 +01:00 | `v1.0.3-239-g02f1901` |
+| tuikit | `github.com/radix29/tuikit` | `~/go/tuikit` | `b5f05886569af4e2513ee933c81189079bc46019` | 2026-12-26 12:34:59 +01:00 | `v0.3.0-87-gb5f0588` |
 | gotuipic | `github.com/radix29/gotuipic` | `~/go/gotuipic` | `f552036a8246efc21015e3b1ff123491650bcf1a` | 2026-11-26 15:38:17 +01:00 | `v0.0.4-1-gf552036` (pgms and gossms require v0.0.4) |
 
 Toolchain at baseline: Go 1.27 (siblings' `go` directive 1.27.4; local
@@ -28,9 +28,9 @@ Run periodically, and before each pgmo/pgms release:
 
 ```bash
 cd ~/go
-git -C gosmo  fetch -q && git -C gosmo  log --oneline --no-merges 76f425cba045..origin/main
-git -C gossms fetch -q && git -C gossms log --oneline --no-merges 9f3f133d91ab..origin/main
-git -C tuikit fetch -q && git -C tuikit log --oneline --no-merges a02af6ea7c63..origin/main
+git -C gosmo  fetch -q && git -C gosmo  log --oneline --no-merges 0428b8c20cdd..origin/main
+git -C gossms fetch -q && git -C gossms log --oneline --no-merges 02f19014eeae..origin/main
+git -C tuikit fetch -q && git -C tuikit log --oneline --no-merges b5f05886569a..origin/main
 git -C gotuipic fetch -q && git -C gotuipic log --oneline --no-merges f552036a8246..origin/main
 # detail for one commit, excluding tests and SQL Server-only files:
 git -C gosmo show --stat <sha>
@@ -70,7 +70,7 @@ when the next full review is logged. A partial review says which commits it took
 
 | Date | Repo | Reviewed range | Ported | n/a | Notes |
 |---|---|---|---|---|---|
-| 2026-12-26 | gossms | `10f2330..9f3f133` (1), and every file both programs share, compared as well | `9f3f133` (the SQL word rule in a property sheet's SQL boxes, W101); from before the baseline: `8a3071a` (a right-click menu acts only on the field it opened on, W102), the source-reading test guards (W103), Output Column Metadata (W105) | — | Already in pgms: `9f3f133` for the job command and New View editors. The comparison also found W100 (Ctrl+X in Object Explorer cut from the query) |
-| 2026-12-26 | gosmo | `76f425c`, nothing new | — | — | |
-| 2026-12-26 | tuikit | `a02af6e`, nothing new | — | — | T22 (W104) came after this review |
-| 2026-12-25 | gotuipic | `f552036`, nothing new | — | — | |
+| 2026-12-27 | gossms | `9f3f133..02f1901` (11) | `9507de1` (Theme on the Connect dialog; not its Classic default, `decisions.md` § Default theme), `b6b09dc` (the key tests `gokit/secret` already has) | `3092959` (readability only), `1af578b`, `7859b48` (docs) | Already in pgms, where gossms took them from: `08958ab`, `4615bcd`, `de7d9be`, `08ee8e4`, `9636bb4`'s idea (PostgreSQL has no module signatures) and `9734966`'s warnings and Compare Showplan folder. `9734966`'s lost-link hang is go-mssqldb's message stream; pgx returns the read error |
+| 2026-12-27 | gosmo | `76f425c..0428b8c` (3) | — | `6e7fbb5` (signatures, startup procedures) | Already in pgmo: `c36ada7` (`WithNotices`), `b2a9dbd` (the row-scan, sweep and script-change guards) |
+| 2026-12-27 | tuikit | `a02af6e..b5f0588` (3) | — | `533a67e`, `6db2962` (go.sum, a test screen's `EventQ`) | `4c45ca0` is T22, in use since W104 |
+| 2026-12-27 | gotuipic | `f552036`, nothing new | — | — | |

@@ -40,6 +40,8 @@ sudo apt-get update && sudo apt-get install pgms
   an encrypted password store, libpq service names, `~/.pgpass`, TLS modes
   (`sslmode`), connection strings and URIs, and an
   [SSH tunnel](#ssh-tunnel) through a bastion host.
+- **Color themes**: Dark by default; change it in Tools > Options or on the
+  Connect dialog.
 - **Object Explorer** drawn in either of two tree styles, picked per color
   theme in Tools > Options > Tree style: **[+]** expanders (Dark, Light and
   Classic's default) or **lines**, Midnight Commander's connected branches

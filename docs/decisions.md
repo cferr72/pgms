@@ -2579,3 +2579,8 @@ column plan, shared with the CLI's `data import`.
   off.
 - **Copy As INSERT names the table only when the script reads exactly one**;
   otherwise `table_name`, and the status bar says to replace it.
+
+## Default theme
+
+pgMS starts in **Dark**, where goSSMS starts in Classic since `9507de1` (the
+author, 2026-12-27).

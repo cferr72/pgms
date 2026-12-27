@@ -116,8 +116,10 @@ Added as code lands.
   Tests: `prop_selection_test.go`, `prop_dialog_action_test.go`,
   `prop_dialog_discard_test.go`.
 - **Connect hosts its pages as Forms but keeps its own mouse router** (gossms
-  `e83a909`): History, the pages and Custom Properties are not one Form.
-  Authentication, SSL Mode, Service and Allowed Operations are
+  `e83a909`): History, the pages, Custom Properties and Theme are not
+  one Form. Theme (gossms `9507de1`) is the app's setting, applied and saved per
+  pick; Connect routes and draws its open list, above the buttons.
+  Authentication, SSL Mode, Service, Theme and Allowed Operations are
   `widgets.BindDropDown` values (`53b8431`): read `Selected()`, never map a
   row index, and do not set a bound dropdown's items directly.
 - **Naming or deleting a saved connection refreshes what shows its profile**:

@@ -145,6 +145,8 @@ func TestConnectDialogRowsFitAboveTheButtonRow(t *testing.T) {
 		"Authentication":    d.ddAuth.Bounds().Y,
 		"Service":           d.ddService.Bounds().Y,
 		"Custom Properties": d.extraPropsLabelY,
+		"Appearance":        d.themeLabelY,
+		"Theme":             d.ddTheme.Bounds().Y,
 	}
 	for name, y := range rows {
 		if y < d.InnerRect().Y || y > bottom {

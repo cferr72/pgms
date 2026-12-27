@@ -261,3 +261,44 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 ## Command line
 
 - `script db --objects` takes no subset of object kinds.
+
+## Recommended implementation list
+
+In order. W107–W112 and W48 lead to v0.1.0; the rest follows it. The detail of
+each is in the section named.
+
+Before v0.1.0:
+
+- [ ] W107 [pgms] Drive the TUI on Windows (§ Not driven live).
+- [ ] W108 [pgms] Entra terminal checks, T026/T027 (§ Entra sign-in).
+- [ ] W48 Tag tuikit and gokit, then bump `go.mod` (§ Open work); tag pgmo too.
+- [ ] W109 [author] Set `APT_REPO_GPG_KEY`; commit and push the apt and
+  homebrew-tap READMEs (§ Release).
+- [ ] W110 [pgms] First release run: tag v0.1.0 and watch the never-run jobs;
+  re-run the `apt` job if gossms pushed at the same time (§ Release).
+- [ ] W111 [pgms] On real installs, check APT and Homebrew install, Check for
+  Updates and the Linux `.sql` association (§ Release).
+- [ ] W112 [pgms] Entra Device Code on Azure and Fabric, T028; not a blocker if
+  no approved configuration exists (§ Entra sign-in).
+
+After v0.1.0:
+
+- [ ] W113 [pgms] Drive the rest of § Not driven live.
+- [ ] W114 [pgms] Processes/Blocking: sort, filter, auto-refresh, open a
+  statement in a query window (§ Activity Monitor).
+- [ ] W115 [both] Pair lock waiter with holder; "blocked by session N" on the
+  spinner, with a pgmo read of the pool's PIDs (§ Properties, § Activity
+  Monitor).
+- [ ] W116 [pgms] Completion: stop flattening the script on every keystroke
+  (§ Editor and completion).
+- [ ] W117 [pgms] Import: delimiter, encoding and headerless files; Export Data:
+  filter, column list and `.jsonl` as the CLI has (§ Import, export).
+- [ ] W118 [pgmo] P4.13.5: writes for the remaining families; then the foreign
+  server and user mapping sheets and New items (§ Object Explorer).
+- [ ] W119 [both] P16.3: `LISTEN/NOTIFY` viewer and deadlock reports first;
+  GSSAPI, `pgaudit` and logical replication writes need a lab that has them.
+- [ ] W120 [both] P16.2: managed PostgreSQL (AWS IAM, Cloud SQL, service
+  detection, Entra persistence).
+
+Store packaging (Microsoft Store, a macOS `.app`/Cask, a Windows `.sql`
+association) is left out until wanted.

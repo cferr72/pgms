@@ -229,9 +229,9 @@ pgms/
 │       ├── connect_dialog_buttons.go # its button row: the native ButtonGroup's actions and gates, Connect from the form
 │       ├── connect_dialog_connecting.go # its attempt: the connecting state, spinner and cancel
 │       ├── connect_dialog_connstr.go # its Connection String page: the masked string built from the fields, the typed string parsed back (pgmo.ParseConnectionString), its right-click menu
-│       ├── connect_dialog_draw.go # its layout (two panes or one by terminal width), Custom Properties or Entra guidance, spinner
+│       ├── connect_dialog_draw.go # its layout (two panes or one by terminal width), Custom Properties or Entra guidance, Theme, spinner
 │       ├── connect_dialog_history.go # its History pane: saved connections, row labels, Delete and Profile...
-│       ├── connect_dialog_input.go # its keys and mouse: the outer ring (History, the pages, Custom Properties, buttons), one gesture owner per press
+│       ├── connect_dialog_input.go # its keys and mouse: the outer ring (History, the pages, Custom Properties, Theme, buttons), one gesture owner per press
 │       ├── connect_dialog_ssh.go # its SSH Tunnel page (config.SSHTunnel) and the Unknown SSH Host Key prompt
 │       ├── copy_table_dialog.go # Copy Table To (a table; pgMS's own): its rows into a new or existing table of any connected server and database, through dataload.CopyTable
 │       ├── device_code_dialog.go # attempt-scoped Entra Device Code prompt: provider URL/code, Copy Code and Cancel Sign-in; no terminal stdout instructions
