@@ -1,4 +1,6 @@
 # pgms
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat&logo=discord&logoColor=white)](https://discord.gg/KX3JS7jYP)
+
 PostgreSQL Management Studio
 
 **pgMS** is a terminal-based PostgreSQL management application, the
@@ -242,6 +244,10 @@ the safety classes — is [`docs/cli.md`](docs/cli.md).
 | [`docs/testing.md`](docs/testing.md) | The PostgreSQL lab clusters used for testing |
 | [`docs/verification.md`](docs/verification.md) | How a change is verified |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute |
+
+## Links
+
+- [Discord server](https://discord.gg/KX3JS7jYP)
 
 ## License
 
