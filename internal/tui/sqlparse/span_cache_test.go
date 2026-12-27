@@ -1,6 +1,7 @@
 package sqlparse
 
 import (
+	"fmt"
 	"math/rand"
 	"slices"
 	"strings"
@@ -53,12 +54,37 @@ func checkSpanSweep(t *testing.T, c *SpanCache, lines [][]rune, rev TextRevision
 	t.Helper()
 	buf := FlattenLinesInto(nil, lines)
 	for at := len(buf); at >= 0; at-- {
-		ws, we := sqltext.StatementSpan(buf, at)
-		gs, ge := c.Span(lines, buf, at, rev)
-		if ws != gs || we != ge {
-			t.Fatalf("%s at %d: got [%d,%d), want [%d,%d)\n%s", label, at, gs, ge, ws, we, string(buf))
-		}
+		checkSpan(t, c, lines, buf, at, rev, label)
 	}
+}
+
+// checkSpan asserts the cached statement at offset at of buf, lines joined, is
+// StatementSpan's: its bounds, and a text that is buf's from a line's start
+// through at least the rune after the statement.
+func checkSpan(t *testing.T, c *SpanCache, lines [][]rune, buf []rune, at int, rev TextRevision, label string) StatementText {
+	t.Helper()
+	row, col := 0, at
+	for col > len(lines[row]) {
+		col -= len(lines[row]) + 1
+		row++
+	}
+	ws, we := sqltext.StatementSpan(buf, at)
+	got := c.Span(lines, row, col, rev)
+	base := at - got.At // where the text starts in buf
+	if base < 0 || base > 0 && buf[base-1] != '\n' || base+len(got.Buf) > len(buf) ||
+		!slices.Equal(got.Buf, buf[base:base+len(got.Buf)]) {
+		t.Fatalf("%s at %d: the text %q is not the script's at %d\n%s", label, at, string(got.Buf), base, string(buf))
+	}
+	if gs, ge := base+got.Start, base+got.End; ws != gs || we != ge {
+		t.Fatalf("%s at %d: got [%d,%d), want [%d,%d)\n%s", label, at, gs, ge, ws, we, string(buf))
+	}
+	if base+len(got.Buf) < min(we+1, len(buf)) {
+		t.Fatalf("%s at %d: the text ends at %d, the statement at %d\n%s", label, at, base+len(got.Buf), we, string(buf))
+	}
+	if got.Row != got.At-col {
+		t.Fatalf("%s at %d: the cursor's line starts at %d, want %d", label, at, got.Row, got.At-col)
+	}
+	return got
 }
 
 func TestSpanCacheMatchesStatementSpan(t *testing.T) {
@@ -141,14 +167,62 @@ func TestSpanCacheRandomEdits(t *testing.T) {
 		buf := FlattenLinesInto(nil, lines)
 		// A few cursors per step, as typing asks, and now and then a full sweep.
 		for range 4 {
-			at := rng.Intn(len(buf) + 1)
-			ws, we := sqltext.StatementSpan(buf, at)
-			if gs, ge := c.Span(lines, buf, at, rev); ws != gs || we != ge {
-				t.Fatalf("step %d at %d: got [%d,%d), want [%d,%d)\n%s", step, at, gs, ge, ws, we, string(buf))
-			}
+			checkSpan(t, &c, lines, buf, rng.Intn(len(buf)+1), rev, fmt.Sprintf("step %d", step))
 		}
 		if step%25 == 0 {
 			checkSpanSweep(t, &c, lines, rev, "sweep")
 		}
+	}
+}
+
+// TestSpanCacheWindow puts every construct across the ends of the windows Span
+// grows through, by padding ahead of it, and starts warm and cold.
+func TestSpanCacheWindow(t *testing.T) {
+	long := "SELECT '" + strings.Repeat("a;\n", 3*minWindow) + "' /* " + strings.Repeat(";\n", 3*minWindow) + "*/, 1;\nSELECT 2;"
+	for _, script := range []string{spanScript, long} {
+		for pad := minWindow - 40; pad < minWindow+5; pad += 3 {
+			lines := splitLines("SELECT 0;\n" + strings.Repeat("-", pad) + "\n" + script)
+			buf := FlattenLinesInto(nil, lines)
+			var c SpanCache
+			rev := TextRevision{Doc: &cacheDoc{}, Version: 1}
+			step := 1 + len(buf)/60
+			for at := len(buf); at >= 0; at -= step {
+				checkSpan(t, &c, lines, buf, at, rev, "warm")
+				checkSpan(t, &SpanCache{}, lines, buf, at, TextRevision{}, "cold")
+			}
+		}
+	}
+}
+
+// TestSpanCacheReadsOnlyTheStatement: typing in a long script joins the lines
+// around the cursor, not the script (W116).
+func TestSpanCacheReadsOnlyTheStatement(t *testing.T) {
+	lines := splitLines(strings.Repeat("SELECT a, b FROM t;\n", 20000))
+	var c SpanCache
+	doc := &cacheDoc{}
+	const row = 10000
+	c.Span(lines, row, 8, TextRevision{Doc: doc, Version: 1})
+	for v := range uint64(5) {
+		lines[row] = []rune("SELECT a" + strings.Repeat("x", int(v)) + ", b FROM t;")
+		got := c.Span(lines, row, 8, TextRevision{Doc: doc, Version: 2 + v, DirtyFrom: row})
+		if len(got.Buf) > 2*minWindow {
+			t.Fatalf("version %d: joined %d runes for one statement", 2+v, len(got.Buf))
+		}
+	}
+}
+
+// BenchmarkSpanCacheTyping is one keystroke in the middle of a script of n
+// one-line statements: the same at any n.
+func BenchmarkSpanCacheTyping(b *testing.B) {
+	for _, n := range []int{1000, 20000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			lines := splitLines(strings.Repeat("SELECT a, b FROM t;\n", n))
+			var c SpanCache
+			rev := TextRevision{Doc: &cacheDoc{}, DirtyFrom: n / 2}
+			for b.Loop() {
+				rev.Version++
+				c.Span(lines, n/2, 8, rev)
+			}
+		})
 	}
 }

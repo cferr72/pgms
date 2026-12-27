@@ -139,7 +139,7 @@ func TestCompletionEnterAfterAStatementsLastWord(t *testing.T) {
 			if !ok {
 				return nil, req.Col
 			}
-			return finishItems(c.candidates(pos, inv), pos), pos.cur.ReplaceFrom
+			return finishItems(c.candidates(pos, inv), pos), pos.replaceCol()
 		})
 		ed.SetText(tt.before)
 		ed.HandleKey(tcell.NewEventKey(tcell.KeyEnd, "", tcell.ModCtrl))

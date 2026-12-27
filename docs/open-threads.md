@@ -162,7 +162,9 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 
 ## Editor and completion
 
-- Completion is O(script) per keystroke (lines are flattened each call).
+- Completion reads the cursor's statement only, but the script from its top
+  after a key that makes two edits (typing over a selection), and all of a New
+  Function PL/pgSQL body on each key.
 - In a New dialog's editor Tab leaves the editor (tuikit `propsheet.EditorRow`).
   Ctrl+R reloads in the query panel only.
 - Not resolved: `U&"…"` names, a parenthesised join's alias, temporary tables.
@@ -283,8 +285,6 @@ Before v0.1.0:
 After v0.1.0:
 
 - [ ] W113 [pgms] Drive the rest of § Not driven live.
-- [ ] W116 [pgms] Completion: stop flattening the script on every keystroke
-  (§ Editor and completion).
 - [ ] W117 [pgms] Import: delimiter, encoding and headerless files; Export Data:
   filter, column list and `.jsonl` as the CLI has (§ Import, export).
 - [ ] W118 [pgmo] P4.13.5: writes for the remaining families; then the foreign
