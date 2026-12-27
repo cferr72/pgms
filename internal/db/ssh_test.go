@@ -75,7 +75,7 @@ func (b *bastion) handle(nc net.Conn) {
 	}}
 	if a := b.auth.Load(); a != nil {
 		cfg = &ssh.ServerConfig{PasswordCallback: a.PasswordCallback, PublicKeyCallback: a.PublicKeyCallback,
-			KeyboardInteractiveCallback: a.KeyboardInteractiveCallback}
+			KeyboardInteractiveCallback: a.KeyboardInteractiveCallback, MaxAuthTries: a.MaxAuthTries}
 	}
 	cfg.AddHostKey(b.hostKey)
 	if k := b.extraKey.Load(); k != nil {

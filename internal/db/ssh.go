@@ -346,6 +346,9 @@ func openSSH(ctx context.Context, t config.SSHTunnel) (*ssh.Client, error) {
 		}
 		if msg := err.Error(); strings.Contains(msg, "unable to authenticate") || strings.Contains(msg, "unexpected message type 51 ") {
 			return nil, fmt.Errorf("%w: %s@%s refused the credentials", ErrSSHAuth, t.User, addr)
+		} else if strings.Contains(strings.ToLower(msg), "too many authentication failures") {
+			// A server at its limit (MaxAuthTries) disconnects instead of refusing.
+			return nil, fmt.Errorf("%w: %s@%s refused the credentials and disconnected: too many authentication failures", ErrSSHAuth, t.User, addr)
 		}
 		return nil, err
 	}
@@ -370,7 +373,7 @@ type sshTunnel struct {
 	client  *ssh.Client
 	done    chan struct{} // closed when client's connection ends
 	// refused is the bastion's refusal of the password, which every dial gets
-	// until a new connect (signIn): a monitor's refreshes would otherwise send
+	// until a new connect (signIn) succeeds: a monitor's refreshes would otherwise send
 	// it again and again, and could lock the account.
 	refused error
 }
@@ -468,8 +471,8 @@ func (tn *sshTunnel) openSession(ctx context.Context, retryRefused bool) (*ssh.C
 		return nil, nil, tn.refused
 	}
 	c, err := openSSH(ctx, tn.key)
-	tn.refused = nil
 	if err != nil {
+		// Any other failure says nothing about the password: a refusal stands.
 		if tn.key.Auth == config.SSHAuthPassword && errors.Is(err, ErrSSHAuth) {
 			tn.refused = err
 		}
@@ -478,7 +481,7 @@ func (tn *sshTunnel) openSession(ctx context.Context, retryRefused bool) (*ssh.C
 	done := make(chan struct{})
 	go func() { _ = c.Wait(); close(done) }()
 	go keepAlive(c, done)
-	tn.client, tn.done = c, done
+	tn.client, tn.done, tn.refused = c, done, nil
 	return c, done, nil
 }
 

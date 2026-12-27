@@ -467,3 +467,52 @@ func TestSSHRefusedPasswordNotResentByDials(t *testing.T) {
 	}
 	echoThrough(t, tn, target)
 }
+
+// A server that answers a refused password by disconnecting (OpenSSH at its
+// MaxAuthTries) refused it all the same: the later dials do not send it again.
+func TestSSHPasswordRefusedByDisconnect(t *testing.T) {
+	b := pinned(t)
+	var sent atomic.Int32
+	b.auth.Store(&ssh.ServerConfig{MaxAuthTries: 1, PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) {
+		sent.Add(1)
+		return nil, errors.New("denied")
+	}})
+	tn := acquireTunnel(b.tunnel("nope"))
+	defer tn.release()
+	for range 3 {
+		if _, err := tn.dial(ctxT(t), "tcp", "db:5432"); !errors.Is(err, ErrSSHAuth) {
+			t.Errorf("dial = %v, want ErrSSHAuth", err)
+		}
+	}
+	if n := sent.Load(); n != 1 {
+		t.Errorf("the refused password was sent %d times, want 1", n)
+	}
+}
+
+// A new connect that ends before the bastion answers (no network, a
+// cancel) says nothing about the password: the refusal stands for the other dials.
+func TestSSHRefusalOutlivesFailedSignIn(t *testing.T) {
+	b := pinned(t)
+	var sent atomic.Int32
+	b.auth.Store(&ssh.ServerConfig{PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) {
+		sent.Add(1)
+		return nil, errors.New("denied")
+	}})
+	tn := acquireTunnel(b.tunnel("nope"))
+	defer tn.release()
+	if err := tn.signIn(ctxT(t)); !errors.Is(err, ErrSSHAuth) {
+		t.Fatalf("signIn = %v, want ErrSSHAuth", err)
+	}
+	route := tn.key
+	tn.key.Port = 1 // nothing listens
+	if err := tn.signIn(ctxT(t)); err == nil || errors.Is(err, ErrSSHAuth) {
+		t.Fatalf("signIn with no bastion = %v, want a dial error", err)
+	}
+	tn.key = route
+	if _, err := tn.dial(ctxT(t), "tcp", "db:5432"); !errors.Is(err, ErrSSHAuth) {
+		t.Errorf("dial = %v, want the refusal", err)
+	}
+	if n := sent.Load(); n != 1 {
+		t.Errorf("the refused password was sent %d times, want 1", n)
+	}
+}
