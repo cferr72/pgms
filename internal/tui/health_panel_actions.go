@@ -239,20 +239,7 @@ func (p *HealthPanel) export(f export.Format, ext string) {
 	}
 	table := newHealthTable(p.rep)
 	name := "health-" + strings.Map(fileNameRune, p.dbName) + "-" + p.rep.At.Format("20060102") + "." + ext
-	p.app.fileDialog().ShowSave("Export Health Report", name, func(path string) {
-		neutralize := !p.app.cfg.ExportKeepFormulas
-		p.app.setStatus("Exporting the health report to " + path + "...")
-		p.app.safego("exporting the health report", func() {
-			err := writeTextTable(path, f, healthExportColumns, table, neutralize)
-			p.app.postAndWake(func() {
-				if err != nil {
-					p.app.setStatus(fmt.Sprintf("Export failed: %v", err))
-					return
-				}
-				p.app.setStatus(fmt.Sprintf("Exported %d row(s) to %s", len(table), path))
-			})
-		})
-	})
+	p.app.exportTextTable("Export Health Report", name, "the health report", "row(s)", f, healthExportColumns, table)
 }
 
 // fileNameRune keeps a database's name to what every file system takes.

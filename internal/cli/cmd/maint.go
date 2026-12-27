@@ -393,8 +393,8 @@ func (d Deps) maintainObject(ctx context.Context, inv *spec.Invocation, op maint
 // keeps no counters for it.
 func counterRow(ctx context.Context, dbase *pgmo.Database, t maintenance.Target, phase string) ([]*string, error) {
 	stats, err := dbase.TableStats(ctx, pgmo.ObjectFilter{
-		Schema: []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: pgsql.QuoteIdent(t.Schema)}},
-		Name:   []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: pgsql.QuoteIdent(t.Relation)}}})
+		Schema: pgmo.NameEquals(t.Schema),
+		Name:   pgmo.NameEquals(t.Relation)})
 	if err != nil {
 		return nil, err
 	}

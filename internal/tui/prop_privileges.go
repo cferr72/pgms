@@ -8,6 +8,7 @@ import (
 
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgsql"
+	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/propsheet"
 )
@@ -246,6 +247,41 @@ func buildPrivilegesForm(roles []*pgmo.Role, catalog []pgmo.Privilege, grants []
 	apply func(ctx context.Context, c pgmo.PrivilegeChange) error) (*propsheet.Form, propApply) {
 	f, changes := privilegesForm(roles, catalog, grants, aclDefault)
 	return f, applyPrivilegeChanges(changes, apply)
+}
+
+// objectACL is what privilegesPage reads of its object: on is what GRANT names,
+// its kind the privileges it accepts.
+type objectACL struct {
+	on        pgmo.Securable
+	owner     string
+	grants    []pgmo.PrivilegeGrant
+	isDefault bool
+}
+
+// privilegesPage is the Privileges page of an object that is no relation
+// (relationPrivilegesPage). GRANT runs in dbName, or for "", an object of the
+// whole cluster, on the server's own connection.
+func privilegesPage(sc *db.ServerConn, dbName string, read func(ctx context.Context) (objectACL, error)) propPage {
+	return propPage{
+		title: "Privileges",
+		load: func(ctx context.Context) (*propsheet.Form, propApply, error) {
+			acl, err := read(ctx)
+			if err != nil {
+				return nil, nil, err
+			}
+			roles, err := sc.Server.Roles(ctx, pgmo.ObjectFilter{})
+			if err != nil {
+				return nil, nil, err
+			}
+			grant := sc.Server.ApplyPrivileges
+			if dbName != "" {
+				grant = sc.Server.DatabaseRef(dbName).ApplyPrivileges
+			}
+			f, apply := buildPrivilegesForm(roles, acl.on.Kind.Privileges(), acl.grants, acl.isDefault,
+				func(ctx context.Context, c pgmo.PrivilegeChange) error { return grant(ctx, acl.on, c) })
+			return privilegesGated(sc, f, apply, acl.owner, acl.grants)
+		},
+	}
 }
 
 // applyPrivilegeChanges is a page's apply: apply for each change, stopping at

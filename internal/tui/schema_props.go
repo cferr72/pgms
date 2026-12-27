@@ -115,24 +115,13 @@ func granteeCount(grants []pgmo.PrivilegeGrant) int {
 }
 
 func pageSchemaPrivileges(sc *db.ServerConn, dbName, schema string) propPage {
-	return propPage{
-		title: "Privileges",
-		load: func(ctx context.Context) (*propsheet.Form, propApply, error) {
-			s, err := findSchema(ctx, sc, dbName, schema)
-			if err != nil {
-				return nil, nil, err
-			}
-			roles, err := sc.Server.Roles(ctx, pgmo.ObjectFilter{})
-			if err != nil {
-				return nil, nil, err
-			}
-			d := sc.Server.DatabaseRef(dbName)
-			sec := d.SchemaRef(schema).Securable()
-			f, apply := buildPrivilegesForm(roles, pgmo.SecurableSchema.Privileges(), s.Privileges, s.PrivilegesDefault,
-				func(ctx context.Context, c pgmo.PrivilegeChange) error { return d.ApplyPrivileges(ctx, sec, c) })
-			return privilegesGated(sc, f, apply, s.Owner, s.Privileges)
-		},
-	}
+	return privilegesPage(sc, dbName, func(ctx context.Context) (objectACL, error) {
+		s, err := findSchema(ctx, sc, dbName, schema)
+		if err != nil {
+			return objectACL{}, err
+		}
+		return objectACL{on: s.Securable(), owner: s.Owner, grants: s.Privileges, isDefault: s.PrivilegesDefault}, nil
+	})
 }
 
 // defaultPrivilegeColumns are the Default Privileges grid's columns.

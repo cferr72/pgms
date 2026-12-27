@@ -118,7 +118,7 @@ func allInTarget(ctx context.Context, dbase *pgmo.Database, class string, kind p
 	}
 	t := newGrantTarget(pgmo.Securable{Kind: kind, Schema: name, AllInSchema: true}, class, pgsql.QuoteIdent(name), "", nil, nil)
 	t.objects = []string{}
-	f := pgmo.ObjectFilter{Schema: []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: pgsql.QuoteIdent(name)}}}
+	f := pgmo.ObjectFilter{Schema: pgmo.NameEquals(name)}
 	var err error
 	switch kind {
 	case pgmo.SecurableTable:

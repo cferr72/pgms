@@ -451,7 +451,7 @@ func refused(text string) string {
 	buf := []rune(text)
 	var st sqltext.State
 	first := true
-	isCopy, target := false, false // target: the next token is what COPY reads or writes
+	target := false // the next token is what COPY reads or writes
 	depth := 0
 	for i := 0; ; {
 		var t sqltext.Token
@@ -470,7 +470,9 @@ func refused(text string) string {
 		case first && t.Kind == sqltext.KindPunct && buf[t.Start] == '\\':
 			return "psql meta-commands such as \\d or \\i are not SQL: pgMS sends SQL statements only."
 		case first:
-			isCopy = word("COPY")
+			if !word("COPY") {
+				return "" // the rest, however long, is not read
+			}
 		case target:
 			if word("STDIN") || word("STDOUT") {
 				return "COPY … FROM STDIN and COPY … TO STDOUT are not supported in the query editor: " +
@@ -482,7 +484,7 @@ func refused(text string) string {
 		case t.Kind == sqltext.KindPunct && buf[t.Start] == ')':
 			depth--
 		default:
-			target = isCopy && depth == 0 && (word("FROM") || word("TO"))
+			target = depth == 0 && (word("FROM") || word("TO"))
 		}
 		first = false
 	}
