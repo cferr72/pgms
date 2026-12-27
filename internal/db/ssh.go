@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -91,8 +92,9 @@ func knownHostsFiles() []string {
 
 // hostKeyCallback checks a host key against knownHostsFiles: an unknown key
 // is *UnknownHostKeyError, a changed or revoked one an error saying what to
-// do.
-func hostKeyCallback() (ssh.HostKeyCallback, error) {
+// do. known is the same check with knownhosts' own errors, for
+// knownAlgorithms.
+func hostKeyCallback() (verify, known ssh.HostKeyCallback, err error) {
 	var files []string
 	for _, f := range knownHostsFiles() {
 		if _, err := os.Stat(f); err == nil {
@@ -103,7 +105,7 @@ func hostKeyCallback() (ssh.HostKeyCallback, error) {
 	if len(files) > 0 {
 		var err error
 		if check, err = knownhosts.New(files...); err != nil {
-			return nil, fmt.Errorf("reading known_hosts: %w", err)
+			return nil, nil, fmt.Errorf("reading known_hosts: %w", err)
 		}
 	}
 	return func(host string, remote net.Addr, key ssh.PublicKey) error {
@@ -113,10 +115,15 @@ func hostKeyCallback() (ssh.HostKeyCallback, error) {
 		switch {
 		case errors.As(err, &revoked):
 			return fmt.Errorf("the SSH host key of %s is marked @revoked in %s line %d", host, revoked.Revoked.Filename, revoked.Revoked.Line)
-		case errors.As(err, &keyErr) && len(keyErr.Want) == 0:
-			return &UnknownHostKeyError{Address: host, Key: key}
 		case errors.As(err, &keyErr):
-			want := keyErr.Want[0]
+			keys, _ := splitAuthorities(keyErr.Want)
+			if len(keys) == 0 {
+				return &UnknownHostKeyError{Address: host, Key: key}
+			}
+			want := keys[0]
+			if i := slices.IndexFunc(keys, func(k knownhosts.KnownKey) bool { return k.Key.Type() == key.Type() }); i >= 0 {
+				want = keys[i]
+			}
 			msg := fmt.Sprintf("the SSH host key of %s has CHANGED: the server sent %s %s, but %s line %d holds %s %s",
 				host, key.Type(), ssh.FingerprintSHA256(key), want.Filename, want.Line, want.Key.Type(), ssh.FingerprintSHA256(want.Key))
 			if want.Filename == config.KnownHostsPath() {
@@ -126,7 +133,7 @@ func hostKeyCallback() (ssh.HostKeyCallback, error) {
 			return fmt.Errorf("%s. Find out why; if the change is expected, fix that line", msg)
 		}
 		return err
-	}, nil
+	}, check, nil
 }
 
 // probeKey is a key of no real type: offered to a known_hosts callback, it
@@ -137,22 +144,64 @@ func (probeKey) Type() string                        { return "pgms-probe" }
 func (probeKey) Marshal() []byte                     { return []byte("pgms-probe") }
 func (probeKey) Verify([]byte, *ssh.Signature) error { return errors.New("probe key") }
 
-// knownAlgorithms is the host-key algorithms of the keys known for addr, nil
-// for none (any algorithm, then the prompt). Asking only for those keeps a
-// server that prefers another key type from reading as a changed key.
-func knownAlgorithms(check ssh.HostKeyCallback, addr string) []string {
-	var keyErr *knownhosts.KeyError
-	if !errors.As(check(addr, &net.TCPAddr{IP: net.IPv4zero}, probeKey{}), &keyErr) {
-		return nil
+// splitAuthorities parts the host's own keys from the @cert-authority lines,
+// which knownhosts lists among them unmarked: a CA's key signs host
+// certificates and is no host's key, so it neither makes a host known nor
+// its key a changed one.
+func splitAuthorities(want []knownhosts.KnownKey) (keys, authorities []knownhosts.KnownKey) {
+	for _, k := range want {
+		if isAuthority(k) {
+			authorities = append(authorities, k)
+		} else {
+			keys = append(keys, k)
+		}
 	}
-	var algos []string
-	for _, k := range keyErr.Want {
+	return keys, authorities
+}
+
+func isAuthority(k knownhosts.KnownKey) bool {
+	data, err := os.ReadFile(k.Filename)
+	if err != nil {
+		return false
+	}
+	lines := bytes.Split(data, []byte("\n"))
+	return k.Line >= 1 && k.Line <= len(lines) &&
+		bytes.HasPrefix(bytes.TrimSpace(lines[k.Line-1]), []byte("@cert-authority"))
+}
+
+// knownAlgorithms is the host-key algorithms to ask addr for: those of the
+// keys known for it, so that a server preferring another key type does not
+// read as a changed key, or every plain one when none is known. Certificates
+// are asked for only when a @cert-authority line covers addr: x/crypto
+// prefers them, and one no authority vouches for is refused outright, where
+// the server's plain key can be prompted for.
+func knownAlgorithms(check ssh.HostKeyCallback, addr string) []string {
+	var keys, authorities []knownhosts.KnownKey
+	var keyErr *knownhosts.KeyError
+	if errors.As(check(addr, &net.TCPAddr{IP: net.IPv4zero}, probeKey{}), &keyErr) {
+		keys, authorities = splitAuthorities(keyErr.Want)
+	}
+	var certs, algos []string
+	for _, a := range ssh.SupportedAlgorithms().HostKeys {
+		if strings.Contains(a, "-cert-") {
+			certs = append(certs, a)
+		} else if len(keys) == 0 {
+			algos = append(algos, a)
+		}
+	}
+	if len(keys) == 0 {
+		algos = append(algos, ssh.KeyAlgoRSA) // an old server's only one
+	}
+	for _, k := range keys {
 		switch t := k.Key.Type(); t {
 		case ssh.KeyAlgoRSA:
 			algos = append(algos, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSA)
 		default:
 			algos = append(algos, t)
 		}
+	}
+	if len(authorities) > 0 {
+		return append(certs, algos...)
 	}
 	return algos
 }
@@ -233,37 +282,37 @@ func keySigner(t config.SSHTunnel) (ssh.Signer, error) {
 // openSSH opens an SSH session to t's bastion, bounded by ctx (and
 // connectTimeout when ctx has no deadline).
 func openSSH(ctx context.Context, t config.SSHTunnel) (*ssh.Client, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, connectTimeout)
+		defer cancel()
+	}
 	methods, closeAuth, err := sshAuth(t)
 	defer closeAuth()
 	if err != nil {
 		return nil, err
 	}
-	check, err := hostKeyCallback()
+	check, known, err := hostKeyCallback()
 	if err != nil {
 		return nil, err
 	}
 	addr := net.JoinHostPort(t.Host, strconv.Itoa(t.SSHPort()))
 	cfg := &ssh.ClientConfig{
 		User: t.User, Auth: methods, HostKeyCallback: check,
-		HostKeyAlgorithms: knownAlgorithms(check, addr), Timeout: connectTimeout,
+		HostKeyAlgorithms: knownAlgorithms(known, addr),
 	}
 	var d net.Dialer
 	nc, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("could not reach the SSH host %s: %w", addr, err)
 	}
-	deadline, ok := ctx.Deadline()
-	if !ok {
-		deadline = time.Now().Add(connectTimeout)
-	}
-	_ = nc.SetDeadline(deadline)
 	stop := context.AfterFunc(ctx, func() { nc.Close() })
 	conn, chans, reqs, err := ssh.NewClientConn(nc, addr, cfg)
 	if !stop() {
 		if err == nil {
 			conn.Close()
 		}
-		return nil, ctx.Err()
+		return nil, fmt.Errorf("SSH login to %s: %w", addr, ctx.Err())
 	}
 	if err != nil {
 		nc.Close()
@@ -276,7 +325,6 @@ func openSSH(ctx context.Context, t config.SSHTunnel) (*ssh.Client, error) {
 		}
 		return nil, err
 	}
-	_ = nc.SetDeadline(time.Time{})
 	return ssh.NewClient(conn, chans, reqs), nil
 }
 
@@ -284,13 +332,19 @@ func openSSH(ctx context.Context, t config.SSHTunnel) (*ssh.Client, error) {
 // config.SSHTunnel — route, authentication and secret, so a re-typed secret
 // is always verified on a session of its own. A session that drops is
 // replaced on the next dial.
+//
+// Each ServerConn holds a reference, and so does each dial and the channel it
+// opened: a session pgx is still closing, or dials late for a cancel request,
+// neither loses the SSH session under it nor leaves one open.
 type sshTunnel struct {
 	key  config.SSHTunnel
-	refs int // guarded by tunnels.mu
+	refs int // guarded by tunnels.Mutex
 
-	mu     sync.Mutex
-	client *ssh.Client
-	done   chan struct{} // closed when client's connection ends
+	// opening guards client and done. A channel rather than a mutex, so a
+	// dial waiting for another's SSH login still ends with its own ctx.
+	opening chan struct{}
+	client  *ssh.Client
+	done    chan struct{} // closed when client's connection ends
 }
 
 var tunnels = struct {
@@ -305,11 +359,18 @@ func acquireTunnel(t config.SSHTunnel) *sshTunnel {
 	defer tunnels.Unlock()
 	tn := tunnels.m[t]
 	if tn == nil {
-		tn = &sshTunnel{key: t}
+		tn = &sshTunnel{key: t, opening: make(chan struct{}, 1)}
 		tunnels.m[t] = tn
 	}
 	tn.refs++
 	return tn
+}
+
+// retain adds a reference to tn itself, even one already released by all.
+func (tn *sshTunnel) retain() {
+	tunnels.Lock()
+	defer tunnels.Unlock()
+	tn.refs++
 }
 
 // release ends a reference; the last closes the session.
@@ -317,25 +378,34 @@ func (tn *sshTunnel) release() {
 	tunnels.Lock()
 	tn.refs--
 	last := tn.refs == 0
-	if last {
+	if last && tunnels.m[tn.key] == tn {
 		delete(tunnels.m, tn.key)
 	}
 	tunnels.Unlock()
-	if last {
-		tn.mu.Lock()
+	if !last {
+		return
+	}
+	select {
+	case tn.opening <- struct{}{}:
 		if tn.client != nil {
 			tn.client.Close()
 			tn.client = nil
 		}
-		tn.mu.Unlock()
+		<-tn.opening
+	default:
+		// A dial that began since: its own release closes the session.
 	}
 }
 
 // session is the live SSH session, opened (again) if there is none, and
 // the channel closed when it ends.
 func (tn *sshTunnel) session(ctx context.Context) (*ssh.Client, <-chan struct{}, error) {
-	tn.mu.Lock()
-	defer tn.mu.Unlock()
+	select {
+	case tn.opening <- struct{}{}:
+		defer func() { <-tn.opening }()
+	case <-ctx.Done():
+		return nil, nil, fmt.Errorf("SSH login to %s: %w", tn.key.Endpoint(), ctx.Err())
+	}
 	if tn.client != nil {
 		select {
 		case <-tn.done:
@@ -350,58 +420,84 @@ func (tn *sshTunnel) session(ctx context.Context) (*ssh.Client, <-chan struct{},
 	}
 	done := make(chan struct{})
 	go func() { _ = c.Wait(); close(done) }()
+	go keepAlive(c, done)
 	tn.client, tn.done = c, done
 	return c, done, nil
 }
 
+// keepAliveInterval and keepAliveTimeout find a session whose network went
+// away without a word (a suspended laptop, a changed VPN), which TCP can take
+// a quarter of an hour to report. The timeout is long, as the reply queues
+// behind whatever the bastion is sending. Vars so a test can shorten them.
+var (
+	keepAliveInterval = 30 * time.Second
+	keepAliveTimeout  = 60 * time.Second
+)
+
+// keepAlive closes c when the bastion stops answering; done ends it.
+func keepAlive(c *ssh.Client, done <-chan struct{}) {
+	tick := time.NewTicker(keepAliveInterval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-tick.C:
+		}
+		answered := make(chan struct{})
+		go func() {
+			// A refusal is an answer; an error ends the session, closing done.
+			_, _, _ = c.SendRequest("keepalive@openssh.com", true, nil)
+			close(answered)
+		}()
+		select {
+		case <-answered:
+		case <-done:
+			return
+		case <-time.After(keepAliveTimeout):
+			c.Close()
+			return
+		}
+	}
+}
+
 // dial is the pool's pgconn.DialFunc: a channel from the bastion to addr.
-// A session found dead on the way is replaced once.
 func (tn *sshTunnel) dial(ctx context.Context, _, addr string) (net.Conn, error) {
+	tn.retain()
+	conn, done, err := tn.open(ctx, addr)
+	if err != nil {
+		tn.release()
+		return nil, err
+	}
+	return newTunnelConn(conn, tunnelAddr(addr), done, tn.release), nil
+}
+
+// open is dial's channel and its session's done. A session found dead on
+// the way is replaced once.
+func (tn *sshTunnel) open(ctx context.Context, addr string) (net.Conn, <-chan struct{}, error) {
 	for try := 0; ; try++ {
 		c, done, err := tn.session(ctx)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		conn, err := c.DialContext(ctx, "tcp", addr)
 		if err == nil {
-			return &tunnelConn{Conn: conn, remote: tunnelAddr(addr), done: done}, nil
+			return conn, done, nil
 		}
 		if oc, ok := errors.AsType[*ssh.OpenChannelError](err); ok {
 			hint := ""
 			if oc.Reason == ssh.Prohibited {
 				hint = " (does the bastion allow TCP forwarding, AllowTcpForwarding?)"
 			}
-			return nil, fmt.Errorf("the SSH bastion %s could not open a channel to %s: %s%s", tn.key.Endpoint(), addr, oc.Message, hint)
+			return nil, nil, fmt.Errorf("the SSH bastion %s could not open a channel to %s: %s%s", tn.key.Endpoint(), addr, oc.Message, hint)
 		}
-		select {
-		case <-done:
-			if try == 0 && ctx.Err() == nil {
-				continue
-			}
-		default:
+		if try > 0 || ctx.Err() != nil {
+			return nil, nil, fmt.Errorf("SSH channel to %s: %w", addr, err)
 		}
-		return nil, fmt.Errorf("SSH channel to %s: %w", addr, err)
-	}
-}
-
-// tunnelConn is a channel reporting the database address it reaches as its
-// RemoteAddr (x/crypto's is zero): pgx dials that address again, through
-// the same DialFunc, for a cancel request.
-type tunnelConn struct {
-	net.Conn
-	remote net.Addr
-	done   <-chan struct{} // the SSH session's
-}
-
-func (c *tunnelConn) RemoteAddr() net.Addr { return c.remote }
-
-// retired reports whether the SSH session under the channel has ended.
-func (c *tunnelConn) retired() bool {
-	select {
-	case <-c.done:
-		return true
-	default:
-		return false
+		// Not the bastion's answer: the session is dead, or dying before done
+		// says so.
+		c.Close()
+		<-done
 	}
 }
 
@@ -443,6 +539,12 @@ func dialSSH(ctx context.Context, opts config.Connection, co pgmo.ConnectionOpti
 		cfg.ConnConfig.Password = password
 	}
 	tn := acquireTunnel(opts.SSH)
+	// Signed in first: pgx tries a failed dial again for sslmode=prefer, and a
+	// refused password tried twice can lock the account.
+	if _, _, err := tn.session(ctx); err != nil {
+		tn.release()
+		return nil, err
+	}
 	cfg.ConnConfig.DialFunc = tn.dial
 	cfg.ConnConfig.LookupFunc = func(_ context.Context, host string) ([]string, error) { return []string{host}, nil }
 	cfg.PrepareConn = lendable

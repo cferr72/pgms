@@ -2,7 +2,9 @@ package db
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
 	"io"
@@ -22,10 +24,12 @@ import (
 type bastion struct {
 	addr    string
 	hostKey ssh.Signer
-	ln      net.Listener
-	refuse  atomic.Bool
-	logins  atomic.Int32
-	conns   chan net.Conn
+	// extraKey is a second host key, of another type, when set.
+	extraKey atomic.Pointer[ssh.Signer]
+	ln       net.Listener
+	refuse   atomic.Bool
+	logins   atomic.Int32
+	conns    chan net.Conn
 }
 
 func newBastion(t *testing.T) *bastion {
@@ -68,6 +72,9 @@ func (b *bastion) handle(nc net.Conn) {
 		return nil, errors.New("denied")
 	}}
 	cfg.AddHostKey(b.hostKey)
+	if k := b.extraKey.Load(); k != nil {
+		cfg.AddHostKey(*k)
+	}
 	_, chans, reqs, err := ssh.NewServerConn(nc, cfg)
 	if err != nil {
 		return
@@ -325,4 +332,29 @@ func TestSSHConnectionRefusesTools(t *testing.T) {
 	if _, err := sc.Options(RoleExplorer); !errors.Is(err, ErrToolsDirectOnly) {
 		t.Fatalf("Options = %v, want ErrToolsDirectOnly", err)
 	}
+}
+
+// A server with several host keys, only one of them known: the known type is
+// asked for, though x/crypto prefers ECDSA, and is not reported as changed.
+func TestSSHAsksForTheKnownHostKeyType(t *testing.T) {
+	clearLibpqEnv(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	b := newBastion(t)
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.extraKey.Store(&extra)
+	if err := TrustHostKey(&UnknownHostKeyError{Address: b.addr, Key: b.hostKey.PublicKey()}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := openSSH(ctxT(t), b.tunnel("pw"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
 }

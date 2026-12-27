@@ -1,0 +1,285 @@
+package db
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/radix29/pgms/internal/config"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
+)
+
+// silentServer accepts connections and never answers, as a hung database.
+func silentServer(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { c.Close() })
+		}
+	}()
+	return ln.Addr().String()
+}
+
+// within fails the test when f takes longer than d, rather than hanging it.
+func within(t *testing.T, d time.Duration, what string, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { defer close(done); f() }()
+	select {
+	case <-done:
+	case <-time.After(d):
+		t.Fatalf("%s did not end within %v", what, d)
+	}
+}
+
+func isTimeout(err error) bool {
+	ne, ok := errors.AsType[net.Error](err)
+	return ok && ne.Timeout()
+}
+
+// A read deadline ends a read in flight, loses nothing that arrives later,
+// and cleared lets the connection go on, as pgx expects of a net.Conn.
+func TestTunnelConnReadDeadline(t *testing.T) {
+	b := pinned(t)
+	tn := acquireTunnel(b.tunnel("pw"))
+	defer tn.release()
+	conn, err := tn.dial(ctxT(t), "tcp", echoServer(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	buf := make([]byte, 2)
+	within(t, 5*time.Second, "a read past its deadline", func() {
+		_ = conn.SetDeadline(time.Now().Add(50 * time.Millisecond))
+		if _, err := conn.Read(buf); !isTimeout(err) {
+			t.Errorf("Read = %v, want a timeout", err)
+		}
+		if _, err := conn.Write([]byte("x")); !isTimeout(err) {
+			t.Errorf("Write past the deadline = %v, want a timeout", err)
+		}
+	})
+	_ = conn.SetDeadline(time.Time{})
+	if _, err := conn.Write([]byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"pi", "ng"} { // a chunk read in parts
+		if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != want {
+			t.Fatalf("read %q, %v, want %q", buf, err, want)
+		}
+	}
+}
+
+// A write blocked on a peer that stopped reading ends at its deadline.
+func TestTunnelConnWriteDeadline(t *testing.T) {
+	near, far := net.Pipe()
+	defer far.Close()
+	c := newTunnelConn(near, tunnelAddr("db:5432"), nil, func() {})
+	defer c.Close()
+	within(t, 5*time.Second, "a blocked write", func() {
+		time.AfterFunc(50*time.Millisecond, func() { _ = c.SetDeadline(time.Now()) })
+		if _, err := c.Write([]byte("x")); !isTimeout(err) {
+			t.Errorf("Write = %v, want a timeout", err)
+		}
+	})
+}
+
+// A database that accepts and never answers ends the connect with its ctx,
+// not never.
+func TestSSHConnectToHungDatabaseEnds(t *testing.T) {
+	b := pinned(t)
+	host, port, _ := net.SplitHostPort(silentServer(t))
+	p, _ := net.LookupPort("tcp", port)
+	opts := config.Connection{Host: host, Port: p, User: "u", Database: "d", SSH: b.tunnel("pw")}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	within(t, 10*time.Second, "Connect", func() {
+		if _, err := Connect(ctx, opts, RoleCLI); err == nil {
+			t.Error("Connect to a silent server succeeded")
+		}
+	})
+}
+
+// A refused SSH password is sent on one login, though sslmode=prefer has pgx
+// dial again after a failure: more can lock the account.
+func TestSSHWrongPasswordTriedOnce(t *testing.T) {
+	b := pinned(t)
+	opts := config.Connection{Host: "db.invalid", User: "u", Database: "d", SSLMode: "prefer", SSH: b.tunnel("nope")}
+	if _, err := Connect(ctxT(t), opts, RoleCLI); !errors.Is(err, ErrSSHAuth) {
+		t.Fatalf("Connect = %v, want ErrSSHAuth", err)
+	}
+	if n := len(b.conns); n != 1 {
+		t.Errorf("%d SSH logins, want 1", n)
+	}
+}
+
+// An open channel outlives the ServerConn's reference, and the session ends
+// with the last of them, a dial made after the release included.
+func TestSSHTunnelChannelHoldsSession(t *testing.T) {
+	b := pinned(t)
+	target := echoServer(t)
+	tn := acquireTunnel(b.tunnel("pw"))
+	conn, err := tn.dial(ctxT(t), "tcp", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tn.release()
+	if _, err := conn.Write([]byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(conn, make([]byte, 4)); err != nil {
+		t.Fatalf("read after the release: %v", err)
+	}
+	ended := func(done <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the SSH session was left open")
+		}
+	}
+	done := conn.(*tunnelConn).done
+	conn.Close()
+	ended(done)
+
+	late, err := tn.dial(ctxT(t), "tcp", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done = late.(*tunnelConn).done
+	late.Close()
+	ended(done)
+}
+
+// A session whose bastion stops answering is closed, so the next dial
+// replaces it.
+func TestSSHKeepAliveClosesSilentSession(t *testing.T) {
+	interval, timeout := keepAliveInterval, keepAliveTimeout
+	signer := newBastion(t).hostKey
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	near, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	far, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		cfg := &ssh.ServerConfig{NoClientAuth: true}
+		cfg.AddHostKey(signer)
+		// Its requests are never answered.
+		_, _, _, _ = ssh.NewServerConn(far, cfg)
+	}()
+	conn, chans, reqs, err := ssh.NewClientConn(near, "b:22", &ssh.ClientConfig{HostKeyCallback: ssh.InsecureIgnoreHostKey()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-served
+	c := ssh.NewClient(conn, chans, reqs)
+	done, ended := make(chan struct{}), make(chan struct{})
+	go func() { _ = c.Wait(); close(done) }()
+	keepAliveInterval, keepAliveTimeout = 20*time.Millisecond, 50*time.Millisecond
+	go func() { defer close(ended); keepAlive(c, done) }()
+	within(t, 5*time.Second, "a silent session", func() { <-done; <-ended })
+	keepAliveInterval, keepAliveTimeout = interval, timeout
+}
+
+func ecdsaSigner(t *testing.T) ssh.Signer {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// certified gives b a host certificate signed by a new CA, beside its plain
+// key, and returns the CA.
+func certified(t *testing.T, b *bastion) ssh.Signer {
+	t.Helper()
+	ca := ecdsaSigner(t)
+	host, _, _ := net.SplitHostPort(b.addr)
+	cert := &ssh.Certificate{Key: b.hostKey.PublicKey(), CertType: ssh.HostCert,
+		ValidPrincipals: []string{host, b.addr}, ValidBefore: ssh.CertTimeInfinity}
+	if err := cert.SignCert(rand.Reader, ca); err != nil {
+		t.Fatal(err)
+	}
+	s, err := ssh.NewCertSigner(cert, b.hostKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.extraKey.Store(&s)
+	return ca
+}
+
+func writeKnownHosts(t *testing.T, line string) {
+	t.Helper()
+	path := config.KnownHostsPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("# comment\n"+line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// @cert-authority lines and host certificates: a certificate the CA signed
+// is accepted; one no line vouches for falls back to the plain key's prompt;
+// and a CA covering the host does not make its plain key a changed one.
+func TestSSHHostCertificates(t *testing.T) {
+	clearLibpqEnv(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	login := func(b *bastion) error {
+		c, err := openSSH(ctxT(t), b.tunnel("pw"))
+		if err == nil {
+			c.Close()
+		}
+		return err
+	}
+	b := newBastion(t)
+	ca := certified(t, b)
+	if _, ok := errors.AsType[*UnknownHostKeyError](login(b)); !ok {
+		t.Errorf("an unvouched certificate = %v, want the unknown-key prompt", login(b))
+	}
+	authority := "@cert-authority " + knownhosts.Line([]string{b.addr}, ca.PublicKey())
+	writeKnownHosts(t, authority)
+	if err := login(b); err != nil {
+		t.Errorf("a certificate its CA signed = %v", err)
+	}
+	b.extraKey.Store(nil)
+	err := login(b)
+	if _, ok := errors.AsType[*UnknownHostKeyError](err); !ok || strings.Contains(err.Error(), "CHANGED") {
+		t.Errorf("a plain key under a CA line = %v, want the unknown-key prompt", err)
+	}
+}
