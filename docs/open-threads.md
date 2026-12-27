@@ -20,9 +20,7 @@ None recorded.
 
 - **`APT_REPO_GPG_KEY`**: set it on radix29/pgms from the author's copy of the
   repository key (`468B0CE5…61497D93`, published as `gossms.asc`). Not on the
-  dev machine. The deploy-key secrets are set.
-- **READMEs** for `radix29/apt` and `radix29/homebrew-tap` name pgms; edited in
-  the local checkouts, to be committed and pushed.
+  dev machine.
 - **Microsoft Store**: the job is commented out in `release.yml`; `msstore.yml`
   and the MSIX packaging are not ported.
 - **Concurrent pushes to radix29/apt** from gossms and pgms: the second `apt`
@@ -210,6 +208,10 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 - No tree nodes for casts, operators, collations, text search objects,
   languages. No ALTER script for foreign tables, sequences, types, domains.
 - DML templates on a foreign table are checked as text only.
+- An invalid partitioned index comes back valid from a script (pgmo's
+  `OPEN-THREADS.md` § Scripter fidelity). `pg_dump` keeps it `ON ONLY`;
+  matching it means writing every index under an incomplete one apart from its
+  table.
 - pg_dump ignores Custom Properties (including `role`).
 - A partial Generate Scripts is not closed under dependencies.
 - Maintenance: no schema scope, database CLUSTER, foreign table ANALYZE,
@@ -277,8 +279,7 @@ Before v0.1.0:
 - [ ] W107 [pgms] Drive the TUI on Windows (§ Not driven live).
 - [ ] W108 [pgms] Entra terminal checks, T026/T027 (§ Entra sign-in).
 - [ ] W48 Tag tuikit and gokit, then bump `go.mod` (§ Open work); tag pgmo too.
-- [ ] W109 [author] Set `APT_REPO_GPG_KEY`; commit and push the apt and
-  homebrew-tap READMEs (§ Release).
+- [ ] W109 [author] Set `APT_REPO_GPG_KEY` (§ Release).
 - [ ] W110 [pgms] First release run: tag v0.1.0 and watch the never-run jobs;
   re-run the `apt` job if gossms pushed at the same time (§ Release).
 - [ ] W111 [pgms] On real installs, check APT and Homebrew install, Check for
