@@ -150,19 +150,41 @@ func JSONColumns(cols []pgmo.CopyColumn) []bool {
 	})
 }
 
-// copyContext is the server's CONTEXT for a value COPY could not take: the
-// row and, when it is one value's fault, the column.
-var copyContext = regexp.MustCompile(`(?m)^COPY .*, line (\d+)(?:, column ([^:\n]+))?`)
+// copyPlace is what follows "COPY <table>, line " in the last entry of a
+// CONTEXT, whole: the row and, when it is one value's fault, the column. Only a
+// column's value can hold a line break: a row is quoted as sent, its breaks
+// escaped.
+var copyPlace = regexp.MustCompile(`\A(\d+)(?:, column ((?s:.+?)): (?:null input|"(?s:.*)")|: "[^\n]*")?\z`)
+
+// copyContext is the row, and the column or "", that where, the CONTEXT of a
+// failed COPY into table, names. The server writes names unquoted and data as
+// it is, and either can read as a place: so the table's name is matched as
+// given, and the entry has to run to the end of where, as a trigger's entries
+// come before it. Of two that do, the second is inside the first's value.
+func copyContext(where, table string) (row int64, column string, ok bool) {
+	for more := true; more; _, where, more = strings.Cut(where, "\n") {
+		rest, found := strings.CutPrefix(where, "COPY "+table+", line ")
+		if !found {
+			continue
+		}
+		if m := copyPlace.FindStringSubmatch(rest); m != nil {
+			row, err := strconv.ParseInt(m[1], 10, 64)
+			return row, m[2], err == nil
+		}
+	}
+	return 0, "", false
+}
 
 // dataException is SQLSTATE class 22: a value its column's type refuses.
 const dataException = "22"
 
-// Fault is where in the file a failed load failed: a *FileError of the
-// reading, a value pgmo refused, or the row the server's CONTEXT names. ok is
-// false when err names no place. value reports that the file is at fault — it
-// does not read, or a value does not fit its column — rather than a rule of
-// the table's (a constraint, a trigger).
-func Fault(err error, lines RowLines) (at *FileError, value, ok bool) {
+// Fault is where in the file a failed load into table failed: a *FileError of
+// the reading, a value pgmo refused, or the row the server's CONTEXT names.
+// table is its name alone, unquoted. ok is false when err names no place.
+// value reports that the file is at fault — it does not read, or a value does
+// not fit its column — rather than a rule of the table's (a constraint, a
+// trigger).
+func Fault(err error, table string, lines RowLines) (at *FileError, value, ok bool) {
 	if fe, ok := errors.AsType[*FileError](err); ok {
 		return fe, true, true
 	}
@@ -170,9 +192,8 @@ func Fault(err error, lines RowLines) (at *FileError, value, ok bool) {
 		return &FileError{Line: int(lines.Line(ve.Row)), Column: pgsql.QuoteIdent(ve.Column), Err: errors.New(ve.Reason)}, true, true
 	}
 	if pe, ok := pgmo.AsPgError(err); ok {
-		if m := copyContext.FindStringSubmatch(pe.Where); m != nil {
-			row, _ := strconv.ParseInt(m[1], 10, 64)
-			return &FileError{Line: int(lines.Line(row)), Column: m[2], Err: errors.New(pe.Message)},
+		if row, column, ok := copyContext(pe.Where, table); ok {
+			return &FileError{Line: int(lines.Line(row)), Column: column, Err: errors.New(pe.Message)},
 				strings.HasPrefix(pe.Code, dataException), true
 		}
 	}

@@ -112,6 +112,11 @@ PostgreSQL's rules:
 - **Identifiers** go through `pgmo/pgsql.QuoteIdent`, literals through
   `pgsql.QuoteLiteral`; a name inside a literal (`'schema.table'::regclass`)
   needs both: `QuoteLiteral(QualifiedName(s, n))`.
+- **A `'…'` continuing an `E'…'`** (only white space and `--` comments between,
+  a CR or LF among them) has backslash escapes too, with no `E` to show it.
+  Lexing part-way through a statement must carry `sqltext.State`, never restart
+  from `State{}`; a KindString's form is `State.EscapeString`'s to tell, not its
+  prefix's alone. pgmo's `Spans` gives such a segment as `SpanEscapeLiteral`.
 - **Bind parameters** (`$1`) wherever PostgreSQL accepts them; utility
   statements (DDL, `SET`, `VACUUM`) cannot take parameters.
 - **Schema-qualify every catalog read** (`pg_catalog.…`); never rely on the

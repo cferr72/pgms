@@ -138,6 +138,23 @@ func TestLiveLoad(t *testing.T) {
 		t.Error("a failed load left its table behind")
 	}
 
+	// A row whose own data reads as a place names its own line.
+	run(t, ctx, s, `CREATE TABLE "a, line 7" (id int CHECK (id > 0), addr text, "a:b" date)`)
+	for _, c := range []struct{ row, want string }{
+		{`3,x,"Main St, line 1"`, "line 4, column a:b: "},
+		{"3,x,\"q\nCOPY a, line 7, line 1: \"\"x\"\"\"", "line 4, column a:b: "},
+		{`-3,"Main St, line 1",2024-01-01`, "(line 4 of the file)"},
+	} {
+		place := LoadSpec{Path: file("place.csv", "id,addr,a:b\n1,x,2024-01-01\n2,x,2024-01-01\n"+c.row+"\n"), Format: CSV,
+			Schema: "public", Table: "a, line 7", Plan: &Plan{}}
+		for _, n := range []string{"id", "addr", "a:b"} {
+			place.Plan.Add(n, &pgmo.Column{Name: n}, "")
+		}
+		if _, err := Load(ctx, s, place, nil); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", c.row, err, c.want)
+		}
+	}
+
 	// jsonl: a json column keeps its cells' JSON, a skipped object is no fault.
 	run(t, ctx, s, "CREATE TABLE j (t text, d jsonb)")
 	jl := LoadSpec{Path: file("j.jsonl", `{"_resultSet":{"columns":[{"name":"t","key":"t"},{"name":"d","key":"d"},{"name":"o","key":"o"}]}}
@@ -156,6 +173,50 @@ func TestLiveLoad(t *testing.T) {
 	}
 	if got := scalar(t, ctx, s, `SELECT t || d FROM j`); got != `x"str"` {
 		t.Errorf("jsonl loaded %q", got)
+	}
+}
+
+// A column of the guessed type gives back the file's numbers, and takes every
+// value the guess let through.
+func TestLiveLoadKeepsNumbers(t *testing.T) {
+	ctx, srv, one, _ := liveDatabases(t)
+	s := session(t, ctx, srv, one)
+	for i, cells := range [][]string{
+		{"9007199254740993", "1e3"},
+		{"12345678901234567890", "1e5"},
+		{"0.12345678901234567890", "1e-7", "NaN", "-Infinity"},
+		{"1e-400"},
+		{"9e131071", "0.1e131072", "1e-16383", "0e9999"},
+		{"1.5", "1e300", "5e-324", "0.30000000000000004", "NaN"},
+	} {
+		path := filepath.Join(t.TempDir(), "n.csv")
+		// want is the number's text, after a = that keeps the column text.
+		var text strings.Builder
+		text.WriteString("v,want\n")
+		for _, c := range cells {
+			text.WriteString(c + ",=" + c + "\n")
+		}
+		if err := os.WriteFile(path, []byte(text.String()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sample, err := ReadSample(path, CSV, Options{}, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		table := fmt.Sprintf("n%d", i)
+		spec := LoadSpec{Path: path, Format: CSV, Schema: "public", Table: table, Plan: &Plan{},
+			Create: &pgmo.CreateTableRequest{Schema: "public", Name: table}}
+		for i, name := range sample.Columns {
+			spec.Create.Columns = append(spec.Create.Columns, pgmo.ColumnSpec{Name: name, Type: sample.Types[i]})
+			spec.Plan.Add(name, &pgmo.Column{Name: name}, "")
+		}
+		if _, err := Load(ctx, s, spec, nil); err != nil {
+			t.Errorf("%q as %s: %v", cells, sample.Types[0], err)
+			continue
+		}
+		if got := scalar(t, ctx, s, "SELECT count(*) FROM "+table+" WHERE v::text::numeric = substr(want, 2)::numeric"); got != fmt.Sprint(len(cells)) {
+			t.Errorf("%q as %s: %s values kept", cells, sample.Types[0], got)
+		}
 	}
 }
 

@@ -19,7 +19,7 @@ type lexedSpan struct {
 
 // sqltextSpans lexes s as one flat buffer with Next and keeps everything but
 // code, as byte offsets into s and pgsql's span kinds (a KindString's prefix
-// tells its form). A KindParam's trailing junk ("$1abc") is code to Spans,
+// tells its form, or its State when it continues an E'…'). A KindParam's trailing junk ("$1abc") is code to Spans,
 // so the span ends after its digits. A line comment is closed (pgsql.Spans says so even at the
 // end of the text); anything else is open when Next left its mode set, which
 // on a flat buffer only the last token can.
@@ -48,12 +48,12 @@ func sqltextSpans(s string) []lexedSpan {
 				kind = pgsql.SpanLineComment
 			}
 		case KindString:
-			switch buf[t.Start] | 0x20 {
-			case 'e':
+			switch c := buf[t.Start] | 0x20; {
+			case st.EscapeString():
 				kind = pgsql.SpanEscapeLiteral
-			case 'b', 'x':
+			case c == 'b', c == 'x':
 				kind = pgsql.SpanBitLiteral
-			case 'u':
+			case c == 'u':
 				kind = pgsql.SpanUnicodeLiteral
 			default: // a quote, or N
 				kind = pgsql.SpanLiteral
@@ -123,6 +123,10 @@ func FuzzLexersAgree(f *testing.F) {
 		"'it''s'", `"c""d"`, "''''", `""""`, "E'a''b'", "B'1''0'", "X''''",
 		// Backslashes.
 		`E'a\'b'`, `E'a\\'b'`, `'a\'b'`, `U&'a\'b'`, `E'\`,
+		// Literals continuing an E'…', and what does not continue one.
+		"E'a'\n'\\' ' $1", "e'a' \r '\\''", "E'a'\r\n'\\''", "E'a' -- c\n'\\''", "E'a'\n-- c\r'\\''",
+		"E'a'\n'b'\n'\\''", "E'a'\n'\\'", "E'a' '\\'", "E'a' /*\n*/\n'\\'", "E'a'\n, '\\'",
+		"E'a'\nN'\\'", "'a'\n'\\'", "$$E'a'$$\n'\\'",
 		// Each form inside the others.
 		`"--x" y`, "'--x' y", `"/*" y`, "'/* x' */", "-- 'x\n'y'", "/* $$ */ $$ */ $$", "$$ /* $$ */",
 		// Line-comment ends: LF, CR, CRLF, end of text.

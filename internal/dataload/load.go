@@ -106,7 +106,7 @@ func Load(ctx context.Context, srv *pgmo.Server, spec LoadSpec, progress func(ro
 		return err
 	})
 	if err != nil {
-		at, value, ok := Fault(err, read.Lines)
+		at, value, ok := Fault(err, spec.Table, read.Lines)
 		switch {
 		case ok && value:
 			err = at

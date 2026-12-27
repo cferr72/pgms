@@ -55,8 +55,9 @@ why, breaking or not, impact on gossms), then logged here until a tag holds it.
 | ID | Change | Why | Breaking? | Impact on gossms |
 |---|---|---|---|---|
 | T22 | `propsheet.ListEditor` refuses a name typed but never added; new `propsheet.NotAdded(noun, button)` is that validator, for a page's own Add field (`4c45ca0`) | OK dropped the name and reported success, in pgms and gossms alike; pgms's own wrapper is gone (W104) | No: additive, but a form with such a name now fails `Validate` | Fixes the same loss there (its plan's C20, done) |
+| T23 | `controls.GridData.Compare`, an optional ascending comparison per column for the native sort; nil is today's order, blanks stay last | A cell alone cannot tell the version `1.13` from the decimal, so Details sorted it before `1.5` | No: additive | None: gossms does not set it |
 
-Changes through T22 are on tuikit `main`; the tag they wait for is W48
+Changes through T23 are on tuikit `main`; the tag they wait for is W48
 (`open-threads.md` § Open work).
 
 Stdlib-only helpers belong in `gokit` (`decisions.md` D11), not tuikit.

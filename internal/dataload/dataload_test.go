@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/radix29/pgmo"
 )
@@ -130,24 +131,77 @@ func TestRowLines(t *testing.T) {
 	}
 }
 
+// The server's CONTEXT quotes names and data as they are: neither is taken for
+// the row's place.
+func TestFaultReadsTheServersContext(t *testing.T) {
+	lines := RowLines{{row: 1, delta: 1}}
+	for _, c := range []struct {
+		name, table, where string
+		line               int // 0: no place
+		column             string
+	}{
+		{"a row", "t", "COPY t, line 3: \"-3\tMain St, line 1\t2024-01-01\"", 4, ""},
+		{"a value", "t", `COPY t, line 3, column d: "Main St, line 1"`, 4, "d"},
+		{"a null", "t", "COPY t, line 3, column d: null input", 4, "d"},
+		{"the line alone", "t", "COPY t, line 3", 4, ""},
+		{"a value of two lines", "t", "COPY t, line 3, column d: \"q\nCOPY t, line 1: \"x\"\"", 4, "d"},
+		{"a value cut short", "t", "COPY t, line 3, column d: \"q\nCOPY t, line 1...\"", 4, "d"},
+		{"a table named like a place", "a, line 7", `COPY a, line 7, line 3, column d: "x"`, 4, "d"},
+		{"a table named like a pattern", "a.(b", `COPY a.(b, line 3: "x"`, 4, ""},
+		{"a table's name that is not UTF-8", "a\xff", "COPY a\xff, line 3: \"x\"", 4, ""},
+		{"a column named like a place", "t", `COPY t, line 3, column a, line 7: "x"`, 4, "a, line 7"},
+		{"a column with a colon", "t", `COPY t, line 3, column a:b: "x: y"`, 4, "a:b"},
+		{"a trigger", "t", "SQL statement \"INSERT INTO u\"\nPL/pgSQL function f() line 1 at SQL statement\nCOPY t, line 3: \"x\"", 4, ""},
+		{"a trigger's statement", "t", "SQL statement \"SELECT 1/0 /* x\nCOPY t, line 1: \"z\" */\"\nPL/pgSQL function f() line 1 at EXECUTE\nCOPY t, line 3: \"x\"", 4, ""},
+		{"another table's COPY", "t", `COPY u, line 3: "x"`, 0, ""},
+		{"no COPY", "t", "PL/pgSQL function f() line 1 at RAISE", 0, ""},
+		{"nothing", "t", "", 0, ""},
+	} {
+		at, value, ok := Fault(&pgconn.PgError{Code: "22007", Message: "refused", Where: c.where}, c.table, lines)
+		if c.line == 0 {
+			if ok {
+				t.Errorf("%s: %+v, want no place", c.name, at)
+			}
+			continue
+		}
+		if !ok || !value || at.Line != c.line || at.Column != c.column {
+			t.Errorf("%s: %+v, value %v, ok %v, want line %d, column %q", c.name, at, value, ok, c.line, c.column)
+		}
+	}
+}
+
 // A new table's column type is the narrowest that takes every value unchanged.
 func TestReadSampleGuessesTypes(t *testing.T) {
-	for want, cells := range map[string][]string{
-		"boolean":                  {"t", "false"},
-		"integer":                  {"0", "-12", "2147483647", ""},
-		"bigint":                   {"1", "2147483648"},
-		"numeric":                  {"1", "2.50", "9223372036854775808"},
-		"double precision":         {"1.5", "1e300", "NaN"},
-		"date":                     {"2026-02-28"},
-		"timestamp":                {"2026-02-28", "2026-02-28 10:20:30.5"},
-		"timestamp with time zone": {"2026-02-28T10:20:30Z", "2026-02-28 10:20:30+02"},
-		"uuid":                     {"6f9619ff-8b86-d011-b42d-00c04fc964ff"},
-		"jsonb":                    {`"{""a"":1}"`, "[]"},
-		"text":                     {"007", "12"},
+	for _, c := range []struct {
+		want  string
+		cells []string
+	}{
+		{"boolean", []string{"t", "false"}},
+		{"integer", []string{"0", "-12", "2147483647", ""}},
+		{"bigint", []string{"1", "2147483648"}},
+		{"numeric", []string{"1", "2.50", "9223372036854775808"}},
+		{"double precision", []string{"1.5", "1e300", "NaN"}},
+		{"double precision", []string{"0.30000000000000004", "-1.50E+3", "0e0", "5e-324", "-Infinity"}},
+		{"numeric", []string{"9007199254740993", "1e3"}},
+		{"numeric", []string{"12345678901234567890", "1e5"}},
+		{"numeric", []string{"0.12345678901234567890", "1e-7"}},
+		{"numeric", []string{"9007199254740993", "1.5", "NaN", "Infinity"}},
+		{"numeric", []string{"1e-400"}},
+		{"numeric", []string{"9e131071", "1e-16383"}},
+		{"text", []string{"1e131072"}},
+		{"text", []string{"1.0e-16383"}},
+		{"text", []string{"1e200000"}},
+		{"text", []string{"1e99999999999999999999"}},
+		{"date", []string{"2026-02-28"}},
+		{"timestamp", []string{"2026-02-28", "2026-02-28 10:20:30.5"}},
+		{"timestamp with time zone", []string{"2026-02-28T10:20:30Z", "2026-02-28 10:20:30+02"}},
+		{"uuid", []string{"6f9619ff-8b86-d011-b42d-00c04fc964ff"}},
+		{"jsonb", []string{`"{""a"":1}"`, "[]"}},
+		{"text", []string{"007", "12"}},
 	} {
-		s := sample(t, "f.csv", "c,x\n"+strings.Join(cells, ",1\n")+",1\n", 100)
-		if s.Types[0] != want {
-			t.Errorf("%q: %s, want %s", cells, s.Types[0], want)
+		s := sample(t, "f.csv", "c,x\n"+strings.Join(c.cells, ",1\n")+",1\n", 100)
+		if s.Types[0] != c.want {
+			t.Errorf("%q: %s, want %s", c.cells, s.Types[0], c.want)
 		}
 	}
 	for _, cells := range []string{"2026-02-30", "01/02/2026", `""`, "yes", "+1", "1,000.0", "{a}"} {

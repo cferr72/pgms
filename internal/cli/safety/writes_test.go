@@ -32,6 +32,7 @@ func TestWrites(t *testing.T) {
 		// Created earlier in the script; not later, nor as a partition.
 		{"CREATE TEMP TABLE IF NOT EXISTS W (a int); INSERT INTO w VALUES (1)", "INSERT [w] [INSERT] created"},
 		{"SELECT 1 AS a INTO TEMP w; DELETE FROM pg_temp.w", "DELETE [pg_temp w] [DELETE] created"},
+		{"(SELECT 1 AS a INTO w); DELETE FROM w", "DELETE [w] [DELETE] created"},
 		{"DELETE FROM w; CREATE TABLE w (a int)", "DELETE [w] [DELETE]"},
 		{"CREATE TABLE w PARTITION OF p DEFAULT; DELETE FROM w", "DELETE [w] [DELETE]"},
 		{`DELETE FROM U&"\0074"`, `DELETE [] [DELETE] a U&"…" name, whose escapes the check does not read`},

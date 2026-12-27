@@ -34,6 +34,9 @@ BEGIN ATOMIC
   SELECT 2;
 END;
 SELECT f FROM six; \d it's ; (
+SELECT E'a' -- ;
+'\'; z' FROM eight; SELECT 'a'
+'\'; SELECT 9;
 SELECT g FROM seven;
 \echo "x`
 
@@ -113,8 +116,9 @@ func TestSpanCacheEdits(t *testing.T) {
 		{"drop a dollar tag", 5, "DO $body$ BEGIN", "DO BEGIN"},
 		{"open a paren", 4, `SELECT "a;b"`, `SELECT ("a;b"`},
 		{"make a routine", 12, "SELECT f FROM six;", "CREATE FUNCTION g() BEGIN ATOMIC SELECT 1;"},
+		{"continue no E'x'", 13, "E'a'", "'a'"},
 		{"delete a ';'", 0, "one;", "one"},
-		{"add a ';'", 13, "seven", "seven; SELECT 1; SELECT"},
+		{"add a ';'", 16, "seven", "seven; SELECT 1; SELECT"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var c SpanCache
@@ -135,7 +139,7 @@ func TestSpanCacheEdits(t *testing.T) {
 func TestSpanCacheRandomEdits(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	pieces := []string{";", "'", "\"", "$$", "$t$", "/*", "*/", "--", "(", ")", "BEGIN", "END", "CASE",
-		"CREATE", "FUNCTION", "OR", "REPLACE", "E'\\'", " ", "x", "\n"}
+		"CREATE", "FUNCTION", "OR", "REPLACE", "E'\\'", "E''\n", "\\", " ", "x", "\n"}
 	doc := &cacheDoc{}
 	var c SpanCache
 	lines := splitLines(spanScript)

@@ -17,24 +17,57 @@ const (
 )
 
 // State is what the lexer carries from one token to the next: its Mode, in a
-// block comment its nesting depth, and in a dollar quote its delimiter
-// ("$$" or "$tag$"). PostgreSQL nests block comments, so "/* /* */ ; */" is
+// block comment its nesting depth, in a dollar quote its delimiter
+// ("$$" or "$tag$"), and after an E'x' whether a literal can continue it.
+// PostgreSQL nests block comments, so "/* /* */ ; */" is
 // one comment and its ';' no statement end. The zero value is the state a
 // script starts in. States compare with ==.
+//
+// A caller hands each token's State to the next Next: one that starts over
+// from State{} inside a statement misreads a continued E'x' (escapeCont).
 type State struct {
 	Mode  Mode
 	Depth int
 	Tag   string
+
+	cont escapeCont
 }
+
+// escapeCont is how far the text after a closed E'x' has come towards a
+// literal that continues it. The server reads two literals with only white
+// space and "--" comments between, a newline among them, as one constant, the
+// second in the first one's mode: after E'x' a backslash in it escapes too.
+type escapeCont uint8
+
+const (
+	contNone    escapeCont = iota
+	contClosed             // an E'x' closed, no newline since
+	contNewline            // and a CR or LF since: a quote here continues it
+)
+
+// newline is c after a line break.
+func (c escapeCont) newline() escapeCont {
+	if c == contClosed {
+		return contNewline
+	}
+	return c
+}
+
+// EscapeString reports, of the State Next returned with a KindString token,
+// whether the token was read with E'x' rules: an E'x' itself, or a 'x' that
+// continues one and so has no prefix to tell it by.
+func (s State) EscapeString() bool { return s.Mode == ModeEscapeString || s.cont == contClosed }
 
 // NextLine is the state the line after one ending in s starts in: a line
 // comment ends with its line, everything else carries over. A caller lexing
 // line by line passes the line's length as the limit, which leaves an
-// unterminated line comment in ModeLineComment; this step closes it.
+// unterminated line comment in ModeLineComment; this step closes it. It is also
+// the newline a literal continuing an E'x' needs before it.
 func (s State) NextLine() State {
 	if s.Mode == ModeLineComment {
-		return State{}
+		s.Mode = ModeNormal
 	}
+	s.cont = s.cont.newline()
 	return s
 }
 
@@ -65,8 +98,10 @@ const (
 	KindNumber
 	// KindString is a quoted string literal of any form but the dollar quote:
 	// 'x', E'x', N'x', U&'x', B'1' or X'f'. The prefix is part of the token,
-	// so buf[Start] tells which form it is; a prefix only starts a literal as
-	// a word of its own ("ME'x'" is the word ME and then 'x').
+	// so buf[Start] tells which form it is, but for a 'x' that continues an
+	// E'x' (State.EscapeString); a prefix only starts a literal as
+	// a word of its own ("ME'x'" is the word ME and then 'x'). The segments of
+	// a continued constant are a token each.
 	KindString
 	// KindDollarString is a dollar-quoted literal, $$...$$ or $tag$...$tag$,
 	// delimiters included: usually a function body. Nothing inside it is
@@ -115,7 +150,7 @@ type Token struct {
 // line end. The two agree: no delimiter ("--", "/*", "*/", a doubled quote, a
 // dollar tag, a literal's prefix) can span a '\n', and the one escape that
 // can — an E'x' backslash before a line break — escapes a rune that is not
-// special anyway.
+// special anyway. State carries the newline a continued E'x' needs either way.
 //
 // The rules follow the server's lexer and agree with pgmo's pgsql.Spans, the
 // library's own walk over the same text (FuzzLexersAgree).
@@ -125,7 +160,7 @@ func Next(buf []rune, i, limit int, st State) (Token, State) {
 	}
 	switch st.Mode {
 	case ModeLineComment:
-		return lineComment(buf, i, i, limit)
+		return lineComment(buf, i, i, limit, st.cont)
 	case ModeBlockComment:
 		return blockComment(buf, i, i, limit, st.Depth)
 	case ModeString, ModeEscapeString, ModeBitString, ModeQuotedIdent:
@@ -133,17 +168,23 @@ func Next(buf []rune, i, limit int, st State) (Token, State) {
 	case ModeDollarString:
 		return dollarQuoted(buf, i, i, limit, st.Tag)
 	}
+	cont := st.cont
 	for i < limit {
 		c := buf[i]
 		switch {
 		case isSpace(c):
+			if c == '\r' {
+				cont = cont.newline()
+			}
 			i++
 		case c == '\n':
-			return Token{KindNewline, i, i + 1}, State{}
+			return Token{KindNewline, i, i + 1}, State{cont: cont.newline()}
 		case c == '-' && i+1 < limit && buf[i+1] == '-':
-			return lineComment(buf, i, i+2, limit)
+			return lineComment(buf, i, i+2, limit, cont)
 		case c == '/' && i+1 < limit && buf[i+1] == '*':
 			return blockComment(buf, i, i+2, limit, 1)
+		case c == '\'' && cont == contNewline:
+			return quoted(buf, i, i+1, limit, ModeEscapeString)
 		case c == '\'':
 			return quoted(buf, i, i+1, limit, ModeString)
 		case c == '"':
@@ -173,7 +214,7 @@ func Next(buf []rune, i, limit int, st State) (Token, State) {
 			return Token{KindPunct, i, i + 1}, State{}
 		}
 	}
-	return Token{KindEnd, limit, limit}, State{}
+	return Token{KindEnd, limit, limit}, State{cont: cont}
 }
 
 // LineEnd returns the state the line after line starts in, given the state
@@ -320,15 +361,16 @@ func wordEnd(buf []rune, j, limit int) int {
 
 // lineComment ends the "--" comment that began at start, scanning from j. It
 // stops before the first '\r' or '\n'; Next's ModeNormal loop then skips the
-// '\r' as white space or returns the '\n' as KindNewline.
-func lineComment(buf []rune, start, j, limit int) (Token, State) {
+// '\r' as white space or returns the '\n' as KindNewline. cont outlives the
+// comment.
+func lineComment(buf []rune, start, j, limit int, cont escapeCont) (Token, State) {
 	for j < limit && buf[j] != '\n' && buf[j] != '\r' {
 		j++
 	}
 	if j < limit {
-		return Token{KindComment, start, j}, State{}
+		return Token{KindComment, start, j}, State{cont: cont}
 	}
-	return Token{KindComment, start, j}, State{Mode: ModeLineComment}
+	return Token{KindComment, start, j}, State{Mode: ModeLineComment, cont: cont}
 }
 
 // blockComment ends the block comment that began at start and is depth
@@ -372,6 +414,9 @@ func quoted(buf []rune, start, j, limit int, mode Mode) (Token, State) {
 		case mode != ModeBitString && j+1 < limit && buf[j+1] == closer:
 			j += 2
 			continue
+		}
+		if mode == ModeEscapeString {
+			return Token{kind, start, j + 1}, State{cont: contClosed}
 		}
 		return Token{kind, start, j + 1}, State{}
 	}

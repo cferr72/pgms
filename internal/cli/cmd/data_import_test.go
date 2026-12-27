@@ -77,11 +77,12 @@ func TestImportLoadError(t *testing.T) {
 	}{
 		{pgErr("22P02", `COPY t, line 3, column n: "abc"`), output.CodeUsageError, `line 6, column n: refused`, "Fix the file"},
 		{pgErr("23514", `COPY t, line 4: "1"`), output.CodeSQLError, "refused", "line 7 of the file"},
-		{pgErr("42501", ""), output.CodePermissionDenied, "refused", "needs INSERT"},
+		{pgErr("23514", `COPY t, line 4: "Main St, line 1"`), output.CodeSQLError, "refused", "line 7 of the file"},
+		{pgErr("42501", ""), output.CodePermissionDenied, "refused", "TRUNCATE on app.t."},
 		{&pgmo.CopyValueError{Row: 3, Column: "n", Reason: "bad"}, output.CodeUsageError, "line 6, column n: bad", "Fix"},
 		{errors.Join(&dataload.FileError{Line: 9, Err: errors.New("torn")}), output.CodeUsageError, "line 9: torn", "Fix"},
 	} {
-		e := importLoadError(in, c.err, lines, "app.t")
+		e := importLoadError(in, c.err, lines, pgmo.CopyTarget{Schema: "app", Table: "t"})
 		if e.Code != c.code || !strings.Contains(e.Message, c.msg) || !strings.Contains(e.Hint, c.hint) {
 			t.Errorf("%v: %s %q, hint %q", c.err, e.Code, e.Message, e.Hint)
 		}
