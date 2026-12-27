@@ -110,6 +110,9 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 - Sizes are in folder lists, a database's record, the table pane and a table's
   or materialized view's Properties only. Row counts are estimates.
 - Multi-line values are flattened to one line.
+- No Details column shows an interval. One added later needs its own
+  comparison (`GridData.Compare`): the default order reads `1 mon` as 1 and
+  `5 days` as 432000 seconds.
 - Used by lists only what `pg_depend` records, not function bodies, and follows
   only pgMS's own writes.
 

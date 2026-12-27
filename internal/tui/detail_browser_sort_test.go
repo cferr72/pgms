@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"slices"
 	"strconv"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/radix29/gokit/slicex"
 	dbconn "github.com/radix29/pgms/internal/db"
 	"github.com/radix29/tuikit/controls"
+	"github.com/radix29/tuikit/tuikittest"
 )
 
 // sortTestPane shows a Tables-folder-shaped list on a fresh pane: rows in the
@@ -310,5 +312,91 @@ func TestDetailBrowserNativeViewBorrowsObjectsAndRestoresLatestLoadingCursor(t *
 	pane.grid.SortByColumn(0)
 	if objects := pane.selectedRowObjects(); len(objects) != 1 || objects[0].Name != "Beta" {
 		t.Fatal("native reorder lost the selected object")
+	}
+}
+
+func TestCompareVersionText(t *testing.T) {
+	ordered := []string{"1.0", "1.0-1", "1.0.1", "1.5", "1.5dev", "1.10", "1.13", "3.4.2", "3.10",
+		"99999999999999999999.1", "100000000000000000000.0", "unpackaged"}
+	for i, a := range ordered {
+		for j, b := range ordered {
+			if got, want := compareVersionText(a, b), cmp.Compare(i, j); got != want {
+				t.Errorf("compareVersionText(%q, %q) = %d, want %d", a, b, got, want)
+			}
+		}
+	}
+	for _, p := range [][2]string{{"1.01", "1.1"}, {"1.0-RC1", "1.0-rc1"}, {" 1.0 ", "1.0"}} {
+		if got := compareVersionText(p[0], p[1]); got != 0 {
+			t.Errorf("compareVersionText(%q, %q) = %d, want 0", p[0], p[1], got)
+		}
+	}
+}
+
+// The Version columns of Extensions and Foreign Servers sort as versions, not
+// decimals, both ways and across a Refresh; the same header on another list
+// keeps the default order.
+func TestDetailBrowserVersionColumnsSortAsVersions(t *testing.T) {
+	versions := []string{"1.13", "3.4.2", "", "1.5", "1.10"}
+	for _, tc := range []struct {
+		node NodeType
+		asc  []string
+	}{
+		{NodeExtensions, []string{"1.5", "1.10", "1.13", "3.4.2", ""}},
+		{NodeForeignServers, []string{"1.5", "1.10", "1.13", "3.4.2", ""}},
+		{NodeTables, []string{"1.10", "1.13", "1.5", "3.4.2", ""}},
+	} {
+		t.Run(nodeKinds[tc.node].name, func(t *testing.T) {
+			db := NewDetailBrowser()
+			db.SetBounds(0, 0, 100, 30)
+			db.currentNode = &explorerNode{data: nodeData{Type: tc.node, conn: &dbconn.ServerConn{}}}
+			show := func() {
+				var rows [][]string
+				for i, v := range versions {
+					rows = append(rows, []string{"n" + strconv.Itoa(i), v})
+				}
+				db.applyResult(&detailResult{cols: []string{"Name", "Version"}, rows: rows})
+			}
+			show()
+			clickHeader(db, 1)
+			if got := gridColumn(db, 1); !slices.Equal(got, tc.asc) {
+				t.Fatalf("ascending = %q, want %q", got, tc.asc)
+			}
+			db.reload = db.currentNode
+			show()
+			if got := gridColumn(db, 1); !slices.Equal(got, tc.asc) {
+				t.Errorf("after a Refresh = %q, want %q", got, tc.asc)
+			}
+			clickHeader(db, 1)
+			desc := slices.Clone(tc.asc[:4])
+			slices.Reverse(desc)
+			if got, want := gridColumn(db, 1), append(desc, ""); !slices.Equal(got, want) {
+				t.Errorf("descending = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A version that reads as a decimal still draws left-aligned, sorted or not,
+// and the next list's numbers right-align again.
+func TestDetailBrowserVersionColumnsAlignLeft(t *testing.T) {
+	db := NewDetailBrowser()
+	db.SetBounds(0, 0, 100, 30)
+	for _, tc := range []struct {
+		node NodeType
+		left bool
+	}{{NodeExtensions, true}, {NodeTables, false}, {NodeForeignServers, true}} {
+		db.currentNode = &explorerNode{data: nodeData{Type: tc.node, conn: &dbconn.ServerConn{}}}
+		db.applyResult(&detailResult{cols: []string{"Name", "Version"}, rows: [][]string{{"a", "1.13"}, {"b", "1.5"}}})
+		for _, state := range []string{"loaded", "sorted"} {
+			s := tuikittest.NewScreen(100, 30)
+			db.Draw(s)
+			header, _, _ := s.Find("Version")
+			cell, _, ok := s.Find("1.13")
+			if !ok || (header == cell) != tc.left {
+				t.Errorf("%s, %s: header at %d, 1.13 at %d (found %v), want left-aligned %v",
+					nodeKinds[tc.node].name, state, header, cell, ok, tc.left)
+			}
+			clickHeader(db, 1)
+		}
 	}
 }

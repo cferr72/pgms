@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
+	"strings"
 
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/config"
@@ -13,7 +15,8 @@ import (
 // detail_browser_sort.go binds the Object Explorer Details pane's rows to
 // DataGrid's native view (gossms's detail_browser_sort.go at e87fac0): the
 // grid sorts a list view by a header click (a second click on the same header
-// reverses it) or its cell menu's Sort items, as text, keeping the cursor on
+// reverses it) or its cell menu's Sort items, as text (a Version column by
+// compareVersionText), keeping the cursor on
 // its row; a Property/Value view is a record, not a list, and keeps the order
 // its fields were given in. The rows are sorted in the pane, never by the
 // query: P8.4c2's loaders fill cells in place after the first paint (the
@@ -60,7 +63,73 @@ func (db *DetailBrowser) showRows(cols []string, rows [][]string, objs []nodeDat
 		Rows:     detailRowSource{SliceRowSource: rows, cols: cols, objs: objs, icons: &db.icons},
 		RowKey:   func(row int) any { return detailRowIDOf(node, rows, objs, row) },
 		Sortable: !pv, FillLastColumn: pv,
+		Compare: func(col int) func(a, b string) int {
+			if isVersionColumn(node, cols, col) {
+				return compareVersionText
+			}
+			return nil
+		},
 	})
+	// "1.13" reads as a number to listAutoAlign too. These lists have no
+	// numeric column, so all of theirs stay left; nil hands back to it.
+	var aligns []controls.ColumnAlign
+	for col := range cols {
+		if isVersionColumn(node, cols, col) {
+			aligns = make([]controls.ColumnAlign, len(cols))
+		}
+	}
+	db.grid.SetColumnAlignments(aligns)
+}
+
+// isVersionColumn reports a list's column of versions, which are neither
+// decimals nor plain text: 1.13 comes after 1.5.
+func isVersionColumn(node *explorerNode, cols []string, col int) bool {
+	if node == nil || cols[col] != "Version" {
+		return false
+	}
+	return node.data.Type == NodeExtensions || node.data.Type == NodeForeignServers
+}
+
+// compareVersionText orders two versions of any shape (an extension's version
+// is free text): runs of ASCII digits by value and ahead of text, the text
+// between them case-insensitively, and a version before its own extension
+// ("1.0", "1.0-1"). Not compareVersions, which reads pgMS's semver tags.
+func compareVersionText(a, b string) int {
+	a, b = strings.ToLower(strings.TrimSpace(a)), strings.ToLower(strings.TrimSpace(b))
+	for a != "" && b != "" {
+		runA, numA := versionRun(a)
+		runB, numB := versionRun(b)
+		a, b = a[len(runA):], b[len(runB):]
+		var c int
+		switch {
+		case numA && numB:
+			// By length first: a run may be too long for an integer.
+			runA, runB = strings.TrimLeft(runA, "0"), strings.TrimLeft(runB, "0")
+			c = cmp.Or(cmp.Compare(len(runA), len(runB)), strings.Compare(runA, runB))
+		case numA:
+			c = -1
+		case numB:
+			c = 1
+		default:
+			c = strings.Compare(runA, runB)
+		}
+		if c != 0 {
+			return c
+		}
+	}
+	return cmp.Compare(len(a), len(b))
+}
+
+// versionRun is the leading run of s, not empty, that is all ASCII digits or
+// has none, and which of the two it is.
+func versionRun(s string) (run string, digits bool) {
+	isDigit := func(c byte) bool { return c >= '0' && c <= '9' }
+	digits = isDigit(s[0])
+	end := 1
+	for end < len(s) && isDigit(s[end]) == digits {
+		end++
+	}
+	return s[:end], digits
 }
 
 // detailRowSource is a Details view's rows as the grid draws them: the
