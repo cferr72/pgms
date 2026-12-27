@@ -329,7 +329,7 @@ pgms/
 │       ├── new_view_dialog.go # New View (columns, check option, security barrier/invoker, the query) and New Materialized View (columns, WITH NO DATA, the query, Storage) — one CREATE — Privileges, Comment
 │       ├── notifications_panel.go # Notifications (Tools, a database's context menu; pgMS's own): a LISTEN/NOTIFY viewer per connection and database on the log viewer's shell, over a pgmo.Listener — opening, changing and losing the session, what arrives
 │       ├── notifications_panel_rows.go # its inbox between the session's goroutine and the UI's, grid, filter, summary line, details (JSON laid out) and export table
-│       ├── notifications_panel_toolbar.go # its toolbar (Listen..., Channels, Reconnect, Clear, Export), keys and mouse; writeTextTable, shared with the Health Report's export
+│       ├── notifications_panel_toolbar.go # its toolbar (Listen..., Channels, Reconnect, Clear, Export), keys and mouse; exportTextTable and writeTextTable, shared with the Health Report's export
 │       ├── object_explorer.go # Object Explorer pane: explorerNode, the TreeView driven by a controls.TreeModel (rows, Reload, SetChildren, selection survival by nodeKey), ReloadFolders and ReloadListing after a write, roots per connection, node paths
 │       ├── options_dialog.go # Tools > Options (icons, color theme, cell/text lengths, indent, fetch rows, IntelliSense, export) and applyColorTheme
 │       ├── panel_title.go   # connectionHeader, and the ⟳ title HeaderBar a TitleFrame panel keeps (newRefreshHeader, setRefreshHeader, panelHeader)
@@ -338,7 +338,7 @@ pgms/
 │       ├── prop_dialog.go   # PropDialog: the Properties dialog over tuikit's propsheet.PropertySheet — propPage, show and its reloading forms, page loads (latest per page, repair on panic), requireConn
 │       ├── prop_grid_helpers.go # helpers Properties pages share: redrawGrid/resetGrid, autoAlignFormGrids, the Owner picker's stand-in
 │       ├── prop_parameters.go # the Parameters list editor: ALTER DATABASE/ROLE … SET defaults (a role's per-database ones under a Database column), a routine's SET clauses, a relation's or index's storage parameters (literal values, under a Storage page's lead rows)
-│       ├── prop_privileges.go # the Privileges page: grantees (PUBLIC, every role) over the privileges a securable kind accepts, cells cycling Grant / Grant With Grant / (none), one GRANT or REVOKE per change kind and grantee
+│       ├── prop_privileges.go # the Privileges page: grantees (PUBLIC, every role) over the privileges a securable kind accepts, cells cycling Grant / Grant With Grant / (none), one GRANT or REVOKE per change kind and grantee; privilegesPage, every object's but a relation's (table_props.go)
 │       ├── picture_panel.go # PicturePanel: a bytea cell's picture (\x… hex) decoded off the UI goroutine and rendered by gotuipic, zoom, tone, sextant/ASCII, sniffPictureHex
 │       ├── picture_panel_draw.go # the picture panel's toolbar facts and the art, centred or scrolled
 │       ├── picture_panel_input.go # the picture panel's toolbar, keys, mouse and Save As (the original bytes)

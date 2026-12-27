@@ -145,17 +145,24 @@ func (p *NotificationsPanel) export(f export.Format, ext string) {
 		return
 	}
 	name := "notifications-" + strings.Map(fileNameRune, p.dbName) + "." + ext
-	p.app.fileDialog().ShowSave("Export Notifications", name, func(path string) {
-		neutralize := !p.app.cfg.ExportKeepFormulas
-		p.app.setStatus("Exporting the notifications to " + path + "...")
-		p.app.safego("exporting the notifications", func() {
-			err := writeTextTable(path, f, notifyExportColumns, table, neutralize)
-			p.app.postAndWake(func() {
+	p.app.exportTextTable("Export Notifications", name, "the notifications", "notification(s)", f, notifyExportColumns, table)
+}
+
+// exportTextTable asks for a file, name suggested, and writes t to it off the UI
+// goroutine: t must not change after the call. The status bar says what is
+// exported ("the health report") and how many units ("row(s)") were.
+func (a *App) exportTextTable(title, name, what, units string, f export.Format, columns []string, t export.Table) {
+	a.fileDialog().ShowSave(title, name, func(path string) {
+		neutralize := !a.cfg.ExportKeepFormulas
+		a.setStatus("Exporting " + what + " to " + path + "...")
+		a.safego("exporting "+what, func() {
+			err := writeTextTable(path, f, columns, t, neutralize)
+			a.postAndWake(func() {
 				if err != nil {
-					p.app.setStatus(fmt.Sprintf("Export failed: %v", err))
+					a.setStatus(fmt.Sprintf("Export failed: %v", err))
 					return
 				}
-				p.app.setStatus(fmt.Sprintf("Exported %d notification(s) to %s", len(table), path))
+				a.setStatus(fmt.Sprintf("Exported %d %s to %s", t.Len(), units, path))
 			})
 		})
 	})

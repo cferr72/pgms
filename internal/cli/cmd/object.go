@@ -419,8 +419,8 @@ func findRoutine[T any](ctx context.Context, o *pgmo.SearchResult,
 	list func(context.Context, pgmo.ObjectFilter) ([]T, error), oid func(T) pgmo.OID) (T, error) {
 	var zero T
 	items, err := list(ctx, pgmo.ObjectFilter{
-		Name:   []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: pgsql.QuoteIdent(o.Name)}},
-		Schema: []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: pgsql.QuoteIdent(o.Schema)}},
+		Name:   pgmo.NameEquals(o.Name),
+		Schema: pgmo.NameEquals(o.Schema),
 	})
 	if err != nil {
 		return zero, err

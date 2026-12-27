@@ -177,7 +177,7 @@ func (d Deps) objectIndexes(ctx context.Context, inv *spec.Invocation) (*output.
 	var usage []*pgmo.IndexStats
 	if err == nil {
 		usage, err = dbase.IndexStats(ctx, pgmo.ObjectFilter{
-			Schema: []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: pgsql.QuoteIdent(o.Schema)}}})
+			Schema: pgmo.NameEquals(o.Schema)})
 	}
 	if err != nil {
 		return res, readError(err)
@@ -315,8 +315,8 @@ func (d Deps) objectStats(ctx context.Context, inv *spec.Invocation) (*output.Re
 	var counters []*pgmo.TableStats
 	if err == nil {
 		counters, err = dbase.TableStats(ctx, pgmo.ObjectFilter{
-			Schema: []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: pgsql.QuoteIdent(o.Schema)}},
-			Name:   []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: pgsql.QuoteIdent(o.Name)}}})
+			Schema: pgmo.NameEquals(o.Schema),
+			Name:   pgmo.NameEquals(o.Name)})
 	}
 	if err != nil {
 		return res, readError(err)

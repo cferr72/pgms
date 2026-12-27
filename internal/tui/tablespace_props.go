@@ -209,13 +209,12 @@ func pageTablespaceOptions(sc *db.ServerConn, name string) propPage {
 }
 
 func pageTablespacePrivileges(sc *db.ServerConn, name string) propPage {
-	sec := sc.Server.TablespaceRef(name).Securable()
-	return clusterPrivilegesPage(sc, pgmo.SecurableTablespace, sec, func(ctx context.Context) (string, []pgmo.PrivilegeGrant, bool, error) {
+	return privilegesPage(sc, "", func(ctx context.Context) (objectACL, error) {
 		t, err := findTablespace(ctx, sc, name)
 		if err != nil {
-			return "", nil, false, err
+			return objectACL{}, err
 		}
-		return t.Owner, t.Privileges, t.PrivilegesDefault, nil
+		return objectACL{on: t.Securable(), owner: t.Owner, grants: t.Privileges, isDefault: t.PrivilegesDefault}, nil
 	})
 }
 

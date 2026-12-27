@@ -46,8 +46,8 @@ func (k routineKey) node(t NodeType) nodeKey {
 // filter narrows a listing to the routine's schema and name.
 func (k routineKey) filter() pgmo.ObjectFilter {
 	return pgmo.ObjectFilter{
-		Schema: []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: pgsql.QuoteIdent(k.schema)}},
-		Name:   []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: pgsql.QuoteIdent(k.name)}},
+		Schema: pgmo.NameEquals(k.schema),
+		Name:   pgmo.NameEquals(k.name),
 	}
 }
 
@@ -366,7 +366,6 @@ type routinePart struct {
 	settings       []pgmo.ParameterSetting
 	grants         []pgmo.PrivilegeGrant
 	aclDefault     bool
-	kind           pgmo.SecurableKind
 	sec            pgmo.Securable
 
 	body       func(ctx context.Context) (pgmo.RoutineBody, error)
@@ -382,7 +381,7 @@ func readFunctionPart(ctx context.Context, k routineKey) (*routinePart, error) {
 	}
 	ref := functionRef(k, f)
 	return &routinePart{owner: f.Owner, comment: f.Comment, settings: f.Settings,
-		grants: f.Privileges, aclDefault: f.PrivilegesDefault, kind: pgmo.SecurableFunction, sec: ref.Securable(),
+		grants: f.Privileges, aclDefault: f.PrivilegesDefault, sec: ref.Securable(),
 		body: f.Body, set: ref.SetParameter, reset: ref.ResetParameter, setComment: ref.SetComment}, nil
 }
 
@@ -393,7 +392,7 @@ func readProcedurePart(ctx context.Context, k routineKey) (*routinePart, error) 
 	}
 	ref := procedureRef(k, p)
 	return &routinePart{owner: p.Owner, comment: p.Comment, settings: p.Settings,
-		grants: p.Privileges, aclDefault: p.PrivilegesDefault, kind: pgmo.SecurableProcedure, sec: ref.Securable(),
+		grants: p.Privileges, aclDefault: p.PrivilegesDefault, sec: ref.Securable(),
 		body: p.Body, set: ref.SetParameter, reset: ref.ResetParameter, setComment: ref.SetComment}, nil
 }
 
@@ -436,23 +435,13 @@ func pageRoutineDefinition(k routineKey, read routineReader) propPage {
 
 // pageRoutinePrivileges is a routine's Privileges page (EXECUTE).
 func pageRoutinePrivileges(k routineKey, read routineReader) propPage {
-	return propPage{
-		title: "Privileges",
-		load: func(ctx context.Context) (*propsheet.Form, propApply, error) {
-			r, err := read(ctx, k)
-			if err != nil {
-				return nil, nil, err
-			}
-			roles, err := k.sc.Server.Roles(ctx, pgmo.ObjectFilter{})
-			if err != nil {
-				return nil, nil, err
-			}
-			d := k.sc.Server.DatabaseRef(k.dbName)
-			f, apply := buildPrivilegesForm(roles, r.kind.Privileges(), r.grants, r.aclDefault,
-				func(ctx context.Context, c pgmo.PrivilegeChange) error { return d.ApplyPrivileges(ctx, r.sec, c) })
-			return privilegesGated(k.sc, f, apply, r.owner, r.grants)
-		},
-	}
+	return privilegesPage(k.sc, k.dbName, func(ctx context.Context) (objectACL, error) {
+		r, err := read(ctx, k)
+		if err != nil {
+			return objectACL{}, err
+		}
+		return objectACL{on: r.sec, owner: r.owner, grants: r.grants, isDefault: r.aclDefault}, nil
+	})
 }
 
 // pageRoutineComment is a routine's Comment page.

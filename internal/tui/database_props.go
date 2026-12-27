@@ -243,13 +243,12 @@ func pageDatabaseParameters(sc *db.ServerConn, name string) propPage {
 }
 
 func pageDatabasePrivileges(sc *db.ServerConn, name string) propPage {
-	sec := sc.Server.DatabaseRef(name).Securable()
-	return clusterPrivilegesPage(sc, pgmo.SecurableDatabase, sec, func(ctx context.Context) (string, []pgmo.PrivilegeGrant, bool, error) {
+	return privilegesPage(sc, "", func(ctx context.Context) (objectACL, error) {
 		d, err := findDatabase(ctx, sc, name)
 		if err != nil {
-			return "", nil, false, err
+			return objectACL{}, err
 		}
-		return d.Owner, d.Privileges, d.PrivilegesDefault, nil
+		return objectACL{on: d.Securable(), owner: d.Owner, grants: d.Privileges, isDefault: d.PrivilegesDefault}, nil
 	})
 }
 

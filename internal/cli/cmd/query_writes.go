@@ -72,9 +72,9 @@ func (c *targetCheck) write(ctx context.Context, w safety.Write) ([]string, erro
 func (c *targetCheck) name(ctx context.Context, w safety.Write) ([]string, error) {
 	// A third part is the database, which the server requires to be this one.
 	name := w.Parts[len(w.Parts)-1]
-	f := pgmo.ObjectFilter{Name: []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: pgsql.QuoteIdent(name)}}}
+	f := pgmo.ObjectFilter{Name: pgmo.NameEquals(name)}
 	if len(w.Parts) > 1 {
-		f.Schema = []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: pgsql.QuoteIdent(w.Parts[len(w.Parts)-2])}}
+		f.Schema = pgmo.NameEquals(w.Parts[len(w.Parts)-2])
 	} else {
 		// Every other session's temporary tables are in system schemas too.
 		f.System = new(false)

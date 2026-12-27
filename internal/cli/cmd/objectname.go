@@ -235,9 +235,9 @@ func resolveObject(ctx context.Context, dbase *pgmo.Database, n ObjectName, kind
 // resolveObjectOf is resolveObject narrowed to kinds (nil for any); what
 // names them in a NOT_FOUND ("table or view"; "" for "object").
 func resolveObjectOf(ctx context.Context, dbase *pgmo.Database, n ObjectName, kinds []string, what string) (*pgmo.SearchResult, error) {
-	f := pgmo.ObjectFilter{Name: []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: pgsql.QuoteIdent(n.Name)}}}
+	f := pgmo.ObjectFilter{Name: pgmo.NameEquals(n.Name)}
 	if n.Schema != "" {
-		f.Schema = []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: pgsql.QuoteIdent(n.Schema)}}
+		f.Schema = pgmo.NameEquals(n.Schema)
 	}
 	found, err := dbase.Search(ctx, f)
 	if err != nil {
@@ -344,7 +344,7 @@ func objectNotFound(ctx context.Context, dbase *pgmo.Database, n ObjectName, kin
 		`double-quote one with capitals ("Orders").`
 	f := pgmo.ObjectFilter{System: new(false)}
 	if n.Schema != "" {
-		f.Schema = []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: pgsql.QuoteIdent(n.Schema)}}
+		f.Schema = pgmo.NameEquals(n.Schema)
 	}
 	objects, err := dbase.Search(ctx, f)
 	if err != nil {
