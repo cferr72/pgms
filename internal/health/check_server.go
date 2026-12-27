@@ -169,8 +169,11 @@ func replicationSlots(ctx context.Context, r *reader) ([]Finding, string, error)
 	for _, s := range all {
 		held := max(s.RetainedBytes(), 0)
 		lost := s.WALStatus == "lost" || s.InvalidationReason != "" || s.Conflicting
+		// A standby's copy of a slot of its primary (17) has no consumer here,
+		// and the server refuses to drop it.
+		synced := s.Synced && r.rep.Standby
 		// One that never reserved WAL holds nothing back.
-		idle := !s.Active && !s.Temporary && (s.RestartLSN != 0 || s.Xmin != 0 || s.CatalogXmin != 0)
+		idle := !s.Active && !s.Temporary && !synced && (s.RestartLSN != 0 || s.Xmin != 0 || s.CatalogXmin != 0)
 		if !lost && !idle && held < r.lim.SlotBytes {
 			continue
 		}
@@ -194,6 +197,11 @@ func replicationSlots(ctx context.Context, r *reader) ([]Finding, string, error)
 			f.Evidence = fmt.Sprintf("%s slot, unusable (%s)", s.Type, why)
 			f.Explanation = "The server has removed what its consumer still needed. The standby or subscriber has to be set up again, and the slot dropped."
 			f.Fix = "-- Its consumer cannot go on from it.\n" + drop
+			if synced {
+				f.Explanation = "It is synchronized from the primary's slot of the same name. If that one is unusable too, its subscriber has to be set up " +
+					"again and the slot dropped there."
+				f.Fix = ""
+			}
 		case held >= r.lim.SlotCriticalBytes || s.WALStatus == "unreserved":
 			f.Severity = Critical
 		case held >= r.lim.SlotBytes:
@@ -202,9 +210,12 @@ func replicationSlots(ctx context.Context, r *reader) ([]Finding, string, error)
 		if !lost {
 			f.Explanation = "The server keeps the WAL, and for some slots the dead rows, that a slot's consumer has not confirmed, without limit " +
 				"unless max_slot_wal_keep_size is set, until the disk is full. "
-			if s.Active {
+			switch {
+			case synced:
+				f.Explanation += "This one is synchronized from the primary's slot of the same name: look at that one's consumer."
+			case s.Active:
 				f.Explanation += "The consumer is connected but behind: look at its own load and the network."
-			} else {
+			default:
 				f.Explanation += "Nothing is reading this one: bring its consumer back, or drop the slot if it is gone for good."
 				f.Fix = "-- Only if its consumer is gone for good: a standby or subscriber cannot go on without its slot.\n" + drop
 			}
