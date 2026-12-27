@@ -287,6 +287,77 @@ func TestSSHHostCertificates(t *testing.T) {
 	}
 }
 
+// A host certificate that a covering CA line does not vouch for (another CA
+// signed it, or it is for another name) counts as its plain key, as in OpenSSH:
+// accepted when known, prompted for when not, refused when changed or when the
+// key or its CA is revoked.
+func TestSSHUnvouchedCertificateUnderAuthority(t *testing.T) {
+	b := pinned(t)
+	ca := certified(t, b)
+	plain := knownhosts.Line([]string{b.addr}, b.hostKey.PublicKey())
+	other := "@cert-authority " + knownhosts.Line([]string{b.addr}, ecdsaSigner(t).PublicKey())
+	login := func() error {
+		c, err := openSSH(ctxT(t), b.tunnel("pw"))
+		if err == nil {
+			c.Close()
+		}
+		return err
+	}
+
+	writeKnownHosts(t, other+"\n"+plain)
+	if err := login(); err != nil {
+		t.Errorf("a known plain key = %v", err)
+	}
+
+	writeKnownHosts(t, other)
+	err := login()
+	unknown, ok := errors.AsType[*UnknownHostKeyError](err)
+	if !ok {
+		t.Fatalf("an unknown plain key = %v, want the unknown-key prompt", err)
+	}
+	if got, want := unknown.Fingerprint(), ssh.FingerprintSHA256(b.hostKey.PublicKey()); got != want {
+		t.Errorf("the prompt shows %s, want the plain key's %s", got, want)
+	}
+	if err := TrustHostKey(unknown); err != nil {
+		t.Fatal(err)
+	}
+	if err := login(); err != nil {
+		t.Errorf("after pinning = %v", err)
+	}
+
+	writeKnownHosts(t, other+"\n"+knownhosts.Line([]string{b.addr}, ecdsaSigner(t).PublicKey()))
+	if err := login(); err == nil || !strings.Contains(err.Error(), "CHANGED") {
+		t.Errorf("a changed plain key = %v, want the changed-key refusal", err)
+	}
+
+	for what, key := range map[string]ssh.PublicKey{"host key": b.hostKey.PublicKey(), "CA": ca.PublicKey()} {
+		writeKnownHosts(t, other+"\n"+plain+"\n@revoked "+knownhosts.Line([]string{"*"}, key))
+		if err := login(); err == nil || !strings.Contains(err.Error(), "@revoked") {
+			t.Errorf("a revoked %s = %v, want the revoked refusal", what, err)
+		}
+	}
+}
+
+// A known_hosts file without one line x/crypto can read (a key type it does
+// not know) is passed over, as OpenSSH does, and does not block every connect.
+func TestSSHKnownHostsWithoutUsableLine(t *testing.T) {
+	b := pinned(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := os.Mkdir(filepath.Join(home, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".ssh", "known_hosts"), []byte("db1 ssh-future AAAA\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := openSSH(ctxT(t), b.tunnel("pw"))
+	if err != nil {
+		t.Fatalf("openSSH = %v", err)
+	}
+	c.Close()
+}
+
 // A refused password is not sent again to a keyboard-interactive prompt on
 // the same login, which PAM would count as a second failure; a server that
 // offers only the prompt still gets it.

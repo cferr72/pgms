@@ -99,9 +99,15 @@ func knownHostsFiles() []string {
 func hostKeyCallback() (verify, known ssh.HostKeyCallback, err error) {
 	var files []string
 	for _, f := range knownHostsFiles() {
-		if _, err := os.Stat(f); err == nil {
-			files = append(files, f)
+		if _, err := os.Stat(f); err != nil {
+			continue
 		}
+		// x/crypto passes over a line it cannot read, but fails a file with no
+		// other (an untyped error), which would block every connect.
+		if _, err := knownhosts.New(f); err != nil && strings.Contains(err.Error(), "no valid entries") {
+			continue
+		}
+		files = append(files, f)
 	}
 	check := func(string, net.Addr, ssh.PublicKey) error { return &knownhosts.KeyError{} }
 	if len(files) > 0 {
@@ -114,6 +120,16 @@ func hostKeyCallback() (verify, known ssh.HostKeyCallback, err error) {
 		err := check(host, remote, key)
 		var revoked *knownhosts.RevokedError
 		var keyErr *knownhosts.KeyError
+		if cert, ok := key.(*ssh.Certificate); ok && err != nil {
+			// Not vouched for: as in OpenSSH it counts as its plain key, which
+			// the server proved it holds, unless the CA is revoked.
+			if caErr := check(host, remote, cert.SignatureKey); errors.As(caErr, &revoked) {
+				err = caErr
+			} else {
+				key = cert.Key
+				err = check(host, remote, key)
+			}
+		}
 		switch {
 		case errors.As(err, &revoked):
 			return fmt.Errorf("the SSH host key of %s is marked @revoked in %s line %d", host, revoked.Revoked.Filename, revoked.Revoked.Line)
@@ -175,9 +191,8 @@ func isAuthority(k knownhosts.KnownKey) bool {
 // keys known for it first, so that a server preferring another key type does
 // not read as a changed key, then every other plain one, so that a server
 // left with none of the known types does. Certificates
-// are asked for only when a @cert-authority line covers addr: x/crypto
-// prefers them, and one no authority vouches for is refused outright, where
-// the server's plain key can be prompted for.
+// are asked for, and first, only when a @cert-authority line covers addr:
+// nothing else can vouch for one.
 func knownAlgorithms(check ssh.HostKeyCallback, addr string) []string {
 	var keys, authorities []knownhosts.KnownKey
 	var keyErr *knownhosts.KeyError
