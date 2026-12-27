@@ -50,6 +50,9 @@ func (c *EntraConfig) ConnectTimeout() time.Duration {
 // ValidateEntra performs static validation only; it neither signs in nor dials.
 func ValidateEntra(draft EntraDraft) (*EntraConfig, error) {
 	c := draft.Connection
+	if c.UsesSSH() {
+		return nil, errors.New("an SSH tunnel does not support Microsoft Entra authentication")
+	}
 	if c.AuthMethod != config.AuthEntraMFA && c.AuthMethod != config.AuthEntraDeviceCode {
 		return nil, errors.New("select an Entra authentication method")
 	}

@@ -315,8 +315,12 @@ func TestConnectHostedPagesKeepSharedAndButtonFocus(t *testing.T) {
 		t.Fatal("switching pages lost the shared editor's focus or selection")
 	}
 	key(tcell.KeyPgDn)
-	if d.tab() != connectTabString {
-		t.Fatal("Ctrl+PgDn wrapped rather than staying on Connection String")
+	if d.tab() != connectTabSSH {
+		t.Fatal("Ctrl+PgDn did not move on to SSH Tunnel")
+	}
+	key(tcell.KeyPgDn)
+	if d.tab() != connectTabSSH {
+		t.Fatal("Ctrl+PgDn wrapped rather than staying on the last tab")
 	}
 	key(tcell.KeyPgUp)
 	if !d.fExtraProps.Focused() || d.properties.Focused() || d.fConnStr.Focused() {
@@ -359,7 +363,7 @@ func TestConnectHostedFormScrollResizeAndHeldInput(t *testing.T) {
 	d.Relayout()
 	d.Draw(screen)
 	segs := d.tabs.Segments()
-	if len(segs) != 2 || len(segs[1]) == 0 {
+	if len(segs) < 2 || len(segs[1]) == 0 {
 		t.Fatal("fixture requires both actual tabs after the narrow resize")
 	}
 	x, y := segs[1][0].X+1, d.tabs.Rects().Tabs.Y

@@ -63,9 +63,10 @@ const (
 const (
 	connectTabProperties = iota
 	connectTabString
+	connectTabSSH
 )
 
-var connectTabLabels = [...]string{"Connection Properties", "Connection String"}
+var connectTabLabels = [...]string{"Connection Properties", "Connection String", "SSH Tunnel"}
 
 // Delete and Profile... act on the History row selected, so they sit at the
 // left end under it, away from Connect: Delete destroys a saved connection and
@@ -158,6 +159,9 @@ type ConnectDialog struct {
 	connStrBuilt string
 	connStrErr   string
 	connStrHint  *propsheet.HintRow
+
+	// ssh is the SSH Tunnel tab (connect_dialog_ssh.go).
+	ssh sshTab
 
 	// passwordNote says where a connection without a typed password gets one
 	// (db.PasswordSource), under the fields; refreshed with the string.
@@ -297,6 +301,7 @@ func NewConnectDialog(app *App) *ConnectDialog {
 	}
 
 	d.setButtons()
+	d.initSSH()
 	d.syncPages()
 	d.rebuildRows()
 	d.applySize()
@@ -376,7 +381,9 @@ func (d *ConnectDialog) syncPages() {
 	d.entraPages = entra
 	pages := []controls.TabPage{{Label: connectTabLabels[0], Content: d.properties}}
 	if !entra {
-		pages = append(pages, controls.TabPage{Label: connectTabLabels[1], Content: d.connStrPage})
+		pages = append(pages,
+			controls.TabPage{Label: connectTabLabels[1], Content: d.connStrPage},
+			controls.TabPage{Label: connectTabLabels[2], Content: d.ssh.page})
 	}
 	d.tabs.SetPages(pages)
 	d.tabs.SetActiveIndex(connectTabProperties)
@@ -590,6 +597,7 @@ func (d *ConnectDialog) PreFill(c *config.Connection) {
 	d.fRootCert.SetValue(c.SSLRootCert)
 	d.setService(c.Service)
 	d.fExtraProps.SetText(c.ExtraProperties)
+	d.prefillSSH(c)
 	if d.usingEntra() {
 		d.fPassword.SetValue("")
 		d.cbRemember.SetChecked(false)
@@ -680,6 +688,7 @@ func (d *ConnectDialog) resetForm() {
 	d.fClient.SetValue("")
 	d.fScope.SetValue("")
 	d.fExtraProps.SetText("")
+	d.resetSSH()
 	d.cbRemember.SetChecked(false)
 	d.setSSLMode("")
 	d.setService("")
@@ -792,6 +801,10 @@ func (d *ConnectDialog) currentOptions() (config.Connection, error) {
 			SSLMode: pgmo.SSLModeVerifyFull, SSLRootCert: strings.TrimSpace(d.fRootCert.Value()),
 		}, err
 	}
+	tunnel, sshErr := d.sshOptions()
+	if err == nil {
+		err = sshErr
+	}
 	return config.Connection{
 		Host:             strings.TrimSpace(d.fHost.Value()),
 		Port:             port,
@@ -803,6 +816,7 @@ func (d *ConnectDialog) currentOptions() (config.Connection, error) {
 		SSLMode:          d.sslMode(),
 		SSLRootCert:      strings.TrimSpace(d.fRootCert.Value()),
 		ExtraProperties:  strings.TrimSpace(d.fExtraProps.Text()),
+		SSH:              tunnel,
 	}, err
 }
 

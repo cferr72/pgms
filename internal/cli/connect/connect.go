@@ -347,6 +347,14 @@ var authFailed = []string{"28P01", "28000"}
 // types, never the text.
 func Classify(err error, timedOut bool, t *Target) *output.Error {
 	msg := err.Error()
+	if errors.Is(err, db.ErrSSHAuth) {
+		return output.NewError(output.CodeAuthFailed, msg,
+			"Check the SSH user and credential; the command line uses the SSH password or passphrase the TUI remembered.")
+	}
+	if _, ok := errors.AsType[*db.UnknownHostKeyError](err); ok {
+		return output.NewError(output.CodeConnectionFailed, msg,
+			"The command line never trusts a new SSH host key: connect once in the TUI to verify and accept it.")
+	}
 	if pe, ok := pgmo.AsPgError(err); ok {
 		switch {
 		case slices.Contains(authFailed, pe.Code):

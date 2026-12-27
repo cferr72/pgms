@@ -145,14 +145,20 @@ func (j *SaveJob) mergeAndWrite(key []byte, keyErr error) error {
 	}
 	mergeSettings(j.settings, j.base, merged)
 	for _, op := range j.ops {
-		if op.add != nil && key == nil && op.add.Password != "" && op.add.sealed == "" {
+		if op.add != nil && key == nil && (op.add.Password != "" && op.add.sealed == "" ||
+			op.add.SSH.Secret != "" && op.add.SSH.sealed == "") {
 			// The new password can't be sealed, so the entry it replaces
 			// keeps its old ciphertext rather than losing it.
 			add := *op.add
 			if i := slices.IndexFunc(merged.Connections, func(e Connection) bool {
 				return e.Name == add.Name || e.GeneratedName() == add.Name
 			}); i >= 0 {
-				add.sealed = merged.Connections[i].sealed
+				if add.Password != "" {
+					add.sealed = merged.Connections[i].sealed
+				}
+				if add.SSH.Secret != "" {
+					add.SSH.sealed = merged.Connections[i].SSH.sealed
+				}
 			}
 			op = connOp{add: &add}
 		}
@@ -163,9 +169,15 @@ func (j *SaveJob) mergeAndWrite(key []byte, keyErr error) error {
 	onDisk.Connections = make([]Connection, len(merged.Connections))
 	var unsealed []string
 	for i, conn := range merged.Connections {
-		if key == nil && conn.Password != "" {
+		if key == nil && (conn.Password != "" || conn.SSH.Secret != "") {
 			unsealed = append(unsealed, conn.Name)
-			conn.Password = ""
+			conn.Password, conn.SSH.Secret = "", ""
+		}
+		var err error
+		if conn.SSH.Secret == "" && conn.SSH.sealed != "" {
+			conn.SSH.Secret = conn.SSH.sealed
+		} else if conn.SSH.Secret, err = encryptSSHSecret(key, conn); err != nil {
+			return err
 		}
 		if conn.Password == "" && conn.sealed != "" {
 			// Couldn't open this one; write the original bytes back.

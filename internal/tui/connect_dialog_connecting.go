@@ -4,6 +4,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/radix29/pgms/internal/config"
@@ -64,6 +65,12 @@ func (d *ConnectDialog) startConnect(opts config.Connection) {
 		if err == nil {
 			d.Hide()
 			return true
+		}
+		if unknown, ok := errors.AsType[*db.UnknownHostKeyError](err); ok {
+			// Not an error to report: the user decides, and Yes connects again.
+			d.ButtonGroup().SetFocusedID(connectBtnConnect)
+			d.askHostKey(unknown, opts)
+			return false
 		}
 		// Back onto Connect, so the Enter dismissing the error alert does not
 		// press Cancel.

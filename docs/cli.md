@@ -401,6 +401,24 @@ a role that may not log in) are `AUTH_FAILED`; `3D000` (no such database)
 `NOT_FOUND`; the attempt outliving `--connect-timeout` (or a network timeout)
 `TIMEOUT`; anything else `CONNECTION_FAILED`.
 
+### SSH profiles
+
+A connection saved with an SSH tunnel (README § SSH tunnel) is chosen as any
+profile: `-p <name>` or `profile test <name>`; it dials through the bastion
+with the SSH password or passphrase the TUI remembered. `profile show` adds
+`sshHost`, `sshPort`, `sshUser`, `sshAuth` and `sshSecret` (`saved` or
+`none`).
+
+- **The command line never prompts and never pins a host key**: an unknown
+  SSH host key is `CONNECTION_FAILED`; connect once in the TUI to verify and
+  pin it.
+- A refused SSH credential, a missing one or a wrong passphrase is
+  `AUTH_FAILED`.
+- `--server`, `--port`, `--database`, `--user` and the TLS options change the
+  database side, reached through the same bastion.
+- `maint backup`, `backup-globals` and `restore` run a client tool, which
+  cannot use the tunnel: refused, `UNSUPPORTED` (exit 11).
+
 ## Output
 
 Results go to **stdout** in the `--output` format; errors too, so the caller

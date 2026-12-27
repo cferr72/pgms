@@ -1,0 +1,466 @@
+package db
+
+// Connecting through an SSH bastion: pgMS opens the SSH session itself and
+// every PostgreSQL dial of an SSH connection is a TCP channel the bastion
+// opens to the database host (README § SSH tunnel). The pool is built here,
+// its DialFunc the tunnel's, and handed to pgmo.NewServer: pgmo opens other
+// databases and query sessions from a copy of that pool's configuration, so
+// they go through the tunnel too.
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/radix29/pgmo"
+	"github.com/radix29/pgms/internal/config"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
+	"golang.org/x/crypto/ssh/knownhosts"
+)
+
+// ErrSSHAuth wraps a failure the SSH bastion's authentication decided: a
+// refused password or key, a wrong passphrase, a missing secret.
+var ErrSSHAuth = errors.New("SSH authentication failed")
+
+// ErrToolsDirectOnly is Options' refusal on an SSH connection: pg_dump,
+// pg_restore and pg_dumpall would connect around the tunnel.
+var ErrToolsDirectOnly = errors.New("the client tools (pg_dump, pg_restore, pg_dumpall) run only on a direct connection, not through an SSH tunnel")
+
+// UnknownHostKeyError is an SSH host whose key no known_hosts file holds.
+// The Connect dialog asks whether to trust it (TrustHostKey) and retries; the
+// command line, which never pins, reports it.
+type UnknownHostKeyError struct {
+	// Address is the SSH host as dialled, "host:port".
+	Address string
+	Key     ssh.PublicKey
+}
+
+func (e *UnknownHostKeyError) Error() string {
+	return fmt.Sprintf("the SSH host key of %s is not known (%s %s)", e.Address, e.Key.Type(), e.Fingerprint())
+}
+
+// Fingerprint is the key's SHA256 fingerprint, as ssh-keygen -l prints it.
+func (e *UnknownHostKeyError) Fingerprint() string { return ssh.FingerprintSHA256(e.Key) }
+
+// TrustHostKey pins e's key in pgMS's known_hosts (config.KnownHostsPath),
+// hashed, so the next connect accepts it.
+func TrustHostKey(e *UnknownHostKeyError) error {
+	path := config.KnownHostsPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	line := knownhosts.Line([]string{knownhosts.HashHostname(knownhosts.Normalize(e.Address))}, e.Key)
+	if _, err := f.WriteString(line + "\n"); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// knownHostsFiles are the files host keys are checked against: the user's
+// and the system's OpenSSH files, read only, and pgMS's own.
+func knownHostsFiles() []string {
+	var files []string
+	if home, err := os.UserHomeDir(); err == nil {
+		files = append(files, filepath.Join(home, ".ssh", "known_hosts"))
+	}
+	if runtime.GOOS == "windows" {
+		files = append(files, filepath.Join(os.Getenv("ProgramData"), "ssh", "ssh_known_hosts"))
+	} else {
+		files = append(files, "/etc/ssh/ssh_known_hosts")
+	}
+	return append(files, config.KnownHostsPath())
+}
+
+// hostKeyCallback checks a host key against knownHostsFiles: an unknown key
+// is *UnknownHostKeyError, a changed or revoked one an error saying what to
+// do.
+func hostKeyCallback() (ssh.HostKeyCallback, error) {
+	var files []string
+	for _, f := range knownHostsFiles() {
+		if _, err := os.Stat(f); err == nil {
+			files = append(files, f)
+		}
+	}
+	check := func(string, net.Addr, ssh.PublicKey) error { return &knownhosts.KeyError{} }
+	if len(files) > 0 {
+		var err error
+		if check, err = knownhosts.New(files...); err != nil {
+			return nil, fmt.Errorf("reading known_hosts: %w", err)
+		}
+	}
+	return func(host string, remote net.Addr, key ssh.PublicKey) error {
+		err := check(host, remote, key)
+		var revoked *knownhosts.RevokedError
+		var keyErr *knownhosts.KeyError
+		switch {
+		case errors.As(err, &revoked):
+			return fmt.Errorf("the SSH host key of %s is marked @revoked in %s line %d", host, revoked.Revoked.Filename, revoked.Revoked.Line)
+		case errors.As(err, &keyErr) && len(keyErr.Want) == 0:
+			return &UnknownHostKeyError{Address: host, Key: key}
+		case errors.As(err, &keyErr):
+			want := keyErr.Want[0]
+			msg := fmt.Sprintf("the SSH host key of %s has CHANGED: the server sent %s %s, but %s line %d holds %s %s",
+				host, key.Type(), ssh.FingerprintSHA256(key), want.Filename, want.Line, want.Key.Type(), ssh.FingerprintSHA256(want.Key))
+			if want.Filename == config.KnownHostsPath() {
+				return fmt.Errorf("%s. Find out why; if the change is expected, remove the old key with: ssh-keygen -R \"%s\" -f \"%s\"",
+					msg, knownhosts.Normalize(host), want.Filename)
+			}
+			return fmt.Errorf("%s. Find out why; if the change is expected, fix that line", msg)
+		}
+		return err
+	}, nil
+}
+
+// probeKey is a key of no real type: offered to a known_hosts callback, it
+// fails with every key the files hold for the host in KeyError.Want.
+type probeKey struct{}
+
+func (probeKey) Type() string                        { return "pgms-probe" }
+func (probeKey) Marshal() []byte                     { return []byte("pgms-probe") }
+func (probeKey) Verify([]byte, *ssh.Signature) error { return errors.New("probe key") }
+
+// knownAlgorithms is the host-key algorithms of the keys known for addr, nil
+// for none (any algorithm, then the prompt). Asking only for those keeps a
+// server that prefers another key type from reading as a changed key.
+func knownAlgorithms(check ssh.HostKeyCallback, addr string) []string {
+	var keyErr *knownhosts.KeyError
+	if !errors.As(check(addr, &net.TCPAddr{IP: net.IPv4zero}, probeKey{}), &keyErr) {
+		return nil
+	}
+	var algos []string
+	for _, k := range keyErr.Want {
+		switch t := k.Key.Type(); t {
+		case ssh.KeyAlgoRSA:
+			algos = append(algos, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSA)
+		default:
+			algos = append(algos, t)
+		}
+	}
+	return algos
+}
+
+// sshAuth is t's authentication; close ends what it opened (an agent
+// connection) once the handshake is over.
+func sshAuth(t config.SSHTunnel) (methods []ssh.AuthMethod, close func(), err error) {
+	close = func() {}
+	switch t.Auth {
+	case config.SSHAuthPassword:
+		if t.Secret == "" {
+			return nil, close, fmt.Errorf("%w: no SSH password", ErrSSHAuth)
+		}
+		answer := func(_, _ string, questions []string, echos []bool) ([]string, error) {
+			switch {
+			case len(questions) == 0:
+				return nil, nil
+			case len(questions) == 1 && !echos[0]:
+				return []string{t.Secret}, nil
+			}
+			return nil, errors.New("the SSH server asked for more than a password")
+		}
+		return []ssh.AuthMethod{ssh.Password(t.Secret), ssh.KeyboardInteractive(answer)}, close, nil
+	case config.SSHAuthKey:
+		signer, err := keySigner(t)
+		if err != nil {
+			return nil, close, err
+		}
+		return []ssh.AuthMethod{ssh.PublicKeys(signer)}, close, nil
+	case config.SSHAuthAgent:
+		if runtime.GOOS == "windows" {
+			return nil, close, errors.New("the SSH agent is not supported on Windows; use a key file or a password")
+		}
+		sock := os.Getenv("SSH_AUTH_SOCK")
+		if sock == "" {
+			return nil, close, errors.New("no SSH agent: SSH_AUTH_SOCK is not set")
+		}
+		conn, err := net.Dial("unix", sock)
+		if err != nil {
+			return nil, close, fmt.Errorf("SSH agent: %w", err)
+		}
+		return []ssh.AuthMethod{ssh.PublicKeysCallback(agent.NewClient(conn).Signers)}, func() { conn.Close() }, nil
+	}
+	return nil, close, fmt.Errorf("unknown SSH authentication %q", t.Auth)
+}
+
+// keySigner reads t's OpenSSH private key, decrypting it with t.Secret when
+// it is encrypted.
+func keySigner(t config.SSHTunnel) (ssh.Signer, error) {
+	path := t.KeyFile
+	if rest, ok := strings.CutPrefix(path, "~"); ok && (rest == "" || rest[0] == '/' || rest[0] == '\\') {
+		if home, err := os.UserHomeDir(); err == nil {
+			path = filepath.Join(home, rest)
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("SSH key file: %w", err)
+	}
+	if bytes.HasPrefix(data, []byte("PuTTY-User-Key-File")) {
+		return nil, fmt.Errorf("%s is a PuTTY key; convert it to OpenSSH format with: puttygen \"%s\" -O private-openssh -o \"%s.openssh\"", path, path, path)
+	}
+	signer, err := ssh.ParsePrivateKey(data)
+	if _, encrypted := errors.AsType[*ssh.PassphraseMissingError](err); encrypted {
+		if t.Secret == "" {
+			return nil, fmt.Errorf("%w: the SSH key %s is encrypted; enter its passphrase", ErrSSHAuth, path)
+		}
+		if signer, err = ssh.ParsePrivateKeyWithPassphrase(data, []byte(t.Secret)); err != nil {
+			return nil, fmt.Errorf("%w: the passphrase of %s: %v", ErrSSHAuth, path, err)
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("SSH key file %s: %w", path, err)
+	}
+	return signer, nil
+}
+
+// openSSH opens an SSH session to t's bastion, bounded by ctx (and
+// connectTimeout when ctx has no deadline).
+func openSSH(ctx context.Context, t config.SSHTunnel) (*ssh.Client, error) {
+	methods, closeAuth, err := sshAuth(t)
+	defer closeAuth()
+	if err != nil {
+		return nil, err
+	}
+	check, err := hostKeyCallback()
+	if err != nil {
+		return nil, err
+	}
+	addr := net.JoinHostPort(t.Host, strconv.Itoa(t.SSHPort()))
+	cfg := &ssh.ClientConfig{
+		User: t.User, Auth: methods, HostKeyCallback: check,
+		HostKeyAlgorithms: knownAlgorithms(check, addr), Timeout: connectTimeout,
+	}
+	var d net.Dialer
+	nc, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("could not reach the SSH host %s: %w", addr, err)
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		deadline = time.Now().Add(connectTimeout)
+	}
+	_ = nc.SetDeadline(deadline)
+	stop := context.AfterFunc(ctx, func() { nc.Close() })
+	conn, chans, reqs, err := ssh.NewClientConn(nc, addr, cfg)
+	if !stop() {
+		if err == nil {
+			conn.Close()
+		}
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		nc.Close()
+		// x/crypto has no typed error for a refused login; a keyboard-
+		// interactive attempt the server fails before any prompt ends in
+		// "unexpected message type 51" (USERAUTH_FAILURE) rather than
+		// "unable to authenticate".
+		if msg := err.Error(); strings.Contains(msg, "unable to authenticate") || strings.Contains(msg, "unexpected message type 51 ") {
+			return nil, fmt.Errorf("%w: %s@%s refused the credentials", ErrSSHAuth, t.User, addr)
+		}
+		return nil, err
+	}
+	_ = nc.SetDeadline(time.Time{})
+	return ssh.NewClient(conn, chans, reqs), nil
+}
+
+// sshTunnel is one SSH session, shared by every connection with the same
+// config.SSHTunnel — route, authentication and secret, so a re-typed secret
+// is always verified on a session of its own. A session that drops is
+// replaced on the next dial.
+type sshTunnel struct {
+	key  config.SSHTunnel
+	refs int // guarded by tunnels.mu
+
+	mu     sync.Mutex
+	client *ssh.Client
+	done   chan struct{} // closed when client's connection ends
+}
+
+var tunnels = struct {
+	sync.Mutex
+	m map[config.SSHTunnel]*sshTunnel
+}{m: map[config.SSHTunnel]*sshTunnel{}}
+
+// acquireTunnel is the tunnel for t, shared, with a reference the caller
+// ends with release. Nothing is dialled until the first dial.
+func acquireTunnel(t config.SSHTunnel) *sshTunnel {
+	tunnels.Lock()
+	defer tunnels.Unlock()
+	tn := tunnels.m[t]
+	if tn == nil {
+		tn = &sshTunnel{key: t}
+		tunnels.m[t] = tn
+	}
+	tn.refs++
+	return tn
+}
+
+// release ends a reference; the last closes the session.
+func (tn *sshTunnel) release() {
+	tunnels.Lock()
+	tn.refs--
+	last := tn.refs == 0
+	if last {
+		delete(tunnels.m, tn.key)
+	}
+	tunnels.Unlock()
+	if last {
+		tn.mu.Lock()
+		if tn.client != nil {
+			tn.client.Close()
+			tn.client = nil
+		}
+		tn.mu.Unlock()
+	}
+}
+
+// session is the live SSH session, opened (again) if there is none, and
+// the channel closed when it ends.
+func (tn *sshTunnel) session(ctx context.Context) (*ssh.Client, <-chan struct{}, error) {
+	tn.mu.Lock()
+	defer tn.mu.Unlock()
+	if tn.client != nil {
+		select {
+		case <-tn.done:
+			tn.client = nil
+		default:
+			return tn.client, tn.done, nil
+		}
+	}
+	c, err := openSSH(ctx, tn.key)
+	if err != nil {
+		return nil, nil, err
+	}
+	done := make(chan struct{})
+	go func() { _ = c.Wait(); close(done) }()
+	tn.client, tn.done = c, done
+	return c, done, nil
+}
+
+// dial is the pool's pgconn.DialFunc: a channel from the bastion to addr.
+// A session found dead on the way is replaced once.
+func (tn *sshTunnel) dial(ctx context.Context, _, addr string) (net.Conn, error) {
+	for try := 0; ; try++ {
+		c, done, err := tn.session(ctx)
+		if err != nil {
+			return nil, err
+		}
+		conn, err := c.DialContext(ctx, "tcp", addr)
+		if err == nil {
+			return &tunnelConn{Conn: conn, remote: tunnelAddr(addr), done: done}, nil
+		}
+		if oc, ok := errors.AsType[*ssh.OpenChannelError](err); ok {
+			hint := ""
+			if oc.Reason == ssh.Prohibited {
+				hint = " (does the bastion allow TCP forwarding, AllowTcpForwarding?)"
+			}
+			return nil, fmt.Errorf("the SSH bastion %s could not open a channel to %s: %s%s", tn.key.Endpoint(), addr, oc.Message, hint)
+		}
+		select {
+		case <-done:
+			if try == 0 && ctx.Err() == nil {
+				continue
+			}
+		default:
+		}
+		return nil, fmt.Errorf("SSH channel to %s: %w", addr, err)
+	}
+}
+
+// tunnelConn is a channel reporting the database address it reaches as its
+// RemoteAddr (x/crypto's is zero): pgx dials that address again, through
+// the same DialFunc, for a cancel request.
+type tunnelConn struct {
+	net.Conn
+	remote net.Addr
+	done   <-chan struct{} // the SSH session's
+}
+
+func (c *tunnelConn) RemoteAddr() net.Addr { return c.remote }
+
+// retired reports whether the SSH session under the channel has ended.
+func (c *tunnelConn) retired() bool {
+	select {
+	case <-c.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// tunnelAddr is a "host:port" as a TCP net.Addr whose String is that text.
+type tunnelAddr string
+
+func (tunnelAddr) Network() string  { return "tcp" }
+func (a tunnelAddr) String() string { return string(a) }
+
+// lendable is the pool's PrepareConn: a connection whose SSH session has
+// ended is dropped rather than lent, as a fresh one dials a new session.
+func lendable(_ context.Context, c *pgx.Conn) (bool, error) {
+	nc := c.PgConn().Conn()
+	for tc, ok := nc.(*tls.Conn); ok; tc, ok = nc.(*tls.Conn) {
+		nc = tc.NetConn()
+	}
+	tc, ok := nc.(*tunnelConn)
+	return !ok || !tc.retired(), nil
+}
+
+// dialSSH is dial for a connection through an SSH bastion: co's settings
+// on a pool whose every dial is a channel through the tunnel, the database
+// host resolved by the bastion. Never a direct dial.
+func dialSSH(ctx context.Context, opts config.Connection, co pgmo.ConnectionOptions, role Role) (*ServerConn, error) {
+	if err := config.ValidateSSH(opts); err != nil {
+		return nil, err
+	}
+	password := co.Password
+	co.Password = "" // set on the parsed config: a parse error never quotes it
+	cs, err := co.ConnectionString(false)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := pgxpool.ParseConfig(cs)
+	if err != nil {
+		return nil, errors.New("connection configuration failed: " + err.Error())
+	}
+	if password != "" {
+		cfg.ConnConfig.Password = password
+	}
+	tn := acquireTunnel(opts.SSH)
+	cfg.ConnConfig.DialFunc = tn.dial
+	cfg.ConnConfig.LookupFunc = func(_ context.Context, host string) ([]string, error) { return []string{host}, nil }
+	cfg.PrepareConn = lendable
+	pgmo.UseCancelRequests(&cfg.ConnConfig.Config)
+	pgmo.UseNoticeRouting(&cfg.ConnConfig.Config)
+	pgmo.UseUTF8(&cfg.ConnConfig.Config)
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		tn.release()
+		return nil, err
+	}
+	srv, err := pgmo.NewServer(ctx, pool)
+	if err != nil {
+		pool.Close()
+		tn.release()
+		return nil, err
+	}
+	sc := newServerConn(ctx, opts, srv, role)
+	sc.tunnel = tn
+	return sc, nil
+}

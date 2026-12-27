@@ -192,6 +192,8 @@ type Connection struct {
 	// ExtraProperties is the Custom Properties tab: runtime parameters as
 	// key=value pairs (pgmo.ConnectionOptions.Params).
 	ExtraProperties string `json:"extra_properties,omitempty"`
+	// SSH is the route through an SSH bastion; zero for a direct connection.
+	SSH SSHTunnel `json:"ssh,omitzero"`
 
 	// RememberPassword is the Connect dialog's "Remember Password" box: the
 	// password is written to config.json only when set (see AddOrUpdate). Absent
@@ -253,11 +255,16 @@ func ConnectionName(host string, port int, database, user string) string {
 // service it reads ("db1,5432,app,alice (service prod)"). It is the Connect
 // autocomplete label and the dedup key, so it must distinguish any two
 // connections: the service is part of it because its entry may supply the
-// host, port, database and user the fields leave empty.
+// host, port, database and user the fields leave empty. An SSH connection's
+// adds " via user@bastion[:port] (auth)", the route that reaches it and how it
+// signs in, so a password and a key profile on one bastion stay apart.
 func (c Connection) GeneratedName() string {
 	name := ConnectionName(c.Host, c.Port, c.Database, c.User)
 	if c.Service != "" {
 		name += " (service " + c.Service + ")"
+	}
+	if c.UsesSSH() {
+		name += " via " + c.SSH.Endpoint() + " (" + string(c.SSH.Auth) + ")"
 	}
 	return name
 }
@@ -486,6 +493,8 @@ func (c *Config) keepSealed() {
 	for i := range c.Connections {
 		c.Connections[i].sealed = c.Connections[i].Password
 		c.Connections[i].Password = ""
+		t := &c.Connections[i].SSH
+		t.sealed, t.Secret = t.Secret, ""
 	}
 }
 
@@ -572,6 +581,12 @@ func (c *Config) openPasswords(key []byte, path string) {
 			failed++
 		}
 		c.Connections[i].Password = plain
+		t := &c.Connections[i].SSH
+		stored = t.Secret
+		if t.Secret, ok = decryptSSHSecret(key, c.Connections[i]); !ok {
+			t.sealed = stored
+			failed++
+		}
 	}
 	if failed > 0 {
 		log.Printf("config: %d saved password(s) could not be decrypted and are "+
@@ -712,6 +727,9 @@ func (c *Config) AddOrUpdate(conn Connection) {
 	// replaced entry's ciphertext goes with it.
 	if !conn.RememberPassword {
 		conn.Password = ""
+	}
+	if !conn.SSH.RememberSecret {
+		conn.SSH.Secret = ""
 	}
 	c.Connections = addOrUpdate(c.Connections, conn)
 	c.ops = append(c.ops, connOp{add: &conn})

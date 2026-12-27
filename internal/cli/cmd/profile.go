@@ -211,6 +211,18 @@ func (d Deps) profileShow(_ context.Context, inv *spec.Invocation) (*output.Resu
 		{Key: "maxAllow", Value: maxAllow},
 		{Key: "password", Value: passwordState(c)},
 	}}
+	if c.UsesSSH() {
+		secret := "none"
+		if c.SSH.Secret != "" || c.SSH.SecretUnreadable() {
+			secret = "saved"
+		}
+		res.Fields = append(res.Fields,
+			output.Field{Key: "sshHost", Value: c.SSH.Host},
+			output.Field{Key: "sshPort", Value: strconv.Itoa(c.SSH.SSHPort())},
+			output.Field{Key: "sshUser", Value: c.SSH.User},
+			output.Field{Key: "sshAuth", Value: string(c.SSH.Auth)},
+			output.Field{Key: "sshSecret", Value: secret})
+	}
 	if c.PasswordUnreadable() {
 		res.Warnings = append(res.Warnings, fmt.Sprintf(
 			"The saved password cannot be opened (the key file in %s is missing or replaced, or the entry was edited by hand); "+

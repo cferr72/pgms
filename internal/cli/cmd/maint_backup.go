@@ -223,6 +223,9 @@ func toolConnection(sc *db.ServerConn) (pgmo.ConnectionOptions, error) {
 			"pg_dump, pg_restore and pg_dumpall are not run over a Microsoft Entra sign-in", "Connect with a password.")
 	}
 	co, err := sc.Options(db.RoleExplorer)
+	if errors.Is(err, db.ErrToolsDirectOnly) {
+		return co, output.NewError(output.CodeUnsupported, err.Error(), "Connect directly, without the SSH tunnel.")
+	}
 	if err != nil {
 		return co, output.NewError(output.CodeGeneralError, err.Error(), "")
 	}
