@@ -80,3 +80,18 @@ func TestValidateSSH(t *testing.T) {
 		}
 	}
 }
+
+func TestSSHAddress(t *testing.T) {
+	for _, c := range []struct {
+		host string
+		port int
+		want string
+	}{
+		{"b", 0, "b"}, {"b", 22, "b"}, {"b", 2222, "b:2222"},
+		{"fe80::1", 0, "fe80::1"}, {"fe80::1", 2222, "[fe80::1]:2222"},
+	} {
+		if got := (SSHTunnel{Host: c.host, Port: c.port}).Address(); got != c.want {
+			t.Errorf("Address of %s port %d = %q, want %q", c.host, c.port, got, c.want)
+		}
+	}
+}

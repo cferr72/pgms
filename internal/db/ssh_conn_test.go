@@ -420,3 +420,50 @@ func TestSSHDialDuringLastRelease(t *testing.T) {
 		}
 	}
 }
+
+// A server that replaced its host key with one of another type is reported
+// as changed, with what to do, not as sharing no algorithm.
+func TestSSHChangedHostKeyType(t *testing.T) {
+	b := pinned(t)
+	writeKnownHosts(t, knownhosts.Line([]string{b.addr}, ecdsaSigner(t).PublicKey()))
+	_, err := openSSH(ctxT(t), b.tunnel("pw"))
+	if err == nil || !strings.Contains(err.Error(), "CHANGED") || !strings.Contains(err.Error(), "ssh-keygen -R") {
+		t.Errorf("openSSH = %v, want the changed-key refusal", err)
+	}
+}
+
+// Once the bastion refuses the password, the pool's later dials (a monitor's
+// every refresh, sslmode=prefer's second try) do not send it again; a new
+// connect does.
+func TestSSHRefusedPasswordNotResentByDials(t *testing.T) {
+	b := pinned(t)
+	target := echoServer(t)
+	tn := acquireTunnel(b.tunnel("pw"))
+	defer tn.release()
+	echoThrough(t, tn, target)
+
+	var sent atomic.Int32
+	var accept atomic.Bool
+	b.auth.Store(&ssh.ServerConfig{PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) {
+		sent.Add(1)
+		if accept.Load() {
+			return nil, nil
+		}
+		return nil, errors.New("denied")
+	}})
+	b.dropAll()
+	<-tn.done
+	for range 3 {
+		if _, err := tn.dial(ctxT(t), "tcp", target); !errors.Is(err, ErrSSHAuth) {
+			t.Fatalf("dial = %v, want ErrSSHAuth", err)
+		}
+	}
+	if n := sent.Load(); n != 1 {
+		t.Errorf("the refused password was sent %d times, want 1", n)
+	}
+	accept.Store(true)
+	if err := tn.signIn(ctxT(t)); err != nil {
+		t.Fatalf("a new connect = %v", err)
+	}
+	echoThrough(t, tn, target)
+}

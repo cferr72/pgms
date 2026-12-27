@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -59,9 +60,13 @@ func (t SSHTunnel) Endpoint() string {
 	return t.User + "@" + t.Address()
 }
 
-// Address is "host[:port]", the port left out when it is 22.
+// Address is "host[:port]", the port left out when it is 22, an IPv6 address
+// bracketed before a port.
 func (t SSHTunnel) Address() string {
 	if p := t.SSHPort(); p != DefaultSSHPort {
+		if strings.Contains(t.Host, ":") {
+			return net.JoinHostPort(t.Host, strconv.Itoa(p))
+		}
 		return t.Host + ":" + strconv.Itoa(p)
 	}
 	return t.Host

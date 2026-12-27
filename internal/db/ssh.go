@@ -172,8 +172,9 @@ func isAuthority(k knownhosts.KnownKey) bool {
 }
 
 // knownAlgorithms is the host-key algorithms to ask addr for: those of the
-// keys known for it, so that a server preferring another key type does not
-// read as a changed key, or every plain one when none is known. Certificates
+// keys known for it first, so that a server preferring another key type does
+// not read as a changed key, then every other plain one, so that a server
+// left with none of the known types does. Certificates
 // are asked for only when a @cert-authority line covers addr: x/crypto
 // prefers them, and one no authority vouches for is refused outright, where
 // the server's plain key can be prompted for.
@@ -184,22 +185,20 @@ func knownAlgorithms(check ssh.HostKeyCallback, addr string) []string {
 		keys, authorities = splitAuthorities(keyErr.Want)
 	}
 	var certs, algos []string
-	for _, a := range ssh.SupportedAlgorithms().HostKeys {
-		if strings.Contains(a, "-cert-") {
-			certs = append(certs, a)
-		} else if len(keys) == 0 {
-			algos = append(algos, a)
-		}
-	}
-	if len(keys) == 0 {
-		algos = append(algos, ssh.KeyAlgoRSA) // an old server's only one
-	}
 	for _, k := range keys {
 		switch t := k.Key.Type(); t {
 		case ssh.KeyAlgoRSA:
 			algos = append(algos, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSA)
 		default:
 			algos = append(algos, t)
+		}
+	}
+	// KeyAlgoRSA last: an old server's only one.
+	for _, a := range append(ssh.SupportedAlgorithms().HostKeys, ssh.KeyAlgoRSA) {
+		if strings.Contains(a, "-cert-") {
+			certs = append(certs, a)
+		} else if !slices.Contains(algos, a) {
+			algos = append(algos, a)
 		}
 	}
 	if len(authorities) > 0 {
@@ -365,11 +364,15 @@ type sshTunnel struct {
 	key  config.SSHTunnel
 	refs int // guarded by tunnels.Mutex
 
-	// opening guards client and done. A channel rather than a mutex, so a
+	// opening guards client, done and refused. A channel rather than a mutex, so a
 	// dial waiting for another's SSH login still ends with its own ctx.
 	opening chan struct{}
 	client  *ssh.Client
 	done    chan struct{} // closed when client's connection ends
+	// refused is the bastion's refusal of the password, which every dial gets
+	// until a new connect (signIn): a monitor's refreshes would otherwise send
+	// it again and again, and could lock the account.
+	refused error
 }
 
 var tunnels = struct {
@@ -434,9 +437,19 @@ func (tn *sshTunnel) unused() bool {
 	return tn.refs == 0
 }
 
+// signIn is session for a new connect, which tries a refused password again.
+func (tn *sshTunnel) signIn(ctx context.Context) error {
+	_, _, err := tn.openSession(ctx, true)
+	return err
+}
+
 // session is the live SSH session, opened (again) if there is none, and
 // the channel closed when it ends.
 func (tn *sshTunnel) session(ctx context.Context) (*ssh.Client, <-chan struct{}, error) {
+	return tn.openSession(ctx, false)
+}
+
+func (tn *sshTunnel) openSession(ctx context.Context, retryRefused bool) (*ssh.Client, <-chan struct{}, error) {
 	select {
 	case tn.opening <- struct{}{}:
 		defer func() { <-tn.opening }()
@@ -451,8 +464,15 @@ func (tn *sshTunnel) session(ctx context.Context) (*ssh.Client, <-chan struct{},
 			return tn.client, tn.done, nil
 		}
 	}
+	if tn.refused != nil && !retryRefused {
+		return nil, nil, tn.refused
+	}
 	c, err := openSSH(ctx, tn.key)
+	tn.refused = nil
 	if err != nil {
+		if tn.key.Auth == config.SSHAuthPassword && errors.Is(err, ErrSSHAuth) {
+			tn.refused = err
+		}
 		return nil, nil, err
 	}
 	done := make(chan struct{})
@@ -565,7 +585,7 @@ func dialSSH(ctx context.Context, opts config.Connection, co pgmo.ConnectionOpti
 	tn := acquireTunnel(opts.SSH)
 	// Signed in first: pgx tries a failed dial again for sslmode=prefer, and a
 	// refused password tried twice can lock the account.
-	if _, _, err := tn.session(ctx); err != nil {
+	if err := tn.signIn(ctx); err != nil {
 		tn.release()
 		return nil, err
 	}
