@@ -80,6 +80,7 @@ type Node struct {
 	ID            string // registration identity only; never derived from endpoint or server metadata
 	Label         string
 	Route         string
+	Via           string // the SSH bastion Route is reached through; "" for a direct connection
 	Open          bool
 	Role          Role
 	RoleSampledAt time.Time
@@ -273,7 +274,7 @@ func (s *Snapshot) DeriveRelationships() {
 					e.Evidence = append(e.Evidence, "receiver slot matches multiple registered physical senders; peer remains ambiguous")
 				}
 			}
-			matches := matchingRoutes(s.Nodes, CanonicalEndpoint(e.Receiver.SenderHost, e.Receiver.SenderPort))
+			matches, elsewhere := matchingRoutes(s.Nodes, e.ToID, CanonicalEndpoint(e.Receiver.SenderHost, e.Receiver.SenderPort))
 			if len(matches) == 1 && matches[0] != e.ToID && strings.HasPrefix(e.FromID, "unknown:") {
 				e.FromID = matches[0]
 				e.Confidence = Inferred
@@ -282,6 +283,9 @@ func (s *Snapshot) DeriveRelationships() {
 			} else if len(matches) > 1 && strings.HasPrefix(e.FromID, "unknown:") {
 				e.Candidates = matches
 				e.Evidence = append(e.Evidence, "reported upstream route matches multiple registered routes; peer remains unidentified")
+			} else if len(matches) == 0 && len(elsewhere) > 0 && len(e.Candidates) == 0 && strings.HasPrefix(e.FromID, "unknown:") {
+				e.Candidates = elsewhere
+				e.Evidence = append(e.Evidence, "reported upstream route matches only routes registered through another SSH bastion or none; peer remains unidentified")
 			}
 		}
 		if e.Sender != nil && e.Kind == Logical && e.Sender.SlotName != "" {
@@ -361,23 +365,46 @@ func sortedKeys(set map[string]bool) []string {
 	sort.Strings(out)
 	return out
 }
-func matchingRoutes(nodes []Node, endpoint Endpoint) []string {
+
+// matchingRoutes is the nodes registered at endpoint, as observer reports it:
+// those reached as observer is, and apart, those reached through another SSH
+// bastion or none, where one address can be another server.
+func matchingRoutes(nodes []Node, observer string, endpoint Endpoint) (same, elsewhere []string) {
 	if endpoint.Host == "" || endpoint.Port == 0 {
-		return nil
+		return nil, nil
 	}
-	var out []string
+	via := ""
+	for _, n := range nodes {
+		if n.ID == observer {
+			via = n.Via
+		}
+	}
 	for _, n := range nodes {
 		host, port, err := net.SplitHostPort(strings.TrimSpace(n.Route))
 		if err != nil {
 			continue
 		}
 		p, err := strconv.Atoi(port)
-		if err == nil && CanonicalEndpoint(host, p) == endpoint {
-			out = append(out, n.ID)
+		switch {
+		case err != nil || CanonicalEndpoint(host, p) != endpoint:
+		case n.Via == via:
+			same = append(same, n.ID)
+		default:
+			elsewhere = append(elsewhere, n.ID)
 		}
 	}
-	sort.Strings(out)
-	return out
+	sort.Strings(same)
+	sort.Strings(elsewhere)
+	return same, elsewhere
+}
+
+// RouteText is the node's Route with its SSH bastion: "db1:5432 via bastion".
+func (n Node) RouteText() string {
+	route := strings.TrimSpace(n.Route)
+	if route != "" && n.Via != "" {
+		route += " via " + n.Via
+	}
+	return route
 }
 func matchingLogicalSenders(senders []SenderObservation, slot string) []string {
 	set := map[string]bool{}

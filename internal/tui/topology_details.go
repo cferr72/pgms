@@ -58,8 +58,8 @@ func topologyDetailLines(row topologyDisplayRow) []string {
 			monitoring += "; registered session unavailable"
 		}
 		registration := "Registration · " + row.label
-		if n.Route != "" {
-			registration += " · " + n.Route
+		if route := n.RouteText(); route != "" {
+			registration += " · " + route
 		}
 		if row.userName != "" {
 			registration += " · " + row.userName

@@ -273,3 +273,23 @@ func TestStaleHistoryBoundedUnderSessionChurn(t *testing.T) {
 		}
 	}
 }
+
+// One address behind two SSH bastions is two servers: a reported upstream is
+// inferred only among nodes reached as the observer is; others are candidates.
+func TestRouteMatchKeepsBastionsApart(t *testing.T) {
+	derive := func(nodes ...Node) Relationship {
+		s := Snapshot{Nodes: append(nodes, Node{ID: "standby", Route: "db2:5432", Via: "east"}),
+			Receivers: []ReceiverObservation{{ObserverID: "standby", PID: 1, SenderHost: "db1", SenderPort: 5432}}}
+		s.DeriveRelationships()
+		return s.Relationships[0]
+	}
+	east := Node{ID: "east", Route: "db1:5432", Via: "east"}
+	west := Node{ID: "west", Route: "db1:5432", Via: "west"}
+	direct := Node{ID: "direct", Route: "db1:5432"}
+	if r := derive(west, east, direct); r.FromID != "east" || r.Confidence != Inferred || len(r.Candidates) != 0 {
+		t.Errorf("with the same bastion's = %+v, want it inferred", r)
+	}
+	if r := derive(west); r.State != LinkUnresolved || len(r.Candidates) != 1 || r.Candidates[0] != "west" {
+		t.Errorf("with another bastion's alone = %+v, want an unresolved link with a candidate", r)
+	}
+}

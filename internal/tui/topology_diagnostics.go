@@ -31,7 +31,7 @@ func topologyDiagnostics(snapshot topology.Snapshot, labels map[string]string) [
 	// also explain duplicate-looking coverage without silently merging nodes.
 	routes := make(map[string][]string)
 	for _, node := range snapshot.Nodes {
-		route := strings.TrimSpace(node.Route)
+		route := node.RouteText()
 		if route != "" {
 			routes[route] = append(routes[route], node.ID)
 		}
