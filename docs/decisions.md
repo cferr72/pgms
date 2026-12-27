@@ -1365,6 +1365,38 @@ What differs is PostgreSQL's:
   a file name fills the File selector, and the buttons going behind More
   costs less than the filter going (gossms drops the field first).
 
+## Deadlock reports: the server log narrowed, not a panel
+
+PostgreSQL keeps no deadlock graph; its one record is the log entry of the
+statement it ended (40P01), whose DETAIL has the cycle and, in the log alone,
+each process's query.
+
+- **A view of the Server Log viewer** (Deadlocks, D), not a panel of its own: the
+  files, merge, Follow, filter and export are the log's, and switching back keeps
+  the cursor on the entry, with what led up to it around it.
+- **The details pane shows the cycle in place of Message, Detail and Hint**, which
+  say the same without the names. An entry that does not decode shows them.
+- **OIDs are named from today's catalogs, the OID kept beside**: the relation may
+  have been dropped, or its database be closed to the role.
+- **English only**: the detail is translated by `lc_messages` and has no
+  structured form. SQLSTATE still finds the entry in csvlog and jsonlog.
+- **`monitor deadlocks`** is gossms's without `--deadlock-format` and
+  `--deadlock-file`: there is no graph document to hand over.
+
+## Notifications: a session that only listens
+
+- **Its own session** (pgmo `Listener`), opened with the first channel and closed
+  with the last: a query tab's session is read only while it runs something, so
+  a notification there shows with the next run (`db-rules.md`).
+- **It does not send**: NOTIFY is a statement for a query window.
+- **Channels are typed as identifiers** (`FoldIdent`), as LISTEN takes them;
+  `pg_notify('Orders', …)` is received by `"Orders"`, which the prompt says.
+- **A lost session is not reopened by itself**: the server keeps nothing for an
+  absent listener, so an automatic reconnect would hide a gap. The status line
+  says since when, and Reconnect (F5) listens to the same channels.
+- **Times are this machine's**: a notification carries none. The newest 10,000
+  are kept. Channels are not saved between runs.
+
 ## EXPLAIN plan model: gossms's showplan over pgmo's parser
 
 `internal/explain` is gossms's `showplan` (`Plan`, `Statement`, `Node`,
@@ -2163,8 +2195,8 @@ gossms's `monitor` group but `kill` (`docs/cli.md` § Monitoring).
   `--by`; gossms's `--avg` is `mean-time` alone (pgmo ranks no other mean),
   `--plan-database` is `--statement-database`. Missing extension or module
   is pgmo's `ErrUnsupported`, exit 11.
-- **Not ported:** `querystore` (no Query Store), `deadlocks` (only in the
-  server log: `server log --search deadlock`). `kill` is a writing command (§
+- **Not ported:** `querystore` (no Query Store). `deadlocks` reads the server
+  log (§ Deadlock reports). `kill` is a writing command (§
   Command line: the write gate).
 
 ## Command line: security roles list, role-members and permissions

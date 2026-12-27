@@ -209,7 +209,7 @@ func readJobTime(inv *spec.Invocation, opt string) (time.Time, error) {
 		return time.Time{}, nil
 	}
 	s := inv.Values[opt].(string)
-	t, _, err := parseSince(s, time.UTC)
+	t, _, err := parseLogTime(optSince, s, time.UTC)
 	if err != nil {
 		return time.Time{}, usageError(fmt.Sprintf("--%s %q is not a time", opt, s), "Give "+jobTimeHelp+".")
 	}

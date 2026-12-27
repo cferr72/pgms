@@ -112,14 +112,10 @@ func readLogRequest(inv *spec.Invocation) (logRequest, error) {
 		r.Searches = append(r.Searches, strings.ToLower(s))
 	}
 	if name, _ := inv.Values[optLogFormat].(string); name != "" {
-		for _, f := range []pgmo.LogFormat{pgmo.LogStderr, pgmo.LogCSV, pgmo.LogJSON} {
-			if f.String() == name {
-				r.Format, r.FormatSet = f, true
-			}
-		}
+		r.Format, r.FormatSet = logFormatNamed(name), true
 	}
 	if since, _ := inv.Values[optSince].(string); since != "" {
-		t, zoned, err := parseSince(since, time.UTC)
+		t, zoned, err := parseLogTime(optSince, since, time.UTC)
 		if err != nil {
 			return r, err
 		}
@@ -131,9 +127,19 @@ func readLogRequest(inv *spec.Invocation) (logRequest, error) {
 	return r, nil
 }
 
-// parseSince is --since: with a zone, that moment; without one, the wall
+// logFormatNamed is --log-format's value, one of its names.
+func logFormatNamed(name string) pgmo.LogFormat {
+	for _, f := range []pgmo.LogFormat{pgmo.LogCSV, pgmo.LogJSON} {
+		if f.String() == name {
+			return f
+		}
+	}
+	return pgmo.LogStderr
+}
+
+// parseLogTime is --since (or another option opt): with a zone, that moment; without one, the wall
 // clock in loc (zoned false). The date alone is its midnight.
-func parseSince(s string, loc *time.Location) (t time.Time, zoned bool, err error) {
+func parseLogTime(opt, s string, loc *time.Location) (t time.Time, zoned bool, err error) {
 	if len(s) > len("2006-01-02") && s[len("2006-01-02")] == ' ' {
 		s = s[:len("2006-01-02")] + "T" + s[len("2006-01-02")+1:]
 	}
@@ -148,7 +154,7 @@ func parseSince(s string, loc *time.Location) (t time.Time, zoned bool, err erro
 			return t, false, nil
 		}
 	}
-	return time.Time{}, false, usageError(fmt.Sprintf("--since %q is not a date", s),
+	return time.Time{}, false, usageError(fmt.Sprintf("--%s %q is not a date", opt, s),
 		"Give YYYY-MM-DD, YYYY-MM-DDTHH:MM or YYYY-MM-DDTHH:MM:SS, in log_timezone, or add a zone (Z, +01:00).")
 }
 
@@ -157,13 +163,22 @@ func (r logRequest) since(info *pgmo.ServerLog) (time.Time, error) {
 	if r.Since == "" || !r.SinceAt.IsZero() {
 		return r.SinceAt, nil
 	}
+	return logTimeIn(optSince, r.Since, info)
+}
+
+// logTimeIn is s, option opt's time, read in log_timezone unless it has a zone
+// of its own.
+func logTimeIn(opt, s string, info *pgmo.ServerLog) (time.Time, error) {
+	if t, zoned, err := parseLogTime(opt, s, time.UTC); err != nil || zoned {
+		return t, err
+	}
 	loc, err := time.LoadLocation(info.TimeZone)
 	if err != nil || info.TimeZone == "" {
 		return time.Time{}, usageError(
-			fmt.Sprintf("--since %q has no zone, and log_timezone %q is not known on this system", r.Since, info.TimeZone),
-			"Add the zone to --since (Z, +01:00).")
+			fmt.Sprintf("--%s %q has no zone, and log_timezone %q is not known on this system", opt, s, info.TimeZone),
+			fmt.Sprintf("Add the zone to --%s (Z, +01:00).", opt))
 	}
-	t, _, err := parseSince(r.Since, loc)
+	t, _, err := parseLogTime(opt, s, loc)
 	return t, err
 }
 
@@ -248,32 +263,12 @@ func logAccessError(info *pgmo.ServerLog, archive int) error {
 	return nil
 }
 
-// pickLogFile resolves the format and --archive to a file: the format's
-// files with the one written now first, the rest newest first. It sets r's
-// format when the caller gave none.
+// pickLogFile resolves the format and --archive to a file (logFilesOf's
+// order).
 func pickLogFile(ctx context.Context, srv *pgmo.Server, info *pgmo.ServerLog, r *logRequest) (*pgmo.LogFile, error) {
-	files := info.CurrentFiles()
-	if info.CanList {
-		listed, err := srv.LogFiles(ctx)
-		if err != nil {
-			return nil, readError(err)
-		}
-		files = listed
-	}
-	if !r.FormatSet {
-		r.Format = info.PreferredFormat(files)
-	}
-	cur := info.CurrentFile(files, r.Format)
-	if cur == nil {
-		return nil, output.NewError(output.CodeNotFound,
-			fmt.Sprintf("the log directory holds no %s file (log_destination = %q)", r.Format, info.Destination),
-			"Name a format the server writes with --log-format: log_destination lists them.")
-	}
-	ordered := []*pgmo.LogFile{cur}
-	for _, f := range files {
-		if f.Format == r.Format && f != cur {
-			ordered = append(ordered, f)
-		}
+	_, ordered, err := logFilesOf(ctx, srv, info, r)
+	if err != nil {
+		return nil, err
 	}
 	if r.Archive >= len(ordered) {
 		return nil, output.NewError(output.CodeNotFound,
@@ -281,6 +276,33 @@ func pickLogFile(ctx context.Context, srv *pgmo.Server, info *pgmo.ServerLog, r 
 			fmt.Sprintf("The log directory holds %s files 0 to %d.", r.Format, len(ordered)-1))
 	}
 	return ordered[r.Archive], nil
+}
+
+// logFilesOf are the format's files, the one written now (cur) first, the rest
+// newest first. It sets r's format when the caller gave none.
+func logFilesOf(ctx context.Context, srv *pgmo.Server, info *pgmo.ServerLog, r *logRequest) (cur *pgmo.LogFile, ordered []*pgmo.LogFile, err error) {
+	files := info.CurrentFiles()
+	if info.CanList {
+		if files, err = srv.LogFiles(ctx); err != nil {
+			return nil, nil, readError(err)
+		}
+	}
+	if !r.FormatSet {
+		r.Format = info.PreferredFormat(files)
+	}
+	cur = info.CurrentFile(files, r.Format)
+	if cur == nil {
+		return nil, nil, output.NewError(output.CodeNotFound,
+			fmt.Sprintf("the log directory holds no %s file (log_destination = %q)", r.Format, info.Destination),
+			"Name a format the server writes with --log-format: log_destination lists them.")
+	}
+	ordered = []*pgmo.LogFile{cur}
+	for _, f := range files {
+		if f.Format == r.Format && f != cur {
+			ordered = append(ordered, f)
+		}
+	}
+	return cur, ordered, nil
 }
 
 // filterLog keeps the entries holding every search (lowered) and logged at

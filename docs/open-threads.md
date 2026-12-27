@@ -8,7 +8,7 @@ being done, or is blocked.
 
 - [ ] W48 [pgms] Tag tuikit `main` (pgms calls its new editor methods, e.g. `SelectionText`, `CursorColumn`, `CopyLine` and `SetWordRune`) and gokit (with `slicex` and `textenc.Windows1252`), then bump `go.mod`. v0.1.0 needs both; v0.3.0 and v0.0.3 are too old.
 - [ ] P16.2 [both] Managed PostgreSQL: AWS IAM, Cloud SQL, managed-service detection, non-superuser layouts, Entra persistence (profiles/history).
-- [ ] P16.3 [both] GSSAPI auth, `LISTEN/NOTIFY` viewer, deadlock reports from the log, `pgaudit`, writes for logical replication.
+- [ ] P16.3 [both] GSSAPI auth, `pgaudit`, writes for logical replication.
 
 **Exit (v1):** pgms v0.1.0 installable through Homebrew, APT and the release page, built on tagged pgmo and tuikit. Tagging uses the `dev-with-local-pgmo` skill and the check in `upstream.md`; § Release below is what the first run needs.
 
@@ -229,7 +229,10 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
   pgMS's login and `search_path`; pgMS's own reads are counted; no footer or
   toolbar keyboard path; reopening does not re-point the panel.
 - Server Log: old stderr files are parsed with today's `log_line_prefix`; no
-  severity selector, tree nodes or footer action.
+  severity selector, tree nodes or footer action. Deadlocks read the files
+  selected, the current one at first; a detail not in English shows as text.
+- Notifications: channels are not remembered, no automatic reconnect, no
+  footer action.
 
 ## EXPLAIN
 
@@ -286,8 +289,8 @@ Before v0.1.0:
 After v0.1.0:
 
 - [ ] W113 [pgms] Drive the rest of § Not driven live.
-- [ ] W119 [both] P16.3: `LISTEN/NOTIFY` viewer and deadlock reports first;
-  GSSAPI, `pgaudit` and logical replication writes need a lab that has them.
+- [ ] W119 [both] P16.3: GSSAPI, `pgaudit` and logical replication writes, which
+  need a lab that has them.
 - [ ] W120 [both] P16.2: managed PostgreSQL (AWS IAM, Cloud SQL, service
   detection, Entra persistence).
 

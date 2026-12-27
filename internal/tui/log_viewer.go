@@ -17,7 +17,7 @@ import (
 // merged into one time-sorted grid, and following the current file as the
 // collector writes it. Its shell is tuikit's GridDetailView (viewer_panel.go).
 // This file holds state and construction; see log_viewer_toolbar.go, _load.go
-// (the read, follow and rotate), _rows.go (grid rows), _files.go (file
+// (the read, follow and rotate), _rows.go (grid rows), _deadlocks.go (the deadlocks alone), _files.go (file
 // selection and export), _draw.go and _input.go.
 //
 // gossms's families (SQL Server, Agent, Database Mail) are the log's file
@@ -63,6 +63,8 @@ type logRow struct {
 	entry *pgmo.LogEntry
 	file  string
 	at    time.Time
+	// deadlock is the entry decoded when it is a deadlock's, else nil.
+	deadlock *serverlog.Deadlock
 }
 
 // logFileError is one selected file that could not be read. A merged read
@@ -140,6 +142,10 @@ type LogViewer struct {
 	closed    bool
 
 	filter *widgets.InputField
+
+	// deadlocks shows the deadlocks' entries alone, in columns of their own
+	// (log_viewer_deadlocks.go).
+	deadlocks bool
 
 	// read guards the in-flight read or follow step: a superseded result
 	// applies only if still the most recent, and Close cancels it.

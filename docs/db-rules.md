@@ -191,7 +191,11 @@ PostgreSQL's rules:
 - A `LISTEN`ing tab's notifications go to Messages in psql's words, after the
   statement they were read with. Always give the session an `OnNotification`:
   without one pgx buffers them for ever and nothing shows (W66). Nothing reads
-  an idle tab, so one that arrives then shows with the next run.
+  an idle tab, so one that arrives then shows with the next run; the
+  Notifications panel's session (pgmo `Listener`) is always read.
+- Break off a wait for a notification with a read deadline, as pgmo's `Listener`
+  does, never by ending its context: that is a cancel request here, and an idle
+  server answers none, so the wait goes on for 5 s and the session is closed.
 - Cancel is the statement's context ending: on a session pgmo opened the
   server gets a cancel request, the statement fails with 57014
   (`pgmo.IsQueryCanceled`) and the session survives with its state (inside a

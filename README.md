@@ -96,7 +96,10 @@ sudo apt-get update && sudo apt-get install pgms
 - **Activity Monitor** over `pg_stat_activity`, locks, blocking, I/O,
   waits and command progress (`pg_stat_progress_*`), and on PostgreSQL 19 lock
   statistics and recovery status, with cancel and terminate; top queries from `pg_stat_statements`;
-  the server log.
+  the server log, followed as it is written, and the deadlocks it records, each
+  as its cycle: who waited for which lock, held by whom, running what.
+- **Notifications**: what a database's sessions `NOTIFY` on the channels you
+  choose, shown as it arrives, filtered and exported.
 - **EXPLAIN viewer**: estimated and actual plans as a graph, a tree, JSON,
   text and a sortable node summary; saved and opened as `.json`, and two plans
   compared node by node. What-If Index plans a query as if other indexes

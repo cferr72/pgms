@@ -72,9 +72,15 @@ func (lv *LogViewer) detailLines(row logRow, w int) []string {
 			}
 		}
 	}
-	text("Message", e.Message, 0)
-	text("Detail", e.Detail, 0)
-	text("Hint", e.Hint, 0)
+	if d := row.deadlock; d != nil && d.Report != nil {
+		// In place of the texts it is read from: the Detail has the same
+		// without the names, the Hint points a client to this very log.
+		lines = append(lines, deadlockLines(d, w)...)
+	} else {
+		text("Message", e.Message, 0)
+		text("Detail", e.Detail, 0)
+		text("Hint", e.Hint, 0)
+	}
 	text("Context", e.Context, 0)
 	text("Statement", e.Statement, e.StatementPosition)
 	text("Internal query", e.InternalQuery, e.InternalQueryPosition)

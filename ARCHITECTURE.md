@@ -169,7 +169,7 @@ pgms/
 │   ├── indexadvice/         # the B-tree indexes worth testing for a statement, out of its EXPLAIN (VERBOSE) and its tables' catalog facts (Candidates), and the pick among tested ones (Best); query.Session.SuggestIndexes does the testing
 │   ├── objsearch/           # the name typed to search objects by, qualified or not, read into pgmo's filter; shared by Find Object and `object search`
 │   ├── scripting/           # Script As without a screen: per family, the verbs and their pgmo Scripter call; shared with the CLI
-│   ├── serverlog/           # a server log file read as entries (its last 16 MB, an unfinished last entry held back) and followed; shared by the Server Log viewer and `server log`
+│   ├── serverlog/           # a server log file read as entries (its last 16 MB, an unfinished last entry held back) and followed; shared by the Server Log viewer and `server log`; deadlock.go: the deadlocks among them decoded, their locks' OIDs named, also for `monitor deadlocks`
 │   ├── sqltext/             # the one PostgreSQL lexer: tokens, statement splitter, StatementAt, statement heads, typed fragments, CREATE INDEX statements, routine bodies, ASCII folding
 │   ├── format/              # Format Document: the PostgreSQL SQL style; JSON and XML come from gokit
 │   ├── version/             # pgms version metadata (ldflags → BuildInfo → "(devel)"; InstallChannel: Store/Homebrew/APT/release)
@@ -299,6 +299,7 @@ pgms/
 │       ├── help_dialog.go   # F1 help: the keyboard and mouse reference (helpLines) in a tuikit TextDialog
 │       ├── latest.go        # latest: alias of tuikit's loop.Latest, the latest-only load lifecycle
 │       ├── log_viewer.go    # Server Log viewer (P11.6, gossms's Log File Viewer): one panel per connection over pgmo's server log — state (format, selected files, follow tail) and construction on tuikit's GridDetailView
+│       ├── log_viewer_deadlocks.go # its deadlock reports (Deadlocks, D): the log narrowed to the deadlocks' entries in columns of their own, and the cycle drawn in the details pane
 │       ├── log_viewer_draw.go # its draw and the details pane's text (the entry's every field and text)
 │       ├── log_viewer_files.go # its Format and File selectors, the merge checklist (tuikit's staged ChecklistSelector), Export; Tools > Server Log and the server menu's entry (showLogViewerFor)
 │       ├── log_viewer_input.go # its own keys (F5, F for Follow, Esc in the filter) around the composition's, and the flush of a held follow step
@@ -326,6 +327,9 @@ pgms/
 │       ├── new_trigger_dialog.go # New Trigger (a table's, view's or foreign table's Triggers: timing, events, UPDATE OF, row/statement, WHEN, a function returning trigger and its arguments, constraint trigger, transition tables; TRIGGER on the relation from its ACL) and New Event Trigger (event by version, tags, a function returning event_trigger) — one CREATE — Comment
 │       ├── new_type_dialog.go # New Type ▸ Enum (labels, ordered) / Composite (attributes) / Range (subtype and its options), and New Domain (base type, collation, default, NOT NULL, CHECKs) — one CREATE — Privileges, Comment
 │       ├── new_view_dialog.go # New View (columns, check option, security barrier/invoker, the query) and New Materialized View (columns, WITH NO DATA, the query, Storage) — one CREATE — Privileges, Comment
+│       ├── notifications_panel.go # Notifications (Tools, a database's context menu; pgMS's own): a LISTEN/NOTIFY viewer per connection and database on the log viewer's shell, over a pgmo.Listener — opening, changing and losing the session, what arrives
+│       ├── notifications_panel_rows.go # its inbox between the session's goroutine and the UI's, grid, filter, summary line, details (JSON laid out) and export table
+│       ├── notifications_panel_toolbar.go # its toolbar (Listen..., Channels, Reconnect, Clear, Export), keys and mouse; writeTextTable, shared with the Health Report's export
 │       ├── object_explorer.go # Object Explorer pane: explorerNode, the TreeView driven by a controls.TreeModel (rows, Reload, SetChildren, selection survival by nodeKey), ReloadFolders and ReloadListing after a write, roots per connection, node paths
 │       ├── options_dialog.go # Tools > Options (icons, color theme, cell/text lengths, indent, fetch rows, IntelliSense, export) and applyColorTheme
 │       ├── panel_title.go   # connectionHeader, and the ⟳ title HeaderBar a TitleFrame panel keeps (newRefreshHeader, setRefreshHeader, panelHeader)

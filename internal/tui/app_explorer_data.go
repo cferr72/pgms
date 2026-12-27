@@ -169,7 +169,8 @@ func (a *App) contextMenuItemsForNode(node *explorerNode) []controls.MenuItem {
 			// gossms's View Backup History, over the local history (P13.6).
 			{Label: "View Backup History", Action: func() { a.showBackupHistoryFor(sc, dbName) }},
 			{Label: "Top Queries", Action: func() { a.showTopQueriesFor(sc, dbName) }},
-			{Label: "Health Report", Action: func() { a.showHealthReportFor(sc, dbName) }}})
+			{Label: "Health Report", Action: func() { a.showHealthReportFor(sc, dbName) }},
+			{Label: "Notifications", Action: func() { a.showNotificationsFor(sc, dbName) }}})
 	}
 	if node.data.Type == NodeDatabases {
 		// gossms's databasesMenuItems: Back Up opens on the list's first

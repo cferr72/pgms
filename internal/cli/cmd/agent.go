@@ -301,8 +301,9 @@ var permissionNeeds = []permissionNeed{
 	{
 		permission: "pg_monitor (role)",
 		roles:      []string{"pg_monitor"},
-		commands:   []string{"server log"},
-		effect: "PERMISSION_DENIED: the log directory cannot be listed (--archive above 0), and before 17 the " +
+		commands:   []string{"server log", "monitor deadlocks"},
+		effect: "PERMISSION_DENIED: the log directory cannot be listed (server log --archive above 0; monitor " +
+			"deadlocks reads the current file alone, warned), and before 17 the " +
 			"current file cannot be named either. Reading a file also needs a superuser or EXECUTE on " +
 			"pg_read_binary_file and pg_stat_file, which is not probed here",
 	},

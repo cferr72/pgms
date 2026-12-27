@@ -11,13 +11,14 @@ import (
 // the summary line).
 
 // Toolbar cell indexes, in buildTools' layout order. popMenu anchors a
-// selector's list under its cell, and HandleKey runs the Refresh cell for F5
-// and the Follow cell for F.
+// selector's list under its cell, and HandleKey runs the Refresh cell for F5,
+// the Follow cell for F and the Deadlocks cell for D.
 const (
 	logToolFormat = iota
 	logToolFile
 	logToolRefresh
 	logToolFollow
+	logToolDeadlocks
 	logToolRotate
 	logToolExport
 )
@@ -34,6 +35,7 @@ func (lv *LogViewer) buildTools() {
 		// Follow stops itself (a failed step, a file rotated away): a press on
 		// the "Follow: On" still painted must not start it again.
 		{LiveID: func() string { return fmt.Sprintf("follow:%t", lv.follow) }, Action: func() { lv.setFollow(!lv.follow) }},
+		{LiveID: func() string { return fmt.Sprintf("deadlocks:%t", lv.deadlocks) }, Action: func() { lv.setDeadlocks(!lv.deadlocks) }},
 		// The ID lets an open More item name the live refusal (ToolCell.ID).
 		{ID: "rotate", Label: "Rotate...", Action: lv.rotate},
 		{Label: "Export...", Action: lv.export},
@@ -75,7 +77,7 @@ func (lv *LogViewer) toolReason(i int) string {
 }
 
 // refreshToolLabels updates the selectors' labels from the current selection
-// and the Follow cell's from its state.
+// and the Follow and Deadlocks cells' from their state.
 func (lv *LogViewer) refreshToolLabels() {
 	lv.Tools.Cells[logToolFormat].Label = "Format: " + lv.formatLabel() + " ▾"
 	lv.Tools.Cells[logToolFile].Label = "File: " + lv.selectionLabel() + " ▾"
@@ -84,6 +86,11 @@ func (lv *LogViewer) refreshToolLabels() {
 		follow = "Follow: On"
 	}
 	lv.Tools.Cells[logToolFollow].Label = follow
+	deadlocks := "Deadlocks: Off"
+	if lv.deadlocks {
+		deadlocks = "Deadlocks: On"
+	}
+	lv.Tools.Cells[logToolDeadlocks].Label = deadlocks
 }
 
 // formatLabel names the format on screen, "…" before the first read chose
