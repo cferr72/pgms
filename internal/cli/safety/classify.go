@@ -282,6 +282,7 @@ func leaderRule(st *Statement, toks []token, prepared map[string]Statement) int 
 	if t.kind != sqltext.KindWord {
 		if t.punct("(") {
 			st.Class, st.Leader = spec.ClassRead, "(" // (SELECT …) UNION (SELECT …)
+			selectInto(st, toks)                      // (SELECT … INTO t) creates t too
 			return 0
 		}
 		st.Leader, st.Reason = t.raw, "not a statement the classifier knows"
@@ -472,7 +473,10 @@ func selectInto(st *Statement, toks []token) {
 	}
 }
 
-// selectIntoAt is the index of a SELECT's own INTO, -1 for none.
+// selectIntoAt is the index of a SELECT's own INTO, -1 for none: one with a
+// SELECT before it in the same parentheses. INSERT INTO and MERGE INTO never
+// have one, and the word before INTO does not tell: insert and merge may be
+// bare column names (SELECT insert INTO t).
 func selectIntoAt(toks []token) int {
 	for i, tk := range toks {
 		if !tk.is("INTO") {
@@ -480,14 +484,11 @@ func selectIntoAt(toks []token) int {
 		}
 		for j := i - 1; j >= 0; j-- {
 			p := toks[j]
-			if p.depth != tk.depth || p.kind != sqltext.KindWord {
-				continue
+			if p.depth < tk.depth {
+				break // the parenthesis INTO is in
 			}
-			if p.is("SELECT") {
+			if p.depth == tk.depth && p.is("SELECT") {
 				return i
-			}
-			if p.is("INSERT") || p.is("MERGE") {
-				break
 			}
 		}
 	}
@@ -801,7 +802,7 @@ named:
 	if adminObjects[typ] {
 		st.Class, st.Reason = spec.ClassAdmin, verb+" "+typ+" is administration"
 	}
-	if notInTransaction(verb, typ, toks, concurrently) {
+	if notInTransaction(verb, typ, toks, after, concurrently) {
 		st.Flags |= FlagNotInTransaction
 	}
 	if uncountedDDL(verb, typ, toks, after) {
@@ -880,8 +881,9 @@ func objectType(toks []token) (verb, typ string, i int) {
 }
 
 // notInTransaction reports whether the CREATE/ALTER/DROP form is one
-// PostgreSQL refuses inside a transaction block (checked on pg15 and pg18).
-func notInTransaction(verb, typ string, toks []token, concurrently bool) bool {
+// PostgreSQL refuses inside a transaction block (checked on pg15 and pg18; the
+// DETACH on pg15 and pg19). at is the index after the object type's words.
+func notInTransaction(verb, typ string, toks []token, at int, concurrently bool) bool {
 	has := func(w string) bool {
 		for _, t := range toks {
 			if t.is(w) {
@@ -902,8 +904,21 @@ func notInTransaction(verb, typ string, toks []token, concurrently bool) bool {
 		return verb != "ALTER" || has("REFRESH")
 	case typ == "INDEX":
 		return concurrently || has("CONCURRENTLY")
+	case verb == "ALTER" && typ == "TABLE":
+		return slices.ContainsFunc(tableActions(toks, at), detachesConcurrently)
 	}
 	return false
+}
+
+// detachesConcurrently reports whether an ALTER TABLE action is DETACH
+// PARTITION p CONCURRENTLY. The word is reserved as a bare table name but not
+// after a dot (s.concurrently); FINALIZE may run in a transaction block.
+func detachesConcurrently(a []token) bool {
+	n := len(a)
+	if n > 0 && a[n-1].punct(";") { // the statement's own end
+		n--
+	}
+	return n > 2 && a[0].is("DETACH") && a[n-1].is("CONCURRENTLY") && !a[n-2].punct(".")
 }
 
 // floor raises a reading statement for a data-changing keyword anywhere in

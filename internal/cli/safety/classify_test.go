@@ -53,6 +53,24 @@ func TestClassify(t *testing.T) {
 		{"SELECT * FROM t FOR SHARE", spec.ClassWrite, "SELECT", "", nil, "FOR SHARE"},
 		{"SELECT 'DELETE FROM t' /* UPDATE */ -- INSERT", spec.ClassRead, "SELECT", "", nil, ""},
 		{"SELECT * INTO TEMP t2 FROM t", spec.ClassDDL, "SELECT INTO", "t2", nil, "creates a table"},
+		// So does one in parentheses, wherever it stands.
+		{"(SELECT 1 AS a INTO t)", spec.ClassDDL, "SELECT INTO", "t", nil, "creates a table"},
+		{"((SELECT 1 AS a INTO t))", spec.ClassDDL, "SELECT INTO", "t", nil, "creates a table"},
+		{"(SELECT 1 AS a INTO s.t) UNION ALL SELECT 2", spec.ClassDDL, "SELECT INTO", "s.t", nil, "creates a table"},
+		{"(WITH q AS (SELECT 1 AS a) SELECT * INTO UNLOGGED t FROM q)", spec.ClassDDL, "SELECT INTO", "t", nil, "creates a table"},
+		{"EXPLAIN ANALYZE (SELECT 1 AS a INTO t)", spec.ClassDDL, "EXPLAIN ANALYZE SELECT INTO", "t", nil, "creates a table"},
+		{"EXPLAIN (SELECT 1 AS a INTO t)", spec.ClassRead, "EXPLAIN", "", nil, ""},
+		{"(SELECT 1)", spec.ClassRead, "(", "", nil, ""},
+		{"(TABLE x)", spec.ClassRead, "(", "", nil, ""},
+		{"(INSERT INTO t VALUES (1))", spec.ClassWrite, "(", "", []string{"uncounted"}, "keyword INSERT"},
+		{"(WITH d AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM d)", spec.ClassWrite, "(", "", []string{"uncounted"}, "keyword INSERT"},
+		// A column named insert or merge is no INSERT INTO; a sibling WITH
+		// query's SELECT is not the INSERT's. The spurious uncounted fails closed.
+		{"SELECT insert INTO t FROM x", spec.ClassDDL, "SELECT INTO", "t", nil, "creates a table"},
+		{"(SELECT a, x.merge INTO t FROM x)", spec.ClassDDL, "SELECT INTO", "t", []string{"uncounted"}, "creates a table"},
+		{"WITH a AS (SELECT 1), b AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM b", spec.ClassWrite, "WITH", "", []string{"uncounted"}, "keyword INSERT"},
+		{"WITH a AS (SELECT 1 AS x) INSERT INTO t SELECT x FROM a", spec.ClassWrite, "WITH", "", nil, "keyword INSERT"},
+		{"WITH a AS (SELECT 1 AS x) MERGE INTO t USING a ON t.x = a.x WHEN MATCHED THEN DELETE", spec.ClassWrite, "WITH", "", nil, "keyword MERGE"},
 		// DML.
 		{"INSERT INTO s.t (a, b) SELECT 1, 2 ON CONFLICT (a) DO UPDATE SET b = 3", spec.ClassWrite, "INSERT", "s.t", nil, ""},
 		{"UPDATE ONLY t SET x = 1", spec.ClassWrite, "UPDATE", "t", nil, ""},
@@ -64,6 +82,12 @@ func TestClassify(t *testing.T) {
 		{"CREATE OR REPLACE FUNCTION f() RETURNS int LANGUAGE sql AS $$ DELETE FROM t; SELECT 1 $$", spec.ClassDDL, "CREATE FUNCTION", "f", nil, ""},
 		{"CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS i ON t (lower(x))", spec.ClassDDL, "CREATE INDEX", "i", []string{"not-in-transaction"}, ""},
 		{"DROP INDEX CONCURRENTLY i", spec.ClassDDL, "DROP INDEX", "i", []string{"not-in-transaction"}, ""},
+		{"ALTER TABLE p DETACH PARTITION s.c CONCURRENTLY;", spec.ClassDDL, "ALTER TABLE", "p", []string{"not-in-transaction"}, ""},
+		{"ALTER TABLE p DETACH PARTITION c CONCURRENTLY", spec.ClassDDL, "ALTER TABLE", "p", []string{"not-in-transaction"}, ""},
+		{"ALTER TABLE p DETACH PARTITION c", spec.ClassDDL, "ALTER TABLE", "p", nil, ""},
+		{"ALTER TABLE p DETACH PARTITION c FINALIZE", spec.ClassDDL, "ALTER TABLE", "p", nil, ""},
+		{"ALTER TABLE p DETACH PARTITION s.concurrently", spec.ClassDDL, "ALTER TABLE", "p", nil, ""},
+		{`ALTER TABLE p ADD COLUMN "concurrently" int`, spec.ClassDDL, "ALTER TABLE", "p", nil, ""},
 		{"DROP TABLE IF EXISTS t", spec.ClassDDL, "DROP TABLE", "t", []string{"uncounted"}, ""},
 		{"CREATE MATERIALIZED VIEW v AS SELECT 1", spec.ClassDDL, "CREATE MATERIALIZED VIEW", "v", nil, ""},
 		{"TRUNCATE TABLE ONLY t", spec.ClassDDL, "TRUNCATE", "t", []string{"uncounted"}, ""},
@@ -231,6 +255,7 @@ func TestPrepared(t *testing.T) {
 		`PREPARE x(bool) AS SELECT $1; EXECUTE x(pg_terminate_backend(1))`:         spec.ClassAdmin,
 		`PREPARE x AS SELECT pg_terminate_backend(1); EXPLAIN ANALYZE EXECUTE x`:   spec.ClassAdmin,
 		`PREPARE x AS SELECT pg_terminate_backend(1); CREATE TABLE t AS EXECUTE x`: spec.ClassAdmin,
+		`PREPARE x AS (SELECT 1 AS a INTO t); EXECUTE x`:                           spec.ClassDDL,
 		"PREPARE " + long + "b AS DELETE FROM t; EXECUTE " + long + "c":            spec.ClassWrite,
 		"PREPARE " + long + "b AS SELECT 1; EXECUTE " + long + "c":                 spec.ClassRead,
 	} {
@@ -257,6 +282,12 @@ func TestCheck(t *testing.T) {
 		!strings.Contains(b.Hint, "needs --allow ddl, above the profile's ceiling") {
 		t.Errorf("above the ceiling: %+v", b)
 	}
+	into := Classify("(SELECT 1 AS a INTO t)")
+	for _, p := range []Policy{{Allow: spec.ClassWrite}, {Allow: spec.ClassAdmin, Ceiling: spec.ClassWrite}} {
+		if b := Check(into, p); b == nil {
+			t.Errorf("(SELECT INTO) passed %+v", p)
+		}
+	}
 	tran := Classify("BEGIN; UPDATE t SET x = 1; COMMIT")
 	if b := Check(tran, Policy{Allow: spec.ClassWrite}); b != nil {
 		t.Errorf("unwrapped BEGIN refused: %+v", b)
@@ -267,6 +298,14 @@ func TestCheck(t *testing.T) {
 	if b := Check(Classify("VACUUM t"), Policy{Allow: spec.ClassDDL, Transaction: true}); b == nil ||
 		!strings.Contains(b.Message, "inside a transaction block") {
 		t.Errorf("wrapped VACUUM: %+v", b)
+	}
+}
+
+func TestCheckDetachInTransaction(t *testing.T) {
+	p := Policy{Allow: spec.ClassDDL, Transaction: true}
+	if b := Check(Classify("ALTER TABLE p DETACH PARTITION c CONCURRENTLY"), p); b == nil ||
+		!strings.Contains(b.Message, "inside a transaction block") {
+		t.Errorf("wrapped DETACH CONCURRENTLY: %+v", b)
 	}
 }
 
