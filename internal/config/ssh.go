@@ -56,11 +56,15 @@ func (t SSHTunnel) SSHPort() int {
 
 // Endpoint is "user@host[:port]", the port left out when it is 22.
 func (t SSHTunnel) Endpoint() string {
-	s := t.User + "@" + t.Host
+	return t.User + "@" + t.Address()
+}
+
+// Address is "host[:port]", the port left out when it is 22.
+func (t SSHTunnel) Address() string {
 	if p := t.SSHPort(); p != DefaultSSHPort {
-		s += ":" + strconv.Itoa(p)
+		return t.Host + ":" + strconv.Itoa(p)
 	}
-	return s
+	return t.Host
 }
 
 // RouteKey is Endpoint for a key: one spelling per bastion, the host

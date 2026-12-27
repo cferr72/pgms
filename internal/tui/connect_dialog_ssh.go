@@ -46,6 +46,9 @@ type sshTab struct {
 	fSecret    *widgets.InputField
 	cbRemember *widgets.CheckBox
 	page       *propsheet.Form
+
+	// asking is set while the Unknown SSH Host Key prompt waits.
+	asking bool
 }
 
 // initSSH builds the SSH Tunnel tab.
@@ -140,7 +143,9 @@ func (d *ConnectDialog) askHostKey(err *db.UnknownHostKeyError, opts config.Conn
 		"Compare the fingerprint with one obtained through a trusted channel "+
 		"(for example ssh-keygen -lf /etc/ssh/ssh_host_%s_key.pub run on the bastion).\n\n"+
 		"Trust this key and connect?", err.Address, err.Key.Type(), err.Fingerprint(), kind)
+	d.ssh.asking = true
 	d.app.confirmDialog().ShowConfirmDefaultNo("Unknown SSH Host Key", msg, func(yes bool) {
+		d.ssh.asking = false
 		if !yes {
 			d.app.setStatus("SSH host key not trusted: " + err.Address)
 			return

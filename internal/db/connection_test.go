@@ -210,6 +210,8 @@ func TestLabel(t *testing.T) {
 		{config.Connection{Host: "db1", Port: 5433, User: "alice"}, "db1:5433 (alice)"},
 		{config.Connection{Host: "db1", Port: 5432}, "db1"},
 		{config.Connection{Service: "pg18"}, "service pg18"},
+		{config.Connection{Host: "db1", User: "alice", SSH: config.SSHTunnel{Host: "eu", User: "u"}}, "db1 via eu (alice)"},
+		{config.Connection{Host: "db1", Port: 5433, SSH: config.SSHTunnel{Host: "eu", Port: 2222, User: "u"}}, "db1:5433 via eu:2222"},
 	} {
 		if got := (&ServerConn{Opts: tc.c}).Label(); got != tc.want {
 			t.Errorf("%+v: %q, want %q", tc.c, got, tc.want)
