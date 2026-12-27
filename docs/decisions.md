@@ -1876,6 +1876,8 @@ After gossms's Index Properties Fragmentation page.
   leaf density is below 50% (a B-tree is built fillfactor full, 90 by
   default: below half is mostly space a REINDEX gives back) or the leaf
   fragmentation above 30% (gossms's rebuild threshold); otherwise None.
+  An index that is one leaf page and nothing else is None whatever its
+  density: a REINDEX would write the same page again.
   gossms's Reorganize has no PostgreSQL counterpart.
 - **What cannot be measured is a note, not a failed page**: another
   access method, a partitioned index, pgstattuple not installed or not
