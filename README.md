@@ -81,9 +81,11 @@ sudo apt-get update && sudo apt-get install pgms
   more, by severity, each with its figures and, where there is one, a script to
   fix it that opens in a query window; exported, or as `pgms maint health`.
 - **Import, export and copy of data** from Object Explorer: a `.csv`, `.tsv` or
-  pgMS `.jsonl` file into a table (columns matched and changeable, a preview,
-  TRUNCATE first if ticked) or into a new table with its column types guessed;
-  every row of a table or view to CSV, TSV, JSON or XML; a table to another
+  pgMS `.jsonl` file into a table (any common delimiter, encoding, with or
+  without a header row; columns matched and changeable, a preview, TRUNCATE first
+  if ticked) or into a new table with its column types guessed; a table or view,
+  whole or by WHERE, ORDER BY and columns, to CSV, TSV, JSON, XML or `.jsonl`; a
+  table to another
   schema, database or connected server. Each load is one transaction.
 - **Script As** and Generate Scripts for every object family.
 - **Maintenance**: VACUUM (plain, ANALYZE, FREEZE, FULL), ANALYZE, REINDEX

@@ -1,6 +1,7 @@
 package dataload
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -35,7 +36,7 @@ func readRows(f File) (rows [][]any, lines []int, err error) {
 // An empty field is NULL, "" the empty string; a quoted line break moves the
 // later rows' file lines.
 func TestCSVImport(t *testing.T) {
-	f, err := newCSVImport(strings.NewReader("a,b\n\"\",\n\"x\ny\",NULL\n1,2\n\n"), ',')
+	f, err := newCSVImport(strings.NewReader("a,b\n\"\",\n\"x\ny\",NULL\n1,2\n\n"), ',', encodingUTF8, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +52,7 @@ func TestCSVImport(t *testing.T) {
 		"":                "the file is empty",
 		"a\n\"unclosed\n": "line",
 	} {
-		f, err := newCSVImport(strings.NewReader(text), ',')
+		f, err := newCSVImport(strings.NewReader(text), ',', encodingUTF8, false)
 		if err == nil {
 			_, _, err = readRows(f)
 		}
@@ -168,7 +169,7 @@ func sample(t *testing.T, name, text string, limit int) *Sample {
 		t.Fatal(err)
 	}
 	f, _ := FormatOf(path)
-	s, err := ReadSample(path, f, limit)
+	s, err := ReadSample(path, f, Options{}, limit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,5 +306,70 @@ func TestOneColumnNote(t *testing.T) {
 	}
 	if n := OneColumnNote(JSONL, 1, 2) + OneColumnNote(CSV, 2, 2) + OneColumnNote(CSV, 1, 0); n != "" {
 		t.Errorf("%q", n)
+	}
+}
+
+// A file pgms did not write, read as its Options say.
+func TestCSVOptions(t *testing.T) {
+	utf16 := "\xff\xfea\x00,\x00b\x00\n\x001\x00,\x00\xe9\x00\n\x00"
+	for _, c := range []struct {
+		name, text string
+		o          Options
+		cols       []string
+		row        []any
+		line       int
+	}{
+		{"semicolons", "a;b\n1;x,y\n", Options{Delimiter: ';'}, []string{"a", "b"}, []any{"1", "x,y"}, 2},
+		{"no header", "1,\n", Options{NoHeader: true}, []string{"column1", "column2"}, []any{"1", nil}, 1},
+		{"windows-1252", "a,b\n1,\x80\n", Options{Encoding: "windows-1252"}, []string{"a", "b"}, []any{"1", "\u20ac"}, 2},
+		{"a UTF-16 mark", utf16, Options{}, []string{"a", "b"}, []any{"1", "\u00e9"}, 2},
+		{"UTF-16 named, no mark", utf16[2:], Options{Encoding: encodingUTF16LE}, []string{"a", "b"}, []any{"1", "\u00e9"}, 2},
+		{"UTF-16 named, with a mark", utf16, Options{Encoding: encodingUTF16LE}, []string{"a", "b"}, []any{"1", "\u00e9"}, 2},
+		{"a UTF-8 mark", "\xef\xbb\xbfa,b\n1,2\n", Options{Encoding: encodingUTF8}, []string{"a", "b"}, []any{"1", "2"}, 2},
+	} {
+		f, err := NewFile(strings.NewReader(c.text), CSV, c.o)
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		rows, lines, err := readRows(f)
+		if err != nil || !slices.Equal(f.Columns(), c.cols) || len(rows) != 1 || !slices.Equal(rows[0], c.row) || lines[0] != c.line {
+			t.Errorf("%s: columns %q, rows %q, lines %v, %v", c.name, f.Columns(), rows, lines, err)
+		}
+	}
+}
+
+// Text that is not in the file's encoding is refused with its place, not loaded
+// with replacement characters.
+func TestCSVRefusesAnotherEncoding(t *testing.T) {
+	for text, o := range map[string]Options{
+		"a,b\n1,\xe9\n": {},
+		"a,b\n1,\x81\n": {Encoding: "windows-1252"},
+	} {
+		f, err := NewFile(strings.NewReader(text), CSV, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = readRows(f)
+		fe, ok := errors.AsType[*FileError](err)
+		if !ok || !errors.Is(err, ErrEncoding) || fe.Line != 2 || fe.Column != "b" {
+			t.Errorf("%q: %v", text, err)
+		}
+	}
+	if _, err := NewFile(strings.NewReader("\xe9\n"), CSV, Options{}); !errors.Is(err, ErrEncoding) {
+		t.Errorf("a header: %v", err)
+	}
+}
+
+func TestParseDelimiter(t *testing.T) {
+	for s, want := range map[string]byte{";": ';', "|": '|', "tab": '\t', `\t`: '\t', "\t": '\t', "\x01": 1} {
+		if b, err := ParseDelimiter(s); err != nil || b != want {
+			t.Errorf("%q: %q, %v", s, b, err)
+		}
+	}
+	for _, s := range []string{"", ";;", `"`, "\n", "\r", "\u00a7"} {
+		if _, err := ParseDelimiter(s); err == nil {
+			t.Errorf("%q: no error", s)
+		}
 	}
 }

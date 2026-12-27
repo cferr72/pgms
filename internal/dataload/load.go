@@ -44,9 +44,10 @@ func OpenSession(ctx context.Context, srv *pgmo.Server, database string, setting
 
 // LoadSpec is a file and the table it goes into.
 type LoadSpec struct {
-	Path   string
-	Format Format
-	Plan   *Plan // over the file's columns, in its order
+	Path    string
+	Format  Format
+	Options Options
+	Plan    *Plan // over the file's columns, in its order
 
 	Schema, Table string
 	// Create, when set, makes the table first; Truncate empties it.
@@ -65,7 +66,7 @@ type LoadResult struct {
 // be nil, hears the rows read so far, at most every progressEvery, from
 // another goroutine.
 func Load(ctx context.Context, srv *pgmo.Server, spec LoadSpec, progress func(rows int64)) (LoadResult, error) {
-	file, closer, err := Open(spec.Path, spec.Format)
+	file, closer, err := Open(spec.Path, spec.Format, spec.Options)
 	if err != nil {
 		return LoadResult{}, err
 	}

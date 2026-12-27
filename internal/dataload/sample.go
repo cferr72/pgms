@@ -30,20 +30,25 @@ type Sample struct {
 	// Count is the rows read; More reports that the file has more.
 	Count int
 	More  bool
+	// Encoding is what a .csv or .tsv was read as, "" for a .jsonl.
+	Encoding string
 }
 
 // ReadSample reads up to limit rows of the file at path. A row that does not
 // read is the *FileError a load would end on.
-func ReadSample(path string, f Format, limit int) (*Sample, error) {
-	file, closer, err := Open(path, f)
+func ReadSample(path string, f Format, o Options, limit int) (*Sample, error) {
+	file, closer, err := Open(path, f, o)
 	if err != nil {
 		return nil, err
 	}
 	defer closer.Close()
 	s := &Sample{Columns: file.Columns(), Types: make([]string, len(file.Columns()))}
-	if j, ok := file.(*jsonlImport); ok {
-		j.loose = true
-		for i, t := range j.types {
+	switch f := file.(type) {
+	case *csvImport:
+		s.Encoding = f.encoding
+	case *jsonlImport:
+		f.loose = true
+		for i, t := range f.types {
 			s.Types[i] = columnType(t)
 		}
 	}

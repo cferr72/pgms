@@ -53,6 +53,7 @@ func everyDialog(a *App) []Dialog {
 		a.newCronJobDialog(),
 		a.newTableDialog(),
 		a.importDataDialog(),
+		a.exportDataDialog(),
 		a.copyTableDialog(),
 		a.newViewDialog(),
 		a.newMatviewDialog(),

@@ -115,10 +115,9 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 
 ## Import, export and copy of data
 
-- Import reads comma- or tab-separated UTF-8 with a header row: no other
-  delimiter, encoding or headerless file.
-- Export Data takes no filter or column list and writes no `.jsonl` (the CLI's
-  `data export` does both).
+- Import reads no East Asian multi-byte encoding (Shift_JIS, GB18030, Big5,
+  EUC-KR), and the TUI picks files by extension alone: `.csv`, `.tsv`, `.jsonl`.
+- Export Data's WHERE and ORDER BY fields have no completion.
 - Copy Table copies one table, not a view, and none of its indexes, other
   constraints, triggers or grants.
 
@@ -285,8 +284,6 @@ Before v0.1.0:
 After v0.1.0:
 
 - [ ] W113 [pgms] Drive the rest of § Not driven live.
-- [ ] W117 [pgms] Import: delimiter, encoding and headerless files; Export Data:
-  filter, column list and `.jsonl` as the CLI has (§ Import, export).
 - [ ] W118 [pgmo] P4.13.5: writes for the remaining families; then the foreign
   server and user mapping sheets and New items (§ Object Explorer).
 - [ ] W119 [both] P16.3: `LISTEN/NOTIFY` viewer and deadlock reports first;

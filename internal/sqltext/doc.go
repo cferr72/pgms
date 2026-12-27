@@ -22,6 +22,8 @@
 //     body, and in which language
 //   - head.go      — FirstKeyword, HasWord and ObjectType: what statement a
 //     text is
+//   - fragment.go — OpenToken and HasSemicolon: whether a typed condition can
+//     be spliced into a statement
 //   - fold.go      — UpperASCII, LowerASCII and EqualFoldASCII, the ASCII-only
 //     folding keywords compare by
 package sqltext

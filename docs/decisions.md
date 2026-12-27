@@ -2580,6 +2580,12 @@ column plan, shared with the CLI's `data import`.
   before the load. The CLI, which shows none, matches exactly only.
 - **Import is not gated in the menu**: INSERT on the columns loaded is enough, and
   the tree reads the table's ACL alone.
+- **A file's encoding is its byte order mark's or the one chosen, never guessed**
+  (gokit `textenc`'s rule). Text that does not decode is refused with its line
+  rather than loaded with U+FFFD; a real U+FFFD in a UTF-16 file is refused with
+  it. The sheet opens on a file that does not read, so the encoding can be chosen.
+- **A headerless file's columns go by position**, as COPY without a column list:
+  the generated ones are left out.
 - **Copy Table uses COPY's text format**: binary needs the same types, down to an
   extension's version, on both sides. The source's settings are pg_dump's;
   `row_security = off` makes a policy an error rather than missing rows.
@@ -2590,6 +2596,11 @@ column plan, shared with the CLI's `data import`.
   (`dataload.ExportSettings`: `DateStyle` ISO, `IntervalStyle` postgres, exact
   floats; Export Data and `data export <object>`): `01/02/2026` written under one
   `DateStyle` loads as another day under the next. A script's results do follow them.
+- **Export Data's cascade writes everything; Choose Rows and Columns is a sheet**
+  with the CLI's `--where`, `--order-by` and `--columns`. A `;` or an open quote is
+  refused; what the condition calls is the user's own, as in a query window.
+- **Its `.jsonl` is the CLI's writer** (`internal/cli/output`), so there is one
+  format to read back.
 - **Export Data writes Export Results' formats**, formula neutralization included
   (Tools > Options), so text starting with `=` loads back changed unless that is
   off.

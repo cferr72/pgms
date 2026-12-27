@@ -3,6 +3,7 @@ package tui
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -22,7 +23,7 @@ import (
 
 // import_data_dialog.go is Import Data (a table) and Import File to New Table
 // (the Tables folder): the file is chosen first, then the sheet shows what it
-// holds — General (the file, where its rows go), Columns (what each file column
+// holds — General (the file and how it is written, where its rows go), Columns (what each file column
 // loads into, or the new table's columns with their types guessed from the
 // values), Preview (its first rows). internal/dataload reads and loads it, as
 // the command line's data import. gossms has no counterpart.
@@ -34,8 +35,16 @@ const importSampleRows = 100_000
 // existing table's columns, or what a new one's name is checked against.
 type importPrefetch struct {
 	inSchemaPrefetch
-	sample *dataload.Sample
-	cols   []*pgmo.Column
+	importSample
+	cols []*pgmo.Column
+}
+
+// importSample is the file's start as its options read it, or why it does not
+// read: the wrong options are chosen again on General, so that is no failure of
+// the sheet's.
+type importSample struct {
+	sample  *dataload.Sample
+	readErr error
 }
 
 // importColumnItem is one file column on the Columns page.
@@ -61,7 +70,18 @@ type ImportDataDialog struct {
 	table  pgmo.ObjectName
 	schema string
 
+	// options are General's File rows; importSample is what they read, shown on
+	// General's Rows line and the pages after it.
+	options dataload.Options
+	importSample
+	rows  *propsheet.StaticRow
 	items []*importColumnItem
+	// columnsForm builds Columns over items, matched to the destination.
+	columnsForm func() *propsheet.Form
+	// rereadRun is the file being read again under changed options, reading set
+	// until it lands.
+	rereadRun latest
+	reading   bool
 }
 
 // The sheet's pages.
@@ -117,7 +137,9 @@ func (a *App) chooseImportFile(node *explorerNode, title string, then func(path 
 }
 
 func (d *ImportDataDialog) show(sc *db.ServerConn, dbName string, table pgmo.ObjectName, schema, path string, f dataload.Format) {
-	d.path, d.format, d.dbName, d.table, d.schema, d.items = path, f, dbName, table, schema, nil
+	d.rereadRun.Abandon()
+	d.path, d.format, d.dbName, d.table, d.schema = path, f, dbName, table, schema
+	d.options, d.importSample, d.items, d.reading = dataload.Options{}, importSample{}, nil, false
 	d.title = "Import Data"
 	if table.Name == "" {
 		d.title = "Import File to New Table"
@@ -131,11 +153,11 @@ func (d *ImportDataDialog) show(sc *db.ServerConn, dbName string, table pgmo.Obj
 
 // fetchImport reads the file's start and the destination.
 func fetchImport(ctx context.Context, sc *db.ServerConn, dbName string, table pgmo.ObjectName, path string, f dataload.Format) (*importPrefetch, error) {
-	pf := &importPrefetch{}
-	var err error
-	if pf.sample, err = dataload.ReadSample(path, f, importSampleRows); err != nil {
-		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
+	pf := &importPrefetch{importSample: readImportSample(path, f, dataload.Options{})}
+	if _, badFile := errors.AsType[*dataload.FileError](pf.readErr); pf.readErr != nil && (!badFile || f == dataload.JSONL) {
+		return nil, fmt.Errorf("%s: %w", filepath.Base(path), pf.readErr)
 	}
+	var err error
 	if table.Name == "" {
 		pf.inSchemaPrefetch, err = fetchInSchema(ctx, sc, dbName)
 		return pf, err
@@ -148,20 +170,119 @@ func fetchImport(ctx context.Context, sc *db.ServerConn, dbName string, table pg
 	return pf, err
 }
 
+func readImportSample(path string, f dataload.Format, o dataload.Options) importSample {
+	s, err := dataload.ReadSample(path, f, o, importSampleRows)
+	return importSample{sample: s, readErr: err}
+}
+
 func (d *ImportDataDialog) build(pf *importPrefetch) {
-	d.items = importItems(pf.sample, pf.cols, d.table.Name == "")
-	d.forms[importPreviewPage] = importPreviewForm(pf.sample)
+	d.importSample = pf.importSample
+	d.rows = propsheet.Static("Rows", "")
 	rows := []propsheet.Row{
 		propsheet.Section("File"),
 		propsheet.Static("File", d.path),
 		propsheet.Static("Format", string(d.format)),
-		propsheet.Static("Rows", sampleRowsText(pf.sample)),
 	}
+	if d.format != dataload.JSONL {
+		rows = append(rows, d.optionRows()...)
+	}
+	rows = append(rows, d.rows)
 	if d.table.Name == "" {
 		d.buildNewTable(pf, rows)
 	} else {
 		d.buildExisting(pf, rows)
 	}
+	check := d.preflight
+	d.preflight = func() error {
+		switch {
+		case d.reading:
+			return errors.New("the file is still being read: try again in a moment")
+		case d.readErr != nil:
+			return d.readErr
+		}
+		return check()
+	}
+	d.buildFilePages(pf.cols)
+}
+
+// importDelimiters are the delimiters offered.
+var importDelimiters = []struct {
+	label string
+	b     byte
+}{
+	{"Comma  ,", ','}, {"Semicolon  ;", ';'}, {"Tab", '\t'}, {"Vertical bar  |", '|'},
+	{"Colon  :", ':'}, {"Caret  ^", '^'}, {"Tilde  ~", '~'}, {"Space", ' '},
+}
+
+// optionRows are how a .csv or .tsv is written; a change reads the file again.
+func (d *ImportDataDialog) optionRows() []propsheet.Row {
+	at := 0
+	labels := make([]string, len(importDelimiters))
+	for i, x := range importDelimiters {
+		if labels[i] = x.label; d.format == dataload.TSV && x.b == '\t' {
+			at = i
+		}
+	}
+	delimiter := propsheet.Select("Delimiter", labels, at)
+	encoding := propsheet.Select("Encoding", append([]string{"Automatic (byte order mark, else utf-8)"},
+		slicex.Map(dataload.Encodings, func(e dataload.Encoding) string { return e.Name + " (" + e.About + ")" })...), 0)
+	encoding.SetFitItems(true)
+	header := propsheet.Check("First row names the columns", true)
+	changed := func() {
+		o := dataload.Options{Delimiter: importDelimiters[max(delimiter.Selected(), 0)].b, NoHeader: !header.Checked()}
+		if i := encoding.Selected(); i > 0 {
+			o.Encoding = dataload.Encodings[i-1].Name
+		}
+		d.reread(o)
+	}
+	delimiter.SetOnChange(func(string) { changed() })
+	encoding.SetOnChange(func(string) { changed() })
+	header.SetOnChange(func(bool) { changed() })
+	return []propsheet.Row{delimiter, encoding, header}
+}
+
+// reread reads the file's start under o and rebuilds the pages showing it:
+// what was chosen on Columns was about other columns.
+func (d *ImportDataDialog) reread(o dataload.Options) {
+	if d.created {
+		return // loaded already: the sheet only says so
+	}
+	d.options, d.reading = o, true
+	d.rows.SetValue("reading the file...")
+	_, token := d.rereadRun.Begin(d.ctx)
+	path, f, cols := d.path, d.format, d.prefetch.cols
+	land := func(s importSample) {
+		if !d.rereadRun.Done(token) {
+			return
+		}
+		d.importSample, d.reading = s, false
+		d.buildFilePages(cols)
+		d.InvalidatePages([]int{importColumnsPage, importPreviewPage})
+	}
+	d.app.safegoRepair("reading a file to import", func() { land(importSample{readErr: errPageLoadPanicked}) }, func() {
+		s := readImportSample(path, f, o)
+		d.app.postAndWake(func() { land(s) })
+	})
+}
+
+// buildFilePages builds what shows the file: General's Rows line, Columns and
+// Preview.
+func (d *ImportDataDialog) buildFilePages(cols []*pgmo.Column) {
+	if d.readErr != nil {
+		d.items = nil
+		d.rows.SetValue("not read: " + d.readErr.Error())
+		for _, page := range []int{importColumnsPage, importPreviewPage} {
+			d.forms[page] = propsheet.NewForm(propsheet.Section("The file does not read"), propsheet.Note(d.readErr.Error()),
+				propsheet.Note("Choose its delimiter and encoding on General."))
+		}
+		return
+	}
+	d.rows.SetValue(sampleRowsText(d.sample))
+	d.items = importItems(d.sample, cols, d.table.Name == "", d.options.NoHeader)
+	d.forms[importColumnsPage] = d.columnsForm()
+	d.forms[importPreviewPage] = importPreviewForm(d.sample)
+	autoAlignFormGrids(d.forms[importColumnsPage])
+	autoAlignFormGrids(d.forms[importPreviewPage])
 }
 
 // sampleRowsText is the Rows line: exact when the whole file was read.
@@ -173,9 +294,10 @@ func sampleRowsText(s *dataload.Sample) string {
 }
 
 // importItems are the file's columns: over an existing table each matched to
-// the column of its name, else to the one that differs in case alone; for a new
-// one each making a column of its own name and guessed type.
-func importItems(s *dataload.Sample, cols []*pgmo.Column, create bool) []*importColumnItem {
+// the column of its name, else to the one that differs in case alone, or by
+// position when the file names none; for a new one each making a column of its
+// own name and guessed type.
+func importItems(s *dataload.Sample, cols []*pgmo.Column, create, byPosition bool) []*importColumnItem {
 	taken := map[*pgmo.Column]bool{}
 	match := func(name string, same func(a, b string) bool) *pgmo.Column {
 		for _, c := range cols {
@@ -195,14 +317,17 @@ func importItems(s *dataload.Sample, cols []*pgmo.Column, create bool) []*import
 				break
 			}
 		}
-		if create {
+		switch {
+		case create:
 			it.name, it.dataType = pgsql.QuoteIdent(name), s.Types[i]
-		} else {
+		case byPosition:
+			it.into = match("", func(string, string) bool { return true })
+		default:
 			it.into = match(name, func(a, b string) bool { return a == b })
 		}
 		items[i] = it
 	}
-	if !create {
+	if !create && !byPosition {
 		// Exact names first, so one never loses its column to a look-alike.
 		for _, it := range items {
 			if it.into == nil && !slices.ContainsFunc(cols, func(c *pgmo.Column) bool { return c.Name == it.file }) {
@@ -238,12 +363,15 @@ func importPreviewForm(s *dataload.Sample) *propsheet.Form {
 // with nothing to add or remove.
 func (d *ImportDataDialog) newImportList(headers []string, cells func(*importColumnItem) []string,
 	show, commit func(*importColumnItem), detail []propsheet.Row, note string) *propsheet.Form {
-	loaded := slicex.Map(d.items, func(it *importColumnItem) importColumnItem { return *it })
+	// This page's own: a page the file was read again under may outlive them in
+	// d.items.
+	items := d.items
+	loaded := slicex.Map(items, func(it *importColumnItem) importColumnItem { return *it })
 	l := propsheet.NewListEditor(propsheet.ListEditorSpec[*importColumnItem]{
 		Noun:       "column",
 		Headers:    headers,
 		GridHeight: 10,
-		Items:      func() []*importColumnItem { return d.items },
+		Items:      func() []*importColumnItem { return items },
 		Cells:      cells,
 		Show: func(it *importColumnItem) {
 			if it != nil {
@@ -252,10 +380,10 @@ func (d *ImportDataDialog) newImportList(headers []string, cells func(*importCol
 		},
 		Commit: commit,
 		Dirty: func() bool {
-			return !slices.EqualFunc(d.items, loaded, func(a *importColumnItem, b importColumnItem) bool { return *a == b })
+			return !slices.EqualFunc(items, loaded, func(a *importColumnItem, b importColumnItem) bool { return *a == b })
 		},
 		Revert: func() {
-			for i, it := range d.items {
+			for i, it := range items {
 				*it = loaded[i]
 			}
 		},
@@ -286,9 +414,30 @@ func (d *ImportDataDialog) buildExisting(pf *importPrefetch, rows []propsheet.Ro
 	)...)
 
 	targets := slices.DeleteFunc(slices.Clone(pf.cols), func(c *pgmo.Column) bool { return c.Generated != pgmo.GeneratedNone })
+	d.columnsForm = func() *propsheet.Form { return d.existingColumns(targets) }
+
+	d.objectName = func() string { return qualified }
+	d.preflight = func() error {
+		plan, err := existingPlan(d.items)
+		if err != nil {
+			return onPage(importColumnsPage, err)
+		}
+		spec := dataload.LoadSpec{Path: d.path, Format: d.format, Options: d.loadOptions(), Plan: plan, Schema: name.Schema, Table: name.Name,
+			Truncate: truncate.Checked()}
+		confirm := ""
+		if spec.Truncate {
+			confirm = "Delete every row of " + qualified + " in database " + d.dbName + ", then load the file?"
+		}
+		d.setJob(spec, confirm)
+		return nil
+	}
+}
+
+// existingColumns is Columns over an existing table's targets.
+func (d *ImportDataDialog) existingColumns(targets []*pgmo.Column) *propsheet.Form {
 	into := propsheet.Select("Loads into", append([]string{notLoaded},
 		slicex.Map(targets, func(c *pgmo.Column) string { return pgsql.QuoteIdent(c.Name) })...), 0)
-	d.forms[importColumnsPage] = d.newImportList(
+	return d.newImportList(
 		[]string{"File column", "Table column", "Type", "First value"},
 		func(it *importColumnItem) []string {
 			if it.into == nil {
@@ -306,22 +455,6 @@ func (d *ImportDataDialog) buildExisting(pf *importPrefetch, rows []propsheet.Ro
 		[]propsheet.Row{into},
 		"A table column nothing loads into takes its default. Generated columns are the server's and are not listed. "+
 			"An identity column takes the file's values, and its sequence is not advanced.")
-
-	d.objectName = func() string { return qualified }
-	d.preflight = func() error {
-		plan, err := existingPlan(d.items)
-		if err != nil {
-			return onPage(importColumnsPage, err)
-		}
-		spec := dataload.LoadSpec{Path: d.path, Format: d.format, Plan: plan, Schema: name.Schema, Table: name.Name,
-			Truncate: truncate.Checked()}
-		confirm := ""
-		if spec.Truncate {
-			confirm = "Delete every row of " + qualified + " in database " + d.dbName + ", then load the file?"
-		}
-		d.setJob(spec, confirm)
-		return nil
-	}
 }
 
 // existingPlan is items as a load into an existing table.
@@ -359,12 +492,31 @@ func (d *ImportDataDialog) buildNewTable(pf *importPrefetch, rows []propsheet.Ro
 			"An unquoted empty field is NULL, \"\" an empty string."),
 	)...)
 
+	d.columnsForm = d.newTableColumns
+	d.objectName = r.qualified
+	d.preflight = func() error {
+		schema, table, err := r.check(d.sc, "table", pf.schemas, pf.used.relationTaken)
+		if err != nil {
+			return err
+		}
+		plan, req, err := newTablePlan(d.items)
+		if err != nil {
+			return onPage(importColumnsPage, err)
+		}
+		req.Schema, req.Name = schema, table
+		d.setJob(dataload.LoadSpec{Path: d.path, Format: d.format, Options: d.loadOptions(), Plan: plan, Schema: schema, Table: table, Create: req}, "")
+		return nil
+	}
+}
+
+// newTableColumns is Columns over a table made from the file.
+func (d *ImportDataDialog) newTableColumns() *propsheet.Form {
 	load := propsheet.Check("Load", true)
 	name := propsheet.Text("Name", "", 40)
 	dataType := propsheet.Text("Data type", "", 30)
 	notNull := propsheet.Check("Not null", false)
 	pk := propsheet.Check("Primary key", false)
-	d.forms[importColumnsPage] = d.newImportList(
+	return d.newImportList(
 		[]string{"File column", "Table column", "Type", "Not null", "Key", "First value"},
 		func(it *importColumnItem) []string {
 			if it.leave {
@@ -386,21 +538,6 @@ func (d *ImportDataDialog) buildNewTable(pf *importPrefetch, rows []propsheet.Ro
 		[]propsheet.Row{load, name, dataType, notNull, pk},
 		"The types are the narrowest the values read fit; text where none does, a number with a leading zero included. "+
 			"Primary key ticks make one key over the ticked columns, in the file's order.")
-
-	d.objectName = r.qualified
-	d.preflight = func() error {
-		schema, table, err := r.check(d.sc, "table", pf.schemas, pf.used.relationTaken)
-		if err != nil {
-			return err
-		}
-		plan, req, err := newTablePlan(d.items)
-		if err != nil {
-			return onPage(importColumnsPage, err)
-		}
-		req.Schema, req.Name = schema, table
-		d.setJob(dataload.LoadSpec{Path: d.path, Format: d.format, Plan: plan, Schema: schema, Table: table, Create: req}, "")
-		return nil
-	}
 }
 
 // newTablePlan is items as a table to make and the load into it.
@@ -435,6 +572,14 @@ func newTablePlan(items []*importColumnItem) (*dataload.Plan, *pgmo.CreateTableR
 		req.Constraints = []pgmo.ConstraintSpec{{Kind: pgmo.ConstraintPrimaryKey, Columns: key}}
 	}
 	return plan, req, nil
+}
+
+// loadOptions are options naming the encoding the sample was read as, so the
+// load reads the file alike and its script can say it.
+func (d *ImportDataDialog) loadOptions() dataload.Options {
+	o := d.options
+	o.Encoding = d.sample.Encoding
+	return o
 }
 
 // tableNameFor suggests a table name for the file at path: its base name in
@@ -487,17 +632,25 @@ func loadedText(rows int64, name string, warnings []string) string {
 }
 
 // copyCommand is the load as a script can say it: psql's \copy where it reads
-// the file as pgMS does — a .csv or .tsv loaded whole — else what is sent. As
-// comments: the rows are not SQL, and no query window takes \copy.
+// the file as pgMS does — a .csv or .tsv loaded whole, in an encoding the server
+// knows — else what is sent. As comments: the rows are not SQL, and no query
+// window takes \copy.
 func copyCommand(spec dataload.LoadSpec) string {
 	into := pgsql.QualifiedName(spec.Schema, spec.Table) + " (" +
 		strings.Join(slicex.Map(spec.Plan.LoadColumns(), pgsql.QuoteIdent), ", ") + ")"
-	if spec.Format == dataload.JSONL || len(spec.Plan.Load) < len(spec.Plan.Columns) {
+	enc, _ := dataload.EncodingByName(cmp.Or(spec.Options.Encoding, dataload.Encodings[0].Name))
+	if spec.Format == dataload.JSONL || len(spec.Plan.Load) < len(spec.Plan.Columns) || enc.Server == "" {
 		return "-- Then pgMS sends the file's rows to:\n-- COPY " + into + " FROM STDIN\n"
 	}
-	options := "FORMAT csv, HEADER true"
-	if spec.Format == dataload.TSV {
+	options := fmt.Sprintf("FORMAT csv, HEADER %t", !spec.Options.NoHeader)
+	switch d := spec.Options.Delimiter; {
+	case d == '\t' || d == 0 && spec.Format == dataload.TSV:
 		options += `, DELIMITER E'\t'`
+	case d != 0 && d != ',':
+		options += ", DELIMITER " + pgsql.QuoteLiteral(string(rune(d)))
+	}
+	if enc.Name != dataload.Encodings[0].Name {
+		options += ", ENCODING " + pgsql.QuoteLiteral(enc.Server)
 	}
 	return "-- Then the file's rows, in psql:\n-- \\copy " + into + " FROM '" + strings.ReplaceAll(spec.Path, "'", "''") +
 		"' WITH (" + options + ")\n"

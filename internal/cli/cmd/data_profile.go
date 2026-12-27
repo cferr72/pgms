@@ -169,7 +169,7 @@ func profileStatement(cols []profiledColumn, object string, f fragments) string 
 			agg("max("+pc.agg.length+"("+c+"))", maxLenAlias(i))
 		}
 	}
-	return b.String() + "\nFROM " + object + f.compose()
+	return b.String() + "\nFROM " + object + f.Clauses()
 }
 
 // topValuesStatement is --top-values's SELECT for one column: its n most
@@ -178,7 +178,7 @@ func profileStatement(cols []profiledColumn, object string, f fragments) string 
 // would be the count again.
 func topValuesStatement(c *pgmo.Column, n int, object string, f fragments) string {
 	q := pgsql.QuoteIdent(c.Name)
-	return "SELECT " + q + " AS value, count(*) AS count\nFROM " + object + f.compose() +
+	return "SELECT " + q + " AS value, count(*) AS count\nFROM " + object + f.Clauses() +
 		"\nGROUP BY " + q + "\nORDER BY count(*) DESC, 1\nLIMIT " + strconv.Itoa(n)
 }
 

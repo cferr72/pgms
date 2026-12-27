@@ -58,11 +58,7 @@ func openImport(t *testing.T, name, text string, cols []*pgmo.Column, used ...pg
 	d := newTestApp().importDataDialog()
 	d.path, d.dbName, d.schema = path, pgmotest.DefaultDatabase, "app"
 	d.format, _ = dataload.FormatOf(path)
-	sample, err := dataload.ReadSample(path, d.format, importSampleRows)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pf := &importPrefetch{sample: sample, cols: cols}
+	pf := &importPrefetch{importSample: readImportSample(path, d.format, dataload.Options{}), cols: cols}
 	if cols != nil {
 		d.table = pgmo.ObjectName{Schema: "app", Name: "T"}
 	} else {
@@ -285,6 +281,117 @@ func TestCopyTableListsTheServersDatabases(t *testing.T) {
 	drainUntil(t, d.app, func() bool { return d.databasesOf == from }, "the source's list")
 	if !slices.Equal(database.Items(), []string{"a", "shop"}) {
 		t.Errorf("databases %v", database.Items())
+	}
+}
+
+// Changed options read the file again and rebuild Columns; a file that does not
+// read leaves General to choose others, and nothing loads until it does.
+func TestImportFileOptions(t *testing.T) {
+	cols := []*pgmo.Column{{Name: "id", Type: "integer"}, {Name: "g", Type: "integer", Generated: pgmo.GeneratedStored}, {Name: "name", Type: "text"}}
+	d := openImport(t, "t.csv", "1;Jos\xe9\n2;x\n", cols)
+	d.ctx, d.cancel = context.WithCancel(t.Context())
+	d.SetPages(d.pages)
+	d.Show()
+	general := d.forms[importGeneralPage]
+	if _, err := jobScript(t, &d.dataSheet); !errors.Is(err, dataload.ErrEncoding) {
+		t.Fatalf("a Latin 1 file read as UTF-8: %v", err)
+	}
+	reread := func() {
+		t.Helper()
+		if _, err := jobScript(t, &d.dataSheet); err == nil || !strings.Contains(err.Error(), "still being read") {
+			t.Errorf("while the file is read: %v", err)
+		}
+		drainUntil(t, d.app, func() bool { return !d.reading }, "the file")
+	}
+	pick(t, general, "Delimiter", 1)
+	formRow[*propsheet.CheckRow](t, general, "First row names the columns").Edit(false)
+	pick(t, general, "Encoding", 1+slices.Index(dataload.EncodingNames(), "windows-1252"))
+	reread()
+	if d.items[0].into != cols[0] || d.items[1].into != cols[2] || d.sample.Rows[0][1] != "Jos\u00e9" {
+		t.Errorf("matched %v, %v, rows %q", d.items[0].into, d.items[1].into, d.sample.Rows)
+	}
+	got, err := jobScript(t, &d.dataSheet)
+	if want := "WITH (FORMAT csv, HEADER false, DELIMITER ';', ENCODING 'WIN1252')"; err != nil || !strings.Contains(got, want) {
+		t.Errorf("%v\n%s\nwant %s", err, got, want)
+	}
+	// No server encoding reads it: \copy is not claimed.
+	pick(t, general, "Encoding", 1+slices.Index(dataload.EncodingNames(), "ibm850"))
+	reread()
+	if got, err = jobScript(t, &d.dataSheet); err != nil || strings.Contains(got, `\copy`) {
+		t.Errorf("%v\n%s", err, got)
+	}
+}
+
+// The sheet's SELECT: the columns ticked, and a condition that cannot end it.
+func TestExportDataDialog(t *testing.T) {
+	d := newTestApp().exportDataDialog()
+	d.source = nodeData{Type: NodeTable, Schema: "app", Name: "T", DBName: pgmotest.DefaultDatabase}
+	buildNew(&d.newObjectDialog, unprobed(t), &exportPrefetch{cols: []*pgmo.Column{{Name: "id"}, {Name: "Order Date"}, {Name: "x"}}})
+	d.prefetch = &exportPrefetch{}
+	want := func(sql string) {
+		t.Helper()
+		if err := d.preflight(); err != nil || d.text != sql {
+			t.Errorf("%v\n%s\nwant\n%s", err, d.text, sql)
+		}
+	}
+	want("SELECT *\nFROM app.\"T\"")
+	general, columns := d.forms[exportGeneralPage], d.forms[exportColumnsPage]
+	var grid *propsheet.ToggleGridRow
+	for _, r := range columns.Rows() {
+		if g, ok := r.(*propsheet.ToggleGridRow); ok {
+			grid = g
+		}
+	}
+	grid.Toggle(2, 0)
+	text(t, general, "WHERE", "id > 1 -- recent")
+	text(t, general, "ORDER BY", "id DESC")
+	pick(t, general, "Format", len(exportDataFormats)-1)
+	want("SELECT id, \"Order Date\"\nFROM app.\"T\"\nWHERE (id > 1 -- recent\n)\nORDER BY id DESC")
+	if !d.format.jsonl {
+		t.Errorf("format %+v", d.format)
+	}
+	for bad, part := range map[string]string{"x = 'a": "string literal is not closed", "true; DELETE FROM t": "';'"} {
+		text(t, general, "WHERE", bad)
+		if err := d.preflight(); err == nil || !strings.Contains(err.Error(), part) {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+	text(t, general, "WHERE", "")
+	grid.Toggle(0, 0)
+	grid.Toggle(1, 0)
+	if pe, ok := errors.AsType[*pageError](d.preflight()); !ok || pe.page != exportColumnsPage {
+		t.Error("no column ticked was accepted")
+	}
+}
+
+// The .jsonl Export Data writes is one Import Data reads, whatever the file is
+// called; a failed export leaves what was there.
+func TestExportJSONLReadsBack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out.data")
+	write := func(failed bool) {
+		t.Helper()
+		f, err := newExportFile(path, "shop", exportDataFormat{jsonl: true}, true, func(int64) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, err := range []error{f.BeginSet([]string{"id", "s"}, []uint32{23, 25}), f.Row([]string{"-1", "=x"}, []bool{false, false}),
+			f.Row([]string{"2", ""}, []bool{false, true}), f.EndSet(2), f.finish(failed)} {
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	write(true)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a failed export wrote the file: %v", err)
+	}
+	write(false)
+	s, err := dataload.ReadSample(path, dataload.JSONL, dataload.Options{}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Count != 2 || !slices.Equal(s.Types, []string{"int4", "text"}) || s.Rows[0][1] != "=x" || !s.Nulls[1][1] {
+		t.Errorf("read back %+v", s)
 	}
 }
 

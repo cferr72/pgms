@@ -130,6 +130,7 @@ func (a *App) newExtensionDialog() *NewExtensionDialog { return dialogOf(a, NewN
 func (a *App) newCronJobDialog() *NewCronJobDialog     { return dialogOf(a, NewNewCronJobDialog) }
 func (a *App) newTableDialog() *NewTableDialog         { return dialogOf(a, NewNewTableDialog) }
 func (a *App) importDataDialog() *ImportDataDialog     { return dialogOf(a, NewImportDataDialog) }
+func (a *App) exportDataDialog() *ExportDataDialog     { return dialogOf(a, NewExportDataDialog) }
 func (a *App) copyTableDialog() *CopyTableDialog       { return dialogOf(a, NewCopyTableDialog) }
 func (a *App) newViewDialog() *NewViewDialog           { return dialogOf(a, NewNewViewDialog) }
 func (a *App) newMatviewDialog() *NewMatviewDialog     { return dialogOf(a, NewNewMatviewDialog) }

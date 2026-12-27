@@ -22,7 +22,8 @@ never worked around silently.
 
 **Invariant: `internal/cli` must not reach `internal/tui`, tcell, or any
 tuikit package** — goSSMS's `TestNoTUIImports` holds it
-(`internal/cli/imports_test.go`).
+(`internal/cli/imports_test.go`). The other way, `internal/tui` may use the
+UI-free `internal/cli/output`: Export Data's `.jsonl` is that package's.
 
 ## Which document owns what
 
@@ -158,7 +159,7 @@ pgms/
 │   ├── config/              # saved connections (JSON in the user config dir /pgms/), profiles, AES-256-GCM password store (pgms.key), libpq service/pgpass lookups (D7), the local backup history (backup_history.json, P13.6)
 │   ├── db/                  # pgmo connection wrapper: config.Connection → pgmo.ConnectionOptions, per-role application_name, Custom Properties, the Connect preview, PasswordSource (D7); capability probe cached per connection over a keyed single-flight (flight.go)
 │   ├── activity/            # Activity Monitor collection over pgmo's pg_stat_* readings: differencing, wait-event categories, 30-minute store, collectors
-│   ├── dataload/            # rows into a table through COPY: the .csv/.tsv/.jsonl readers, the column plan and the file line behind a failure (cli data import, TUI Import Data), column types guessed from a file (sample.go), a table copied to another database or server (copytable.go). No TUI/CLI deps
+│   ├── dataload/            # rows into a table through COPY: the .csv/.tsv/.jsonl readers, a .csv's delimiter, encoding and header (options.go), an export's SELECT (select.go), the column plan and the file line behind a failure (cli data import, TUI Import Data), column types guessed from a file (sample.go), a table copied to another database or server (copytable.go). No TUI/CLI deps
 │   ├── query/               # script executor: a Session per query tab (pgmo OpenSession), statements sent one by one (extended protocol), result sets, notices, command tags, psql-worded errors, transaction state, cancel; Max fetch rows (stop reading, cancel the statement; inside a transaction block a row-limited portal, portal.go), a RowSink for Results To File, column kinds per type OID (cells stay the server's text); plans on the session itself (plan.go: ExplainEstimated, WithActualPlan — EXPLAIN ANALYZE in a rolled-back block or savepoint — merged into one EXPLAIN JSON document with each statement's Query Text); parse.go: Parse, the syntax check through the protocol's Parse message
 │   ├── topology/            # Replication Topology without a screen: collects each monitored server's replication observations and correlates them into nodes and links (model.go, collector.go)
 │   ├── explain/             # parses EXPLAIN (FORMAT JSON) into an operator tree; derived figures and warnings; the plan as FORMAT TEXT; plan comparison. No TUI/DB deps
@@ -169,7 +170,7 @@ pgms/
 │   ├── objsearch/           # the name typed to search objects by, qualified or not, read into pgmo's filter; shared by Find Object and `object search`
 │   ├── scripting/           # Script As without a screen: per family, the verbs and their pgmo Scripter call; shared with the CLI
 │   ├── serverlog/           # a server log file read as entries (its last 16 MB, an unfinished last entry held back) and followed; shared by the Server Log viewer and `server log`
-│   ├── sqltext/             # the one PostgreSQL lexer: tokens, statement splitter, StatementAt, statement heads, CREATE INDEX statements, routine bodies, ASCII folding
+│   ├── sqltext/             # the one PostgreSQL lexer: tokens, statement splitter, StatementAt, statement heads, typed fragments, CREATE INDEX statements, routine bodies, ASCII folding
 │   ├── format/              # Format Document: the PostgreSQL SQL style; JSON and XML come from gokit
 │   ├── version/             # pgms version metadata (ldflags → BuildInfo → "(devel)"; InstallChannel: Store/Homebrew/APT/release)
 │   ├── cli/                 # the command line (P16, docs/cli.md): Main, help, tree.go; spec (the tree as data), args (parser), connect (options → config.Connection, failures → exit codes), output (envelope, renderers, Sink), safety (the PostgreSQL classifier; funcs_gen.go and keywords_gen.go from scripts/gen-safety-funcs.sh; calls.go the function calls in a statement, settings.go SET and set_config, names.go names as the server compares them; writes.go the table writes --max-rows-affected checks, on the server in cmd/query_writes.go), audit (audit.jsonl), agent (guide, schema), cmd (profile, query, plan handlers)
@@ -278,7 +279,8 @@ pgms/
 │       ├── explorer_reveal.go # a Find Object hit's place in the tree: locateObject reads the nodes it is listed under (a partition through its ancestors, a trigger or column through its relation) and the object as its folder's loader makes it; Reveal walks them as Details drills, reading a stale folder once more and naming a filter that hides it
 │       ├── explorer_cron.go # pg_cron in Object Explorer (P14.5, gossms's Agent node): the server's pg_cron folder where installed, its Jobs and Job History, the jobs' menus (Enable/Disable, View History, Delete Job..., New Job...)
 │       ├── explorer_server.go # cluster-scope loaders: server folders, Databases (Template Databases first), Roles (Login/Group/System), Tablespaces, Settings
-│       ├── export_data.go  # Export Data (a relation; pgMS's own): every row streamed to CSV, TSV, JSON or XML on a session of its own, as a Background Task
+│       ├── export_data.go  # Export Data (a relation; pgMS's own): rows streamed to CSV, TSV, JSON, XML or the CLI's .jsonl (internal/cli/output) on a session of its own, as a Background Task
+│       ├── export_data_dialog.go # Export Data's sheet (Choose Rows and Columns): WHERE, ORDER BY, the columns ticked and the format; the SELECT as the script
 │       ├── format_document.go # Edit > Format Document (Alt+Shift+F): the selection's lines or the whole text through internal/format, a selection guarded in the whole document, large texts off the UI goroutine (formatRun, abandonStaleFormat)
 │       ├── filter_dialog.go # Filter Settings (a propsheet.FormDialog): one propsheet.FieldsRow per filterable property, a Name (and Schema): operator dropdown and value field, a value refused when it folds to no name
 │       ├── find_object_dialog.go # Find Object (Tools, Ctrl+P, a database's context menu; pgMS's own): one database's objects by name, column or definition text; debounced and latest-only; Show in Object Explorer, Open Definition with the match selected, Script As, Properties
@@ -291,7 +293,7 @@ pgms/
 │       ├── health_panel.go  # Health Report (Tools, a database's context menu; pgMS's own): one panel per connection and database over internal/health on the log viewer's shell (viewer_panel.go); the run in the background with its progress, Stop, and a report kept until the next is whole
 │       ├── health_panel_actions.go # its toolbar and cell menu: Go to Object (healthObjectSteps, Reveal), Open Fix Script in a query window, Show Passed, Check Bloat, Export of every check
 │       ├── health_panel_rows.go # its rows (findings by severity, then what was not checked, then the passed), the details pane's text and the export's table
-│       ├── import_data_dialog.go # Import Data (a table) and Import File to New Table (the Tables folder): the file asked first, then General, Columns (the mapping, or the new table's columns with guessed types) and Preview; \copy as the script
+│       ├── import_data_dialog.go # Import Data (a table) and Import File to New Table (the Tables folder): the file asked first, then General (delimiter, encoding and header row: a change reads the file again), Columns (the mapping, or the new table's columns with guessed types) and Preview; \copy as the script
 │       ├── help_dialog.go   # F1 help: the keyboard and mouse reference (helpLines) in a tuikit TextDialog
 │       ├── latest.go        # latest: alias of tuikit's loop.Latest, the latest-only load lifecycle
 │       ├── log_viewer.go    # Server Log viewer (P11.6, gossms's Log File Viewer): one panel per connection over pgmo's server log — state (format, selected files, follow tail) and construction on tuikit's GridDetailView
@@ -450,4 +452,5 @@ Direct requires:
 | [github.com/Azure/azure-sdk-for-go/sdk/azidentity](https://github.com/Azure/azure-sdk-for-go) (with `azcore`) | Microsoft Entra Browser and Device Code sign-in |
 | [github.com/jackc/pgservicefile](https://github.com/jackc/pgservicefile) | libpq service file lookups |
 | [golang.org/x/image](https://pkg.go.dev/golang.org/x/image) | Picture formats beyond the standard library's |
+| [golang.org/x/text](https://pkg.go.dev/golang.org/x/text) | Encodings of an imported `.csv` or `.tsv` |
 | [golang.org/x/term](https://pkg.go.dev/golang.org/x/term) | Terminal detection and password prompts (the CLI) |

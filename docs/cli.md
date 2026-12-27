@@ -1500,7 +1500,9 @@ a sequence, function or other kind is exit 2 naming its kind, anything else
   the writer's NULL convention (an empty field NULL, `""` the empty string),
   or pgms's `.jsonl`. A UTF-8 byte order mark is dropped. `.json` is
   refused: export to `.jsonl`. `--in-format` names the format for
-  `--in-file -` (stdin, not with `--password-stdin`) or another extension. A
+  `--in-file -` (stdin, not with `--password-stdin`) or another extension.
+  `--delimiter`, `--encoding` and `--no-header` read a `.csv`/`.tsv` from
+  elsewhere (below). A
   second result set, a wrong field count or a malformed field is exit 2
   naming the line, and so is a `.jsonl` with rows or text missing: its
   `_summary` says a limit cut the rows or the command failed, or a cell ends
@@ -1513,6 +1515,15 @@ a sequence, function or other kind is exit 2 naming its kind, anything else
     `GENERATED ALWAYS` too, and a warning says its sequence did not move.
     Set `columns`: `file_column`, `column`, `type`, `action` (`load`,
     `skipped (generated)`, `default`).
+  - **Files from elsewhere** (`.csv`/`.tsv`; exit 2 with a `.jsonl`).
+    `--delimiter` is one ASCII character, or `tab`. `--encoding` names one of
+    those an unknown name's hint lists; without it a UTF-16 byte order mark is
+    honoured and anything else is UTF-8. Text that is not in the encoding is
+    exit 2 naming the line, on `--dry-run` too. `--no-header` reads the first
+    row as data: the file's fields load into the table's columns in order,
+    generated ones left out, or into those `--columns` names (only with
+    `--no-header`; matched as `data top`'s); another number of fields is exit
+    2. `file_column` is then `column1`, `column2`, …
   - **Values** go as text and the server parses each as its column's type.
     A refused one (SQLSTATE class 22) is exit 2, `line n, column c: …`, `n`
     the file's line. A constraint violation is `SQL_ERROR`, its hint naming
