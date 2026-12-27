@@ -48,12 +48,12 @@ type CopyResult struct {
 // than rows silently missing.
 var SourceSettings = []string{
 	"datestyle = 'ISO, YMD'", "intervalstyle = 'postgres'", "extra_float_digits = 3", "bytea_output = 'hex'",
-	"search_path = ''", "row_security = off",
+	"lc_monetary = 'C'", "search_path = ''", "row_security = off",
 }
 
-// TargetSettings are the target session's: dates read as SourceSettings write
-// them.
-var TargetSettings = []string{"datestyle = 'ISO, YMD'", "intervalstyle = 'postgres'"}
+// TargetSettings are the target session's: dates and money read as
+// SourceSettings write them.
+var TargetSettings = []string{"datestyle = 'ISO, YMD'", "intervalstyle = 'postgres'", "lc_monetary = 'C'"}
 
 // CreateLike is the CREATE TABLE of spec's target from the source's columns
 // and constraints, read under SourceSettings, and what it leaves out.

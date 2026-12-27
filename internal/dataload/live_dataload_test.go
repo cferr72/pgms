@@ -239,3 +239,28 @@ func TestLiveCopyTable(t *testing.T) {
 		t.Error("a failed copy left its table behind")
 	}
 }
+
+// A money value is copied as the amount it is between databases that write
+// one differently: 12.50 is "12,50 €" in Italy, which Ireland reads as 1250.
+func TestLiveCopyTableMoney(t *testing.T) {
+	ctx, srv, one, two := liveDatabases(t)
+	setup := session(t, ctx, srv, one)
+	for db, locale := range map[string]string{one: "it_IT.UTF-8", two: "en_IE.UTF-8"} {
+		if _, err := setup.Querier().Exec(ctx, `ALTER DATABASE `+pgsql.QuoteIdent(db)+` SET lc_monetary = '`+locale+`'`); err != nil {
+			t.Skipf("the server's machine lacks the locale %s: %v", locale, err)
+		}
+	}
+	setup = session(t, ctx, srv, one)
+	run(t, ctx, setup, `CREATE TABLE pay (m money DEFAULT '3,25'::money);;
+		INSERT INTO pay SELECT v::money FROM unnest(ARRAY[12.50, -1234.56, 0.05]::numeric[]) v`)
+	src, dst := session(t, ctx, srv, one, SourceSettings...), session(t, ctx, srv, two, TargetSettings...)
+	at := pgmo.ObjectName{Schema: "public", Name: "pay"}
+	if _, err := CopyTable(ctx, src, dst, CopySpec{Source: at, Target: at, Create: true, Defaults: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	dst = session(t, ctx, srv, two)
+	run(t, ctx, dst, `INSERT INTO pay DEFAULT VALUES`)
+	if got, want := scalar(t, ctx, dst, `SELECT string_agg(m::numeric::text, ' ' ORDER BY m) FROM pay`), "-1234.56 0.05 3.25 12.50"; got != want {
+		t.Errorf("the copy holds %s, want %s", got, want)
+	}
+}

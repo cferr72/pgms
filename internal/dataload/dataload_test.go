@@ -373,3 +373,20 @@ func TestParseDelimiter(t *testing.T) {
 		}
 	}
 }
+
+// What COPY writes in one session it reads in the other, so each setting that
+// decides a value's text is the same in both, whatever their databases' own.
+func TestCopySettingsAgree(t *testing.T) {
+	for _, name := range []string{"datestyle", "intervalstyle", "lc_monetary"} {
+		of := func(settings []string) string {
+			i := slices.IndexFunc(settings, func(s string) bool { return strings.HasPrefix(s, name+" = ") })
+			if i < 0 {
+				return ""
+			}
+			return settings[i]
+		}
+		if src, dst := of(SourceSettings), of(TargetSettings); src == "" || src != dst {
+			t.Errorf("%s: the source has %q, the target %q", name, src, dst)
+		}
+	}
+}
