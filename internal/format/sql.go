@@ -139,7 +139,7 @@ func lexSQL(ctx context.Context, src string) (*sqlLexed, error) {
 			line, col := kit.Position(src, byteAt(t.Start))
 			return nil, &SyntaxError{Lang: LangSQL.String(), Line: line, Col: col, Msg: unterminated(nst.Mode)}
 		}
-		st = sqltext.State{}
+		st = nst // a -- comment left open here is at the text's end
 		at := byteAt(t.Start)
 		text := src[at:byteAt(t.End)]
 		if t.Kind == sqltext.KindComment && strings.HasPrefix(text, "--") {

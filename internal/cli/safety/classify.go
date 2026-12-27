@@ -159,7 +159,8 @@ type token struct {
 	line  int // 1-based script line
 	depth int // parenthesis depth, 0 at the statement's top level
 
-	unread bool
+	escapes bool // a string literal read with E'…' rules (State.EscapeString)
+	unread  bool
 }
 
 func (t token) is(w string) bool { return t.kind == sqltext.KindWord && t.word == w }
@@ -212,12 +213,12 @@ func lex(s sqltext.Statement) []token {
 		line += strings.Count(raw, "\n")
 		switch t.Kind {
 		case sqltext.KindNewline:
-			st = st.NextLine()
 			continue
 		case sqltext.KindComment:
 			continue
 		}
 		tk := token{kind: t.Kind, raw: raw, line: startLine, depth: depth}
+		tk.escapes = t.Kind == sqltext.KindString && st.EscapeString()
 		switch t.Kind {
 		case sqltext.KindWord:
 			tk.word = sqltext.UpperASCII(raw)

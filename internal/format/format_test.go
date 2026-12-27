@@ -104,7 +104,7 @@ func FuzzFormatSQL(f *testing.F) {
 		"case when", "end else", "create table t (a int, b int) as select 1", "select $1::int[], x[1:2]",
 		"select 'a' 'b', e'x\\'y', u&\"x\", $f$ ; $f$", "insert into t values (1) on conflict do nothing",
 		"create function f() returns int begin atomic select 1; end; select 2",
-		"select 'a'\n'b' as x, e'c'\n -- d\n 'e', ('f'\n'g')",
+		"select 'a'\n'b' as x, e'c'\n -- d\n 'e', ('f'\n'g')", "select e'a' -- b\n'\\' ' as x",
 	} {
 		f.Add(s)
 	}
@@ -201,6 +201,7 @@ func TestFormatSQLStringContinuation(t *testing.T) {
 		"select 'a'\n'b' as x, 2":                     "SELECT\n    'a'\n        'b' AS x\n  , 2",
 		"select 'a'\n\n  'b'\n'c'":                    "SELECT 'a'\n    'b'\n    'c'",
 		"select e'a\\n'\n'b', x'1f'\n'2e'":            "SELECT\n    e'a\\n'\n        'b'\n  , x'1f'\n        '2e'",
+		"select e'a'\n'b\\'c', 1":                     "SELECT\n    e'a'\n        'b\\'c'\n  , 1",
 		"select 'a' -- c\n'b'":                        "SELECT 'a' -- c\n    'b'",
 		"select * from t where a in ('x',\n'y'\n'z')": "SELECT *\nFROM t\nWHERE a IN ('x', 'y'\n    'z')",
 		"insert into t values ('x'\n'y')":             "INSERT INTO t\nVALUES ('x'\n    'y')",

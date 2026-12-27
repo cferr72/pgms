@@ -172,17 +172,19 @@ func (c *SpanCache) Span(lines [][]rune, row, col int, rev TextRevision) Stateme
 	}
 
 	// From here on this is StatementSpan's loop, recording what it crosses.
-	// Every token is read whole, so each begins in ModeNormal.
+	// Every token is read whole, so each begins in ModeNormal; st still
+	// carries what a literal continuing an E'x' needs, and is zero at a start.
 	var sp sqltext.Splitter
+	var st sqltext.State
 	for pos := text.Start; pos < len(c.buf) || grow(); {
-		t, _ := sqltext.Next(c.buf, pos, len(c.buf), sqltext.State{})
+		t, after := sqltext.Next(c.buf, pos, len(c.buf), st)
 		if t.End == len(c.buf) && t.Kind != sqltext.KindNewline && grow() {
 			continue // the window's end may have cut it
 		}
 		if t.Kind == sqltext.KindEnd {
 			break
 		}
-		pos = t.End
+		pos, st = t.End, after
 		if end, ok := sp.MetaEnd(c.buf, t); ok {
 			if end == len(c.buf) {
 				break // the script's last line: any other's '\n' is in the window

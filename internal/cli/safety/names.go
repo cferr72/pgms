@@ -37,7 +37,8 @@ func (t token) isLiteral() bool {
 
 // decode sets a quoted identifier's or a string literal's word from its raw
 // text, esc being its U& escape character. unread is set when the text cannot
-// be told: a wrong U& escape, a backslash in an E'…', a bit string.
+// be told: a wrong U& escape, a backslash in an E'…' or in a literal
+// continuing one, a bit string.
 func (t *token) decode(esc rune) {
 	raw := t.raw
 	if t.kind == sqltext.KindDollarString {
@@ -61,6 +62,8 @@ func (t *token) decode(esc rune) {
 		t.unread = !ok
 	case "E", "e":
 		t.unread = strings.Contains(body, `\`)
+	case "": // a 'x' that continues an E'x' has its escapes
+		t.unread = t.escapes && strings.Contains(body, `\`)
 	case "B", "b", "X", "x":
 		t.unread = true
 	}

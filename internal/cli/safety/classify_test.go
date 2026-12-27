@@ -149,6 +149,11 @@ func TestClassify(t *testing.T) {
 		{"SELECT set_config('Session_Replication_Role', 'replica', false)", spec.ClassAdmin, "SELECT", "", nil, "triggers"},
 		{"SELECT set_config($$session_replication_role$$, 'replica', false)", spec.ClassAdmin, "SELECT", "", nil, "triggers"},
 		{`SELECT set_config(E'session\x5freplication_role', 'replica', false)`, spec.ClassAdmin, "SELECT", "", nil, "cannot be read"},
+		// A literal continuing an E'…' has its escapes: the call is code.
+		{`SELECT E'a\' ' || pg_terminate_backend(1)::text || ' '`, spec.ClassAdmin, "SELECT", "", nil, "pg_terminate_backend"},
+		{"SELECT E'a'\n'\\' ' || pg_terminate_backend(1)::text || ' '", spec.ClassAdmin, "SELECT", "", nil, "pg_terminate_backend"},
+		{"SELECT E'a' -- c\r'\\' ' || pg_terminate_backend(1)::text || ' '", spec.ClassAdmin, "SELECT", "", nil, "pg_terminate_backend"},
+		{"SELECT 'a'\n'\\ ' || pg_terminate_backend(1)::text || ' '", spec.ClassAdmin, "SELECT", "", nil, "pg_terminate_backend"},
 		{"SELECT set_config('session_' || 'replication_role', 'replica', false)", spec.ClassWrite, "SELECT", "", nil, "not a literal"},
 		{"SELECT set_config('standard_conforming_strings', 'off', false)", spec.ClassWrite, "SELECT", "", []string{"dynamic-sql"}, "where a literal ends"},
 		{"SET standard_conforming_strings = off", spec.ClassWrite, "SET", "standard_conforming_strings", []string{"dynamic-sql"}, "where a literal ends"},
@@ -276,7 +281,7 @@ func TestRank(t *testing.T) {
 func FuzzClassify(f *testing.F) {
 	for _, s := range []string{"SELECT 1", "EXPLAIN (ANALYZE", "COPY (", "COPY t", "PREPARE", "EXECUTE", "REINDEX (",
 		"CREATE", "SET", "ROLLBACK", "SELECT a.(", "f(", ")(", "VACUUM (", "SELECT $$x", "WITH x AS (INSERT",
-		"WITH a(", "WITH a(x) AS (SELECT 1), b(", `U&"\0061" UESCAPE '!' (`, "U&'", "SET U&\"", "set_config('a'", "SELECT OPERATOR(", "SELECT 1) f(",
+		"WITH a(", "WITH a(x) AS (SELECT 1), b(", `U&"\0061" UESCAPE '!' (`, "U&'", "SET U&\"", "set_config('a'", "SELECT OPERATOR(", "SELECT 1) f(", "SELECT E'a'\n'\\' ' || f(",
 		"THEN INSERT (", "COPY BINARY (", "COPY t FROM STDIN WHERE", "ALTER TABLE t ADD", "EXPLAIN (ANALYZE,"} {
 		f.Add(s)
 	}

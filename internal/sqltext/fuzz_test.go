@@ -23,7 +23,7 @@ func FuzzLexer(f *testing.F) {
 	}
 	for _, s := range []string{
 		"", ";", "select 1;\nselect 2", "'it''s'", `"c""d"`, "/* /* */ ; */", "-- x\n;",
-		`E'a\'b' E'a\`, "B'1''0'", "U&'x' U&\"y\"", "$$;$$ $t$;$T$;$t$ $1;$",
+		"E'a' -- c\n\n'\\' ;\n';\r'\\';'", `E'a\'b' E'a\`, "B'1''0'", "U&'x' U&\"y\"", "$$;$$ $t$;$T$;$t$ $1;$",
 		"1.5e-3 0x1F 1..2 1.E'x' 1e--x .5", "名前 a b",
 		"create function f() begin atomic select 1; end; select (1;\n2);",
 		"select 1;\r\nselect 2;\rselect 3",
