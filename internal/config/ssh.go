@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -56,11 +57,25 @@ func (t SSHTunnel) SSHPort() int {
 
 // Endpoint is "user@host[:port]", the port left out when it is 22.
 func (t SSHTunnel) Endpoint() string {
-	s := t.User + "@" + t.Host
+	return t.User + "@" + t.Address()
+}
+
+// Address is "host[:port]", the port left out when it is 22, an IPv6 address
+// bracketed before a port.
+func (t SSHTunnel) Address() string {
 	if p := t.SSHPort(); p != DefaultSSHPort {
-		s += ":" + strconv.Itoa(p)
+		if strings.Contains(t.Host, ":") {
+			return net.JoinHostPort(t.Host, strconv.Itoa(p))
+		}
+		return t.Host + ":" + strconv.Itoa(p)
 	}
-	return s
+	return t.Host
+}
+
+// RouteKey is Endpoint for a key: one spelling per bastion, the host
+// lowercased and the port always there.
+func (t SSHTunnel) RouteKey() string {
+	return t.User + "@" + strings.ToLower(t.Host) + ":" + strconv.Itoa(t.SSHPort())
 }
 
 // SecretUnreadable reports whether Load could not open a saved SSH secret.

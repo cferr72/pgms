@@ -706,7 +706,8 @@ func (d *ConnectDialog) resetForm() {
 // fields survive a Hide.
 func (d *ConnectDialog) formEmpty() bool {
 	return strings.TrimSpace(d.fHost.Value()) == "" && d.service() == "" &&
-		strings.TrimSpace(d.fDatabase.Value()) == "" && strings.TrimSpace(d.fUser.Value()) == ""
+		strings.TrimSpace(d.fDatabase.Value()) == "" && strings.TrimSpace(d.fUser.Value()) == "" &&
+		strings.TrimSpace(d.ssh.fHost.Value()) == ""
 }
 
 // Show opens the dialog: re-decides the pane mode, refills History (a
@@ -833,15 +834,15 @@ func (d *ConnectDialog) Hide() {
 }
 
 // FocusClipboardTargetAt implements core.ClipboardFocuser: a right-click on
-// a field of the properties page or on Custom Properties focuses it for the
-// app's Cut/Copy/Paste menu. The Connection String editor has its own menu
+// a field of the properties or SSH Tunnel page or on Custom Properties focuses
+// it for the app's Cut/Copy/Paste menu. The Connection String editor has its own menu
 // (showConnStrMenu); nothing is taken under an open list or mid-connect,
 // when only Cancel answers.
 func (d *ConnectDialog) FocusClipboardTargetAt(x, y int) bool {
 	if d.connecting || d.tabs.OverlayActive() {
 		return false
 	}
-	if d.tabs.ActiveContent() == d.properties && d.properties.FocusCopyableAt(x, y) {
+	if form, ok := d.tabs.ActiveContent().(*propsheet.Form); ok && form != d.connStrPage && form.FocusCopyableAt(x, y) {
 		d.setFocus(dialogs.IndexOfFocusable(d.focusable, d.tabs))
 		return true
 	}

@@ -87,17 +87,19 @@ per database, opened lazily (P2.2.3). In pgMS:
 
 ## SSH tunnel
 
-`internal/db/ssh.go` reaches a server through an SSH bastion with no pgmo
-change: it builds the `pgxpool.Config` itself, its `DialFunc` a channel on
-the bastion's SSH session and its `LookupFunc` the identity (the bastion
-resolves the database host), and hands the pool to `pgmo.NewServer`. pgmo
-opens other databases and query sessions from a copy of that configuration,
-so every dial of the connection goes through the tunnel; a cancel request
-too, as the channel reports the database address as its `RemoteAddr`. Its
+`internal/db/ssh.go` reaches a server through an SSH bastion with
+`pgmo.Connect` and its `WithPoolConfig`, which sets on every configuration
+pgmo builds (the server's, another database's, a query session's) a
+`DialFunc` that is a channel on the bastion's SSH session and a `LookupFunc`
+that is the identity (the bastion resolves the database host), so every dial of the connection goes through the tunnel; a cancel request
+too, as the channel reports the database address as its `RemoteAddr`
+(`tunnelConn`, `ssh_conn.go`, which also gives it the read and write deadlines
+x/crypto's channels lack and pgx ends a cancelled call with). Its
 `PrepareConn` drops a connection whose SSH session has ended rather than
 lend it.
 Connections with identical `config.SSHTunnel` values (route, auth, secret)
-share one reference-counted session, replaced when it drops. Host keys are
+share one session, counted by its `ServerConn`s and open channels, replaced
+when it drops or stops answering keepalives. Host keys are
 checked against the OpenSSH `known_hosts` files and pgMS's own; an unknown
 key is an `*UnknownHostKeyError` the Connect dialog turns into a prompt.
 The route lives in `config.json`, bound into the passwords' AAD.

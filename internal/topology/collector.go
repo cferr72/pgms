@@ -32,8 +32,10 @@ type Reader interface {
 // a connection or uses Route to dial anything.
 type Connection struct {
 	ID, Label, Route string
-	Open             bool
-	Reader           Reader
+	// Via is the SSH bastion Route is reached through; "" for a direct one.
+	Via    string
+	Open   bool
+	Reader Reader
 }
 type Config struct {
 	MaxConcurrent                  int
@@ -159,7 +161,7 @@ func failureState(err error) ResultState {
 
 func failedNode(conn Connection, err error, at time.Time) Node {
 	state := failureState(err)
-	n := Node{ID: conn.ID, Label: conn.Label, Route: conn.Route, Open: conn.Open, Role: RoleUnknown, Results: map[Family]FamilyResult{}}
+	n := Node{ID: conn.ID, Label: conn.Label, Route: conn.Route, Via: conn.Via, Open: conn.Open, Role: RoleUnknown, Results: map[Family]FamilyResult{}}
 	for _, f := range families {
 		n.Results[f] = FamilyResult{State: state, Err: errorString(err), CollectedAt: at}
 	}
@@ -193,7 +195,7 @@ func (c *Collector) collectRecovered(index int, passCtx context.Context, conn Co
 
 func (c *Collector) collectOne(index int, passCtx context.Context, conn Connection) connectionResult {
 	at := c.cfg.Now()
-	r := connectionResult{index: index, node: Node{ID: conn.ID, Label: conn.Label, Route: conn.Route, Open: conn.Open, Role: RoleUnknown, Results: map[Family]FamilyResult{}}}
+	r := connectionResult{index: index, node: Node{ID: conn.ID, Label: conn.Label, Route: conn.Route, Via: conn.Via, Open: conn.Open, Role: RoleUnknown, Results: map[Family]FamilyResult{}}}
 	if !conn.Open || conn.Reader == nil {
 		for _, f := range families {
 			r.node.Results[f] = FamilyResult{State: ResultClosed, CollectedAt: at}

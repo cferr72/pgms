@@ -1,4 +1,6 @@
 # pgms
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat&logo=discord&logoColor=white)](https://discord.gg/KX3JS7jYP)
+
 PostgreSQL Management Studio
 
 **pgMS** is a terminal-based PostgreSQL management application, the
@@ -211,6 +213,10 @@ connect. `pg_dump`, `pg_restore` and `pg_dumpall` are refused on it (they
 would connect around the tunnel), and a copied connection string does not
 include it. The bastion must allow TCP forwarding (`AllowTcpForwarding yes`).
 
+Object Explorer names the bastion after the server (`db1 via bastion (…)`).
+Recent Connections ends such a row in `via bastion`, or `key@bastion` and
+`agent@bastion` for those sign-ins.
+
 **First connect.** An SSH host pgMS has never seen opens **Unknown SSH Host
 Key** with its key type and `SHA256:` fingerprint; the answer defaults to No.
 Compare the fingerprint with one obtained through a trusted channel (for
@@ -242,6 +248,10 @@ the safety classes — is [`docs/cli.md`](docs/cli.md).
 | [`docs/testing.md`](docs/testing.md) | The PostgreSQL lab clusters used for testing |
 | [`docs/verification.md`](docs/verification.md) | How a change is verified |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute |
+
+## Links
+
+- [Discord server](https://discord.gg/KX3JS7jYP)
 
 ## License
 

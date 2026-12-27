@@ -70,11 +70,16 @@ func IsSocketDir(host string) bool {
 
 // IdentityKey identifies the cluster and sign-in identity of c: its
 // InstanceKey, then User and Service, NUL-separated (names may hold a comma,
-// never a NUL).
+// never a NUL), then an SSH connection's route, as one address behind two
+// bastions is two clusters.
 //
 // Key anything that depends on who is looking by it: the IntelliSense caches
 // (the catalog is filtered by privileges) and saved OE filters. The database
 // is left out; a per-database cache appends its own.
 func (c Connection) IdentityKey() string {
-	return InstanceKey(c.Host, c.Port) + "\x00" + c.User + "\x00" + c.Service
+	key := InstanceKey(c.Host, c.Port) + "\x00" + c.User + "\x00" + c.Service
+	if c.UsesSSH() {
+		key += "\x00" + c.SSH.RouteKey()
+	}
+	return key
 }

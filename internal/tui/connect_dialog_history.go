@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"net"
 	"strconv"
 
 	"github.com/radix29/gokit/slicex"
@@ -148,20 +149,43 @@ const (
 	matchHostFloor     = 6
 	matchDatabaseFloor = 6
 	matchProfileWidth  = 10
+	matchBastionFloor  = 4
 )
+
+// matchViaText leads a row's SSH bastion with how it signs in, a password's
+// being plain "via": two entries for one bastion can differ in that alone.
+func matchViaText(a config.SSHAuth) string {
+	switch a {
+	case config.SSHAuthKey:
+		return " key@"
+	case config.SSHAuthAgent:
+		return " agent@"
+	}
+	return " via "
+}
+
+// clipBastion fits an SSH host to width columns: a name keeps its head, an
+// IP address its tail, which is what differs between two of them.
+func clipBastion(host string, width int) string {
+	if net.ParseIP(host) != nil && len(host) > width {
+		return "\u2026" + host[len(host)-width+1:]
+	}
+	return core.Truncate(host, width)
+}
 
 // matchLabel is a saved connection's History row: "host:port/database
 // user", a service connection's "service pg18" form when it names no host,
 // fitted to historyLabelWidth. The port and user are never clipped; a long
 // database gives up room first, down to matchDatabaseFloor, then the host,
 // down to matchHostFloor. A named connection leads with its profile name in
-// brackets. Display only: the stored Name stays whole.
+// brackets. An SSH connection ends in " via bastion" (matchViaText), which
+// gives up room before the floors do. Display only: the stored Name stays whole.
 func matchLabel(c config.Connection) string {
 	return connectionLabel(c, historyLabelWidth)
 }
 
 // connectionLabel is matchLabel fitted to width columns; width 0 is whole,
-// for a message naming the connection.
+// for a message naming the connection, its SSH bastion included.
 func connectionLabel(c config.Connection, width int) string {
 	prefix := ""
 	if c.Profile != "" {
@@ -179,6 +203,23 @@ func connectionLabel(c config.Connection, width int) string {
 	user := ""
 	if c.User != "" {
 		user = " " + c.User
+	}
+	if width <= 0 && c.UsesSSH() {
+		// What tells it from a direct entry to the same address.
+		user += " via " + c.SSH.Endpoint()
+	}
+	if width > 0 && c.UsesSSH() {
+		// After the user, in the room the host's and database's floors leave.
+		// A named entry with none goes without: its name tells it apart.
+		via := matchViaText(c.SSH.Auth)
+		room := width - core.DisplayWidth(prefix+port+user+via) -
+			min(core.DisplayWidth(host), matchHostFloor)
+		if db != "" {
+			room -= 1 + min(core.DisplayWidth(db), matchDatabaseFloor)
+		}
+		if room >= matchBastionFloor || c.Profile == "" {
+			user += via + clipBastion(c.SSH.Host, max(room, matchBastionFloor))
+		}
 	}
 	join := func(h, d string) string {
 		s := prefix + h + port

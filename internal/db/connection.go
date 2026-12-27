@@ -335,10 +335,14 @@ func (sc *ServerConn) IsOpen() bool {
 // Label is the Object Explorer root's text: "host[:port] (user, PostgreSQL
 // 18.1)", from what the connection resolved to — the service's host, the
 // default user — rather than the fields, which may be empty. Port 5432 is
-// not shown. A nil Server falls back to the fields and leaves the version
-// out.
+// not shown. An SSH connection's bastion follows the address ("db1 via
+// bastion (…)"), ahead of what a narrow tree cuts. A nil Server falls back to
+// the fields and leaves the version out.
 func (sc *ServerConn) Label() string {
 	name, user := sc.Address(), sc.User()
+	if sc.Opts.UsesSSH() {
+		name += " via " + sc.Opts.SSH.Address()
+	}
 	version := ""
 	if sc.Server != nil {
 		version = sc.Server.Version().String()
@@ -384,7 +388,7 @@ func (sc *ServerConn) ShortAddress() string {
 func (sc *ServerConn) ClusterKey() string {
 	key := config.InstanceKey(sc.Endpoint())
 	if sc.Opts.UsesSSH() {
-		key += " via " + sc.Opts.SSH.Endpoint()
+		key += " via " + sc.Opts.SSH.RouteKey()
 	}
 	return key
 }

@@ -241,8 +241,13 @@ func connectTarget(opts config.Connection) string {
 }
 
 // reportConnectError puts a failed dial on the status bar and, when the
-// attempt is still wanted, in an alert.
+// attempt is still wanted, in an alert. An SSH host key the Connect dialog is
+// asking about is no failure yet.
 func (a *App) reportConnectError(target string, err error, wanted bool) {
+	if unknown, ok := errors.AsType[*db.UnknownHostKeyError](err); ok && !wanted && a.connectDialog().ssh.asking {
+		a.setStatus("Waiting for an answer: the SSH host key of " + unknown.Address + " is not known")
+		return
+	}
 	cause := err.Error()
 	a.setStatus(fmt.Sprintf("Connection error [%s]: %s", target, errorLine(cause)))
 	if strings.Contains(cause, "\n") {

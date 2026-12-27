@@ -35,6 +35,16 @@ func topologyRoute(sc *db.ServerConn) string {
 	return net.JoinHostPort(host, strconv.Itoa(port))
 }
 
+// topologyVia is the SSH bastion sc is reached through, "" for none: one
+// route through two bastions is two servers. The SSH user is left out, as it
+// does not change what the bastion reaches.
+func topologyVia(sc *db.ServerConn) string {
+	if sc == nil || !sc.Opts.UsesSSH() {
+		return ""
+	}
+	return strings.ToLower(sc.Opts.SSH.Address())
+}
+
 func topologyRegistrationLabel(sc *db.ServerConn, registeredName string) string {
 	if sc == nil {
 		return "unknown registration"
@@ -126,7 +136,7 @@ func topologyRegistrationSelectionKey(r topologyRegistration) string {
 	if r.conn == nil {
 		return r.label + "\x00" + r.route
 	}
-	return strings.Join([]string{r.label, r.route, r.conn.Opts.Database, r.conn.Opts.User}, "\x00")
+	return strings.Join([]string{r.label, r.route, topologyVia(r.conn), r.conn.Opts.Database, r.conn.Opts.User}, "\x00")
 }
 
 func (d *TopologyDashboard) showSelectionRows() {
@@ -221,7 +231,7 @@ func (d *TopologyDashboard) selectedConnections() []topology.Connection {
 			reader = nil
 		}
 		connections = append(connections, topology.Connection{
-			ID: registration.id, Label: registration.label, Route: registration.route, Open: open, Reader: reader,
+			ID: registration.id, Label: registration.label, Route: registration.route, Via: topologyVia(sc), Open: open, Reader: reader,
 		})
 	}
 	return connections

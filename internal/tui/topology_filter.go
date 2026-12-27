@@ -98,7 +98,7 @@ func topologyRowMatchesFilter(row topologyDisplayRow, filter string) bool {
 				match = match || strings.Contains(strings.ToLower(candidate), value)
 			}
 			if row.node != nil {
-				match = match || strings.Contains(strings.ToLower(row.node.Route+" "+row.node.ID), value)
+				match = match || strings.Contains(strings.ToLower(row.node.RouteText()+" "+row.node.ID), value)
 			}
 		case "role":
 			match = strings.Contains(strings.ToLower(row.fromRole+" "+row.toRole), value)
