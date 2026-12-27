@@ -51,8 +51,9 @@ type File interface {
 
 // ExportSettings is the script a session runs before it writes a table's rows
 // to a file: values another session reads alike, whatever the database's or the
-// role's own settings. 'ISO' keeps the order the session reads dates in.
-const ExportSettings = "SET DateStyle = 'ISO'; SET IntervalStyle = 'postgres'; SET extra_float_digits = 1"
+// role's own settings. 'ISO' keeps the order the session reads dates in; money
+// is read back under UseFileSettings.
+const ExportSettings = "SET DateStyle = 'ISO'; SET IntervalStyle = 'postgres'; SET extra_float_digits = 1; SET lc_monetary = 'C'"
 
 // FileError is a file that cannot be read or a cell that cannot be
 // converted: where, and why.

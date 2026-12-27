@@ -1490,10 +1490,11 @@ a sequence, function or other kind is exit 2 naming its kind, anything else
   file. An object together with SQL, or `--columns`/`--where`/`--order-by`
   without an object, is exit 2. A failed export leaves an existing file as
   it was.
-  An object's dates, intervals and floats are written the same way whatever
-  the database's `DateStyle`, `IntervalStyle` and `extra_float_digits` (ISO,
-  `postgres`, shortest exact), so the file loads back anywhere; SQL's result
-  follows the session's own settings.
+  An object's dates, intervals, floats and money are written the same way
+  whatever the database's `DateStyle`, `IntervalStyle`, `extra_float_digits`
+  and `lc_monetary` (ISO, `postgres`, shortest exact, `C`: `-$1,234.56`), so
+  the file loads back anywhere; `--where` reads a money literal in that form
+  too. SQL's result follows the session's own settings.
 - **`data import <table>`** loads `--in-file` into a table through `COPY …
   FROM STDIN` (pgmo `Database.CopyFrom`). It is class `write` (§ Writing
   commands); `--truncate-first` makes it `ddl`. The file is what `data
@@ -1533,6 +1534,14 @@ a sequence, function or other kind is exit 2 naming its kind, anything else
     NULL: the export writes a jsonb `null` and NULL alike. A one-column CSV
     writes NULL as `""`, so its `""` cells load as empty strings, with a
     warning.
+  - **Money** is read under `lc_monetary = 'C'`, whatever the database's. A
+    cell of a `money` column, or of a domain over it, must be written like
+    `-$1,234.56`: the sign, `$`, commas and decimals optional, commas only
+    between groups of three digits. Any other is exit 2 naming the line, on
+    `--dry-run` too: `12,50` and `12,50 €`, which would load as 1250 or not
+    at all, an empty string, and three decimals (`1.234`), which can be 1234.
+    Money inside an array or a composite is read in the same form, but not
+    checked first.
   - **The load** is one statement, all or nothing (`rows` `0` on failure).
     Constraints are checked and triggers fire. It needs INSERT on the columns
     loaded; a table with row-level security takes no `COPY FROM` from a role

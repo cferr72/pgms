@@ -42,6 +42,13 @@ func OpenSession(ctx context.Context, srv *pgmo.Server, database string, setting
 	return own, nil
 }
 
+// UseFileSettings has the rest of ctx's transaction (InTransaction's, on srv)
+// read money as ExportSettings writes it. For every load, not only one with a
+// money column: an array's or a composite's money is read by it too.
+func UseFileSettings(ctx context.Context, srv *pgmo.Server) error {
+	return srv.SettingRef("lc_monetary").SetLocal(ctx, "C")
+}
+
 // LoadSpec is a file and the table it goes into.
 type LoadSpec struct {
 	Path    string
@@ -89,19 +96,20 @@ func Load(ctx context.Context, srv *pgmo.Server, spec LoadSpec, progress func(ro
 				return err
 			}
 		}
-		if spec.Format == JSONL {
-			cc, err := d.CopyColumns(ctx, target)
-			if err != nil {
-				return err
-			}
-			// A column left out takes any value: its cells are not used.
-			asJSON := slices.Repeat([]bool{true}, len(spec.Plan.Columns))
-			for i, json := range JSONColumns(cc) {
-				asJSON[spec.Plan.Load[i]] = json
-			}
-			SetJSONColumns(file, asJSON)
+		if err := UseFileSettings(ctx, srv); err != nil {
+			return err
 		}
-		var err error
+		cc, err := d.CopyColumns(ctx, target)
+		if err != nil {
+			return err
+		}
+		// A column left out takes any value: its cells are not used.
+		asJSON := slices.Repeat([]bool{true}, len(spec.Plan.Columns))
+		for i, json := range JSONColumns(cc) {
+			asJSON[spec.Plan.Load[i]] = json
+		}
+		SetJSONColumns(file, asJSON)
+		read.Money = MoneyColumns(cc)
 		res.Rows, err = d.CopyFrom(ctx, target, counted(read.Read(spec.Plan, file), read, progress))
 		return err
 	})

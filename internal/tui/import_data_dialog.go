@@ -37,6 +37,9 @@ type importPrefetch struct {
 	inSchemaPrefetch
 	importSample
 	cols []*pgmo.Column
+	// money names the columns of an existing table that hold money, a domain
+	// over it included.
+	money map[string]bool
 }
 
 // importSample is the file's start as its options read it, or why it does not
@@ -166,8 +169,18 @@ func fetchImport(ctx context.Context, sc *db.ServerConn, dbName string, table pg
 	if err != nil {
 		return nil, err
 	}
-	pf.cols, err = t.Columns(ctx)
-	return pf, err
+	if pf.cols, err = t.Columns(ctx); err != nil {
+		return nil, err
+	}
+	cc, err := sc.Server.DatabaseRef(dbName).CopyColumns(ctx, pgmo.CopyTarget{Schema: table.Schema, Table: table.Name})
+	if err != nil {
+		return nil, err
+	}
+	pf.money = map[string]bool{}
+	for i, money := range dataload.MoneyColumns(cc) {
+		pf.money[cc[i].Name] = money
+	}
+	return pf, nil
 }
 
 func readImportSample(path string, f dataload.Format, o dataload.Options) importSample {
@@ -428,7 +441,7 @@ func (d *ImportDataDialog) buildExisting(pf *importPrefetch, rows []propsheet.Ro
 		if spec.Truncate {
 			confirm = "Delete every row of " + qualified + " in database " + d.dbName + ", then load the file?"
 		}
-		d.setJob(spec, confirm)
+		d.setJob(spec, confirm, slices.ContainsFunc(plan.LoadColumns(), func(name string) bool { return pf.money[name] }))
 		return nil
 	}
 }
@@ -504,7 +517,8 @@ func (d *ImportDataDialog) buildNewTable(pf *importPrefetch, rows []propsheet.Ro
 			return onPage(importColumnsPage, err)
 		}
 		req.Schema, req.Name = schema, table
-		d.setJob(dataload.LoadSpec{Path: d.path, Format: d.format, Options: d.loadOptions(), Plan: plan, Schema: schema, Table: table, Create: req}, "")
+		d.setJob(dataload.LoadSpec{Path: d.path, Format: d.format, Options: d.loadOptions(), Plan: plan, Schema: schema, Table: table, Create: req}, "",
+			slices.ContainsFunc(req.Columns, func(c pgmo.ColumnSpec) bool { return isMoneyType(c.Type) }))
 		return nil
 	}
 }
@@ -590,8 +604,18 @@ func tableNameFor(path string) string {
 	return pgsql.QuoteIdent(cmp.Or(strings.Join(words, "_"), "imported"))
 }
 
-// setJob makes spec what OK runs.
-func (d *ImportDataDialog) setJob(spec dataload.LoadSpec, confirm string) {
+// isMoneyType reports that a data type, as typed, is money. A domain over it is
+// not told from another type: only the server knows.
+func isMoneyType(dataType string) bool {
+	switch sqltext.LowerASCII(dataType) {
+	case "money", "pg_catalog.money":
+		return true
+	}
+	return false
+}
+
+// setJob makes spec what OK runs; money says it loads a money column.
+func (d *ImportDataDialog) setJob(spec dataload.LoadSpec, confirm string, money bool) {
 	sc, dbName := d.sc, d.dbName
 	name := pgsql.QualifiedName(spec.Schema, spec.Table)
 	d.job = dataJob{
@@ -620,7 +644,7 @@ func (d *ImportDataDialog) setJob(spec dataload.LoadSpec, confirm string) {
 					return "", err
 				}
 			}
-			return copyCommand(spec), nil
+			return copyCommand(spec, money), nil
 		},
 		after: func() { d.app.afterLoad(sc, dbName, spec.Schema, spec.Table, spec.Create != nil) },
 	}
@@ -634,8 +658,9 @@ func loadedText(rows int64, name string, warnings []string) string {
 // copyCommand is the load as a script can say it: psql's \copy where it reads
 // the file as pgMS does — a .csv or .tsv loaded whole, in an encoding the server
 // knows — else what is sent. As comments: the rows are not SQL, and no query
-// window takes \copy.
-func copyCommand(spec dataload.LoadSpec) string {
+// window takes \copy. With money the session has to read it as pgMS does
+// (dataload.UseFileSettings).
+func copyCommand(spec dataload.LoadSpec, money bool) string {
 	into := pgsql.QualifiedName(spec.Schema, spec.Table) + " (" +
 		strings.Join(slicex.Map(spec.Plan.LoadColumns(), pgsql.QuoteIdent), ", ") + ")"
 	enc, _ := dataload.EncodingByName(cmp.Or(spec.Options.Encoding, dataload.Encodings[0].Name))
@@ -652,6 +677,10 @@ func copyCommand(spec dataload.LoadSpec) string {
 	if enc.Name != dataload.Encodings[0].Name {
 		options += ", ENCODING " + pgsql.QuoteLiteral(enc.Server)
 	}
-	return "-- Then the file's rows, in psql:\n-- \\copy " + into + " FROM '" + strings.ReplaceAll(spec.Path, "'", "''") +
+	setting := ""
+	if money {
+		setting = "-- SET lc_monetary = 'C';\n"
+	}
+	return "-- Then the file's rows, in psql:\n" + setting + "-- \\copy " + into + " FROM '" + strings.ReplaceAll(spec.Path, "'", "''") +
 		"' WITH (" + options + ")\n"
 }

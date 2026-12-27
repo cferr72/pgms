@@ -442,5 +442,63 @@ func TestCopySettingsAgree(t *testing.T) {
 		if src, dst := of(SourceSettings), of(TargetSettings); src == "" || src != dst {
 			t.Errorf("%s: the source has %q, the target %q", name, src, dst)
 		}
+		if !strings.Contains(strings.ToLower(ExportSettings), "set "+name+" = ") {
+			t.Errorf("%s: an exported file follows the database's", name)
+		}
+	}
+	if money := "lc_monetary = 'C'"; !slices.Contains(SourceSettings, money) || !strings.Contains(ExportSettings, "SET "+money) {
+		t.Error("money is not written in C's form, which a load reads")
+	}
+}
+
+func TestMoneyText(t *testing.T) {
+	for _, s := range []string{"-$1,234.56", "$0.05", "12.50", "12.5", "12", "+3", "1234567.89", "$1,234,567", "1,234", ".5", "12.5000", " 12.50 "} {
+		if err := checkMoney(s); err != nil {
+			t.Errorf("%q: %v", s, err)
+		}
+	}
+	for _, s := range []string{"", "-", "$", "12,50", "12,50 \u20ac", "\u20ac12.50", "1.234,56", "1.234", "12.500", "1.234.567", "1,23,456",
+		"1234,567", "1,234,56", "1e6", "NaN", "(5.00)", "12.", "1 234", "12.50\n"} {
+		if err := checkMoney(s); err == nil {
+			t.Errorf("%q: taken", s)
+		}
+	}
+}
+
+// A money cell in another locale's form ends the load at its line and column,
+// a domain's too; a column left out or of another type takes any text.
+func TestRowsCheckMoney(t *testing.T) {
+	money := MoneyColumns([]pgmo.CopyColumn{
+		{Name: "note", Type: "text", BaseTypeOID: pgtype.TextOID},
+		{Name: "pay", Type: "app.amount", BaseTypeOID: moneyOID},
+	})
+	if !slices.Equal(money, []bool{false, true}) {
+		t.Fatalf("MoneyColumns %v", money)
+	}
+	p := &Plan{}
+	p.Add("out", &pgmo.Column{}, "not loaded")
+	p.Add("n", &pgmo.Column{Name: "note"}, "")
+	p.Add("p", &pgmo.Column{Name: "pay"}, "")
+	for format, text := range map[Format]string{
+		CSV: "out,n,p\n\"1,2\",\"1,2\",\"$1,234.50\"\nx,y,\nx,y,\"12,50\"\n",
+		JSONL: `{"_resultSet":{"columns":[{"name":"out","key":"out"},{"name":"n","key":"n"},{"name":"p","key":"p"}]}}
+{"out":"1,2","n":"1,2","p":"$1,234.50"}
+{"out":"x","n":"y","p":null}
+{"out":"x","n":"y","p":"12,50"}
+`,
+	} {
+		f, err := NewFile(strings.NewReader(text), format, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := &Rows{Money: money}
+		var last error
+		for _, err := range read.Read(p, f) {
+			last = err
+		}
+		fe, ok := errors.AsType[*FileError](last)
+		if !ok || fe.Line != 4 || fe.Column != "p" || !strings.Contains(fe.Error(), `"12,50" is not an amount`) || read.Count != 2 {
+			t.Errorf("%s: %v after %d rows", format, last, read.Count)
+		}
 	}
 }

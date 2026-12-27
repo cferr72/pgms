@@ -409,14 +409,12 @@ func (d Deps) dataImport(ctx context.Context, inv *spec.Invocation) (*output.Res
 	if err != nil {
 		return res, err
 	}
-	if in.format == dataload.JSONL {
-		names := slicex.Map(plan.Columns, func(ic dataload.Column) string { return ic.Col.Name })
-		cc, err := s.dbase.CopyColumns(ctx, pgmo.CopyTarget{Schema: s.obj.Schema, Table: s.obj.Name, Columns: names})
-		if err != nil {
-			return res, readError(err)
-		}
-		dataload.SetJSONColumns(file, dataload.JSONColumns(cc))
+	names := slicex.Map(plan.Columns, func(ic dataload.Column) string { return ic.Col.Name })
+	cc, err := s.dbase.CopyColumns(ctx, pgmo.CopyTarget{Schema: s.obj.Schema, Table: s.obj.Name, Columns: names})
+	if err != nil {
+		return res, readError(err)
 	}
+	dataload.SetJSONColumns(file, dataload.JSONColumns(cc))
 	res.Warnings = append(res.Warnings, planWarnings(plan)...)
 	res.Sets = []output.Set{mappingSet(plan)}
 	format := in.format
@@ -430,7 +428,8 @@ func (d Deps) dataImport(ctx context.Context, inv *spec.Invocation) (*output.Res
 		res.Fields = append(res.Fields, rowsField, output.Field{Key: "dryRun", Value: strconv.FormatBool(dry)})
 	}
 
-	read := &dataload.Rows{}
+	money := dataload.MoneyColumns(cc)
+	read := &dataload.Rows{Money: slicex.Map(plan.Load, func(fi int) bool { return money[fi] })}
 	rows := read.Read(plan, file)
 	warnFile := func() {
 		if dataload.CutShort(file) {
@@ -462,10 +461,10 @@ func (d Deps) dataImport(ctx context.Context, inv *spec.Invocation) (*output.Res
 		}
 		rowsField.Value = strconv.FormatInt(read.Count, 10)
 		finish()
-		// pgmo scripts no COPY: its rows are a data stream. This is the
-		// statement it sends.
+		// pgmo scripts no COPY: its rows are a data stream. These are the
+		// statements sent, in one transaction.
 		quoted := slicex.Map(target.Columns, pgsql.QuoteIdent)
-		sql += "COPY " + s.name() + " (" + strings.Join(quoted, ", ") + ") FROM STDIN;\n"
+		sql += "SET LOCAL lc_monetary = 'C';\nCOPY " + s.name() + " (" + strings.Join(quoted, ", ") + ") FROM STDIN;\n"
 		res.Fields = append(res.Fields, output.Field{Key: "sql", Value: sql, Verbatim: true})
 		warnFile()
 		return res, nil
@@ -480,16 +479,14 @@ func (d Deps) dataImport(ctx context.Context, inv *spec.Invocation) (*output.Res
 				return err
 			}
 		}
+		if err := dataload.UseFileSettings(ctx, s.conn.Server); err != nil {
+			return err
+		}
 		var err error
 		n, err = s.dbase.CopyFrom(ctx, target, rows)
 		return err
 	}
-	if truncate {
-		err = s.conn.Server.InTransaction(rctx, load)
-	} else {
-		err = load(rctx)
-	}
-	if err != nil {
+	if err := s.conn.Server.InTransaction(rctx, load); err != nil {
 		finish()
 		if ctx.Err() == nil && errors.Is(rctx.Err(), context.DeadlineExceeded) {
 			return res, loadTimeoutError(timeout)

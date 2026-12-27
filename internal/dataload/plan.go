@@ -76,6 +76,11 @@ func IdentityNote(identity []string) string {
 // strings read (a one-column CSV cannot tell them from NULL). Lines maps a
 // row's number back to its file line.
 type Rows struct {
+	// Money marks the loaded columns that hold money, in load order
+	// (MoneyColumns): a cell of one is refused unless it is in the form
+	// UseFileSettings has the server read. Nil checks none.
+	Money []bool
+
 	Count, EmptyCells int64
 	Lines             RowLines
 }
@@ -99,6 +104,12 @@ func (r *Rows) Read(p *Plan, file File) iter.Seq2[[]any, error] {
 				}
 				if cells[fi] == "" {
 					r.EmptyCells++
+				}
+				if r.Money != nil && r.Money[i] {
+					if err := checkMoney(cells[fi]); err != nil {
+						yield(nil, &FileError{Line: line, Column: p.Columns[fi].File, Err: err})
+						return
+					}
 				}
 				vals[i] = cells[fi]
 			}
@@ -148,6 +159,30 @@ func JSONColumns(cols []pgmo.CopyColumn) []bool {
 	return slicex.Map(cols, func(c pgmo.CopyColumn) bool {
 		return c.BaseTypeOID == pgtype.JSONOID || c.BaseTypeOID == pgtype.JSONBOID
 	})
+}
+
+// moneyOID is money's OID, which pgtype does not name.
+const moneyOID = 790
+
+// MoneyColumns marks the money columns of cols, and those of a domain over it.
+func MoneyColumns(cols []pgmo.CopyColumn) []bool {
+	return slicex.Map(cols, func(c pgmo.CopyColumn) bool { return c.BaseTypeOID == moneyOID })
+}
+
+// moneyText is an amount as lc_monetary C writes it, -$1,234.56, the sign, the
+// $, the commas and the decimals optional. Three decimals are left out: 1.234
+// is 1234 where the point groups thousands.
+var moneyText = regexp.MustCompile(`^ *[-+]?\$?(?:(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.(?:[0-9]{1,2}|[0-9]{4,}))?|\.(?:[0-9]{1,2}|[0-9]{4,})) *$`)
+
+// checkMoney refuses a money cell in another form than moneyText's. The server
+// would take some of them as another amount without a word: under C, 12,50 is
+// 1250 and an empty string is 0.
+func checkMoney(cell string) error {
+	if moneyText.MatchString(cell) {
+		return nil
+	}
+	return fmt.Errorf("%q is not an amount written like -$1,234.56: a decimal point, commas only between groups of "+
+		"three digits, and not three decimals, which can be thousands", cell)
 }
 
 // copyPlace is what follows "COPY <table>, line " in the last entry of a

@@ -110,6 +110,35 @@ func TestErrorMessageInternalPosition(t *testing.T) {
 	}
 }
 
+// The caret is indented by display width, as psql's is, while Col stays a rune
+// column: go to line uses it. An internal query's caret is written alike.
+func TestErrorMessageCaretWidth(t *testing.T) {
+	for _, c := range []struct {
+		name, text  string
+		pos, indent int
+	}{
+		{"wide", "select '\u65e5\u672c\u8a9e', nosuch", 15, 25},
+		{"combining mark", "select 'e\u0301', nosuch", 14, 20},
+		{"emoji", "select '\U0001f600', nosuch", 13, 21},
+		{"tab", "select\t'\u65e5', nosuch", 13, 21},
+		{"end of text", "select ('\u65e5'", 12, 20},
+	} {
+		want := "ERROR:  42703: m\nLINE 1: " + strings.ReplaceAll(c.text, "\t", " ") +
+			"\n" + strings.Repeat(" ", c.indent) + "^"
+		pe := &pgconn.PgError{Severity: "ERROR", Code: "42703", Message: "m", Position: int32(c.pos)}
+		m := errorMessage(pe, sqltext.Statement{Text: c.text}, Origin{})
+		if m.Text != want || m.Line != 1 || m.Col != c.pos-1 {
+			t.Errorf("%s: line %d col %d, want 1 %d; text:\n%s\nwant:\n%s", c.name, m.Line, m.Col, c.pos-1, m.Text, want)
+		}
+		pe = &pgconn.PgError{Severity: "ERROR", Code: "42703", Message: "m",
+			InternalQuery: c.text, InternalPosition: int32(c.pos)}
+		m = errorMessage(pe, sqltext.Statement{Text: "SELECT f()"}, Origin{})
+		if want += "\nQUERY:  " + c.text; m.Text != want || m.Line != 0 || m.Col != 0 {
+			t.Errorf("%s, internal: line %d col %d; text:\n%s\nwant:\n%s", c.name, m.Line, m.Col, m.Text, want)
+		}
+	}
+}
+
 // A notice leaves CONTEXT out, as psql's default does, and SQLSTATE 00000.
 func TestNoticeMessage(t *testing.T) {
 	m := noticeMessage(&pgconn.Notice{Severity: "WARNING", Code: "25P01", Message: "w", Detail: "d", Where: "PL/pgSQL"})

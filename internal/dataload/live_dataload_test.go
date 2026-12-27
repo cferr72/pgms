@@ -325,3 +325,73 @@ func TestLiveCopyTableMoney(t *testing.T) {
 		t.Errorf("the copy holds %s, want %s", got, want)
 	}
 }
+
+// Money leaves in a file, and comes back from one, in C's form, whatever the
+// databases' own; a cell in another form is refused, and the session keeps its
+// own setting.
+func TestLiveLoadMoney(t *testing.T) {
+	ctx, srv, one, two := liveDatabases(t)
+	setup := session(t, ctx, srv, one)
+	databases := []string{one, two}
+	for db, locale := range map[string]string{one: "it_IT.UTF-8", two: "en_IE.UTF-8"} {
+		if _, err := setup.Querier().Exec(ctx, `ALTER DATABASE `+pgsql.QuoteIdent(db)+` SET lc_monetary = '`+locale+`'`); err != nil {
+			// The forms and the setting are still worth loading.
+			t.Logf("the server's machine lacks the locale %s, so neither database has its own: %v", locale, err)
+		}
+	}
+	dir := t.TempDir()
+	const amounts = "-1234.56 0.05 12.50 1234567.00"
+	for _, db := range databases {
+		s := session(t, ctx, srv, db)
+		run(t, ctx, s, `CREATE DOMAIN amount AS money;; CREATE TABLE pay (m money, d amount, a money[]);; CREATE TABLE back (LIKE pay);;
+			INSERT INTO pay SELECT v::money, v::money, ARRAY[v::money] FROM unnest(ARRAY[12.50, -1234.56, 0.05, 1234567]::numeric[]) v`)
+	}
+	src := session(t, ctx, srv, one)
+	run(t, ctx, src, strings.ReplaceAll(ExportSettings, ";", ";;"))
+	rows := strings.Split(scalar(t, ctx, src, `SELECT string_agg(concat_ws('|', m, d, a), ' ' ORDER BY m) FROM pay`), " ")
+	csv, jsonl := "m,d,a\n", `{"_resultSet":{"columns":[{"name":"m","key":"m"},{"name":"d","key":"d"},{"name":"a","key":"a"}]}}`+"\n"
+	for _, r := range rows {
+		c := strings.Split(r, "|")
+		csv += fmt.Sprintf("\"%s\",\"%s\",\"%s\"\n", c[0], c[1], strings.ReplaceAll(c[2], `"`, `""`))
+		jsonl += fmt.Sprintf("{\"m\":%q,\"d\":%q,\"a\":%q}\n", c[0], c[1], c[2])
+	}
+	jsonl += `{"_summary":{"status":"ok"}}` + "\n"
+	load := func(s *pgmo.Server, f Format, text string) error {
+		path := filepath.Join(dir, "pay."+string(f))
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		spec := LoadSpec{Path: path, Format: f, Schema: "public", Table: "back", Plan: &Plan{}, Truncate: true}
+		for _, n := range []string{"m", "d", "a"} {
+			spec.Plan.Add(n, &pgmo.Column{Name: n}, "")
+		}
+		_, err := Load(ctx, s, spec, nil)
+		return err
+	}
+	for _, db := range databases {
+		s := session(t, ctx, srv, db)
+		before := scalar(t, ctx, s, `current_setting('lc_monetary')`)
+		for f, text := range map[Format]string{CSV: csv, JSONL: jsonl} {
+			if err := load(s, f, text); err != nil {
+				t.Errorf("%s into %s: %v", f, before, err)
+				continue
+			}
+			for _, col := range []string{"m", "d", "a[1]"} {
+				if got := scalar(t, ctx, s, `SELECT string_agg(`+col+`::money::numeric::text, ' ' ORDER BY m) FROM back`); got != amounts {
+					t.Errorf("%s into %s: %s holds %s, want %s", f, before, col, got, amounts)
+				}
+			}
+		}
+		for col, text := range map[string]string{"m": "m,d,a\n\"12,50\",1,\n", "d": "m,d,a\n1,\"12,50 \u20ac\",\n"} {
+			if err := load(s, CSV, text); err == nil || !strings.HasPrefix(err.Error(), "line 2, column "+col+": ") {
+				t.Errorf("another form in %s: %v", col, err)
+			}
+		}
+		if got := scalar(t, ctx, s, `SELECT count(*) FROM back`); got != "4" {
+			t.Errorf("a refused file left %s rows, want 4", got)
+		}
+		if after := scalar(t, ctx, s, `current_setting('lc_monetary')`); after != before {
+			t.Errorf("the session's lc_monetary became %s, was %s", after, before)
+		}
+	}
+}

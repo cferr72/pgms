@@ -2661,8 +2661,14 @@ column plan, shared with the CLI's `data import`.
   rows; an existing table's are not, as with an import.
 - **An exported object's values do not follow the database's settings**
   (`dataload.ExportSettings`: `DateStyle` ISO, `IntervalStyle` postgres, exact
-  floats; Export Data and `data export <object>`): `01/02/2026` written under one
-  `DateStyle` loads as another day under the next. A script's results do follow them.
+  floats, `lc_monetary` C; Export Data and `data export <object>`): `01/02/2026`
+  written under one `DateStyle` loads as another day under the next. A script's
+  results do follow them.
+- **A load reads money in C's form alone** (`-$1,234.56`), whatever the database's
+  `lc_monetary`, and refuses a cell in another with its line (the author,
+  2026-12-27): `12,50` would load as 1250. So an Italian file no longer loads into
+  an Italian database, which is preferred to guessing. `1.234` is refused too,
+  since it can be 1234.
 - **Export Data's cascade writes everything; Choose Rows and Columns is a sheet**
   with the CLI's `--where`, `--order-by` and `--columns`. A `;` or an open quote is
   refused; what the condition calls is the user's own, as in a query window.
