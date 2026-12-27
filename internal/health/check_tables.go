@@ -260,14 +260,15 @@ func sequenceLimit(ctx context.Context, r *reader) ([]Finding, string, error) {
 		} else {
 			f.Explanation = "Past its limit nextval fails, and with it every INSERT that takes the next value."
 		}
-		bound := "MAXVALUE"
+		bound, own := "MAXVALUE", s.MaxValue
 		if s.Increment < 0 {
-			bound = "MINVALUE"
+			bound, own = "MINVALUE", s.MinValue
 		}
 		switch {
 		case s.Type != "bigint":
 			f.Fix += "ALTER SEQUENCE " + name + " AS bigint NO " + bound + ";\n"
-		case col == nil:
+		case limit == own:
+			// The column's limit may be the sequence's too, which then stays.
 			f.Fix += "ALTER SEQUENCE " + name + " NO " + bound + ";\n"
 		}
 		out = append(out, f)

@@ -185,6 +185,7 @@ func TestLiveHealthDatabase(t *testing.T) {
 		// Sequences: by its column, by itself, one that goes round.
 		`CREATE TABLE ser (id serial PRIMARY KEY)`, `SELECT setval('ser_id_seq', 2000000000)`,
 		`CREATE TABLE idn (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY)`, `SELECT setval('idn_id_seq', 1700000000)`,
+		`CREATE SEQUENCE capped MAXVALUE 2147483647`, `CREATE TABLE cap (id integer PRIMARY KEY DEFAULT nextval('capped'))`, `SELECT setval('capped', 2000000000)`,
 		`CREATE SEQUENCE short MAXVALUE 100`, `SELECT setval('short', 80)`,
 		`CREATE SEQUENCE down INCREMENT -1 MINVALUE -100`, `SELECT setval('down', -95)`,
 		`CREATE SEQUENCE round MAXVALUE 100 CYCLE`, `SELECT setval('round', 99)`,
@@ -219,7 +220,7 @@ func TestLiveHealthDatabase(t *testing.T) {
 		"duplicate-indexes":      public("big_a_again", "big_u_plain", "big_u", "big_id_plain"),
 		"unindexed-foreign-keys": public("ref", "half", "ref2"),
 		"no-primary-key":         public("nopk", "pnopk"),
-		"sequence-limit":         public("ser_id_seq", "idn_id_seq", "short", "down"),
+		"sequence-limit":         public("ser_id_seq", "idn_id_seq", "capped", "short", "down"),
 		"public-create":          {"open"},
 		"cache-hit":              {l.db},
 		"temp-files":             {l.db},
@@ -246,7 +247,7 @@ func TestLiveHealthDatabase(t *testing.T) {
 		}
 	}
 	for _, f := range ill["sequence-limit"].Findings {
-		if want := map[string]Severity{"ser_id_seq": Critical, "idn_id_seq": Warning, "short": Warning, "down": Critical}[f.Object.Name]; f.Severity != want {
+		if want := map[string]Severity{"ser_id_seq": Critical, "idn_id_seq": Warning, "capped": Critical, "short": Warning, "down": Critical}[f.Object.Name]; f.Severity != want {
 			t.Errorf("%s is %s: %s", f.Object.Name, f.Severity, f.Evidence)
 		}
 	}

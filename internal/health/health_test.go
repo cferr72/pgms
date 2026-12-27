@@ -3,6 +3,7 @@ package health
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -199,6 +200,41 @@ func TestUnits(t *testing.T) {
 	} {
 		if c.got != c.want {
 			t.Errorf("%q, want %q", c.got, c.want)
+		}
+	}
+}
+
+// A sequence whose own limit is its column's stops there still once the column
+// is a bigint: the fix lifts both.
+func TestSequenceLimitFix(t *testing.T) {
+	const alter = "ALTER TABLE public.t ALTER COLUMN id TYPE bigint;\n"
+	for _, c := range []struct {
+		name, typ       string
+		low, high, step int64
+		last            int64
+		want            string // the fix, past its comment
+	}{
+		{"its own limit past the column's", "bigint", 1, math.MaxInt64, 1, 2100000000, alter},
+		{"its own limit the column's", "bigint", 1, math.MaxInt32, 1, 2100000000, alter + "ALTER SEQUENCE public.s NO MAXVALUE;\n"},
+		{"the same, counting down", "bigint", math.MinInt32, -1, -1, -2100000000, alter + "ALTER SEQUENCE public.s NO MINVALUE;\n"},
+		{"counting down past the column's", "bigint", math.MinInt64, -1, -1, -2100000000, alter},
+		{"an integer sequence", "integer", 1, math.MaxInt32, 1, 2100000000, alter + "ALTER SEQUENCE public.s AS bigint NO MAXVALUE;\n"},
+		{"its own limit the nearer", "bigint", 1, 100, 1, 95, "ALTER SEQUENCE public.s NO MAXVALUE;\n"},
+	} {
+		f := pgmotest.New(t)
+		f.On("pg_catalog.pg_sequence_last_value", pgmotest.Rows([]any{uint32(1), "public", "s", c.typ, c.low, c.high, c.step, false,
+			false, c.last, "public", "t", "id", "integer"}))
+		res := checkWith(t, f, "sequence-limit", time.Second, nil)
+		if len(res.Findings) != 1 {
+			t.Errorf("%s: %+v", c.name, res)
+			continue
+		}
+		_, fix, commented := strings.Cut(res.Findings[0].Fix, "need the change too.\n")
+		if !commented {
+			fix = res.Findings[0].Fix
+		}
+		if fix != c.want {
+			t.Errorf("%s: the fix is\n%s\nwant\n%s", c.name, fix, c.want)
 		}
 	}
 }
