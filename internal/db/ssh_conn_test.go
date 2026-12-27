@@ -73,6 +73,7 @@ func TestTunnelConnReadDeadline(t *testing.T) {
 		if _, err := conn.Read(buf); !isTimeout(err) {
 			t.Errorf("Read = %v, want a timeout", err)
 		}
+		_ = conn.SetDeadline(time.Now()) // the write timer can fire a moment after the read's
 		if _, err := conn.Write([]byte("x")); !isTimeout(err) {
 			t.Errorf("Write past the deadline = %v, want a timeout", err)
 		}

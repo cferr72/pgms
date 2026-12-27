@@ -2,10 +2,9 @@ package db
 
 // Connecting through an SSH bastion: pgMS opens the SSH session itself and
 // every PostgreSQL dial of an SSH connection is a TCP channel the bastion
-// opens to the database host (README § SSH tunnel). The pool is built here,
-// its DialFunc the tunnel's, and handed to pgmo.NewServer: pgmo opens other
-// databases and query sessions from a copy of that pool's configuration, so
-// they go through the tunnel too.
+// opens to the database host (README § SSH tunnel). pgmo.WithPoolConfig puts
+// the tunnel's DialFunc on every configuration pgmo.Connect builds, so other
+// databases and query sessions go through the tunnel too.
 
 import (
 	"bytes"
@@ -525,19 +524,6 @@ func dialSSH(ctx context.Context, opts config.Connection, co pgmo.ConnectionOpti
 	if err := config.ValidateSSH(opts); err != nil {
 		return nil, err
 	}
-	password := co.Password
-	co.Password = "" // set on the parsed config: a parse error never quotes it
-	cs, err := co.ConnectionString(false)
-	if err != nil {
-		return nil, err
-	}
-	cfg, err := pgxpool.ParseConfig(cs)
-	if err != nil {
-		return nil, errors.New("connection configuration failed: " + err.Error())
-	}
-	if password != "" {
-		cfg.ConnConfig.Password = password
-	}
 	tn := acquireTunnel(opts.SSH)
 	// Signed in first: pgx tries a failed dial again for sslmode=prefer, and a
 	// refused password tried twice can lock the account.
@@ -545,20 +531,12 @@ func dialSSH(ctx context.Context, opts config.Connection, co pgmo.ConnectionOpti
 		tn.release()
 		return nil, err
 	}
-	cfg.ConnConfig.DialFunc = tn.dial
-	cfg.ConnConfig.LookupFunc = func(_ context.Context, host string) ([]string, error) { return []string{host}, nil }
-	cfg.PrepareConn = lendable
-	pgmo.UseCancelRequests(&cfg.ConnConfig.Config)
-	pgmo.UseNoticeRouting(&cfg.ConnConfig.Config)
-	pgmo.UseUTF8(&cfg.ConnConfig.Config)
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	srv, err := pgmo.Connect(ctx, co, pgmo.WithPoolConfig(func(cfg *pgxpool.Config) {
+		cfg.ConnConfig.DialFunc = tn.dial
+		cfg.ConnConfig.LookupFunc = func(_ context.Context, host string) ([]string, error) { return []string{host}, nil }
+		cfg.PrepareConn = lendable
+	}))
 	if err != nil {
-		tn.release()
-		return nil, err
-	}
-	srv, err := pgmo.NewServer(ctx, pool)
-	if err != nil {
-		pool.Close()
 		tn.release()
 		return nil, err
 	}
