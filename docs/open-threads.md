@@ -208,8 +208,8 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 - No tree nodes for casts, operators, collations, text search objects,
   languages. No ALTER script for foreign tables, sequences, types, domains.
 - DML templates on a foreign table are checked as text only.
-- An invalid partitioned index comes back valid from a script (pgmo's
-  `OPEN-THREADS.md` § Scripter fidelity). `pg_dump` keeps it `ON ONLY`;
+- An invalid partitioned index comes back valid from a script (see
+  `~/go/pgmo/OPEN-THREADS.md` § Scripter fidelity). `pg_dump` keeps it `ON ONLY`;
   matching it means writing every index under an incomplete one apart from its
   table.
 - pg_dump ignores Custom Properties (including `role`).
