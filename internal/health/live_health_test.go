@@ -185,7 +185,7 @@ func TestLiveHealthDatabase(t *testing.T) {
 		`ANALYZE stale`, `DELETE FROM stale WHERE id > 2000`,
 
 		// Sequences: by its column, by itself, one that goes round.
-		`CREATE TABLE ser (id serial PRIMARY KEY)`, `SELECT setval('ser_id_seq', 2000000000)`,
+		`CREATE TABLE ser (id serial PRIMARY KEY)`, `SELECT setval('ser_id_seq', 2000000000)`, `CREATE TABLE serb (id integer PRIMARY KEY DEFAULT nextval('ser_id_seq'))`,
 		`CREATE TABLE idn (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY)`, `SELECT setval('idn_id_seq', 1700000000)`,
 		`CREATE SEQUENCE capped MAXVALUE 2147483647`, `CREATE TABLE cap (id integer PRIMARY KEY DEFAULT nextval('capped'))`, `SELECT setval('capped', 2000000000)`,
 		`CREATE SEQUENCE short MAXVALUE 100`, `SELECT setval('short', 80)`,

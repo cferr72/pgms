@@ -255,8 +255,21 @@ func sequenceLimit(ctx context.Context, r *reader) ([]Finding, string, error) {
 			table := pgsql.QualifiedName(col.Schema, col.Table)
 			f.Evidence += fmt.Sprintf(", the most %s.%s (%s) holds", table, pgsql.QuoteIdent(col.Column), col.Type)
 			f.Explanation = "Past the limit of the column every INSERT that takes the next value fails, though the sequence itself goes on."
-			f.Fix = "-- This rewrites the table and its indexes under an ACCESS EXCLUSIVE lock. Columns that refer to it need the change too.\n" +
-				"ALTER TABLE " + table + " ALTER COLUMN " + pgsql.QuoteIdent(col.Column) + " TYPE bigint;\n"
+			f.Fix = "-- This rewrites the table and its indexes under an ACCESS EXCLUSIVE lock. Columns that refer to it need the change too.\n"
+			// Any other column of the type stops the sequence's INSERTs at the
+			// same value.
+			alike := 0
+			for _, c := range s.Columns {
+				if c.Type == col.Type {
+					alike++
+					f.Fix += "ALTER TABLE " + pgsql.QualifiedName(c.Schema, c.Table) + " ALTER COLUMN " + pgsql.QuoteIdent(c.Column) + " TYPE bigint;\n"
+				}
+			}
+			if alike == 2 {
+				f.Evidence += ", as does 1 other column"
+			} else if alike > 2 {
+				f.Evidence += ", as do " + plural(alike-1, "other column")
+			}
 		} else {
 			f.Explanation = "Past its limit nextval fails, and with it every INSERT that takes the next value."
 		}

@@ -191,6 +191,50 @@ func TestCheckpoints(t *testing.T) {
 	}
 }
 
+// A sequence that fills several columns fails in each past what that one holds:
+// the fix widens all that stop at its limit, and none that goes on.
+func TestSequenceLimitSharedColumns(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		last    int64
+		columns [][2]string // table and type
+		most    string      // the end of the evidence
+		want    []string    // the tables the fix changes
+	}{
+		{"one", 2100000000, [][2]string{{"a", "integer"}}, "the most public.a.id (integer) holds", []string{"a"}},
+		{"two alike", 2100000000, [][2]string{{"a", "integer"}, {"b", "integer"}},
+			"the most public.b.id (integer) holds, as does 1 other column", []string{"a", "b"}},
+		{"three alike and a bigint", 2100000000, [][2]string{{"a", "integer"}, {"b", "integer"}, {"c", "bigint"}, {"d", "integer"}},
+			"the most public.d.id (integer) holds, as do 2 other columns", []string{"a", "b", "d"}},
+		{"a smallint before an integer", 32000, [][2]string{{"a", "smallint"}, {"b", "integer"}},
+			"the most public.a.id (smallint) holds", []string{"a"}},
+	} {
+		var rows [][]any
+		for _, col := range c.columns {
+			rows = append(rows, []any{uint32(1), "public", "s", "bigint", int64(1), int64(math.MaxInt64), int64(1), false,
+				false, c.last, "public", col[0], "id", col[1]})
+		}
+		f := pgmotest.New(t)
+		f.On("pg_catalog.pg_sequence_last_value", pgmotest.Rows(rows...))
+		res := checkWith(t, f, "sequence-limit", time.Second, nil)
+		if len(res.Findings) != 1 {
+			t.Errorf("%s: %+v", c.name, res)
+			continue
+		}
+		got := res.Findings[0]
+		if !strings.HasSuffix(got.Evidence, ", "+c.most) {
+			t.Errorf("%s: the evidence is %q, want it to end in %q", c.name, got.Evidence, c.most)
+		}
+		want := ""
+		for _, table := range c.want {
+			want += "ALTER TABLE public." + table + " ALTER COLUMN id TYPE bigint;\n"
+		}
+		if _, fix, _ := strings.Cut(got.Fix, "need the change too.\n"); fix != want {
+			t.Errorf("%s: the fix is\n%s\nwant\n%s", c.name, fix, want)
+		}
+	}
+}
+
 // The findings come the most severe first, each check's together.
 func TestReportOrder(t *testing.T) {
 	rep := &Report{Results: []Result{
