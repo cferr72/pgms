@@ -62,7 +62,8 @@ var (
 
 // policyRoles reads the Roles row: role names typed as SQL writes them,
 // comma-separated, PUBLIC for every role; nil (blank) is PUBLIC. A name no
-// role has is refused.
+// role has is refused, and so is PUBLIC beside another name: the server would
+// store PUBLIC alone and only warn, once the policy is made.
 func policyRoles(text string, roles []*pgmo.Role) ([]string, error) {
 	if strings.TrimSpace(text) == "" {
 		return nil, nil
@@ -76,6 +77,9 @@ func policyRoles(text string, roles []*pgmo.Role) ([]string, error) {
 	for i, n := range names {
 		switch {
 		case n == "public":
+			if len(names) > 1 {
+				return nil, errors.New("PUBLIC is every role: type it alone, or leave Roles blank (Roles)")
+			}
 			out[i] = ""
 		case !known.has(n):
 			return nil, fmt.Errorf("there is no role %s (Roles)", pgsql.QuoteIdent(n))
@@ -109,7 +113,7 @@ func (d *NewPolicyDialog) build(pf *npolPrefetch) {
 		command,
 		roles,
 		propsheet.Note("A row passes when one permissive policy and every restrictive one allow it. Roles are names, "+
-			"comma-separated; blank or PUBLIC is every role."),
+			"comma-separated; blank, or PUBLIC alone, is every role."),
 		propsheet.Section("Expressions"),
 		using,
 		check,

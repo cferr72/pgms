@@ -165,7 +165,6 @@ Offline tests pass; Browser is live-tested on Azure and MSIT Fabric.
 - New Sequence is ungated, no owner. No Parameters page on New Role/Database.
   Owner and Member Of pickers are not narrowed.
 - Selection does not follow a created object.
-- New Policy reports `TO x, PUBLIC` collapsing to PUBLIC only after creation.
 
 ## Editor and completion
 
