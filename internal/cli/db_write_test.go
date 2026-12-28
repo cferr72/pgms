@@ -81,3 +81,32 @@ func TestDBDropInUseAndDryRun(t *testing.T) {
 		t.Errorf("dry run: exit %d, sent %q, %v", exit, sent, env)
 	}
 }
+
+// A parameter the server fixes no later than a session's start cannot have a
+// default for a database: refused before the options ahead of it are sent.
+func TestDBSetParameterContext(t *testing.T) {
+	for _, c := range []struct {
+		context string
+		exit    int
+	}{
+		{"internal", 11}, {"postmaster", 11}, {"sighup", 11}, {"superuser-backend", 11}, {"backend", 11},
+		{"superuser", 0}, {"user", 0},
+	} {
+		for _, change := range [][]string{{"--parameter", "p=1"}, {"--reset", "p"}} {
+			var sent []string
+			f := dbWriteFake(&sent, "")
+			row := settingRow("p", "1", "", "Cat", "default", false)
+			row[6] = c.context
+			f.settings = [][]any{row}
+			exit, env := runServer(t, f, append([]string{"db", "set", "secret", "--option", "CONNECTION_LIMIT=5",
+				"--server", "db1", "--allow", "admin"}, change...)...)
+			want := 2
+			if c.exit != 0 {
+				want = 0
+			}
+			if exit != c.exit || len(sent) != want {
+				t.Errorf("%s, %q: exit %d, sent %q; want exit %d and %d statements\n%v", c.context, change, exit, sent, c.exit, want, env["errors"])
+			}
+		}
+	}
+}
