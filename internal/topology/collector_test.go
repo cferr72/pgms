@@ -141,6 +141,39 @@ func TestRefreshCascadingAndDuplicateApplicationNames(t *testing.T) {
 		t.Fatalf("cascade role=%s", s.Nodes[1].Role)
 	}
 }
+
+// A subscriber's standby has a copy of its subscriptions, which it does not
+// apply: the publisher's sender is the subscriber's.
+func TestStandbyCopyOfSubscriptionIsNotASubscriber(t *testing.T) {
+	sub := []*pgmo.Subscription{{Name: "orders", Database: "app", SlotName: "orders", Enabled: true}}
+	publisher, subscriber, standby := goodReader(), goodReader(), goodReader()
+	publisher.senders = []*pgmo.WALSender{{PID: 1, SlotName: "orders", SampledAt: time.Unix(10, 0)}}
+	publisher.slots = []*pgmo.ReplicationSlot{{Name: "orders", Type: "logical"}}
+	subscriber.subs = sub
+	standby.subs = sub
+	standby.role.InRecovery = true
+	s, err := NewCollector(Config{}).Refresh(context.Background(),
+		[]Connection{conn("publisher", publisher), conn("subscriber", subscriber), conn("standby", standby)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Subscriptions) != 1 || s.Subscriptions[0].ObserverID != "subscriber" {
+		t.Errorf("subscriptions = %+v, want the subscriber's alone", s.Subscriptions)
+	}
+	if link := s.Relationships[0]; link.ToID != "subscriber" || link.State != LinkCurrent {
+		t.Errorf("publisher's link = %+v, want it matched to the subscriber", link)
+	}
+	if got := s.Nodes[2].Results[FamilySubscriptions].State; got != ResultNoRows {
+		t.Errorf("standby's subscriptions = %s, want %s", got, ResultNoRows)
+	}
+
+	// Promoted, it is a subscriber.
+	standby.role.InRecovery = false
+	s, err = NewCollector(Config{}).Refresh(context.Background(), []Connection{conn("standby", standby)})
+	if err != nil || len(s.Subscriptions) != 1 {
+		t.Errorf("after promotion, subscriptions = %+v, %v, want one", s.Subscriptions, err)
+	}
+}
 func TestPartialVisibilityFailureAndTimeoutPerFamily(t *testing.T) {
 	r := goodReader()
 	r.errors = map[Family]error{FamilySenders: errors.New("permission denied"), FamilySlots: errors.New("catalog unavailable")}
