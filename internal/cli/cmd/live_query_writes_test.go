@@ -98,7 +98,15 @@ CREATE TABLE rootk (id int CONSTRAINT rootk_fk REFERENCES root ON DELETE SET NUL
 CREATE TABLE base (x int);
 CREATE TABLE kid () INHERITS (base);
 CREATE TRIGGER k AFTER UPDATE ON kid FOR EACH ROW EXECUTE FUNCTION f();
-CREATE FOREIGN TABLE fkid () INHERITS (base) SERVER far;`); res.HasErrors() {
+CREATE FOREIGN TABLE fkid () INHERITS (base) SERVER far;
+CREATE FUNCTION writes() RETURNS int LANGUAGE plpgsql AS 'BEGIN DELETE FROM plain; RETURN 1; END';
+CREATE FUNCTION writes_ok(int) RETURNS bool LANGUAGE plpgsql AS 'BEGIN DELETE FROM plain; RETURN true; END';
+CREATE FUNCTION reads_ok(int) RETURNS bool LANGUAGE plpgsql STABLE AS 'BEGIN RETURN true; END';
+CREATE TABLE def (id serial, x int DEFAULT writes(), at timestamptz DEFAULT clock_timestamp());
+CREATE TABLE chk (x int CONSTRAINT chk_x CHECK (writes_ok(x)));
+CREATE DOMAIN dom AS int CHECK (writes_ok(VALUE));
+CREATE TABLE dommed (x dom);
+CREATE TABLE harmless (id serial, x int DEFAULT random()::int CHECK (reads_ok(x)));`); res.HasErrors() {
 		for _, m := range res.Messages {
 			t.Log(m.Text)
 		}
@@ -146,6 +154,15 @@ CREATE FOREIGN TABLE fkid () INHERITS (base) SERVER far;`); res.HasErrors() {
 		{"DELETE FROM root1", []string{"on public.rootk is ON DELETE SET NULL"}},
 		{"UPDATE base SET x = 1", []string{"public.fkid, which holds rows of public.base, is a foreign table", "public.kid, which holds rows of public.base, has trigger k"}},
 		{"UPDATE ONLY base SET x = 1", nil},
+		// A function the write runs for a default, a CHECK or a domain.
+		{"INSERT INTO def (x) VALUES (1)", []string{"public.def calls function public.writes() in default value for public.def.x"}},
+		{"COPY def (id) FROM STDIN", []string{"calls function public.writes()"}},
+		{"UPDATE def SET id = 1; DELETE FROM def", nil},
+		{"INSERT INTO chk VALUES (1)", []string{"public.chk calls function public.writes_ok(integer) in table constraint chk_x on public.chk"}},
+		{"UPDATE chk SET x = 1", []string{"calls function public.writes_ok(integer)"}},
+		{"DELETE FROM chk", nil},
+		{"INSERT INTO dommed VALUES (1)", []string{"public.dommed calls function public.writes_ok(integer) in type public.dom"}},
+		{"INSERT INTO harmless VALUES (1); UPDATE harmless SET x = 2", nil},
 	} {
 		sc := safety.Classify(tc.script)
 		p := safety.Policy{Allow: spec.ClassDDL, Transaction: true, MaxRowsAffected: true}

@@ -298,7 +298,8 @@ func tqWindowDetailRows(st *pgmo.StatementStats) [][]string {
 // window the toolbar named: the reading is kept, differenced against the
 // latest one old enough, filtered by the Database and Statements selectors
 // and ranked. It fills winNote with what the rows cover — the window asked
-// for, or how much of it the panel has watched. UI goroutine.
+// for, how much of it the panel has watched, or, when no reading was taken
+// for a while, how much more. UI goroutine.
 func (p *TopQueriesPanel) applyWindow(all []*pgmo.StatementStats, at time.Time) []*pgmo.StatementStats {
 	back := tqWindows[p.windowIdx].back
 	cur, hidden := tqSnapOf(at, p.info.StatsReset, all)
@@ -322,8 +323,12 @@ func (p *TopQueriesPanel) applyWindow(all []*pgmo.StatementStats, at time.Time) 
 	rows = tqRank(rows, p.order(), tqTopCounts[p.topIdx])
 	span := cur.at.Sub(base.at).Round(time.Second)
 	p.winNote = "over the last " + tqWindows[p.windowIdx].label
-	if !covered {
+	switch {
+	case !covered:
 		p.winNote = fmt.Sprintf("over %s, all pgMS has watched (the %s window needs more time open)",
+			span, tqWindows[p.windowIdx].label)
+	case span > back+tqWindowSlack(back):
+		p.winNote = fmt.Sprintf("over %s, not %s: pgMS took no reading in between",
 			span, tqWindows[p.windowIdx].label)
 	}
 	if hidden > 0 {

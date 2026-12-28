@@ -9,29 +9,32 @@ import (
 )
 
 // TestLiveParamTypes resolves names as the session's search_path does and
-// walks domains, arrays, ranges and composites for date and money types.
+// walks domains, arrays, ranges and composites for date, interval and money types.
 func TestLiveParamTypes(t *testing.T) {
 	s := liveSession(t)
 	ctx := context.Background()
-	r := s.Execute(ctx, `CREATE DOMAIN pg_temp.d_day AS date; CREATE TYPE pg_temp.pair AS (a int, b timestamptz)`)
+	r := s.Execute(ctx, `CREATE DOMAIN pg_temp.d_day AS date; CREATE TYPE pg_temp.pair AS (a int, b timestamptz);
+		CREATE DOMAIN pg_temp.span AS interval`)
 	if r.HasErrors() {
 		t.Fatal(texts(r))
 	}
 	names := []string{"int4", "text", "nope", "pg_temp.d_day", "date[]", "daterange", "datemultirange",
-		"pg_temp.pair", "money", "money[]", "timestamp with time zone", "pg_stat_activity"}
+		"pg_temp.pair", "money", "money[]", "timestamp with time zone", "pg_stat_activity",
+		"interval", "interval[]", "pg_temp.span", "pg_stat_replication"}
 	got, err := s.ParamTypes(ctx, names)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][2]bool{ // Dates, Money
-		"int4": {}, "text": {}, "nope": {}, "pg_temp.d_day": {true, false}, "date[]": {true, false},
-		"daterange": {true, false}, "datemultirange": {true, false}, "pg_temp.pair": {true, false},
-		"money": {false, true}, "money[]": {false, true}, "timestamp with time zone": {true, false},
-		"pg_stat_activity": {true, false},
+	want := map[string][3]bool{ // Dates, Money, Intervals
+		"int4": {}, "text": {}, "nope": {}, "pg_temp.d_day": {true, false, false}, "date[]": {true, false, false},
+		"daterange": {true, false, false}, "datemultirange": {true, false, false}, "pg_temp.pair": {true, false, false},
+		"money": {false, true, false}, "money[]": {false, true, false}, "timestamp with time zone": {true, false, false},
+		"pg_stat_activity": {true, false, false}, "interval": {false, false, true}, "interval[]": {false, false, true},
+		"pg_temp.span": {false, false, true}, "pg_stat_replication": {true, false, true},
 	}
 	for i, n := range names {
 		g := got[i]
-		if (g.OID == 0) != (n == "nope") || [2]bool{g.Dates, g.Money} != want[n] {
+		if (g.OID == 0) != (n == "nope") || [3]bool{g.Dates, g.Money, g.Intervals} != want[n] {
 			t.Errorf("%s: %+v", n, g)
 		}
 	}

@@ -1186,10 +1186,14 @@ tags' counts, so it refuses (exit 7) a script they do not cover:
   whose `ON DELETE`/`ON UPDATE` action for it is `CASCADE`, `SET NULL` or `SET
   DEFAULT`. Without `ONLY`, its partitions' and children's row triggers and
   referencing keys count too, and an `UPDATE` of a partitioned table counts as
-  an insert and a delete there (a row may move). A view, a foreign table and
-  an unknown name the script does not create first are refused. A name without
-  a schema is looked for in every schema, so a same-named table elsewhere can
-  refuse a write.
+  an insert and a delete there (a row may move). Also each written table
+  whose `CHECK`, column's domain or, for an insert, column default calls a
+  `VOLATILE` function not written in C, since it could write; a default counts
+  even when the insert gives the column a value. A default an `UPDATE` asks
+  for by name (`SET c = DEFAULT`) and a `CHECK` only a partition or child has
+  are not looked at. A view, a foreign table and an unknown name the script
+  does not create first are refused. A name without a schema is looked for in
+  every schema, so a same-named table elsewhere can refuse a write.
 
 Rows a script puts in a table it creates by `CREATE TABLE … AS`, `SELECT INTO`
 or `REFRESH MATERIALIZED VIEW` are not in `rowsAffected`, and are not limited.
@@ -1224,12 +1228,17 @@ pgms query run -p dev --file by-id.sql --param 1=42:int4 --param "2=O'Brien:text
 - **Dates are ISO 8601**: a type that is or holds (through a domain, array,
   range, multirange or composite) `date`, `timestamp` or `timestamptz`
   refuses a value with a numeric date other than `YYYY-MM-DD`
-  (`01/02/2026`, `02.01.2026`, `26-01-02`), since the server reads those by
-  the session's `DateStyle`. A number run after `:` is a time's seconds or
-  zone and is not checked.
+  (`01/02/2026`, `02.01.2026`, `26-01-02`, `01 02 2026`), or with a month's
+  name and a two-digit year (`26 Jan 02`), since the server reads those by
+  the session's `DateStyle`. `2 Jan 2026` is taken. A number run after `:` is
+  a time's seconds or zone and is not checked.
 - **`money` is refused**, held in another type too: its input reads
   separators and the currency sign by `lc_monetary`, so `12.50` can be 1250.
   Bind `numeric` and cast in the SQL (`$1::numeric::money`).
+- **An `interval` with a minus on its first number alone is refused** when
+  another number follows (`-1 day 2:03:04`), held in another type too: under
+  `IntervalStyle` `sql_standard` the minus is the whole interval's, under the
+  others that number's. Sign each (`-1 day -2:03:04`, `-1 day +2:03:04`).
 - The audit log records each value as `sha256:<hex>` (§ Audit log).
 
 ## Checking SQL
@@ -1977,8 +1986,11 @@ command line. No Microsoft Entra sign-in. Gated as § Writing commands.
   the server connected to: by its system identifier, whatever address reached
   it (a standby or a copy of it shares that), or by the same host and port.
   Set `backups`: `database`, `kind`, `format`,
-  `contents`, `start`, `finish`, `size_bytes`, `path`, `exists`, `client`,
-  `user`, `server` (the address it was taken at); `--last` is one row per database, NULL and warned when it has none.
+  `contents` (ending in `, partial` when `--schema`, `--table` or an
+  `--exclude-` pattern limited the backup), `start`, `finish`, `size_bytes`,
+  `path`, `exists`, `client`, `user`, `server` (the address it was taken at); `--last` is one row per database, NULL and warned when it has none.
+  A file that cannot be read or parsed is `GENERAL_ERROR` (exit 1), not an
+  empty answer; one read only in part is warned about.
 - `restore` creates `<database>` from `template0` when the server has none.
   With `--create` `pg_restore` creates the archive's own database, which
   `<database>` must name. **A database that exists needs `--confirm

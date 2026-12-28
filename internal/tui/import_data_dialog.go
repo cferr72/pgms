@@ -657,15 +657,16 @@ func loadedText(rows int64, name string, warnings []string) string {
 
 // copyCommand is the load as a script can say it: psql's \copy where it reads
 // the file as pgMS does — a .csv or .tsv loaded whole, in an encoding the server
-// knows — else what is sent. As comments: the rows are not SQL, and no query
-// window takes \copy. With money the session has to read it as pgMS does
-// (dataload.UseFileSettings).
+// knows, its path and columns named on \copy's one line — else what is sent. As
+// comments: the rows are not SQL, and no query window takes \copy. With money
+// the session has to read it as pgMS does (dataload.UseFileSettings).
 func copyCommand(spec dataload.LoadSpec, money bool) string {
-	into := pgsql.CommentSafe(pgsql.QualifiedName(spec.Schema, spec.Table) + " (" +
-		strings.Join(slicex.Map(spec.Plan.LoadColumns(), pgsql.QuoteIdent), ", ") + ")")
+	into := pgsql.QualifiedName(spec.Schema, spec.Table) + " (" +
+		strings.Join(slicex.Map(spec.Plan.LoadColumns(), pgsql.QuoteIdent), ", ") + ")"
 	enc, _ := dataload.EncodingByName(cmp.Or(spec.Options.Encoding, dataload.Encodings[0].Name))
-	if spec.Format == dataload.JSONL || len(spec.Plan.Load) < len(spec.Plan.Columns) || enc.Server == "" {
-		return "-- Then pgMS sends the file's rows to:\n-- COPY " + into + " FROM STDIN\n"
+	if named := into + spec.Path; spec.Format == dataload.JSONL || len(spec.Plan.Load) < len(spec.Plan.Columns) ||
+		enc.Server == "" || pgsql.CommentSafe(named) != named {
+		return "-- Then pgMS sends the file's rows to:\n-- COPY " + pgsql.CommentSafe(into) + " FROM STDIN\n"
 	}
 	options := fmt.Sprintf("FORMAT csv, HEADER %t", !spec.Options.NoHeader)
 	switch d := spec.Options.Delimiter; {

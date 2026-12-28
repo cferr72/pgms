@@ -164,6 +164,50 @@ func TestLoadScriptCommentsHoldLineBreaks(t *testing.T) {
 	}
 }
 
+// A name with a line break, as a spreadsheet's wrapped heading has, stays inside
+// the comment that says how the rows are sent: psql's \copy, one line, cannot
+// name it.
+func TestDataScriptsKeepLineBreaksInComments(t *testing.T) {
+	inComments := func(what, got string) {
+		t.Helper()
+		_, tail, ok := strings.Cut(got, "-- Then")
+		if !ok {
+			t.Fatalf("%s: no comment on the rows:\n%s", what, got)
+		}
+		for line := range strings.FieldsFuncSeq("-- Then"+tail, func(r rune) bool { return r == '\n' || r == '\r' }) {
+			if !strings.HasPrefix(line, "--") {
+				t.Errorf("%s: %q is outside the comment:\n%s", what, line, got)
+			}
+		}
+		if strings.Contains(tail, `\copy`) {
+			t.Errorf("%s: \\copy of a name with a line break:\n%s", what, got)
+		}
+	}
+	for _, br := range []string{"\n", "\r"} {
+		for _, name := range []string{"t.csv", "t" + br + "u.csv"} {
+			heading := "Unit" + br + "price"
+			if name != "t.csv" {
+				heading = "price"
+			}
+			got, err := jobScript(t, &openImport(t, name, "id,\""+heading+"\"\n1,2\n", nil).dataSheet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			inComments("import "+name, got)
+		}
+
+		d := newTestApp().copyTableDialog()
+		d.sc, d.dbName = unprobed(t), "d"+br+"b"
+		d.setJob(d.sc, "to", dataload.CopySpec{Source: pgmo.ObjectName{Schema: "app", Name: "a" + br + "b"},
+			Target: pgmo.ObjectName{Schema: "app", Name: "c" + br + "d"}})
+		got, err := d.job.script(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		inComments("copy", got)
+	}
+}
+
 func TestImportNewTableRefuses(t *testing.T) {
 	d := openImport(t, "t.csv", "a,b\n1,2\n", nil, pgmo.UsedName{Schema: "app", Name: "t"})
 	if _, err := jobScript(t, &d.dataSheet); err == nil || !strings.Contains(err.Error(), "already exists") {

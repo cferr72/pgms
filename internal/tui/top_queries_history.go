@@ -61,6 +61,12 @@ func tqMinGap(age time.Duration) time.Duration {
 	return 4 * time.Hour
 }
 
+// tqWindowSlack is how much longer than back a window may be with every
+// reading taken: they are a minute apart, or as far as tqMinGap thins them.
+func tqWindowSlack(back time.Duration) time.Duration {
+	return 2 * max(tqMinGap(back), tqSampleEvery)
+}
+
 // tqKey is one statement: pg_stat_statements' own identity.
 type tqKey struct {
 	db, role pgmo.OID
@@ -171,9 +177,10 @@ func tqKeyOf(st *pgmo.StatementStats) (tqKey, bool) {
 }
 
 // tqSnapOf is the reading of stats taken at at; hidden counts the entries
-// left out.
+// left out. at is kept as wall-clock time: the monotonic clock may stop while
+// the computer sleeps, and the server's statements do not.
 func tqSnapOf(at, reset time.Time, stats []*pgmo.StatementStats) (s *tqSnap, hidden int) {
-	s = &tqSnap{at: at, reset: reset, m: make(map[tqKey]tqCounters, len(stats))}
+	s = &tqSnap{at: at.Round(0), reset: reset, m: make(map[tqKey]tqCounters, len(stats))}
 	for _, st := range stats {
 		k, ok := tqKeyOf(st)
 		if !ok {

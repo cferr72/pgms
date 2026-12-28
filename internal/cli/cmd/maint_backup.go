@@ -322,7 +322,7 @@ func (d Deps) maintBackup(ctx context.Context, inv *spec.Invocation) (*output.Re
 		Client: client.String(), Started: now}
 	for _, c := range dumpContents {
 		if c.name == contents {
-			record.Contents = c.history
+			record.Contents = o.HistoryContents(c.history)
 		}
 	}
 	// Before the dump, so that a failed one says it too.
@@ -369,6 +369,16 @@ func (d Deps) maintBackupHistory(ctx context.Context, inv *spec.Invocation) (*ou
 		}
 	}
 	res := &output.Result{}
+	history := config.Backups()
+	switch problem := history.Problem(); {
+	case problem == nil:
+	case len(history.All()) == 0:
+		// An empty answer would read as "no backups".
+		return nil, output.NewError(output.CodeGeneralError, "backup history: "+problem.Error(),
+			"No recorded backup could be read; the backups themselves are not affected.")
+	default:
+		res.Warnings = append(res.Warnings, "The backup history was read only in part: "+problem.Error())
+	}
 	sc, err := d.connectServer(ctx, inv, res)
 	if err != nil {
 		return res, err
@@ -377,7 +387,7 @@ func (d Deps) maintBackupHistory(ctx context.Context, inv *spec.Invocation) (*ou
 
 	sc.ProbeSystemID(ctx)
 	cluster := sc.Cluster()
-	records := slices.DeleteFunc(config.Backups().All(), func(r config.BackupRecord) bool {
+	records := slices.DeleteFunc(history.All(), func(r config.BackupRecord) bool {
 		return !r.Of(cluster) || (name != "" && r.Database != name) || r.Started.Before(since)
 	})
 	// No history: say whether the database exists at all. One dropped since

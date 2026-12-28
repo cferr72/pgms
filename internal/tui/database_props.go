@@ -4,10 +4,12 @@ import (
 	"context"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
+	"github.com/radix29/pgms/internal/dump"
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/propsheet"
@@ -70,15 +72,24 @@ func nonEmptyRows(pairs ...[2]string) []propsheet.Row {
 }
 
 // lastBackupByPgMS is when the newest backup of dbName on sc's cluster in
-// the local history finished, its format, and where it was taken when that is
-// another address or a copy of the server; "Never" without one.
+// the local history finished, its format, its contents unless they are the
+// whole database, and where it was taken when that is another address or a
+// copy of the server; "Never" without one, unless the history could not be
+// read.
 func lastBackupByPgMS(sc *db.ServerConn, dbName string) string {
 	cluster := sc.Cluster()
 	recs := config.Backups().For(cluster, config.BackupKindDatabase, dbName)
 	if len(recs) == 0 {
+		if config.Backups().Problem() != nil {
+			return "(unknown: the backup history could not be read, see the log)"
+		}
 		return "Never"
 	}
-	s := recs[0].Finished.Local().Format("2006-01-02 15:04:05") + " (" + recs[0].Format + ")"
+	what := recs[0].Format
+	if c := recs[0].Contents; c != "" && c != strings.ToLower(backupContentsLabel(dump.ContentsAll)) {
+		what += ", " + c
+	}
+	s := recs[0].Finished.Local().Format("2006-01-02 15:04:05") + " (" + what + ")"
 	if from := recs[0].Origin(cluster); from != "" {
 		s += " from " + from
 	}
