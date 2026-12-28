@@ -11,9 +11,9 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/tuikit/controls/editor"
+	"github.com/radix29/tuikit/propsheet"
 	"github.com/radix29/tuikit/theme"
 	"github.com/radix29/tuikit/tuikittest"
-	"github.com/radix29/tuikit/widgets"
 )
 
 // internal/config can't import tuikit, so it carries its own copy of the
@@ -66,30 +66,28 @@ func TestOptionsTreeStylePerTheme(t *testing.T) {
 
 	a := newTestApp()
 	a.cfg.Theme = config.ThemeDark
-	d := NewOptionsDialog(a)
+	d := withScreen(NewOptionsDialog(a), a.screen)
 	d.Show()
 	lines := slices.Index(config.AllTreeStyles(), config.TreeStyleLines)
 	plus := slices.Index(config.AllTreeStyles(), config.TreeStylePlus)
 	if got := d.ddTreeStyle.Selected(); got != plus {
 		t.Fatalf("Dark shows tree style %d, want [+]", got)
 	}
-	// A pick as a key or a click makes it: the selection, then OnChange.
-	pick := func(dd *widgets.DropDown, i int) {
-		dd.SetSelected(i)
-		dd.OnChange(i)
-	}
 	// Pick lines for Dark, then visit mc (its default, lines) and set it to [+].
-	pick(d.ddTreeStyle, lines)
-	pick(d.ddTheme, slices.Index(config.AllColorThemes(), config.ThemeLight))
+	d.ddTreeStyle.Edit(lines)
+	if got := d.ddTreeStyle.Selected(); got != lines {
+		t.Fatalf("picking lines selected %d", got)
+	}
+	d.ddTheme.Edit(1) // Light
 	if got := d.ddTreeStyle.Selected(); got != plus {
 		t.Fatalf("Light shows %d, want [+]", got)
 	}
-	pick(d.ddTheme, slices.Index(config.AllColorThemes(), config.ThemeMC))
+	d.ddTheme.Edit(slices.Index(config.AllColorThemes(), config.ThemeMC))
 	if got := d.ddTreeStyle.Selected(); got != lines {
 		t.Fatalf("mc shows %d, want lines", got)
 	}
-	pick(d.ddTreeStyle, plus)
-	pick(d.ddTheme, slices.Index(config.AllColorThemes(), config.ThemeDark))
+	d.ddTreeStyle.Edit(plus)
+	d.ddTheme.Edit(0)
 	if got := d.ddTreeStyle.Selected(); got != lines {
 		t.Fatalf("back on Dark shows %d, want the lines picked for it", got)
 	}
@@ -130,6 +128,8 @@ func TestOptionsApplyReadsEveryField(t *testing.T) {
 	d.fMaxFetchRows.SetValue("500")
 	d.cbIntelliSense.SetChecked(false)
 	d.cbUnknown.SetChecked(true)
+	d.cbDestructive.SetChecked(true)
+	d.cbBuiltInFiles.SetChecked(true)
 	d.cbNeutralize.SetChecked(false)
 	d.fToolsDir.SetValue("  /usr/lib/postgresql/18/bin ")
 	d.apply()
@@ -137,7 +137,7 @@ func TestOptionsApplyReadsEveryField(t *testing.T) {
 	c := a.cfg
 	if c.IconStyle != config.IconStylePortable || c.MaxCellLength != 40 ||
 		c.MaxTextColumnLength != config.DefaultMaxTextColumnLength || c.IndentWidth != 7 ||
-		c.MaxFetchRows != 500 || !c.IntelliSenseDisabled || !c.MarkUnknownTables || !c.ExportKeepFormulas ||
+		c.MaxFetchRows != 500 || !c.IntelliSenseDisabled || !c.MarkUnknownTables || !c.ConfirmDestructive || !c.BuiltInFileDialog || !c.ExportKeepFormulas ||
 		c.ClientToolsDir != "/usr/lib/postgresql/18/bin" {
 		t.Errorf("config after OK = %+v", *c)
 	}
@@ -155,12 +155,10 @@ func TestOptionsApplyReadsEveryField(t *testing.T) {
 	}
 }
 
-// The SQL script folder: Cancel keeps the setting, a folder that does not exist
-// is refused with the dialog left open, and Browse fills the field in.
 func TestOptionsSQLScriptFolder(t *testing.T) {
 	scratchConfigHome(t)
-	a, s := newStatusTestApp(t, 80, 24)
-	d := withScreen(NewOptionsDialog(a), s)
+	a := newTestApp()
+	d := withScreen(NewOptionsDialog(a), a.screen)
 	root := t.TempDir()
 	for _, tc := range []struct {
 		value, want string
@@ -177,12 +175,11 @@ func TestOptionsSQLScriptFolder(t *testing.T) {
 			t.Fatalf("Options opened with %q, want %q", got, a.cfg.SQLScriptFolder)
 		}
 		d.fScriptFolder.SetValue(tc.value)
-		d.doButton(tc.button)
+		pressOptionsButton(d, tc.button)
 		waitForSaves(t, a)
-		if d.Visible() != tc.refused || a.alertDialog().Visible() != tc.refused || a.cfg.SQLScriptFolder != tc.want {
+		if d.Visible() != tc.refused || a.cfg.SQLScriptFolder != tc.want {
 			t.Fatalf("input %q: visible=%v, configured=%q", tc.value, d.Visible(), a.cfg.SQLScriptFolder)
 		}
-		a.alertDialog().Hide()
 		if saved := config.Load().SQLScriptFolder; saved != tc.want {
 			t.Fatalf("saved folder = %q, want %q", saved, tc.want)
 		}
@@ -191,377 +188,269 @@ func TestOptionsSQLScriptFolder(t *testing.T) {
 	gone := filepath.Join(root, "gone")
 	a.cfg.SQLScriptFolder = gone
 	d.Show()
-	d.doButton(0)
-	waitForSaves(t, a)
+	pressOptionsButton(d, 0)
 	if d.Visible() || a.cfg.SQLScriptFolder != gone {
 		t.Fatalf("unchanged missing folder: visible=%v, configured=%q", d.Visible(), a.cfg.SQLScriptFolder)
 	}
-
-	d.Show()
-	d.fScriptFolder.SetValue(root)
-	d.browseScriptFolder()
-	if !a.fileDialog().Visible() {
-		t.Fatal("Browse did not open the folder chooser")
-	}
-	d.fScriptFolder.SetValue("")
-	a.handleEvent(tuikittest.Key(tcell.KeyTab))
-	for range 10 {
-		if !a.fileDialog().Visible() {
-			break
-		}
-		a.handleEvent(tuikittest.Key(tcell.KeyTab))
-		a.handleEvent(tuikittest.Key(tcell.KeyEnter))
-	}
-	if got := d.fScriptFolder.Value(); got != root {
-		t.Errorf("Browse put %q in the field, want %q", got, root)
-	}
 }
 
-// optionsFocusName names what has keyboard focus on the Options dialog.
-func optionsFocusName(d *OptionsDialog) string {
-	if i := d.FocusedButton(); i >= 0 {
-		return fmt.Sprintf("button%d", i)
+// Names for pressOptionsButton's buttons, in row order.
+const (
+	optionsOK = iota
+	optionsCancel
+	optionsApply
+)
+
+// pressOptionsButton presses a button of a freshly shown dialog, whose focus is
+// on the page list: Backtab to the row, Left to its first button, Right along
+// it, Enter.
+func pressOptionsButton(d *OptionsDialog, button int) {
+	d.SelectPage(0)
+	key := func(k tcell.Key) { d.HandleKey(tcell.NewEventKey(k, "", tcell.ModNone)) }
+	key(tcell.KeyBacktab)
+	for range optionsApply {
+		key(tcell.KeyLeft)
 	}
-	switch d.Form.FocusedField() {
-	case d.ddTheme:
-		return "theme"
-	case d.ddTreeStyle:
-		return "tree"
-	case d.ddIconStyle:
-		return "icons"
-	case d.fMaxCellLen:
-		return "cell"
-	case d.fMaxTextLen:
-		return "text"
-	case d.fIndentWidth:
-		return "indent"
-	case d.fMaxFetchRows:
-		return "fetchrows"
-	case d.cbIntelliSense:
-		return "intellisense"
-	case d.cbUnknown:
-		return "unknown"
-	case d.fScriptFolder:
-		return "folder"
-	case d.btnFolder:
-		return "browse"
-	case d.cbNeutralize:
-		return "neutralize"
-	case d.fToolsDir:
-		return "tools"
+	for range button {
+		key(tcell.KeyRight)
 	}
-	return "?"
+	key(tcell.KeyEnter)
 }
 
-// The keyboard walk through the Options dialog: after each key, what has
-// focus, whether the dialog consumed the key, and whether Copy/Paste has a
-// target. Tab and Backtab wrap through the button row as one stop,
-// Right/Left walk the row, Up/Down leave it as Backtab/Tab do, and leaving it
-// resets OK; the focused control gets Up/Down first (an open dropdown moves
-// in its list) and Up/Down move focus when it declines, Escape on an open
-// list closes the list only, and every key is consumed.
-func TestOptionsDialogKeyboardWalk(t *testing.T) {
-	a := newTestApp()
-	a.setScreen(tuikittest.NewScreen(100, 40))
-	d := withScreen(NewOptionsDialog(a), a.screen)
-	d.Show()
-	d.Draw(a.screen)
-	type key struct {
-		n string
-		k tcell.Key
-	}
-	tab, backtab := key{"Tab", tcell.KeyTab}, key{"Backtab", tcell.KeyBacktab}
-	up, down := key{"Up", tcell.KeyUp}, key{"Down", tcell.KeyDown}
-	left, right := key{"Left", tcell.KeyLeft}, key{"Right", tcell.KeyRight}
-	enter, esc, f5 := key{"Enter", tcell.KeyEnter}, key{"Esc", tcell.KeyEscape}, key{"F5", tcell.KeyF5}
-	keys := []key{
-		tab,                                                                  // from the default OK button to the first field
-		tab, tab, tab, tab, tab, tab, tab, tab, tab, tab, tab, tab, tab, tab, // every stop, round to theme
-		backtab, right, left, left, tab, backtab, // the row: Tab off resets OK
-		up, up, down, down, f5, // Up/Down leave the row as Backtab/Tab; it swallows the rest
-		backtab, up, up, down, // fields: Up/Down move focus
-		tab, tab, tab, // round to the first dropdown
-		enter, down, esc, // an open list takes Down; Escape closes it only
-		down, up, // a closed dropdown declines Up/Down
-	}
-	var b strings.Builder
-	b.WriteString(optionsFocusName(d))
-	for _, k := range keys {
-		ok := d.HandleKey(tcell.NewEventKey(k.k, "", tcell.ModNone))
-		fmt.Fprintf(&b, " %s>%s(%v,%v)", k.n, optionsFocusName(d), ok, d.FocusedClipboardTarget() != nil)
-		if k == enter && !d.Form.OverlayActive() {
-			t.Fatalf("Enter on a dropdown left its list closed")
-		}
-	}
-	if !d.Visible() {
-		t.Fatalf("Escape on an open list closed the dialog")
-	}
-	const want = "button0 Tab>theme(true,false) Tab>tree(true,false) Tab>icons(true,false) Tab>indent(true,true) " +
-		"Tab>intellisense(true,false) Tab>unknown(true,false) Tab>folder(true,true) Tab>browse(true,false) Tab>cell(true,true) Tab>text(true,true) Tab>fetchrows(true,true) " +
-		"Tab>neutralize(true,false) Tab>tools(true,true) " +
-		"Tab>button0(true,false) Tab>theme(true,false) Backtab>button0(true,false) Right>button1(true,false) " +
-		"Left>button0(true,false) Left>button0(true,false) Tab>theme(true,false) Backtab>button0(true,false) " +
-		"Up>tools(true,true) Up>neutralize(true,false) Down>tools(true,true) Down>button0(true,false) " +
-		"F5>button0(true,false) Backtab>tools(true,true) Up>neutralize(true,false) Up>fetchrows(true,true) " +
-		"Down>neutralize(true,false) Tab>tools(true,true) Tab>button0(true,false) Tab>theme(true,false) " +
-		"Enter>theme(true,false) Down>theme(true,false) Esc>theme(true,false) Down>tree(true,false) " +
-		"Up>theme(true,false)"
-	if got := b.String(); got != want {
-		t.Errorf("keyboard walk:\n got %s\nwant %s", got, want)
-	}
-}
-
-// Show focuses OK, however the last showing left the focus, so Enter accepts
-// the dialog as it stands.
-func TestOptionsDialogShowFocusesOK(t *testing.T) {
+// showOptions shows the dialog on a w x h screen and draws it.
+func showOptions(t *testing.T, w, h int) (*OptionsDialog, *tuikittest.Screen) {
+	t.Helper()
 	scratchConfigHome(t)
 	saved := *theme.Active()
 	t.Cleanup(func() {
 		theme.SetPalette(saved)
 		editor.SetDefaultIndentWidth(editor.DefaultIndentWidth)
 	})
+	a := newTestApp() // its own screen stays nil: OK restyles it, which the fake can't
+	s := tuikittest.NewScreen(w, h)
+	d := withScreen(NewOptionsDialog(a), s)
+	d.Show()
+	d.Draw(s)
+	return d, s
+}
+
+// Each group is a page, and on the smallest supported terminal every page
+// shows all its rows without scrolling and no Script Changes button.
+func TestOptionsPagesFitAnEightyColumnScreen(t *testing.T) {
+	d, s := showOptions(t, 80, 24)
+	for i, rows := range [][]string{
+		{"Color theme", "Tree style", "Object Explorer icons", "Always use the built-in file dialog"},
+		{"Indent size", "Enable IntelliSense", "Underline unknown", "Confirm destructive",
+			"Files (blank uses the working directory)", "SQL script folder", "Browse..."},
+		{"Max default cell length", "Max column characters (text)", "Max fetch rows (0 = unlimited)", "Neutralize spreadsheet formulas"},
+		{"Directory (blank uses PATH)", "pg_dumpall"},
+	} {
+		if i > 0 {
+			d.HandleKey(tcell.NewEventKey(tcell.KeyDown, "", tcell.ModNone))
+		}
+		s.Clear()
+		d.Draw(s)
+		if d.CurrentPage() != i {
+			t.Fatalf("Down in the page list shows page %d, want %d", d.CurrentPage(), i)
+		}
+		for _, want := range append(rows, append([]string{"Apply", "Esc Cancel"}, optionsPages...)...) {
+			if s.RowOf(want) < 0 {
+				t.Errorf("%s: %q is not on screen:\n%s", optionsPages[i], want, s.Snapshot())
+			}
+		}
+		if s.RowOf("Script Changes") >= 0 {
+			t.Errorf("%s offers Script Changes", optionsPages[i])
+		}
+	}
+}
+
+// Tab walks page list, every control of the page, buttons, page list.
+func TestOptionsKeyboardWalk(t *testing.T) {
+	d, _ := showOptions(t, 100, 40)
+	d.SelectPage(optionsPageEditor)
+	form := d.PageForm(optionsPageEditor)
+	tab := func() { d.HandleKey(tcell.NewEventKey(tcell.KeyTab, "", tcell.ModNone)) }
+	for i, want := range []propsheet.Row{d.fIndentWidth, d.cbIntelliSense, d.cbUnknown, d.cbDestructive, d.fScriptFolder} {
+		tab()
+		if !form.Focused() || form.FocusedRow() != want {
+			t.Fatalf("Tab %d focused %T, want row %d of the page", i+1, form.FocusedRow(), i)
+		}
+	}
+	tab() // Browse...
+	if !d.btnFolder.Focused() {
+		t.Fatal("Tab past the folder did not reach Browse")
+	}
+	tab() // the button row, on OK
+	if form.Focused() {
+		t.Fatal("Tab past the last control stayed on the page")
+	}
+	d.HandleKey(tcell.NewEventKey(tcell.KeyEnter, "", tcell.ModNone))
+	if d.Visible() {
+		t.Error("Enter on OK did not close the dialog")
+	}
+}
+
+// OK saves every page's edits, visited or not, and the next showing starts
+// on the first page again.
+func TestOptionsOKSavesEveryPage(t *testing.T) {
+	d, _ := showOptions(t, 100, 40)
+	d.fMaxCellLen.Edit("512")
+	d.cbUnknown.Edit(!d.app.cfg.MarkUnknownTables)
+	want := !d.app.cfg.MarkUnknownTables
+	d.SelectPage(optionsPageTools)
+	pressOptionsButton(d, optionsOK)
+	if d.Visible() || d.app.cfg.MaxCellLength != 512 || d.app.cfg.MarkUnknownTables != want {
+		t.Fatalf("after OK: visible=%v, MaxCellLength=%d, MarkUnknownTables=%v", d.Visible(), d.app.cfg.MaxCellLength, d.app.cfg.MarkUnknownTables)
+	}
+	d.Show()
+	if d.CurrentPage() != 0 || d.fMaxCellLen.Value() != "512" {
+		t.Errorf("reopened on page %d with cell length %s", d.CurrentPage(), d.fMaxCellLen.Value())
+	}
+}
+
+// Apply saves and leaves the dialog open and clean, on the page it was on,
+// with the values as stored; Cancel after it does not undo them.
+func TestOptionsApplyButtonKeepsTheDialogOpen(t *testing.T) {
+	d, _ := showOptions(t, 100, 40)
+	d.fMaxCellLen.Edit("512")
+	d.fIndentWidth.Edit("99")
+	d.SelectPage(optionsPageResults)
+	d.OnApply()
+	waitForSaves(t, d.app)
+	if !d.Visible() || d.Dirty() || d.CurrentPage() != optionsPageResults || d.PageForm(optionsPageResults) == nil {
+		t.Fatalf("after Apply: visible=%v dirty=%v page=%d", d.Visible(), d.Dirty(), d.CurrentPage())
+	}
+	if got := d.fIndentWidth.Value(); got != fmt.Sprint(config.DefaultIndentWidth) {
+		t.Errorf("Indent size shows %q after Apply, want the default stored for an invalid one", got)
+	}
+	d.fMaxCellLen.Edit("9")
+	pressOptionsButton(d, optionsCancel)
+	if d.Visible() || d.app.cfg.MaxCellLength != 512 || config.Load().MaxCellLength != 512 {
+		t.Errorf("after Cancel: visible=%v, MaxCellLength=%d", d.Visible(), d.app.cfg.MaxCellLength)
+	}
+}
+
+// A refused folder brings its page forward with the reason.
+func TestOptionsBadFolderShowsItsPage(t *testing.T) {
+	d, _ := showOptions(t, 100, 40)
+	for _, button := range []int{optionsOK, optionsApply} {
+		d.Show()
+		d.fScriptFolder.Edit(filepath.Join(t.TempDir(), "missing"))
+		pressOptionsButton(d, button)
+		if !d.Visible() || d.CurrentPage() != optionsPageEditor || !strings.Contains(d.Message(), "existing directory") {
+			t.Fatalf("button %d: visible=%v, page=%d, message=%q", button, d.Visible(), d.CurrentPage(), d.Message())
+		}
+	}
+}
+
+// Ctrl+Z on Appearance reverts the tree styles of themes not on show too; F5,
+// with nothing to re-read, keeps the edits and the focus.
+func TestOptionsRevertAndRefresh(t *testing.T) {
+	d, _ := showOptions(t, 100, 40)
+	start, tree := d.ddTheme.Selected(), d.ddTreeStyle.Selected()
+	other := (start + 1) % len(config.AllColorThemes())
+	d.ddTreeStyle.Edit(1 - tree)
+	d.ddTheme.Edit(other)
+	d.ddTreeStyle.Edit(1 - d.ddTreeStyle.Selected())
+	d.ddTheme.Edit(start)
+
+	d.HandleKey(tcell.NewEventKey(tcell.KeyTab, "", tcell.ModNone))
+	d.HandleKey(tcell.NewEventKey(tcell.KeyF5, "", tcell.ModNone))
+	if !d.PageForm(0).Focused() || d.ddTreeStyle.Selected() != 1-tree {
+		t.Fatal("F5 dropped the edits or the focus")
+	}
+	d.ddTheme.Edit(other)
+	d.HandleKey(tcell.NewEventKey(tcell.KeyCtrlZ, "", tcell.ModNone))
+	if d.ddTheme.Selected() != start || d.ddTreeStyle.Selected() != tree || d.Dirty() {
+		t.Fatalf("Ctrl+Z left theme %d, tree style %d, dirty %v", d.ddTheme.Selected(), d.ddTreeStyle.Selected(), d.Dirty())
+	}
+	for _, th := range config.AllColorThemes() {
+		if d.treeStyles[th] != d.app.cfg.TreeStyleFor(th) {
+			t.Errorf("Ctrl+Z kept %s's tree style edit", config.ColorThemeName(th))
+		}
+	}
+}
+
+// The box is off by default, and OK records it for the next local file prompt.
+func TestOptionsBuiltInFileDialog(t *testing.T) {
+	d, _ := showOptions(t, 100, 40)
+	a := d.app
+	if d.cbBuiltInFiles.Checked() || a.localFileDialog().NoNative {
+		t.Fatal("the built-in file dialog is forced by default")
+	}
+	d.cbBuiltInFiles.Edit(true)
+	d.OnOK()
+	if !a.cfg.BuiltInFileDialog || !a.localFileDialog().NoNative {
+		t.Error("checking the box did not turn the desktop's file window off")
+	}
+}
+
+// The desktop's picker leaves Options usable: a folder picked for one showing
+// must not land in a later one, whose OK would save it.
+func TestOptionsBrowsedFolderLandsInItsOwnShowing(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		keys     []tcell.Key
-		disabled bool
+		name  string
+		under func(d *OptionsDialog)
+		lands bool
 	}{
-		{"initial", nil, false},
-		{"initial-disabled", nil, true},
-		{"after-field", []tcell.Key{tcell.KeyTab}, false},
-		{"after-cancel", []tcell.Key{tcell.KeyRight}, true},
+		{"same showing", func(*OptionsDialog) {}, true},
+		{"after Apply", func(d *OptionsDialog) { d.OnApply() }, true}, // which rebuilds the rows
+		{"closed", func(d *OptionsDialog) { d.Dismiss() }, false},
+		{"reopened", func(d *OptionsDialog) { d.Dismiss(); d.Show() }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a := newTestApp()
-			a.cfg.MaxCellLength = 128
-			a.cfg.IntelliSenseDisabled = tc.disabled
-			a.cfg.MarkUnknownTables = tc.disabled
-			d := withScreen(NewOptionsDialog(a), a.screen)
-			d.Show()
-			if len(tc.keys) > 0 {
-				for _, key := range tc.keys {
-					d.HandleKey(tcell.NewEventKey(key, "", tcell.ModNone))
-				}
-				d.HandleKey(tcell.NewEventKey(tcell.KeyEscape, "", tcell.ModNone))
-				d.Show()
+			z := newFakeZenity(t)
+			d, _ := showOptions(t, 100, 40)
+			d.browseScriptFolder()
+			tc.under(d)
+			folder, want := t.TempDir(), ""
+			if tc.lands {
+				want = folder
 			}
-			if got := optionsFocusName(d); got != "button0" {
-				t.Fatalf("Show() focused %s, want OK", got)
-			}
-			d.fMaxCellLen.SetValue("512")
-			d.HandleKey(tcell.NewEventKey(tcell.KeyEnter, "", tcell.ModNone))
-			if d.Visible() {
-				t.Error("Enter on the default OK button did not close the dialog")
-			}
-			if got := a.cfg.MaxCellLength; got != 512 {
-				t.Errorf("Enter did not apply MaxCellLength: got %d, want 512", got)
-			}
-			if a.cfg.IntelliSenseDisabled != tc.disabled {
-				t.Error("accepting the dialog changed the IntelliSense setting")
-			}
-			if a.cfg.MarkUnknownTables != tc.disabled {
-				t.Error("accepting the dialog changed the unknown-tables setting")
+			z.pick(t, d.app, folder)
+			if got := d.fScriptFolder.Value(); got != want {
+				t.Errorf("SQL script folder = %q, want %q", got, want)
 			}
 		})
 	}
 }
 
-// A press focuses the control under it: each input field, the checkbox, and
-// a dropdown by its value box, not its padded label.
-func TestOptionsDialogPressFocusesTheControlUnderIt(t *testing.T) {
-	a := newTestApp()
-	a.setScreen(tuikittest.NewScreen(100, 40))
-	d := withScreen(NewOptionsDialog(a), a.screen)
-	d.Show()
-	d.Draw(a.screen)
-	for _, tc := range []struct {
-		name string
-		x, y int
-	}{
-		{"indent", d.fIndentWidth.InputX() + 1, d.fIndentWidth.Bounds().Y},
-		{"text", d.fMaxTextLen.InputX() + 1, d.fMaxTextLen.Bounds().Y},
-		{"intellisense", d.cbIntelliSense.Bounds().X + 1, d.cbIntelliSense.Bounds().Y},
-		{"icons", d.ddIconStyle.Bounds().Right() - 3, d.ddIconStyle.Bounds().Y},
-		{"cell", d.fMaxCellLen.InputX() + 1, d.fMaxCellLen.Bounds().Y},
-		{"tools", d.fToolsDir.InputX() + 1, d.fToolsDir.Bounds().Y},
-	} {
-		d.HandleMouse(tcell.NewEventMouse(tc.x, tc.y, tcell.Button1, tcell.ModNone))
-		d.HandleMouse(tcell.NewEventMouse(tc.x, tc.y, tcell.ButtonNone, tcell.ModNone))
-		if d.ddIconStyle.OverlayActive() {
-			d.ddIconStyle.Focus(false) // the press opened its list; close it for the next
-		}
-		if got := optionsFocusName(d); got != tc.name {
-			t.Errorf("a press on %s focused %s", tc.name, got)
-		}
+// The icon style list drops over the row below it; a click on one of its items
+// picks the item rather than the row underneath.
+func TestOptionsOpenIconListTakesTheClick(t *testing.T) {
+	d, s := showOptions(t, 100, 40)
+	x, y, ok := s.Find("Object Explorer icons")
+	if !ok {
+		t.Fatalf("no icon style row:\n%s", s.Snapshot())
 	}
-}
-
-// A screen too short for the form scrolls it: the last field comes into view
-// above the buttons when focused, Tab round from the buttons reveals the
-// first, and reopening resets the scroll and focuses OK.
-func TestOptionsDialogShortViewportKeepsFieldsReachable(t *testing.T) {
-	a := newTestApp()
-	s := tuikittest.NewScreen(100, 16)
-	a.setScreen(s)
-	d := withScreen(NewOptionsDialog(a), s)
-	d.Show()
-	d.Draw(s)
-	const last = "Directory (empty = PATH):"
-	if s.RowOf(last) >= 0 {
-		t.Fatal("the last field is already visible; the fixture does not need scrolling")
-	}
-
-	key := func(k tcell.Key) {
-		t.Helper()
-		if !d.HandleKey(tcell.NewEventKey(k, "", tcell.ModNone)) {
-			t.Fatalf("key %v was not consumed", k)
-		}
-		d.Draw(s)
-	}
-	key(tcell.KeyUp)
-	y := s.RowOf(last)
-	if y < d.InnerRect().Y || y >= d.ButtonRowY()-1 {
-		t.Fatalf("last field at row %d is not visible above the buttons:\n%s", y, s.Snapshot())
-	}
-	if d.FocusedClipboardTarget() != d.fToolsDir {
-		t.Fatal("the visible last field is not the clipboard target")
-	}
-	if !d.FocusClipboardTargetAt(d.fToolsDir.InputX()+1, y) {
-		t.Fatal("the scrolled last field cannot be focused for the clipboard")
-	}
-
-	key(tcell.KeyTab)
-	if d.FocusedClipboardTarget() != nil {
-		t.Fatal("the button row exposes the previous field as its clipboard target")
-	}
-	key(tcell.KeyTab)
-	if s.RowOf("Color theme:") < d.InnerRect().Y || optionsFocusName(d) != "theme" {
-		t.Fatalf("wrapping from the buttons did not reveal the first field:\n%s", s.Snapshot())
-	}
-
-	key(tcell.KeyBacktab)
-	key(tcell.KeyBacktab)
-	d.Hide()
-	d.Show()
-	d.Draw(s)
-	if optionsFocusName(d) != "button0" || s.RowOf("Appearance") < d.InnerRect().Y {
-		t.Fatalf("reopening did not reset the form and focus OK:\n%s", s.Snapshot())
-	}
-}
-
-// The icon style list drops over the Query Editor rows below it; a click on
-// one of its items picks the item rather than focusing the row underneath.
-func TestOptionsDialogOpenIconListTakesTheClick(t *testing.T) {
-	a := newTestApp()
-	s := tuikittest.NewScreen(100, 40)
-	a.setScreen(s)
-	d := withScreen(NewOptionsDialog(a), a.screen)
-	d.Show()
-	d.ddIconStyle.SetSelected(0)
-	d.Draw(s)                                                          // positions the controls
-	x, y := d.ddIconStyle.Bounds().Right()-6, d.ddIconStyle.Bounds().Y // the value box, not the label
+	x += propsheet.LabelWidth + 3
 	click := func(x, y int) {
 		d.HandleMouse(tcell.NewEventMouse(x, y, tcell.Button1, tcell.ModNone))
 		d.HandleMouse(tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone))
+		d.Draw(s)
 	}
 	click(x, y)
 	if !d.ddIconStyle.OverlayActive() {
 		t.Fatal("a click on the icon style dropdown did not open it")
 	}
-	d.Draw(s)
-	click(x+1, y+2) // the second item, over the Query Editor heading
-	if d.ddIconStyle.OverlayActive() || d.ddIconStyle.Selected() != 1 || optionsFocusName(d) != "icons" {
-		t.Errorf("after clicking item 2: open %v, selected %d, focus %s; want closed, 1, icons",
-			d.ddIconStyle.OverlayActive(), d.ddIconStyle.Selected(), optionsFocusName(d))
+	start, box := d.ddIconStyle.Selected(), d.cbBuiltInFiles.Checked()
+	click(x, y+1) // the first item, over the file dialog checkbox
+	if d.ddIconStyle.OverlayActive() || d.ddIconStyle.Selected() != 0 || d.cbBuiltInFiles.Checked() != box {
+		t.Errorf("after clicking item 1: open %v, selected %d (was %d), checkbox changed %v",
+			d.ddIconStyle.OverlayActive(), d.ddIconStyle.Selected(), start, d.cbBuiltInFiles.Checked() != box)
 	}
 }
 
-// A right-click on an open list's item focuses nothing under it.
-func TestOptionsDialogRightClickDoesNotFocusThroughOpenList(t *testing.T) {
-	a := newTestApp()
-	s := tuikittest.NewScreen(100, 40)
-	a.setScreen(s)
-	d := withScreen(NewOptionsDialog(a), s)
-	d.Show()
+// The number fields take digits only; a letter is swallowed.
+func TestOptionsNumberFieldsTakeDigitsOnly(t *testing.T) {
+	d, _ := showOptions(t, 100, 40)
+	d.SelectPage(optionsPageResults)
 	d.HandleKey(tcell.NewEventKey(tcell.KeyTab, "", tcell.ModNone))
-	d.HandleKey(tcell.NewEventKey(tcell.KeyEnter, "", tcell.ModNone))
-	d.Draw(s)
-	if !d.ddTheme.OverlayActive() {
-		t.Fatal("the theme list did not open")
+	d.fMaxCellLen.Edit("")
+	for _, r := range "1-a.2" {
+		d.HandleKey(tcell.NewEventKey(tcell.KeyRune, string(r), tcell.ModNone))
 	}
-	x, y := d.ddTheme.Bounds().Right()-3, d.ddTheme.Bounds().Y+1
-	if d.FocusClipboardTargetAt(x, y) {
-		t.Fatal("the open list exposed a covered clipboard target")
-	}
-	d.HandleMouse(tcell.NewEventMouse(x, y, tcell.Button2, tcell.ModNone))
-	d.HandleMouse(tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone))
-	if !d.ddTheme.OverlayActive() || optionsFocusName(d) != "theme" {
-		t.Fatalf("right-click through the list: open=%v, focus=%s",
-			d.ddTheme.OverlayActive(), optionsFocusName(d))
-	}
-}
-
-// A dialog dismissed mid-press reopens with the borrowed controls' latches
-// cleared: the first fresh click on the checkbox or dropdown takes effect.
-func TestOptionsDialogReopenClearsBorrowedPressLatches(t *testing.T) {
-	for _, control := range []string{"checkbox", "dropdown"} {
-		t.Run(control, func(t *testing.T) {
-			d := newOptionsForDrag(t)
-			var x, y int
-			if control == "checkbox" {
-				x, y = d.cbIntelliSense.Bounds().X+1, d.cbIntelliSense.Bounds().Y
-				d.HandleMouse(tcell.NewEventMouse(x, y, tcell.Button1, tcell.ModNone))
-			} else {
-				x, y = d.ddTheme.Bounds().Right()-3, d.ddTheme.Bounds().Y
-				d.HandleMouse(tcell.NewEventMouse(x, y, tcell.Button1, tcell.ModNone))
-				d.HandleMouse(tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone))
-				d.Draw(d.app.screen)
-				if !d.ddTheme.OverlayActive() {
-					t.Fatal("the theme list did not open")
-				}
-				d.HandleMouse(tcell.NewEventMouse(x, y+1, tcell.Button1, tcell.ModNone))
-				if d.ddTheme.OverlayActive() {
-					t.Fatal("the theme list did not close after picking an item")
-				}
-			}
-			d.HandleKey(tcell.NewEventKey(tcell.KeyEscape, "", tcell.ModNone))
-			if d.Visible() {
-				t.Fatal("Escape did not dismiss Options mid-press")
-			}
-			d.HandleMouse(tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone))
-			d.Show()
-			d.Draw(d.app.screen)
-			d.HandleMouse(tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone))
-			before := d.cbIntelliSense.Checked()
-			d.HandleMouse(tcell.NewEventMouse(x, y, tcell.Button1, tcell.ModNone))
-			d.HandleMouse(tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone))
-			if control == "checkbox" && d.cbIntelliSense.Checked() == before {
-				t.Fatal("the first fresh checkbox click after reopening was ignored")
-			}
-			if control == "dropdown" && !d.ddTheme.OverlayActive() {
-				t.Fatal("the first fresh dropdown click after reopening was ignored")
-			}
-		})
-	}
-}
-
-// The number fields take digits only and right-align them; a letter is
-// swallowed.
-func TestOptionsDialogNumberFieldsTakeDigitsOnly(t *testing.T) {
-	a := newTestApp()
-	d := NewOptionsDialog(a)
-	d.Show()
-	for _, f := range []*widgets.InputField{d.fIndentWidth, d.fMaxCellLen, d.fMaxTextLen, d.fMaxFetchRows} {
-		if f.InputKind() != widgets.InputDigits || !f.RightAligned() {
-			t.Errorf("%q: kind %v, right-aligned %v; want digits, right-aligned", f.Label(), f.InputKind(), f.RightAligned())
-		}
-		f.SetValue("")
-		f.Focus(true)
-		for _, r := range "1-a.2" {
-			f.HandleKey(tcell.NewEventKey(tcell.KeyRune, string(r), tcell.ModNone))
-		}
-		if got := f.Value(); got != "12" {
-			t.Errorf("%q after typing 1-a.2 = %q, want 12", f.Label(), got)
-		}
-		f.Focus(false)
+	if got := d.fMaxCellLen.Value(); got != "12" {
+		t.Errorf("after typing 1-a.2 = %q, want 12", got)
 	}
 }

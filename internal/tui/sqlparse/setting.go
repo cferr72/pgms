@@ -76,6 +76,9 @@ func (r *ddlReader) alterSetting() (Setting, bool) {
 		set, reset = SettingSystem, SettingSystem
 	case r.skip("database"):
 		r.i++ // its name
+		if startsWith(r.rest(), "set", "tablespace") {
+			return Setting{}, false // DDLAt's
+		}
 		words = append(words, "TABLESPACE")
 	case r.skip("role"), r.skip("user"):
 		r.i++ // its name, or ALL
@@ -118,7 +121,7 @@ func (r *ddlReader) assignment(use SettingUse, words []string) Setting {
 			return Setting{Place: SettingWords, Keywords: []string{"LOCAL", "DEFAULT"}}
 		}
 		return Setting{}
-	case "role", "session", "authorization", "characteristics", "transaction", "constraints", "tablespace",
+	case "role", "session", "authorization", "characteristics", "transaction", "constraints",
 		"schema", "names", "catalog", "xml":
 		return Setting{} // not a parameter's name, or one with a syntax of its own
 	}

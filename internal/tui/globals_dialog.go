@@ -279,20 +279,21 @@ func (d *GlobalsDialog) loadClient() {
 	})
 }
 
-// browseDest opens the file dialog on this machine's filesystem.
+// browseDest asks for the destination on this machine's filesystem.
 func (d *GlobalsDialog) browseDest() {
 	start := strings.TrimSpace(d.fDest.Value())
 	if start == "" {
 		start = d.autoDest()
 	}
-	d.app.fileDialog().ShowSave("Globals Destination", start, func(path string) {
+	dest := d.fDest // this showing's: show builds a new one
+	d.app.chooseSaveFile("Globals Destination", start, func(path string) {
 		d.fDest.SetValue(path)
 		d.lastAutoDest = ""
 		d.confirmedDest = path
 		if !d.statusErr && !strings.HasPrefix(d.status, backupValidPrefix) {
 			d.setStatusMsg(d.restingStatus())
 		}
-	})
+	}, func() bool { return d.Visible() && d.mode == backupModeForm && d.fDest == dest })
 }
 
 // currentOptions is the form's dump.GlobalsOptions.

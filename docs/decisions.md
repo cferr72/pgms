@@ -781,6 +781,28 @@ inventory) over one pgmo read, `Database.Catalog`.
   `PRIMARY KEY` in a `CREATE TABLE` offers the columns typed above it, a
   `DEFAULT` none. A new name, and a kind completion has no names of, offers
   nothing. A query inside DDL completes as any other.
+- **The names only DDL takes are read by kind, on first use**
+  (`completion_names.go`, `completion_ddl_names.go`, `sqlparse/ddl_names.go`):
+  roles, databases and tablespaces once per server identity, indexes,
+  triggers, extensions and access methods once per database, all again on
+  Ctrl+R; sequences come with the catalog. What the server refuses whatever
+  the role's rights is left out (`DDLUse`): after `DROP` a constraint's or an
+  attached index, an identity's sequence, a partition's copy of a trigger, the
+  connected, bootstrap and `pg_*` roles, a template and the current database;
+  after `ALTER` the `pg_*` roles; for a relation `pg_global`. An index another
+  constraint uses and a `serial`'s sequence stay: `CASCADE` drops them. A
+  trigger is inserted with its `ON table`, or limited to the table already
+  there. `PUBLIC` is offered for privileges and policies, not for a membership
+  or an owner; `CURRENT_USER` and its like not after `DROP ROLE`.
+- **An option list offers what this server's version takes**
+  (`completion_option_lists.go`, `sqlparse/option_list.go`), less the options
+  already in it: `EXPLAIN`, `VACUUM`, `ANALYZE`, `REINDEX`, `CLUSTER`,
+  `REPACK`, `COPY` by direction, `DROP DATABASE`, a hash partition's bound, and
+  the storage parameters of a table, index, view, column and tablespace. An
+  index's depend on its access method; a partitioned table or index has none.
+  Storage parameters are inserted with their `=`, except in a `RESET`.
+  `TestLiveCompletionOptions` runs every entry: add one there by adding it to
+  the list. A server of unknown version is offered all.
 - **`SET`, `SHOW` and `RESET` offer the parameters the server lets them have**
   (`sqlparse/setting.go`, `completion_settings.go`): `SHOW` all of them;
   `SET`, and `ALTER DATABASE` and `ROLE`'s, those of context `user` and
@@ -1525,6 +1547,26 @@ routing, clipboard), its names and keys. What differs is PostgreSQL's:
 - **PlanPanel** is gossms's, the plan viewer's window; Top Queries' Show
   Plan opens one instead of the JSON in a query window.
 
+## Confirm destructive statements: only a WHERE limits, only what stays is asked about
+
+- **An option, off by default** (gossms `4243bada`): before a run, a question
+  with No focused lists the `UPDATE`s and `DELETE`s without a WHERE, `TRUNCATE`,
+  `DROP TABLE`, `DROP DATABASE` and `DROP SCHEMA … CASCADE`, with the server and
+  database. `safety.Destructive` finds them, apart from the command line's
+  classes; it warns about a slip and is not a guardrail. `WHERE true` counts as a WHERE.
+- **A join is no limit by itself**, where gossms counts one: PostgreSQL refuses
+  a reference to the target inside `DELETE … USING` and `UPDATE … FROM` (a JOIN's
+  ON or a LATERAL subquery; run on pg15 and pg19), so only the WHERE can tie the
+  target's rows to them.
+- **With actual plans on, `TRUNCATE` and `DROP` are still asked about**: EXPLAIN
+  does not take them, so they run and stay. What it does take is rolled back,
+  and has a question of its own. An estimated plan runs nothing.
+- **Temporary tables are exempt** when named through `pg_temp`, or created as
+  `TEMP` earlier in the same script: a bare name does not tell, and one created by an earlier run
+  is asked about.
+- **An `EXECUTE` answers for the `PREPARE` in the same script**; DO blocks,
+  called routines and MERGE are not read.
+
 ## Query window plans: EXPLAIN on the session, the actual plan rolled back
 
 Ports gossms's Estimated Execution Plan and Include Actual Execution
@@ -1678,7 +1720,7 @@ menu, File > Save Execution Plan As.... What differs is PostgreSQL's:
   No Script: the run is a command, not SQL — Validate shows the
   pg_dump command line instead (no password: the run's own file holds it).
 - **The destination is on this machine** (pg_dump writes where it runs):
-  Browse is the local file dialog; the generated name goes in the last
+  Browse is a local file prompt; the generated name goes in the last
   backup's folder, the home directory until one ran in the session.
 - **A staging path beside the destination**, renamed over it when pg_dump
   succeeds: pg_dump truncates its `--file` before it has even connected, so
@@ -1718,7 +1760,7 @@ menu, File > Save Execution Plan As.... What differs is PostgreSQL's:
   point in time, tail-log backup. msdb's history is replaced by pgMS's own
   (§ Backup history).
 - **The archive is on this machine** (pg_restore reads it where it runs):
-  Browse is the local file dialog, and a directory-format dump is picked by
+  Browse is a local file prompt, and a directory-format dump is picked by
   its toc.dat, which stands for the folder. Its format is read from its
   first bytes before anything runs, so a plain SQL script is refused with
   where to run it (psql, a query window) rather than with pg_restore's

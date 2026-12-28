@@ -153,6 +153,9 @@ type App struct {
 	// completionParams is the configuration parameters it offers, one per
 	// server identity (connectionIdentity, completion_settings.go).
 	completionParams map[string]*completionSettings
+	// completionServerNames is the cluster's names DDL takes, one set per
+	// server identity (completion_names.go).
+	completionServerNames map[string]completionNameSet
 
 	// saves is the background config saves (app_saves.go).
 	saves appSaves

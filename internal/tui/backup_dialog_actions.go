@@ -33,7 +33,7 @@ func copyValidated(a *App, validate func(), status *string, isErr *bool) {
 // backupCancelLabel is the progress view's button that stops the backup.
 const backupCancelLabel = "Cancel Backup"
 
-// browseDest opens the file dialog on this machine's filesystem — pg_dump
+// browseDest asks for the destination on this machine's filesystem — pg_dump
 // writes where it runs, unlike SQL Server's BACKUP, which gossms browses the
 // server for.
 func (d *BackupDialog) browseDest() {
@@ -45,7 +45,8 @@ func (d *BackupDialog) browseDest() {
 	if d.format() == dump.FormatDirectory {
 		title = "Backup Destination (a new or empty folder)"
 	}
-	d.app.fileDialog().ShowSave(title, start, func(path string) {
+	dest := d.fDest // this showing's: show builds a new one
+	d.app.chooseSaveFile(title, start, func(path string) {
 		d.fDest.SetValue(path)
 		// The user's own choice now: a change of database or format no
 		// longer regenerates it. An overwrite the file dialog asked about
@@ -53,7 +54,7 @@ func (d *BackupDialog) browseDest() {
 		d.lastAutoDest = ""
 		d.confirmedDest = path
 		d.refreshRestingStatus()
-	})
+	}, func() bool { return d.Visible() && d.mode == backupModeForm && d.fDest == dest })
 }
 
 // currentOptions assembles dump.DumpOptions from the form; an error names

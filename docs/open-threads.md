@@ -90,6 +90,13 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
   a port per host; a connection string naming one is refused. A service entry
   may set them.
 
+## Desktop file pickers
+
+- Driven on Linux with zenity 4.2 (save, folder). The macOS and Windows windows
+  were not driven from pgMS. On macOS and Linux one left open outlives pgMS.
+- Quitting asks again about a panel edited while a save window was up, not about
+  a transaction opened then on a panel it had already asked about.
+
 ## Object Explorer and Details
 
 - A database created outside pgMS is offered, its privileges unknown, until a
@@ -174,10 +181,15 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 - Routine bodies: nothing in single-quoted bodies or nested dollar quotes; no
   `sql` parameters; no `f.p_id`, record or composite fields, `RAISE … USING`,
   `GET DIAGNOSTICS` items, condition names, `%ROWTYPE`.
-- Not offered: `WITH (…)`/`EXPLAIN (…)` options, sequences in FROM, `BEGIN`
-  modes; in DDL, names of indexes, sequences, roles, databases, extensions,
-  languages, access methods, triggers, policies, attributes, domain
-  constraints, and columns ahead of their table.
+- Not offered: sequences in FROM, `BEGIN` modes; in DDL, names of languages,
+  policies, rules, publications, foreign servers, collations, attributes,
+  domain constraints, an extension to create, a table's access method, and
+  columns ahead of their table; roles after `SET ROLE`, `AUTHORIZATION` and in
+  a `CREATE`'s `OWNER` or `IN ROLE`; indexes after `USING INDEX`, `CLUSTER …
+  USING` and `CLUSTER ON`.
+- Option lists: none for publications, subscriptions, foreign data `OPTIONS`,
+  `CHECKPOINT`, an extension's access method, or a list inside one
+  (`FORCE_NULL (…)`).
 - Not offered either: system columns (`ctid`, `tableoid`), a select list's own
   names in `ORDER BY` and `GROUP BY`, `old.` and `new.` in `RETURNING` (18), an
   outer query's columns without its alias, a composite column's fields, and

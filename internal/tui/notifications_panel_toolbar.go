@@ -155,7 +155,7 @@ func (p *NotificationsPanel) export(f export.Format, ext string) {
 // goroutine: t must not change after the call. The status bar says what is
 // exported ("the health report") and how many units ("row(s)") were.
 func (a *App) exportTextTable(title, name, what, units string, f export.Format, columns []string, t export.Table) {
-	a.fileDialog().ShowSave(title, name, func(path string) {
+	a.chooseSaveFile(title, name, func(path string) {
 		neutralize := !a.cfg.ExportKeepFormulas
 		a.setStatus("Exporting " + what + " to " + path + "...")
 		a.safego("exporting "+what, func() {
@@ -168,7 +168,7 @@ func (a *App) exportTextTable(title, name, what, units string, f export.Format, 
 				a.setStatus(fmt.Sprintf("Exported %d %s to %s", t.Len(), units, path))
 			})
 		})
-	})
+	}, nil)
 }
 
 // writeTextTable writes a table of text columns to path, whole or not at all.

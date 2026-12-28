@@ -205,7 +205,7 @@ func (a *App) exportDataMenuItem(sc *db.ServerConn, d nodeData) controls.MenuIte
 	sub := make([]controls.MenuItem, 0, len(exportDataFormats)+1)
 	for _, f := range exportDataFormats {
 		sub = append(sub, controls.MenuItem{Label: f.label, Action: func() {
-			a.exportData(sc, d, f, dataload.SelectStatement(name, nil, dataload.Fragments{}), nil)
+			a.exportData(sc, d, f, dataload.SelectStatement(name, nil, dataload.Fragments{}))
 		}})
 	}
 	sub = append(sub, controls.MenuItem{Label: "Choose Rows and Columns...", Action: func() { a.showExportData(sc, d) }})
@@ -213,33 +213,40 @@ func (a *App) exportDataMenuItem(sc *db.ServerConn, d nodeData) controls.MenuIte
 }
 
 // exportData asks where, then writes the rows of text, a SELECT of the relation
-// d, there. started, which may be nil, runs once the export has begun.
-func (a *App) exportData(sc *db.ServerConn, d nodeData, f exportDataFormat, text string, started func()) {
+// d, there.
+func (a *App) exportData(sc *db.ServerConn, d nodeData, f exportDataFormat, text string) {
+	a.chooseExportFile(sc, d, f, func(path string) { a.startExport(sc, d, f, text, path) }, nil)
+}
+
+// chooseExportFile asks where to export the relation d as f; wanted is
+// chooseSaveFile's.
+func (a *App) chooseExportFile(sc *db.ServerConn, d nodeData, f exportDataFormat, onChoose func(path string), wanted func() bool) {
+	if a.requireConn(sc) {
+		a.chooseSaveFile("Export "+pgsql.QualifiedName(d.Schema, d.Name), core.SafeFileName(d.Schema+"."+d.Name)+"."+f.ext, onChoose, wanted)
+	}
+}
+
+// startExport writes the rows of text, a SELECT of the relation d, to path as a
+// background task, and reports whether it began.
+func (a *App) startExport(sc *db.ServerConn, d nodeData, f exportDataFormat, text, path string) bool {
 	if !a.requireConn(sc) {
-		return
+		return false
 	}
 	name := pgsql.QualifiedName(d.Schema, d.Name)
-	a.fileDialog().ShowSave("Export "+name, core.SafeFileName(d.Schema+"."+d.Name)+"."+f.ext, func(path string) {
-		if !a.requireConn(sc) {
-			return
-		}
-		neutralize := !a.cfg.ExportKeepFormulas
-		task, ctx := a.tasks.Start(sc.Server.Context(), "Export "+name)
-		task.Progress, task.Message = -1, "reading"
-		if started != nil {
-			started()
-		}
-		a.setStatus(task.Label + " started — Tools > Background Tasks to follow or cancel it")
-		a.safegoRepair("exporting a table", func() { a.tasks.Finish(task, loop.ErrTaskPanicked) }, func() {
-			n, err := exportQuery(ctx, sc.Server, d.DBName, text, path, f, neutralize, func(rows int64) {
-				a.tasks.Progress(task, -1, core.FormatThousands(rows)+" rows")
-			})
-			a.postAndWake(func() {
-				a.tasks.Finish(task, err)
-				if err == nil {
-					a.setStatus(fmt.Sprintf("Exported %s row(s) of %s to %s", core.FormatThousands(n), name, path))
-				}
-			})
+	neutralize := !a.cfg.ExportKeepFormulas
+	task, ctx := a.tasks.Start(sc.Server.Context(), "Export "+name)
+	task.Progress, task.Message = -1, "reading"
+	a.setStatus(task.Label + " started — Tools > Background Tasks to follow or cancel it")
+	a.safegoRepair("exporting a table", func() { a.tasks.Finish(task, loop.ErrTaskPanicked) }, func() {
+		n, err := exportQuery(ctx, sc.Server, d.DBName, text, path, f, neutralize, func(rows int64) {
+			a.tasks.Progress(task, -1, core.FormatThousands(rows)+" rows")
+		})
+		a.postAndWake(func() {
+			a.tasks.Finish(task, err)
+			if err == nil {
+				a.setStatus(fmt.Sprintf("Exported %s row(s) of %s to %s", core.FormatThousands(n), name, path))
+			}
 		})
 	})
+	return true
 }

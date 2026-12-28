@@ -44,6 +44,9 @@ sudo apt-get update && sudo apt-get install pgms
   Connect dialog.
 - **SQL script folder**: where File > Open and a new query's first Save start
   (Tools > Options; empty is the working directory).
+- **File prompts** use the desktop's own file window where there is one (on
+  Linux through `zenity`), and pgMS's File dialog over SSH, without a desktop
+  or by option.
 - **Object Explorer** drawn in either of two tree styles, picked per color
   theme in Tools > Options > Tree style: **[+]** expanders (Dark, Light and
   Classic's default) or **lines**, Midnight Commander's connected branches

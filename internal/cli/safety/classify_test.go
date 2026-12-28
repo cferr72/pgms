@@ -315,19 +315,27 @@ func TestRank(t *testing.T) {
 	}
 }
 
-// FuzzClassify checks that no script panics the classifier and that every
-// statement gets a class.
+// FuzzClassify checks that no script panics the classifier or Destructive, that
+// every statement gets a class and every destruction a line of the script.
 func FuzzClassify(f *testing.F) {
 	for _, s := range []string{"SELECT 1", "EXPLAIN (ANALYZE", "COPY (", "COPY t", "PREPARE", "EXECUTE", "REINDEX (",
 		"CREATE", "SET", "ROLLBACK", "SELECT a.(", "f(", ")(", "VACUUM (", "SELECT $$x", "WITH x AS (INSERT",
 		"WITH a(", "WITH a(x) AS (SELECT 1), b(", `U&"\0061" UESCAPE '!' (`, "U&'", "SET U&\"", "set_config('a'", "SELECT OPERATOR(", "SELECT 1) f(", "SELECT E'a'\n'\\' ' || f(",
-		"THEN INSERT (", "COPY BINARY (", "COPY t FROM STDIN WHERE", "ALTER TABLE t ADD", "EXPLAIN (ANALYZE,"} {
+		"THEN INSERT (", "COPY BINARY (", "COPY t FROM STDIN WHERE", "ALTER TABLE t ADD", "EXPLAIN (ANALYZE,",
+		"DROP", "DROP TABLE", "DROP TABLE a,", "DROP TABLE IF", "TRUNCATE", "TRUNCATE ONLY (", "DELETE FROM", "DELETE FROM ONLY (", "UPDATE ONLY",
+		"PREPARE q AS", "CREATE TEMP TABLE", "SELECT INTO TEMP", "WITH x AS (DELETE FROM t", "CREATE TABLE x AS UPDATE t"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
 		for _, st := range Classify(s).Statements {
 			if Rank(st.Class) < 0 {
 				t.Fatalf("%q: class %q", s, st.Class)
+			}
+		}
+		lines := strings.Count(s, "\n") + 1
+		for _, d := range Destructive(s) {
+			if d.Line < 1 || d.Line > lines {
+				t.Fatalf("%q: destructive line %d outside 1..%d", s, d.Line, lines)
 			}
 		}
 	})

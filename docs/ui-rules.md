@@ -84,10 +84,27 @@ Added as code lands.
 
 ### Dialogs
 
-- **Options, Connection Profile and Filter Settings are
+- **Options is a `propsheet.PropertySheet`**, a page per group (gossms
+  `82f0aac5`): a page must show all its rows at 80x24
+  (`TestOptionsPagesFitAnEightyColumnScreen`), so a new setting that does not
+  fit starts a page. Rows are rebuilt by every Show and Apply; `showing`, not a
+  row, tells one showing from the next. The tree-style row's Dirty and Revert
+  cover the themes not on show.
+- **A path on this machine goes through `App.chooseSaveFile`,
+  `chooseOpenFile`, `chooseOpenFiles` or `chooseFolder`**, never `fileDialog()`
+  directly: they open the desktop's picker and fall back to the File dialog
+  (SSH, no display, no `zenity`, or Options' "Always use the built-in file
+  dialog"). The desktop's picker is not modal to the TUI, so a callback
+  re-checks what it captured (session, database, `search_path`), reads a sheet's
+  choices again instead of using those from before the prompt, and passes
+  `wanted` when the asking dialog can close: it identifies the showing (a
+  widget or context `show` replaces), not just visibility. Closing and quitting
+  go through their checks again after a Save. The picker asks about an
+  overwrite itself. Tests: `native_picker_test.go`, over a fake `zenity`.
+- **Connection Profile and Filter Settings are
   `propsheet.FormDialog`s** (gossms `73bde4f`, `3fc45ef`): the dialog owns
   layout, focus ring, buttons, mouse capture and clipboard routing; fields,
-  validation and saving stay here. Options opens on OK (`InitialButton`).
+  validation and saving stay here.
   Profile is two `FieldRow`s with a `Hint` row for a refusal, cleared by the
   name field's `OnChange` so typing, Cut and Paste agree. Filter rebuilds one
   `FieldsRow` per property with `Form.SetRows` on every showing;
@@ -95,7 +112,7 @@ Added as code lands.
   `FormDialog.FocusRow`. Its status line holds `filterHint` when there is no
   refusal. A new flat dialog starts from `FormDialog`, not
   `dialogs.FieldRing`. Tests: `profile_dialog_test.go`,
-  `filter_dialog_test.go`, `options_dialog_test.go`.
+  `filter_dialog_test.go`.
 - **Back Up, Restore and Back Up Globals are `propsheet.FormDialog`s whose
   other views replace the form in place** (gossms `daa66e5`, `ff03fe5`, `6b9d703`).
   Rows come from `backup_common.go` (`serverRow`, `pathRow`, `besideRow`,

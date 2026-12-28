@@ -305,18 +305,41 @@ func (p *QueryPanel) clearResults() {
 // and column are the editor's), on the panel's session. Under Results To
 // File it asks for the file first: rows stream there as they are read, so
 // the destination must exist before the first one. With Include Actual
-// Execution Plan on, a script that writes asks first (confirmActualPlan).
+// Execution Plan on, a script that writes asks first (confirmActualPlan), and
+// with Options' "Confirm destructive statements" on, before either, one holding
+// such a statement (confirmDestructive).
 func (p *QueryPanel) runQuery(text string, origin query.Origin) {
 	if p.runRefused(text, func() { p.runQuery(text, origin) }) {
 		return
 	}
+	p.confirmDestructive(text, origin, func() { p.runConfirmed(text, origin) })
+}
+
+// runConfirmed is runQuery past its checks and that question.
+func (p *QueryPanel) runConfirmed(text string, origin query.Origin) {
 	if p.resultsMode == ResultsModeFile {
-		p.promptResultsFile(func(path string) {
-			// Re-checked: the dialog is modal, the connection is not.
+		sess, database, path := p.session, p.database, p.settings.SearchPath
+		p.promptResultsFile(func(file string) {
+			// Re-checked: neither the connection nor, under a desktop picker, the
+			// panel waits for the answer. A DELETE confirmed for one database ran
+			// in the one switched to under it (gossms fc5ade04).
 			if !p.stillRunnable() {
 				return
 			}
-			p.startRun(text, origin, path)
+			changed := ""
+			switch {
+			case p.database != database:
+				changed = fmt.Sprintf("database changed from %s to %s", database, p.database)
+			case p.session != sess:
+				changed = "connection changed"
+			case p.settings.SearchPath != path:
+				changed = fmt.Sprintf("search_path changed from %s to %s", path, p.settings.SearchPath)
+			}
+			if changed != "" {
+				p.app.setStatus("Not executed — this window's " + changed + " while the file was being chosen")
+				return
+			}
+			p.startRun(text, origin, file)
 		})
 		return
 	}

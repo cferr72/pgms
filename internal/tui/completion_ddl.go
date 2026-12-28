@@ -20,10 +20,17 @@ func (c *sqlCompletion) ddlItems(pos *completionPosition, inv *completionInvento
 	cur := pos.cur
 	var items []editor.CompletionItem
 	if !cur.MemberAccess {
-		items = c.keywordItems(d.Keywords, cur.Prefix, false)
+		items = c.keywordItems(ddlKeywords(inv, d.Keywords), cur.Prefix, false)
 	}
 	if d.Place == sqlparse.DDLNothing {
 		return items
+	}
+	if d.Place == sqlparse.DDLObject && d.Kinds&bareNameKinds != 0 {
+		names, ready := c.bareNameItems(pos, inv, d)
+		if !ready {
+			return []editor.CompletionItem{loadingCompletionItem}
+		}
+		return append(items, names...)
 	}
 	if !inv.ready() {
 		return c.loadingItems(inv)
@@ -31,6 +38,15 @@ func (c *sqlCompletion) ddlItems(pos *completionPosition, inv *completionInvento
 	path := c.searchPath(inv)
 	switch d.Place {
 	case sqlparse.DDLObject:
+		if kind := d.Kinds & (sqlparse.DDLIndex | sqlparse.DDLTrigger); kind != 0 {
+			names, ready := c.names(inv, kind)
+			if !ready {
+				return []editor.CompletionItem{loadingCompletionItem}
+			}
+			if kind == sqlparse.DDLTrigger {
+				return append(items, c.triggerItems(pos, inv, path, d, names)...)
+			}
+		}
 		return append(items, c.ddlObjectItems(pos, inv, path, d)...)
 	case sqlparse.DDLRelationColumn:
 		return append(items, c.relationColumnItems(pos, inv, path, d)...)
@@ -61,7 +77,7 @@ func (c *sqlCompletion) ddlItems(pos *completionPosition, inv *completionInvento
 	case sqlparse.DDLConstraint:
 		table := d.Table
 		if table == nil {
-			table = sqlparse.ConstraintTable(pos.after)
+			table = sqlparse.OnTable(pos.after)
 		}
 		return append(items, c.constraintItems(pos, inv, path, table, d.Constraints)...)
 	}
@@ -260,6 +276,7 @@ func (c *sqlCompletion) ddlObjectItems(pos *completionPosition, inv *completionI
 			}
 		}
 	}
+	items = append(items, c.sequenceAndIndexItems(inv, path, schema, pl, d, offered)...)
 	// A schema is the object, or what qualifies one.
 	if schema == "" {
 		for _, it := range c.schemaItems(inv, prefix) {

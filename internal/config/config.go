@@ -310,6 +310,14 @@ type Config struct {
 	// MarkUnknownTables underlines table names the IntelliSense cache does not
 	// hold. Off by default: a stale cache marks names that exist.
 	MarkUnknownTables bool `json:"mark_unknown_tables,omitempty"`
+	// ConfirmDestructive asks before a query window runs a script with an UPDATE
+	// or DELETE of a whole table, a TRUNCATE, DROP TABLE, DROP DATABASE or DROP
+	// SCHEMA … CASCADE. Off by default.
+	ConfirmDestructive bool `json:"confirm_destructive,omitempty"`
+	// BuiltInFileDialog makes prompts for a local file or folder use pgMS's own
+	// File dialog even where the desktop's file window could be shown. Off by
+	// default.
+	BuiltInFileDialog bool `json:"builtin_file_dialog,omitempty"`
 	// IndentWidth is the query editor's indent in spaces. Zero or outside
 	// 1..MaxIndentWidth means DefaultIndentWidth.
 	IndentWidth int `json:"indent_width"`
