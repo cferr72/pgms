@@ -101,6 +101,62 @@ func TestStaleTransitionHasTimestampAndDoesNotMutateHistory(t *testing.T) {
 	}
 }
 
+// A session read in every sample is never history, though its link's ID changes
+// with what else was read: the receiver's joins the sender's, and the sender's
+// kind is known only with its slot.
+func TestLiveSessionIsNotStaleUnderAnotherID(t *testing.T) {
+	at := time.Unix(100, 0)
+	sample := func(primary, slots bool) Snapshot {
+		s := Snapshot{CompletedAt: at,
+			Nodes: []Node{
+				{ID: "primary", Route: "db1:5432", Results: map[Family]FamilyResult{FamilySenders: {State: ResultFailed}}},
+				{ID: "standby", Route: "db2:5432", Results: map[Family]FamilyResult{FamilyReceiver: {State: ResultObserved}}}},
+			Receivers: []ReceiverObservation{{ObserverID: "standby", PID: 2, Status: "streaming", SenderHost: "10.0.0.1", SenderPort: 5432, SlotName: "s1", SampledAt: at}}}
+		if primary {
+			s.Nodes[0].Results[FamilySenders] = FamilyResult{State: ResultObserved}
+			sender := SenderObservation{ObserverID: "primary", PID: 1, BackendStart: at, SlotName: "s1", SampledAt: at}
+			if slots {
+				sender.SlotType = "physical"
+			}
+			s.Senders = []SenderObservation{sender}
+		}
+		s.DeriveRelationships()
+		return s
+	}
+	stale := func(s Snapshot) (out []Relationship) {
+		for _, r := range s.Relationships {
+			if r.State == LinkStale {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+
+	for _, first := range []Snapshot{sample(false, false), sample(true, false)} {
+		if got := MarkUnobservedAsStale(first, sample(true, true)); len(got.Relationships) != 1 || got.Relationships[0].State != LinkCurrent {
+			t.Errorf("after both ends are read = %+v, want one current link", got.Relationships)
+		}
+	}
+
+	// The primary unread, the link of both ends is history; read again, it is not.
+	lost := MarkUnobservedAsStale(sample(true, true), sample(false, false))
+	old := stale(lost)
+	if len(old) != 1 || old[0].FromID != "primary" || !strings.Contains(old[0].Evidence[len(old[0].Evidence)-1], "sample unavailable: failed") {
+		t.Fatalf("with the primary unread, stale = %+v, want the sender's link, its sample unavailable", old)
+	}
+	if back := stale(MarkUnobservedAsStale(lost, sample(true, true))); len(back) != 0 {
+		t.Errorf("with the primary read again, stale = %+v, want none", back)
+	}
+
+	// Another session of the same standby is another link.
+	next := sample(false, false)
+	next.Receivers[0].PID = 3
+	next.DeriveRelationships()
+	if got := stale(MarkUnobservedAsStale(sample(false, false), next)); len(got) != 1 {
+		t.Errorf("after the receiver restarted, stale = %+v, want its former session", got)
+	}
+}
+
 func TestCyclesAndContradictoryRoleObservationsRemainSeparate(t *testing.T) {
 	at := time.Unix(42, 0)
 	s := Snapshot{
