@@ -1186,10 +1186,14 @@ tags' counts, so it refuses (exit 7) a script they do not cover:
   whose `ON DELETE`/`ON UPDATE` action for it is `CASCADE`, `SET NULL` or `SET
   DEFAULT`. Without `ONLY`, its partitions' and children's row triggers and
   referencing keys count too, and an `UPDATE` of a partitioned table counts as
-  an insert and a delete there (a row may move). A view, a foreign table and
-  an unknown name the script does not create first are refused. A name without
-  a schema is looked for in every schema, so a same-named table elsewhere can
-  refuse a write.
+  an insert and a delete there (a row may move). Also each written table
+  whose `CHECK`, column's domain or, for an insert, column default calls a
+  `VOLATILE` function not written in C, since it could write; a default counts
+  even when the insert gives the column a value. A default an `UPDATE` asks
+  for by name (`SET c = DEFAULT`) and a `CHECK` only a partition or child has
+  are not looked at. A view, a foreign table and an unknown name the script
+  does not create first are refused. A name without a schema is looked for in
+  every schema, so a same-named table elsewhere can refuse a write.
 
 Rows a script puts in a table it creates by `CREATE TABLE … AS`, `SELECT INTO`
 or `REFRESH MATERIALIZED VIEW` are not in `rowsAffected`, and are not limited.

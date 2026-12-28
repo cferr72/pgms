@@ -99,7 +99,8 @@ func QueryCommands(d Deps) []*spec.Command {
 				"included: PostgreSQL's is transactional); commit commits it only when every statement succeeded; " +
 				"--max-rows-affected n commits only when at most n rows changed too, else rolls back (BLOCKED, exit 7), " +
 				"and refuses a script whose changes the server's row counts do not all show: code the classifier " +
-				"cannot see, TRUNCATE, or a written table with a trigger, a rule or a cascading foreign key. " +
+				"cannot see, TRUNCATE, or a written table with a trigger, a rule, a cascading foreign key or a " +
+				"default or CHECK calling a function that may write. " +
 				"--dry-run classifies and checks without connecting. --param n=value:type binds $n of a one-statement " +
 				"script as a parameter of that type, so a value is never pasted into the SQL; the script is classified " +
 				"as written.",
