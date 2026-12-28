@@ -31,12 +31,15 @@ const (
 	tqActPlot
 )
 
+// tqIDRefresh is the Refresh cell's ID, which F5 runs.
+const tqIDRefresh = "refresh"
+
 // buildTools defines both rows in the order the constants name;
 // refreshToolLabels rebuilds the selectors' cells every draw.
 func (p *TopQueriesPanel) buildTools() {
 	p.bindChoices()
 	p.sel.Cells = make([]controls.ToolCell, tqToolRefresh+1)
-	p.sel.Cells[tqToolRefresh] = controls.ToolCell{Label: "Refresh", Action: p.Refresh}
+	p.sel.Cells[tqToolRefresh] = controls.ToolCell{ID: tqIDRefresh, Label: "Refresh", Action: p.Refresh}
 	p.acts.Cells = []controls.ToolCell{
 		{Label: "Show Plan", Action: p.showPlan},
 		{Label: "Open in Query Window", Action: p.openInQueryWindow},

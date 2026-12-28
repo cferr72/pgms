@@ -11,8 +11,7 @@ import (
 // the summary line).
 
 // Toolbar cell indexes, in buildTools' layout order. popMenu anchors a
-// selector's list under its cell, and HandleKey runs the Refresh cell for F5,
-// the Follow cell for F and the Deadlocks cell for D.
+// selector's list under its cell.
 const (
 	logToolFormat = iota
 	logToolFile
@@ -23,6 +22,18 @@ const (
 	logToolExport
 )
 
+// logIDRefresh is the Refresh cell's ID, which F5 runs. F and D run the Follow
+// and Deadlocks cells by followID and deadlocksID.
+const logIDRefresh = "refresh"
+
+// followID is the Follow cell's ID now. Follow stops itself (a failed step, a
+// file rotated away): a press on the "Follow: On" still painted must not start
+// it again.
+func (lv *LogViewer) followID() string { return fmt.Sprintf("follow:%t", lv.follow) }
+
+// deadlocksID is the Deadlocks cell's ID now.
+func (lv *LogViewer) deadlocksID() string { return fmt.Sprintf("deadlocks:%t", lv.deadlocks) }
+
 // buildTools defines the toolbar: the two selectors, then the buttons, in
 // logTool* order. refreshToolLabels rebuilds labels every draw.
 func (lv *LogViewer) buildTools() {
@@ -31,11 +42,9 @@ func (lv *LogViewer) buildTools() {
 		// A read can change the format, and the files listed with it, under a
 		// painted cell or an open More item (ToolCell.LiveID).
 		{LiveID: func() string { return "file:" + lv.formatLabel() }, Action: lv.showLogFileMenu},
-		{Label: "Refresh", Action: lv.Refresh},
-		// Follow stops itself (a failed step, a file rotated away): a press on
-		// the "Follow: On" still painted must not start it again.
-		{LiveID: func() string { return fmt.Sprintf("follow:%t", lv.follow) }, Action: func() { lv.setFollow(!lv.follow) }},
-		{LiveID: func() string { return fmt.Sprintf("deadlocks:%t", lv.deadlocks) }, Action: func() { lv.setDeadlocks(!lv.deadlocks) }},
+		{ID: logIDRefresh, Label: "Refresh", Action: lv.Refresh},
+		{LiveID: lv.followID, Action: func() { lv.setFollow(!lv.follow) }},
+		{LiveID: lv.deadlocksID, Action: func() { lv.setDeadlocks(!lv.deadlocks) }},
 		// The ID lets an open More item name the live refusal (ToolCell.ID).
 		{ID: "rotate", Label: "Rotate...", Action: lv.rotate},
 		{Label: "Export...", Action: lv.export},

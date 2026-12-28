@@ -67,16 +67,3 @@ func taskStatusText(t *Task) string {
 		return t.Label + " — done"
 	}
 }
-
-// runningTasksSuffix is the status line's "  |  N tasks running" tail, ""
-// when none runs.
-func (a *App) runningTasksSuffix() string {
-	n := a.tasks.Running()
-	switch n {
-	case 0:
-		return ""
-	case 1:
-		return "  |  1 task running"
-	}
-	return fmt.Sprintf("  |  %d tasks running", n)
-}

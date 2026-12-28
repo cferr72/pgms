@@ -325,6 +325,9 @@ type Config struct {
 	// block sextants (U+1FB00), for a terminal font that lacks those glyphs.
 	// The picture panel's Mode switch sets it.
 	PictureASCII bool `json:"picture_ascii,omitempty"`
+	// SQLScriptFolder is where File > Open and a new query's first Save start;
+	// empty is the process working directory.
+	SQLScriptFolder string `json:"sql_script_folder,omitempty"`
 	// ClientToolsDir is the directory pg_dump, pg_restore and pg_dumpall are
 	// run from (dump.Find); empty looks on PATH, then in the platform's usual
 	// install directories.

@@ -91,7 +91,7 @@ func (p *HealthPanel) DrawContent(s tcell.Screen) {
 func (p *HealthPanel) HandleKey(ev *tcell.EventKey) bool {
 	if !p.OverlayActive() && ev.Key() == tcell.KeyF5 {
 		if !p.busy { // the cell reads Stop meanwhile
-			p.Tools.RunCell(healthToolRun)
+			p.Tools.RunID(p.runID())
 		}
 		return true
 	}

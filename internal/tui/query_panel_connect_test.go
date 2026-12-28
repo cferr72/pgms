@@ -39,7 +39,7 @@ func TestQueuedConnectionOfACancelledDialIsDropped(t *testing.T) {
 		status string // what the status bar then says
 		then   func(a *App, qp *QueryPanel, disconnect context.CancelFunc)
 	}{
-		{"wanted", true, "Connected to", func(*App, *QueryPanel, context.CancelFunc) {}},
+		{"wanted", true, "Opened query session 7 on", func(*App, *QueryPanel, context.CancelFunc) {}},
 		{"source disconnected", false, "Cancelled connecting to", func(_ *App, _ *QueryPanel, disconnect context.CancelFunc) { disconnect() }},
 		{"panel closed", false, "", func(a *App, qp *QueryPanel, _ context.CancelFunc) { a.closePanelByPointer(qp) }},
 	} {

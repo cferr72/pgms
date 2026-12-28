@@ -364,7 +364,7 @@ func (a *App) reportStatusActions(panel layout.Panel) []statusAction {
 		actions = append(actions, statusCommand("close", "Close", a.closeActivePanel, nil))
 	}
 	if p, ok := panel.(*ActivityMonitor); ok {
-		actions = append(actions, statusCommand("refresh", "Refresh", func() { p.refreshTools.RunCell(0) }, func() bool {
+		actions = append(actions, statusCommand("refresh", "Refresh", func() { p.refreshTools.RunID(amRefreshID) }, func() bool {
 			return len(p.refreshTools.Cells) > 0 && !p.refreshTools.Cells[0].Disabled
 		}).abbreviated("Refr"))
 	}

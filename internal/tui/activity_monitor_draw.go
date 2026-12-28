@@ -93,7 +93,7 @@ func (am *ActivityMonitor) tabBar() *controls.TabGroup {
 	if refresh {
 		b.Header.ActionLabel = refreshButtonLabel
 		b.Header.ActionDisabled = am.refreshTools.Cells[0].Disabled
-		b.Header.OnAction = func() { am.refreshTools.RunCell(0) }
+		b.Header.OnAction = func() { am.refreshTools.RunID(amRefreshID) }
 	}
 	b.SetBounds(am.rect.X, am.rect.Y, am.rect.W, am.rect.H)
 	b.Focus(am.active)

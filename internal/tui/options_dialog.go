@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -29,6 +31,8 @@ type OptionsDialog struct {
 	fMaxCellLen    *widgets.InputField
 	fMaxTextLen    *widgets.InputField
 	fIndentWidth   *widgets.InputField
+	fScriptFolder  *widgets.InputField // config.SQLScriptFolder
+	btnFolder      *widgets.Button
 	fMaxFetchRows  *widgets.InputField
 	cbIntelliSense *widgets.CheckBox
 	cbUnknown      *widgets.CheckBox
@@ -65,6 +69,8 @@ func NewOptionsDialog(app *App) *OptionsDialog {
 
 	d.fIndentWidth = widgets.NewInputField(optionsLabel("Indent size (spaces):"), optionsFieldWidth, false)
 	d.cbIntelliSense = widgets.NewCheckBox("Enable IntelliSense (autocomplete)")
+	d.fScriptFolder = widgets.NewInputField(optionsLabel("SQL script folder (empty = cwd):"), optionsPathWidth, false)
+	d.btnFolder = widgets.NewButton("Browse...", d.browseScriptFolder)
 	d.cbUnknown = widgets.NewCheckBox("Underline unknown table names")
 	d.fMaxCellLen = widgets.NewInputField(optionsLabel("Max default cell length:"), optionsFieldWidth, false)
 	d.fMaxTextLen = widgets.NewInputField(optionsLabel("Max characters per column (text):"), optionsFieldWidth, false)
@@ -89,6 +95,12 @@ func NewOptionsDialog(app *App) *OptionsDialog {
 		form.Add(propsheet.Section(section.title))
 		for _, field := range section.fields {
 			form.Add(propsheet.NewFieldRow(field))
+		}
+		if section.title == "Query Editor" {
+			form.Add(propsheet.Columns(
+				propsheet.FormColumn{MinWidth: optionsLabelWidth + 1 + optionsPathWidth + 2, Rows: []propsheet.Row{propsheet.NewFieldRow(d.fScriptFolder)}},
+				propsheet.FormColumn{Width: d.btnFolder.Width(), Rows: []propsheet.Row{propsheet.NewFieldRow(d.btnFolder)}},
+			))
 		}
 	}
 	d.FormDialog = propsheet.NewFormDialog("Options", optionsWidth, optionsHeight, form, optionsButtons)
@@ -125,6 +137,7 @@ func (d *OptionsDialog) Show() {
 	d.cbIntelliSense.SetChecked(!d.app.cfg.IntelliSenseDisabled)
 	d.cbUnknown.SetChecked(d.app.cfg.MarkUnknownTables)
 	d.cbNeutralize.SetChecked(!d.app.cfg.ExportKeepFormulas)
+	d.fScriptFolder.SetValue(d.app.cfg.SQLScriptFolder)
 	d.fToolsDir.SetValue(d.app.cfg.ClientToolsDir)
 	d.FormDialog.Show()
 }
@@ -156,8 +169,8 @@ func (d *OptionsDialog) showTreeStyle() {
 // The Options dialog's geometry. Every labelled control pads its label to
 // optionsLabelWidth, so the input boxes and dropdowns line up in one column.
 const (
-	optionsWidth         = 60
-	optionsHeight        = 24
+	optionsWidth         = 76
+	optionsHeight        = 25
 	optionsLabelWidth    = 33 // "Max characters per column (text):", the longest
 	optionsDropDownWidth = 16
 	optionsFieldWidth    = 9
@@ -177,11 +190,43 @@ var optionsButtons = []string{"OK", "Cancel"}
 func (d *OptionsDialog) doButton(btn int) {
 	switch btn {
 	case 0: // OK
+		folder, ok := scriptFolderPath(d.fScriptFolder.Value())
+		// A saved folder since deleted stays as it is (Open and Save fall back to
+		// the working directory): it must not block the other settings' OK.
+		if strings.TrimSpace(d.fScriptFolder.Value()) == d.app.cfg.SQLScriptFolder {
+			folder, ok = d.app.cfg.SQLScriptFolder, true
+		}
+		if !ok {
+			d.app.alertDialog().ShowAlert("Options", "SQL script folder must be an existing directory.")
+			return
+		}
+		d.app.cfg.SQLScriptFolder = folder
 		d.apply()
 		d.Hide()
 	case 1: // Cancel
 		d.Hide()
 	}
+}
+
+// scriptFolderPath resolves an SQL script folder setting: "" (the working
+// directory) or an existing directory, made absolute.
+func scriptFolderPath(value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", true
+	}
+	path, err := filepath.Abs(value)
+	if err != nil {
+		return "", false
+	}
+	info, err := os.Stat(path)
+	return path, err == nil && info.IsDir()
+}
+
+// browseScriptFolder picks the SQL script folder, starting in the one typed.
+func (d *OptionsDialog) browseScriptFolder() {
+	dir, _ := scriptFolderPath(d.fScriptFolder.Value())
+	d.app.fileDialog().ShowFolder("SQL Script Folder", dir, d.fScriptFolder.SetValue)
 }
 
 // editorIndentHost is a dialog holding Editors that Options' indent size has to
@@ -190,8 +235,8 @@ func (d *OptionsDialog) doButton(btn int) {
 // sheets host a writable EditorRow changes with the pages.
 type editorIndentHost interface{ SetEditorIndentWidth(n int) }
 
-// apply commits every setting to the config and persists it. The theme needs
-// only the palette swapped: every style is read from it at draw time. The
+// apply commits every setting to the config and persists it. The theme goes
+// through setColorTheme: every style is read from the palette at draw time. The
 // icon style is read by Object Explorer's rows, rebuilt here so the change
 // shows at once; so is each theme's tree style, which the rebuild switches
 // once the theme is set.
@@ -206,8 +251,7 @@ func (d *OptionsDialog) apply() {
 		d.app.cfg.IconStyle = styles[i]
 	}
 	if t, ok := d.selectedTheme(); ok {
-		d.app.cfg.Theme = t
-		applyColorTheme(d.app.screen, d.app.cfg.Theme)
+		d.app.setColorTheme(t)
 	}
 	for t, ts := range d.treeStyles {
 		d.app.cfg.SetTreeStyle(t, ts)
@@ -257,6 +301,19 @@ func (d *OptionsDialog) apply() {
 			d.app.logStatus("save config: %v", err)
 		}
 	})
+}
+
+// setColorTheme switches the running app to t: the config, the palette, and the
+// open query panels' state that follows the palette. The caller rebuilds the
+// Object Explorer and saves the config.
+func (a *App) setColorTheme(t config.ColorTheme) {
+	a.cfg.Theme = t
+	applyColorTheme(a.screen, t)
+	for i := range a.panels.Count() {
+		if qp, ok := a.panels.PanelAt(i).(*QueryPanel); ok {
+			qp.syncMessagesGutter()
+		}
+	}
 }
 
 // applyColorTheme makes t's palette the active one, and s's default style its

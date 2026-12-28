@@ -39,6 +39,15 @@ Added as code lands.
 - **A query tab's database is fixed by its connection.** Changing it
   reconnects the tab; the status bar shows the database from the session
   (`current_database()`), never from what the picker last asked for.
+- **The status bar separates the active tab's connection from the last event**
+  (gossms `67f8949`): `App.statusLine` reads "Query: server / database" from the
+  active query tab on each draw. When it and the message do not both fit, the
+  message wins; the connection bar still shows it. A tab change must not post a
+  status message.
+- **State a click is hit-tested against is not set in Draw**: Messages' gutter
+  follows the palette through `App.setColorTheme` (gossms `5380d964`).
+- **A key or menu item runs a toolbar cell by ID** (`ToolRow.RunID`), never by
+  index (gossms `1c013d0b`, `tool_keys_test.go`).
 - **Transaction state is shown, not guessed**: the connection bar reads it from
   pgconn's `TxStatus` after each statement (`I`, `T`, `E`). An open one is
   `tranMark`'s `TRAN` / `TRAN FAILED`, the header's `Badge` and in the tab list

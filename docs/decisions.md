@@ -1091,7 +1091,7 @@ protocol.
   (pg_dump 17.6+): psql meta-commands the server would refuse as SQL. A
   file keeps them, for psql. `--encoding=UTF8` whatever the database's.
 - **The status message waits for the window's connection**
-  (`openQueryWithTextThen`, gossms's), so "Connected to …" does not
+  (`openQueryWithTextThen`, gossms's), so "Opened query session …" does not
   overwrite "Scripted N objects".
 
 ## Maintenance: gossms's confirm-then-progress, a session of the run's own

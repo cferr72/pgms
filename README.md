@@ -42,6 +42,8 @@ sudo apt-get update && sudo apt-get install pgms
   [SSH tunnel](#ssh-tunnel) through a bastion host.
 - **Color themes**: Dark by default; change it in Tools > Options or on the
   Connect dialog.
+- **SQL script folder**: where File > Open and a new query's first Save start
+  (Tools > Options; empty is the working directory).
 - **Object Explorer** drawn in either of two tree styles, picked per color
   theme in Tools > Options > Tree style: **[+]** expanders (Dark, Light and
   Classic's default) or **lines**, Midnight Commander's connected branches
@@ -142,7 +144,8 @@ sudo apt-get update && sudo apt-get install pgms
   (cron.alter_job) and lists its runs, View History reads them into a
   query window.
 
-The footer is a status line and, like Midnight Commander's function-key bar,
+The footer is a status line (the active query tab's server and database, then
+the last message) and, like Midnight Commander's function-key bar,
 ten numbered buttons whose actions follow the focused pane (**1Help** and
 **10Quit** always; **Alt+1..9** and **Alt+0** press them).
 

@@ -86,7 +86,6 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
 
 ## Connect dialog and status bar
 
-- No "N servers connected" suffix.
 - No field for `sslcert`/`sslkey`, `target_session_attrs`, `connect_timeout` or
   a port per host; a connection string naming one is refused. A service entry
   may set them.

@@ -104,6 +104,7 @@ func TestMessagesGutterFollowsPalette(t *testing.T) {
 	}
 	for name, p := range allPalettes {
 		theme.SetPalette(p)
+		qp.syncMessagesGutter()
 		a.draw()
 		x, _, ok := screenOf(a).Find("Commands completed.")
 		if !ok {
@@ -111,6 +112,35 @@ func TestMessagesGutterFollowsPalette(t *testing.T) {
 		}
 		if indented := x > qp.messages.Bounds().X; indented == p.HideOutputLineNumbers {
 			t.Errorf("%s: message at x=%d, pane at x=%d, HideOutputLineNumbers=%v", name, x, qp.messages.Bounds().X, p.HideOutputLineNumbers)
+		}
+	}
+}
+
+// A theme switch reaches the Messages pane of a query already open before the
+// next draw: clicks are hit-tested against the gutter (gossms 5380d964).
+func TestThemeSwitchUpdatesOpenMessagesGutter(t *testing.T) {
+	usePalette(t, theme.Default)
+	a, qp := newQueryApp(t)
+	qp.setResult(&query.Result{Messages: []query.Message{{Text: "Commands completed."}}}, false)
+	a.draw()
+	for _, tc := range []struct {
+		theme  config.ColorTheme
+		gutter bool
+	}{{config.ThemeClassic, false}, {config.ThemeDark, true}} {
+		a.setColorTheme(tc.theme)
+		b := qp.messages.Bounds()
+		qp.messages.HandleMouse(tcell.NewEventMouse(b.X+10, b.Y, tcell.Button1, tcell.ModNone))
+		qp.messages.HandleMouse(tcell.NewEventMouse(b.X+10, b.Y, tcell.ButtonNone, tcell.ModNone))
+		if _, col := qp.messages.CursorPos(); (col < 10) != tc.gutter {
+			t.Errorf("theme %v: a click 10 columns in, before the draw, put the caret at %d; gutter want %v", tc.theme, col, tc.gutter)
+		}
+		a.draw()
+		x, _, ok := screenOf(a).Find("Commands completed.")
+		if !ok {
+			t.Fatal("message not drawn")
+		}
+		if got := x > b.X; got != tc.gutter {
+			t.Errorf("theme %v: gutter = %v, want %v", tc.theme, got, tc.gutter)
 		}
 	}
 }

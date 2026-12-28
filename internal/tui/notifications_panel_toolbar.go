@@ -24,13 +24,16 @@ const (
 	notifyToolExport
 )
 
+// notifyIDReconnect is the Reconnect cell's ID, which F5 runs.
+const notifyIDReconnect = "reconnect"
+
 func (p *NotificationsPanel) buildTools() {
 	p.Tools.Cells = []controls.ToolCell{
 		{ID: "listen", Label: "Listen...", Action: p.promptListen},
 		{ID: "channels", Action: func() {
 			p.Tools.ShowMenu(p.app.contextMenu, notifyToolChannels, p.Bounds(), p.channelItems())
 		}},
-		{ID: "reconnect", Label: "Reconnect", Action: func() { p.listen(nil) }},
+		{ID: notifyIDReconnect, Label: "Reconnect", Action: func() { p.listen(nil) }},
 		{ID: "clear", Label: "Clear", Action: p.clearAll},
 		{ID: "export", Label: "Export ▾", Action: func() {
 			p.Tools.ShowMenu(p.app.contextMenu, notifyToolExport, p.Bounds(), p.exportItems())
@@ -105,7 +108,7 @@ func (p *NotificationsPanel) HandleKey(ev *tcell.EventKey) bool {
 	}
 	if ev.Key() == tcell.KeyF5 { // nothing to read again: what arrived is shown
 		if p.toolRefusal(notifyToolReconnect) == "" {
-			p.Tools.RunCell(notifyToolReconnect)
+			p.Tools.RunID(notifyIDReconnect)
 		}
 		return true
 	}

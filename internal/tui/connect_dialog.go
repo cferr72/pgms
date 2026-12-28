@@ -320,8 +320,7 @@ func NewConnectDialog(app *App) *ConnectDialog {
 	d.cbRemember.OnChange = func(bool) { d.refreshConnStr() }
 	// As Options applies it, rebuild included (the tree's style follows it).
 	d.themeChoice.OnChange = func(t config.ColorTheme) {
-		app.cfg.Theme = t
-		applyColorTheme(app.screen, t)
+		app.setColorTheme(t)
 		app.explorer.rebuild()
 		app.saveConfig(func(err error) {
 			if err != nil {

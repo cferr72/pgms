@@ -391,7 +391,7 @@ pgms/
 │       ├── sequence_props.go # Sequence Properties: General (owner, every ALTER SEQUENCE option, Restart with, bounds following AS), Privileges, Comment
 │       ├── server_settings_props.go # Server Settings (the Settings folder's and each setting's Properties): Settings (pg_settings filtered, the selected one's details, ALTER SYSTEM SET/RESET then pg_reload_conf), Configuration Files (pg_file_settings, read-only)
 │       ├── table_props.go   # Table Properties: General (owner, row-level security), Columns and Constraints (read-only grid + detail), Storage (size, tablespace, storage parameters; storageForm, shared), Privileges, Comment
-│       ├── tasks.go # the Background Tasks registry over tuikit's loop.Tasks: wiring, the status bar's "N tasks running", each finish's wording
+│       ├── tasks.go # the Background Tasks registry over tuikit's loop.Tasks: wiring, each finish's wording
 │       ├── tasks_dialog.go # Tools > Background Tasks: every task, running or finished, and Cancel Task
 │       ├── text_encoding.go # decodeTextFile/encodeTextFile: a query file's bytes ↔ editor text by its BOM and line ends (gokit textenc)
 │       ├── tablespace_props.go # Tablespace Properties: General (owner, location, size), Options (the four planner/I/O parameters), Privileges, Comment

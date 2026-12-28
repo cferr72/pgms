@@ -27,11 +27,13 @@ const (
 	healthToolExport
 )
 
+// runID is the first cell's ID now, which F5 runs. Refresh and Stop are one
+// cell: a press on the one still painted must not do the other.
+func (p *HealthPanel) runID() string { return fmt.Sprintf("run:%t", p.busy) }
+
 func (p *HealthPanel) buildTools() {
 	p.Tools.Cells = []controls.ToolCell{
-		// Refresh and Stop are one cell: a press on the one still painted must
-		// not do the other.
-		{LiveID: func() string { return fmt.Sprintf("run:%t", p.busy) }, Action: func() {
+		{LiveID: p.runID, Action: func() {
 			if p.busy {
 				p.stop()
 				return
