@@ -74,11 +74,15 @@ func nonEmptyRows(pairs ...[2]string) []propsheet.Row {
 // lastBackupByPgMS is when the newest backup of dbName on sc's cluster in
 // the local history finished, its format, its contents unless they are the
 // whole database, and where it was taken when that is another address or a
-// copy of the server; "Never" without one.
+// copy of the server; "Never" without one, unless the history could not be
+// read.
 func lastBackupByPgMS(sc *db.ServerConn, dbName string) string {
 	cluster := sc.Cluster()
 	recs := config.Backups().For(cluster, config.BackupKindDatabase, dbName)
 	if len(recs) == 0 {
+		if config.Backups().Problem() != nil {
+			return "(unknown: the backup history could not be read, see the log)"
+		}
 		return "Never"
 	}
 	what := recs[0].Format

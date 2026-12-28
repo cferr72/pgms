@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -132,6 +133,15 @@ func TestLastBackupByPgMS(t *testing.T) {
 	h.Record(r)
 	if got := lastBackupByPgMS(sc, "app"); got != "2026-12-16 11:00:01 (custom, schema and data, partial)" {
 		t.Errorf("last partial backup %q", got)
+	}
+	// A history that could not be read does not say Never.
+	path := filepath.Join(t.TempDir(), "h.json")
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config.UseBackupHistory(config.LoadBackupHistoryFrom(path))
+	if got := lastBackupByPgMS(sc, "app"); !strings.HasPrefix(got, "(unknown") {
+		t.Errorf("an unread history: %q", got)
 	}
 }
 

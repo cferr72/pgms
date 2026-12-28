@@ -124,7 +124,13 @@ func TestBackupHistoryCorruptFile(t *testing.T) {
 	if len(h.All()) != 0 {
 		t.Errorf("a corrupt file loaded %d records, want none", len(h.All()))
 	}
+	if err := h.Problem(); err == nil || !strings.Contains(err.Error(), "kept as") {
+		t.Errorf("Problem() = %v, want the file and its copy named", err)
+	}
 	recordSaved(t, h, rec("s:5432", "x", "/a.dump", time.Now()))
+	if err := h.Problem(); err != nil {
+		t.Errorf("Problem() after a save = %v, want none", err)
+	}
 	matches, _ := filepath.Glob(path + "*")
 	if len(matches) < 2 {
 		t.Errorf("the corrupt bytes were not kept aside: %v", matches)
@@ -138,6 +144,9 @@ func TestBackupHistoryCorruptFile(t *testing.T) {
 	h.Record(rec("s:5432", "x", "/b.dump", time.Now()))
 	if err := h.Save(); err == nil || !strings.Contains(err.Error(), "not saving over") {
 		t.Errorf("Save over an unreadable file = %v, want a refusal", err)
+	}
+	if h.Problem() == nil {
+		t.Error("Problem() = nil for a file never read")
 	}
 	if data, _ := os.ReadFile(path); string(data) != "{not json" {
 		t.Errorf("the only copy was overwritten: %q", data)
