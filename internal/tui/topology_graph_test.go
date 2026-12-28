@@ -68,3 +68,39 @@ func TestTopologyCardShowsUnavailableMonitoring(t *testing.T) {
 		t.Fatalf("card state %q", got)
 	}
 }
+
+func TestTopologyGraphLinkBadgeNamesTheSyncState(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		sender *topology.SenderObservation
+		want   string
+	}{
+		{"sync", &topology.SenderObservation{SyncState: "sync"}, "SYNC"},
+		{"quorum", &topology.SenderObservation{SyncState: "quorum"}, "QUORUM"},
+		{"async", &topology.SenderObservation{SyncState: "async"}, "ASYNC"},
+		{"potential", &topology.SenderObservation{SyncState: "potential"}, "ASYNC"},
+		{"withheld", &topology.SenderObservation{DetailsHidden: true}, "PHYSICAL"},
+		{"only the receiver seen", nil, "PHYSICAL"},
+	} {
+		rel := &topology.Relationship{Kind: topology.Physical, Confidence: topology.Confirmed, State: topology.LinkCurrent, Sender: c.sender}
+		if got := topologyGraphLinkBadge(rel); got != c.want {
+			t.Errorf("%s: badge = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestTopologyGraphDrawsAQuorumLinkAsSynchronous(t *testing.T) {
+	d := &TopologyDashboard{semanticView: "physical", graphCanvas: core.Rect{W: 40, H: 10}}
+	for state, want := range map[string]tcell.Color{
+		"sync": theme.Active().Success, "quorum": theme.Active().Success, "async": theme.Active().ChartCyan,
+	} {
+		s := screenOf(newFrameApp(40, 10))
+		rel := &topology.Relationship{Kind: topology.Physical, State: topology.LinkCurrent, Confidence: topology.Confirmed, Sender: &topology.SenderObservation{SyncState: state}}
+		// No badge, as on a simplified graph: the color is the link's own.
+		edge := topologyGraphEdge{Edge: topoview.Edge{Path: []topoview.Point{{X: 2, Y: 2}, {X: 20, Y: 2}}}, item: &topologyTreeItem{row: topologyDisplayRow{relationship: rel}}}
+		d.drawSemanticEdge(s, edge, theme.Active(), false)
+		if got := s.StyleAt(10, 2).GetForeground(); got != want {
+			t.Errorf("%s: color %v, want %v", state, got, want)
+		}
+	}
+}
