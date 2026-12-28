@@ -907,7 +907,8 @@ the server on each call.
   `--parameter NAME=VALUE` and `--reset NAME` are the stored per-database
   defaults; a list value is comma-separated. Checked before the first
   statement: an unknown parameter is exit `8` (a dotted, extension name is
-  let through), one with context internal, postmaster or sighup exit `11`,
+  let through), one with context internal, postmaster, sighup,
+  superuser-backend or backend exit `11`,
   `TABLESPACE` or `ALLOW_CONNECTIONS=OFF` on the connection's own database
   exit `2`. Not one transaction: a refused statement leaves the earlier
   ones (exit `5`), and a database in use is `BLOCKED`. `--timeout` (default

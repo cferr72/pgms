@@ -258,7 +258,9 @@ func checkParameters(ctx context.Context, srv *pgmo.Server, changes []dbSetChang
 		}
 		c.key = st.Name
 		switch st.Context {
-		case pgmo.ContextInternal, pgmo.ContextPostmaster, pgmo.ContextSighup:
+		case pgmo.ContextInternal, pgmo.ContextPostmaster, pgmo.ContextSighup,
+			// Fixed as a session starts, before the database's defaults are read.
+			pgmo.ContextSuperuserBackend, pgmo.ContextBackend:
 			return output.NewError(output.CodeUnsupported,
 				fmt.Sprintf("%s cannot be set for a database (context %s)", st.Name, st.Context),
 				"server config set changes it for the cluster.")
