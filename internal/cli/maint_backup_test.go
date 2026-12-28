@@ -190,6 +190,33 @@ func TestMaintBackupWarnsOfUnmatchedExcludes(t *testing.T) {
 	}
 }
 
+// The history tells a backup of part of the database from one of the whole.
+func TestMaintBackupHistoryMarksPartial(t *testing.T) {
+	useHistory(t)
+	for _, c := range []struct {
+		opts []string
+		want string
+	}{
+		{nil, "schema and data"},
+		{[]string{"--no-privileges"}, "schema and data"},
+		{[]string{"--schema", "public"}, "schema and data, partial"},
+		{[]string{"--table", "t"}, "schema and data, partial"},
+		{[]string{"--exclude-schema", "s"}, "schema and data, partial"},
+		{[]string{"--exclude-table", "t", "--contents", "schema"}, "schema only, partial"},
+		{[]string{"--exclude-table-data", "t"}, "schema and data, partial"},
+	} {
+		var ran []string
+		argv := append([]string{"backup", "app", "--to", filepath.Join(t.TempDir(), "app.dump"), "--allow", "admin"}, c.opts...)
+		if exit, env := runDumpTool(t, &ran, argv...); exit != 0 {
+			t.Fatalf("%q: exit %d, %v", c.opts, exit, env["errors"])
+		}
+		_, env := runDumpTool(t, &ran, "backup-history", "app", "--last")
+		if rows := contextSet(t, env, "backups"); len(rows) != 1 || rows[0][3] != c.want {
+			t.Errorf("%q: history %v, want contents %q", c.opts, rows, c.want)
+		}
+	}
+}
+
 func TestMaintRestore(t *testing.T) {
 	for _, c := range []struct {
 		argv []string

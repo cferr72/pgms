@@ -322,7 +322,7 @@ func (d Deps) maintBackup(ctx context.Context, inv *spec.Invocation) (*output.Re
 		Client: client.String(), Started: now}
 	for _, c := range dumpContents {
 		if c.name == contents {
-			record.Contents = c.history
+			record.Contents = o.HistoryContents(c.history)
 		}
 	}
 	// Before the dump, so that a failed one says it too.
