@@ -336,7 +336,7 @@ func relationshipTreeLabel(target string, r *topology.Relationship) string {
 
 func relationSortKey(r *topology.Relationship) string {
 	priority := "2"
-	if r.Kind == topology.Physical && r.Sender != nil && r.Sender.SyncState == "sync" {
+	if topologySynchronous(r) {
 		priority = "0"
 	} else if r.Kind == topology.Physical {
 		priority = "1"

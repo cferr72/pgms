@@ -58,7 +58,7 @@ func (d *TopologyDashboard) drawSemanticEdge(s tcell.Screen, e topologyGraphEdge
 	// Preserve link-kind colors while keeping inferred confidence in the badge.
 	if rel.Kind == topology.Logical {
 		style = style.Foreground(pal.ChartPurple)
-	} else if strings.Contains(e.BadgeText, "SYNC") && !strings.Contains(e.BadgeText, "ASYNC") {
+	} else if topologySynchronous(rel) {
 		style = style.Foreground(pal.Success)
 	} else {
 		style = style.Foreground(pal.ChartCyan)
@@ -128,6 +128,12 @@ func (d *TopologyDashboard) drawSemanticEdge(s tcell.Screen, e topologyGraphEdge
 	}
 }
 
+// topologySynchronous reports whether commits wait for r's standby: "sync"
+// (FIRST n), or "quorum" (ANY n), whose standbys all count towards the n.
+func topologySynchronous(r *topology.Relationship) bool {
+	return r.Kind == topology.Physical && r.Sender != nil && (r.Sender.SyncState == "sync" || r.Sender.SyncState == "quorum")
+}
+
 func topologyGraphLinkBadge(r *topology.Relationship) string {
 	if r == nil {
 		return ""
@@ -138,10 +144,12 @@ func topologyGraphLinkBadge(r *topology.Relationship) string {
 		label = "AMBIGUOUS"
 	case r.Subscription != nil:
 		label = "LOGICAL"
-	case r.Kind == topology.Physical && r.Sender != nil && strings.EqualFold(r.Sender.SyncState, "sync"):
-		label = "SYNC"
+	case topologySynchronous(r):
+		label = strings.ToUpper(r.Sender.SyncState)
+	case r.Kind == topology.Physical && r.Sender != nil && r.Sender.SyncState != "":
+		label = "ASYNC" // "potential" too: asynchronous until a synchronous one fails
 	case r.Kind == topology.Physical:
-		label = "ASYNC"
+		label = "PHYSICAL" // only the receiver was seen, or the state is withheld
 	case r.Kind == topology.Logical:
 		label = "LOGICAL"
 	default:
@@ -166,7 +174,7 @@ func topologyRelationshipStyle(r *topology.Relationship, pal *theme.Palette) tce
 			fg = pal.Warning
 		case r.Kind == topology.Logical:
 			fg = pal.ChartPurple
-		case r.Kind == topology.Physical && r.Sender != nil && strings.EqualFold(r.Sender.SyncState, "sync"):
+		case topologySynchronous(r):
 			fg = pal.Success
 		case r.Kind == topology.Physical:
 			fg = pal.ChartCyan
