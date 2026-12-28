@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/radix29/pgms/internal/explain"
@@ -90,7 +89,7 @@ func (a *App) compareShowplanFrom(from openPlan) {
 		start = filepath.Dir(pp.filePath) + string(filepath.Separator)
 	}
 	a.fileDialog().ShowOpen("Compare Showplan", start, func(path string) {
-		data, err := os.ReadFile(path)
+		data, _, err := readFileStamped(path)
 		if err != nil {
 			a.setStatus(fmt.Sprintf("Open failed: %v", err))
 			return
