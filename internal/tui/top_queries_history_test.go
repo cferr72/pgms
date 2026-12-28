@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -41,6 +42,43 @@ func TestTQHistoryBaselinePicksTheLatestReadingOldEnough(t *testing.T) {
 	one.add(tqReading(0, tqStmt(1, 1, 0)))
 	if b, _ := one.baseline(one.latest(), time.Minute); b != nil {
 		t.Fatal("a lone reading has nothing to difference against")
+	}
+}
+
+func TestTQReadingIsKeptAsWallClockTime(t *testing.T) {
+	now := time.Now()
+	// == tells a time with a monotonic reading from one without.
+	if s, _ := tqSnapOf(now, tqT0, nil); s.at != now.Round(0) {
+		t.Fatalf("reading at %v, want no monotonic clock: it stops while the computer sleeps", s.at)
+	}
+}
+
+func TestTQWindowNoteTellsTheTimeCovered(t *testing.T) {
+	const h = time.Hour
+	for _, tt := range []struct {
+		name     string
+		window   string
+		readings []time.Duration // the last is the panel's own
+		want     string
+	}{
+		{"a reading a minute", "5 m", []time.Duration{0, time.Minute, 6*time.Minute + 30*time.Second}, "over the last 5 m"},
+		{"thinned readings", "1 h", []time.Duration{0, 74 * time.Minute}, "over the last 1 h"},
+		{"thinned to four hours", "24 h", []time.Duration{0, 28*h + 14*time.Minute}, "over the last 24 h"},
+		{"none for eight hours", "5 m", []time.Duration{0, 8 * h}, "over 8h0m0s, not 5 m: pgMS took no reading in between"},
+		{"none for eight hours, then one", "5 m", []time.Duration{0, 8 * h, 8*h + time.Minute}, "over 8h1m0s, not 5 m: pgMS took no reading in between"},
+		{"six minutes after the gap", "5 m", []time.Duration{0, 8 * h, 8*h + 6*time.Minute}, "over the last 5 m"},
+		{"not open long enough", "1 h", []time.Duration{0, 10 * time.Minute}, "over 10m0s, all pgMS has watched (the 1 h window needs more time open)"},
+	} {
+		p := &TopQueriesPanel{allDBs: true, info: &pgmo.StatStatements{StatsReset: tqT0.Add(-h)}}
+		p.windowIdx = slices.IndexFunc(tqWindows, func(w tqWindow) bool { return w.label == tt.window })
+		last := len(tt.readings) - 1
+		for i, at := range tt.readings[:last] {
+			p.hist.add(tqReading(at, tqStmt(1, int64(i+1), 0)))
+		}
+		p.applyWindow([]*pgmo.StatementStats{tqStmt(1, 100, 1000)}, tqT0.Add(tt.readings[last]))
+		if p.winNote != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, p.winNote, tt.want)
+		}
 	}
 }
 
