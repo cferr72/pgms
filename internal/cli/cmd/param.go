@@ -153,13 +153,56 @@ var ambiguousDate = regexp.MustCompile(`[0-9]+(?:[-/.][0-9]+)+`)
 
 var isoDate = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 
+// notLooseDate is what looseDate is not read from: a date written YYYY-MM-DD,
+// and a time with the zone after it.
+var notLooseDate = regexp.MustCompile(`[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]+:[0-9:]+(?:\.[0-9]+)?(?:\s*[-+][0-9:]+)?`)
+
+// looseDate is a date whose fields DateStyle tells apart though no '-', '/'
+// or '.' joins numbers in it: three numbers of which the first is no year
+// (01 02 2026), or a month's name with two numbers of which neither is
+// (26 Jan 02, which is 2026 under YMD). A year shows by its three digits or
+// more.
+var looseDate = func() *regexp.Regexp {
+	const (
+		short = `[0-9]{1,2}`
+		gap   = `[\s,./-]`
+		month = `(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`
+	)
+	return regexp.MustCompile(`(?i)(?:^|[^0-9a-z])(` +
+		short + `(?:[\s,]+[0-9]{1,5}){2}|` +
+		short + gap + `*` + month + gap + `*` + short + `|` +
+		month + gap + `*` + short + gap + `+` + short + `|` +
+		short + gap + `+` + short + gap + `*` + month + `)(?:[^0-9]|$)`)
+}()
+
+// heldValue is one value inside an array's, a range's or a composite's text:
+// quoted, or up to the next comma.
+var heldValue = regexp.MustCompile(`"[^"]*"|[^",]+`)
+
+// findLooseDate is the first looseDate in value, empty for none. A comma
+// separates the numbers of a date (01,02,2026), but the values of an array, a
+// range or a composite.
+func findLooseDate(value string) string {
+	values := []string{value}
+	if v := strings.TrimSpace(value); v != "" && strings.ContainsRune("{[(", rune(v[0])) {
+		values = heldValue.FindAllString(v, -1)
+	}
+	for _, v := range values {
+		if m := looseDate.FindStringSubmatch(notLooseDate.ReplaceAllString(v, " ")); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
 // checkParamValue refuses a value the server would read one way under one
 // setting and another way under another, with no error:
 //
 //   - a date type's input reads 01/02/2026 (and 01-02-2026, 26.01.02) by
 //     DateStyle, so a value holding one is refused; ISO's YYYY-MM-DD reads
 //     the same under every DateStyle. A number run after ':' is a time's
-//     seconds or its zone, not a date.
+//     seconds or its zone, not a date. 01 02 2026 and 26 Jan 02 are read by
+//     it too (looseDate); 2 Jan 2026 is not.
 //   - money's input reads its separators and currency sign by lc_monetary,
 //     so 12.50 can be 1250.
 //
@@ -172,14 +215,20 @@ func checkParamValue(p param, t query.ParamType) error {
 	if !t.Dates {
 		return nil
 	}
+	refuse := func(d string) error {
+		return usageError(fmt.Sprintf("--param %s: %q is read by the session's DateStyle, so the day is not certain", p.name(), d),
+			"Write the date as YYYY-MM-DD (ISO 8601), with any time after it: 2026-01-02 10:00:00+01.")
+	}
 	for _, loc := range ambiguousDate.FindAllStringIndex(p.value, -1) {
 		if loc[0] > 0 && p.value[loc[0]-1] == ':' {
 			continue
 		}
 		if d := p.value[loc[0]:loc[1]]; !isoDate.MatchString(d) {
-			return usageError(fmt.Sprintf("--param %s: %q is read by the session's DateStyle, so the day is not certain", p.name(), d),
-				"Write the date as YYYY-MM-DD (ISO 8601), with any time after it: 2026-01-02 10:00:00+01.")
+			return refuse(d)
 		}
+	}
+	if d := findLooseDate(p.value); d != "" {
+		return refuse(d)
 	}
 	return nil
 }
