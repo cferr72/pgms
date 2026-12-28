@@ -481,6 +481,14 @@ func TestQueryRunParams(t *testing.T) {
 		{"DateStyle date", stmt, []string{"1=1:int4", "2=01/02/2026:date"}, 2, `"01/02/2026" is read by the session's DateStyle`, false},
 		{"date array", "SELECT $1", []string{"1={2026-01-02,02.01.2026}:date[]"}, 2, `"02.01.2026"`, false},
 		{"money", "SELECT $1", []string{"1=12.50:money"}, 2, "lc_monetary", false},
+		{"interval sign", "SELECT $1", []string{"1=-1 day 2:03:04:interval"}, 2, `"-1 day 2:03:04" is read by the session's IntervalStyle`, false},
+		{"interval sign, SQL form", "SELECT $1", []string{"1=-1-2 3 4:05:06:interval"}, 2, "IntervalStyle", false},
+		{"interval sign in an array", "SELECT $1", []string{`1={1 day,"-1 year, 2 mons"}:interval[]`}, 2, `"-1 year, 2 mons"`, false},
+		{"interval, each signed", "SELECT $1", []string{"1=-1 day -2:03:04:interval"}, 0, "", true},
+		{"interval, one field", "SELECT $1", []string{"1=-2:03:04.5:interval"}, 0, "", true},
+		{"interval, one unit", "SELECT $1", []string{"1=-1 day:interval"}, 0, "", true},
+		{"interval, sign inside", "SELECT $1", []string{"1=1 day -2:03:04:interval"}, 0, "", true},
+		{"intervals", "SELECT $1", []string{"1={-1 day,2 days}:interval[]"}, 0, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newQueryHarness(t)
@@ -490,6 +498,8 @@ func TestQueryRunParams(t *testing.T) {
 				"date[]":      {OID: 1182, Name: "date[]", Dates: true},
 				"timestamptz": {OID: 1184, Name: "timestamp with time zone", Dates: true},
 				"money":       {OID: 790, Name: "money", Money: true},
+				"interval":    {OID: 1186, Name: "interval", Intervals: true},
+				"interval[]":  {OID: 1187, Name: "interval[]", Intervals: true},
 			}
 			argv := []string{"query", "run", "-p", "dev", "--sql", tc.sql}
 			for _, p := range tc.params {

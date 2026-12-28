@@ -81,6 +81,10 @@ type ParamType struct {
 	// input reads a numeric date by the session's DateStyle.
 	Dates bool
 
+	// Intervals reports that the type is, or holds, interval, whose input
+	// reads a leading minus by IntervalStyle.
+	Intervals bool
+
 	// Money reports that the type is, or holds, money, whose input reads
 	// separators and the currency sign by lc_monetary.
 	Money bool
@@ -108,6 +112,7 @@ const paramTypeSQL = `WITH RECURSIVE r(oid) AS (
 SELECT t.oid::int8, pg_catalog.format_type(t.oid, NULL),
     EXISTS (SELECT 1 FROM r WHERE r.oid IN ('pg_catalog.date'::pg_catalog.regtype,
         'pg_catalog.timestamp'::pg_catalog.regtype, 'pg_catalog.timestamptz'::pg_catalog.regtype)),
+    EXISTS (SELECT 1 FROM r WHERE r.oid = 'pg_catalog.interval'::pg_catalog.regtype),
     EXISTS (SELECT 1 FROM r WHERE r.oid = 'pg_catalog.money'::pg_catalog.regtype)
 FROM pg_catalog.pg_type t
 WHERE t.oid = pg_catalog.to_regtype($1)::oid`
@@ -137,7 +142,7 @@ func (s *Session) ParamTypes(ctx context.Context, names []string) ([]ParamType, 
 	for i, name := range names {
 		var oid int64
 		var p ParamType
-		err := s.conn.QueryRow(ctx, paramTypeSQL, unprepared, name).Scan(&oid, &p.Name, &p.Dates, &p.Money)
+		err := s.conn.QueryRow(ctx, paramTypeSQL, unprepared, name).Scan(&oid, &p.Name, &p.Dates, &p.Intervals, &p.Money)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			p = ParamType{}
