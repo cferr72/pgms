@@ -258,7 +258,7 @@ func TestBackupStartRunsATask(t *testing.T) {
 	}
 	r := got[0]
 	if r.Kind != config.BackupKindDatabase || r.Database != pgmotest.DefaultDatabase || r.Format != "directory" ||
-		r.Contents != "schema only" || r.Path != o.Path || r.Bytes != 2048 || r.Client != "pg_dump 99.1" ||
+		r.Contents != "schema only, partial" || r.Path != o.Path || r.Bytes != 2048 || r.Client != "pg_dump 99.1" ||
 		r.Server == "" || r.Started.IsZero() || r.Finished.Before(r.Started) {
 		t.Errorf("history record %+v", r)
 	}

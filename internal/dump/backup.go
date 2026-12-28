@@ -298,6 +298,16 @@ func appendFlags(args []string, flags []flagArg) []string {
 	return args
 }
 
+// HistoryContents is what the dump holds as the backup history says it:
+// contents, the name of o.Contents, marked when a pattern limits the dump to
+// part of the database.
+func (o DumpOptions) HistoryContents(contents string) string {
+	if hasPattern(o.Schemas) || hasPattern(o.Tables) || o.HasExcludes() {
+		return contents + ", partial"
+	}
+	return contents
+}
+
 // hasPattern reports whether patterns has one that is not blank.
 func hasPattern(patterns []string) bool {
 	return slices.ContainsFunc(patterns, func(p string) bool { return strings.TrimSpace(p) != "" })

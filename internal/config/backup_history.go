@@ -56,7 +56,8 @@ type BackupRecord struct {
 	// Kind is BackupKindDatabase or BackupKindGlobals.
 	Kind string `json:"kind"`
 	// Format is the format's name ("custom", "directory", "tar", "plain");
-	// Contents what it holds ("schema and data", "roles and tablespaces", …).
+	// Contents what it holds ("schema and data", "roles and tablespaces", …),
+	// ending in ", partial" for part of the database.
 	Format   string `json:"format"`
 	Contents string `json:"contents,omitempty"`
 	// Path is the file or directory written, absolute.

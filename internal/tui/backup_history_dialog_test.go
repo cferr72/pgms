@@ -126,6 +126,13 @@ func TestLastBackupByPgMS(t *testing.T) {
 	if got := lastBackupByPgMS(sc, "app"); got != "2026-12-16 10:00:01 (tar)" {
 		t.Errorf("last backup %q", got)
 	}
+	// One that is not the whole database says what it holds.
+	r := historyRecord(sc.ClusterKey(), "app", config.BackupKindDatabase, "custom", "/b.dump", at.Add(time.Hour))
+	r.Contents = "schema and data, partial"
+	h.Record(r)
+	if got := lastBackupByPgMS(sc, "app"); got != "2026-12-16 11:00:01 (custom, schema and data, partial)" {
+		t.Errorf("last partial backup %q", got)
+	}
 }
 
 // A server's menu offers View Backup History after Back Up Globals...; it
