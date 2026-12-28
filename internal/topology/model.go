@@ -437,10 +437,21 @@ const maxStaleRelationships = 4096
 // MarkUnobservedAsStale retains previously seen relationships when they are
 // absent from the new sample. A successful empty read means the prior session
 // was not seen, not that a named remote node is known to have disconnected.
+//
+// A session the new sample reports under another ID is not absent: a receiver's
+// link joins its sender's once both are read, and a sender's kind follows its
+// slot's type.
 func MarkUnobservedAsStale(previous, current Snapshot) Snapshot {
 	currentIDs := make(map[string]bool, len(current.Relationships))
 	for _, r := range current.Relationships {
 		currentIDs[r.ID] = true
+	}
+	sessions := make(map[string]bool, len(current.Senders)+len(current.Receivers))
+	for _, o := range current.Senders {
+		sessions[peerID(o)] = true
+	}
+	for _, o := range current.Receivers {
+		sessions[receiverPeerID(o)] = true
 	}
 	states := map[string]map[Family]ResultState{}
 	for _, n := range current.Nodes {
@@ -455,16 +466,20 @@ func MarkUnobservedAsStale(previous, current Snapshot) Snapshot {
 		if currentIDs[old.ID] {
 			continue
 		}
-		f := FamilySenders
-		if old.Receiver != nil {
-			f = FamilyReceiver
-		} else if old.Subscription != nil {
+		// A link of both ends is its sender's (coalescePhysicalObservations).
+		observer, f, session := old.FromID, FamilySenders, ""
+		switch {
+		case old.Sender != nil:
+			session = peerID(*old.Sender)
+		case old.Receiver != nil:
+			observer, f, session = old.ToID, FamilyReceiver, receiverPeerID(*old.Receiver)
+		case old.Subscription != nil:
 			f = FamilySubscriptions
 		}
-		state, sampled := states[old.FromID][f]
-		if old.Receiver != nil {
-			state, sampled = states[old.ToID][f]
+		if sessions[session] {
+			continue
 		}
+		state, sampled := states[observer][f]
 		if old.State != LinkStale {
 			old.Evidence = append([]string(nil), old.Evidence...)
 			old.State = LinkStale
