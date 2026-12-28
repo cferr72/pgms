@@ -15,12 +15,14 @@ import (
 // offline one and before the script is sent: a command tag counts a write's
 // own target only, so a target with an enabled trigger or rule the write
 // fires, or referenced by a foreign key with an ON DELETE/ON UPDATE action it
-// can fire, could commit far more than the limit. Each such write is refused,
+// can fire, or with a function that may write in a default or a CHECK, could
+// commit far more than the limit. Each such write is refused,
 // as is one whose target is a view or a foreign table (what happens behind it
 // is unknowable) or a name found nowhere and not created by the script: the
 // check fails closed (docs/cli.md § Transactions).
 //
-// Ported from gossms's checkWriteTargets. What PostgreSQL adds: rules, and
+// Ported from gossms's checkWriteTargets. What PostgreSQL adds: rules,
+// functions in defaults, CHECKs and domains (they may write here), and
 // partitions and inheritance children, whose row triggers fire, and whose own
 // referencing keys act, for a write to the parent. Its catalogs are readable
 // by every role, so there is no "cannot see" case.
@@ -140,6 +142,10 @@ func (c *targetCheck) table(ctx context.Context, w safety.Write, o pgmo.SearchRe
 		}
 	}
 
+	if err := c.functions(ctx, w, t, add); err != nil {
+		return nil, err
+	}
+
 	oids := []pgmo.OID{t.OID}
 	if !w.Only {
 		kids, err := t.Descendants(ctx)
@@ -212,6 +218,64 @@ func (c *targetCheck) table(ctx context.Context, w safety.Write, o pgmo.SearchRe
 		}
 	}
 	return reasons, nil
+}
+
+// functions adds the functions a write to t runs by itself that could change
+// other rows: those in a column's default, for an INSERT, and in a CHECK or a
+// column type's domain, for an UPDATE too. It reads t's own edges: a CHECK
+// only a partition or child has is not seen.
+func (c *targetCheck) functions(ctx context.Context, w safety.Write, t *pgmo.Table, add func(string, ...any)) error {
+	inserts := slices.Contains(w.Events, "INSERT")
+	if !inserts && !slices.Contains(w.Events, "UPDATE") {
+		return nil
+	}
+	deps, err := c.dbase.Dependencies(ctx, t.Address())
+	if err != nil {
+		return err
+	}
+	for _, d := range deps {
+		switch {
+		case d.Type == kindFunction && (d.OwnPartType == "table constraint" || d.OwnPartType == "default value" && inserts):
+			writes, err := c.mayWrite(ctx, d)
+			if err != nil {
+				return err
+			}
+			if writes {
+				add("%s calls function %s in %s %s", t.QualifiedName(), d.Identity, d.OwnPartType, d.OwnPart)
+			}
+		case d.Catalog == "pg_type" && d.OwnPartType == "table column":
+			// A domain's own default and CHECKs; other types' functions do not write.
+			ofType, err := c.dbase.Dependencies(ctx, d.Address())
+			if err != nil {
+				return err
+			}
+			for _, f := range ofType {
+				if f.Type != kindFunction {
+					continue
+				}
+				writes, err := c.mayWrite(ctx, f)
+				if err != nil {
+					return err
+				}
+				if writes {
+					add("%s calls function %s in type %s", t.QualifiedName(), f.Identity, d.Identity)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// mayWrite reports whether the function d names could change rows: a volatile
+// one in SQL or a procedural language. PostgreSQL refuses a write in a stable
+// or immutable one, and a C function used here (uuid_generate_v4) computes a
+// value.
+func (c *targetCheck) mayWrite(ctx context.Context, d pgmo.Dependency) (bool, error) {
+	f, err := c.dbase.FunctionByName(ctx, d.Schema, d.Name, d.ArgumentTypes)
+	if err != nil {
+		return false, err
+	}
+	return f.Volatility == pgmo.VolatilityVolatile && f.Language != "c" && f.Language != "internal", nil
 }
 
 // fires reports whether any of events fires tr. A replica trigger counts: the

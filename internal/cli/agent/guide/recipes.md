@@ -50,7 +50,8 @@ statement PostgreSQL refuses in a transaction block (`VACUUM`,
 `--max-rows-affected 10` commits only when at most 10 rows changed, else rolls
 back (exit 7). It refuses a script whose changes the server's counts do not
 all show: a `DO` or `CALL`, a write in a `WITH`, a table with a trigger, a
-rule or a cascading foreign key. `--transaction commit` has no such limit:
+rule, a cascading foreign key or a default or `CHECK` calling a function that
+may write. `--transaction commit` has no such limit:
 check the tables under `--transaction rollback` first.
 
 ### Pass values as parameters
