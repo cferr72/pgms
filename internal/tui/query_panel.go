@@ -266,6 +266,7 @@ func NewQueryPanel(app *App, title string) *QueryPanel {
 	p.messages = editor.NewEditor(p.messagesHighlighter)
 	p.messages.SetReadOnly(true)
 	p.messages.OnDoubleClick = p.goToMessageLine
+	p.syncMessagesGutter()
 	p.messages.OnRightClick = func(x, y int) { app.showClipboardMenu(p.messages, x, y) }
 	p.resultsText = editor.NewEditor(nil)
 	p.resultsText.SetReadOnly(true)

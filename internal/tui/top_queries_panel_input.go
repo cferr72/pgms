@@ -20,7 +20,7 @@ func (p *TopQueriesPanel) HandleKey(ev *tcell.EventKey) bool { return p.regions.
 // gate: a key must not do what a dimmed button refuses.
 func (p *TopQueriesPanel) handleReportKey(ev *tcell.EventKey) bool {
 	if ev.Key() == tcell.KeyF5 {
-		p.sel.RunCell(tqToolRefresh)
+		p.sel.RunID(tqIDRefresh)
 		return true
 	}
 	return false

@@ -715,9 +715,9 @@ func TestNewTriggerRefusals(t *testing.T) {
 	wantRefused(t, &d.newObjectDialog, "no function returning trigger")
 }
 
-// New Policy: restrictive, the command, the roles (PUBLIC among them), USING
-// and WITH CHECK, refused where the command takes neither; an unknown role
-// refused.
+// New Policy: restrictive, the command, the roles, USING and WITH CHECK,
+// refused where the command takes neither; an unknown role and PUBLIC beside
+// another refused.
 func TestNewPolicyStatement(t *testing.T) {
 	d := newTestApp().newPolicyDialog()
 	relDialog(&d.relFolderDialog, NodeTable)
@@ -738,8 +738,12 @@ func TestNewPolicyStatement(t *testing.T) {
 	text(t, g, "Roles", "nobody")
 	wantRefused(t, &d.newObjectDialog, "there is no role nobody")
 	text(t, g, "Roles", `reader, "Odd", public`)
+	wantRefused(t, &d.newObjectDialog, "PUBLIC is every role")
+	text(t, g, "Roles", `reader, "Odd"`)
 	formRow[*propsheet.RadioRow](t, g, "Type").Edit(1)
-	wantScript(t, &d.newObjectDialog, `CREATE POLICY own_rows ON app.t AS RESTRICTIVE FOR SELECT TO reader, "Odd", PUBLIC USING (true);`+"\n")
+	wantScript(t, &d.newObjectDialog, `CREATE POLICY own_rows ON app.t AS RESTRICTIVE FOR SELECT TO reader, "Odd" USING (true);`+"\n")
+	text(t, g, "Roles", "public")
+	wantScript(t, &d.newObjectDialog, "CREATE POLICY own_rows ON app.t AS RESTRICTIVE FOR SELECT TO PUBLIC USING (true);\n")
 }
 
 // New Event Trigger: the event (login from 17 only), the tags upper-cased,

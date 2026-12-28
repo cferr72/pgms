@@ -22,7 +22,7 @@ func (lv *LogViewer) HandleKey(ev *tcell.EventKey) bool {
 	// F5 is the Refresh cell's action through the same gate as the click path: a
 	// key must not do what a dimmed button refuses.
 	if ev.Key() == tcell.KeyF5 {
-		lv.Tools.RunCell(logToolRefresh)
+		lv.Tools.RunID(logIDRefresh)
 		return true
 	}
 	if lv.FieldFocused() && ev.Key() == tcell.KeyEscape {
@@ -43,10 +43,10 @@ func (lv *LogViewer) HandleKey(ev *tcell.EventKey) bool {
 	if !lv.FieldFocused() && ev.Key() == tcell.KeyRune && ev.Modifiers()&(tcell.ModCtrl|tcell.ModAlt) == 0 {
 		switch core.EvRune(ev) {
 		case 'f', 'F':
-			lv.Tools.RunCell(logToolFollow)
+			lv.Tools.RunID(lv.followID())
 			return true
 		case 'd', 'D':
-			lv.Tools.RunCell(logToolDeadlocks)
+			lv.Tools.RunID(lv.deadlocksID())
 			return true
 		}
 	}

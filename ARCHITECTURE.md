@@ -173,11 +173,12 @@ pgms/
 │   ├── sqltext/             # the one PostgreSQL lexer: tokens, statement splitter, StatementAt, statement heads, typed fragments, CREATE INDEX statements, routine bodies, ASCII folding
 │   ├── format/              # Format Document: the PostgreSQL SQL style; JSON and XML come from gokit
 │   ├── version/             # pgms version metadata (ldflags → BuildInfo → "(devel)"; InstallChannel: Store/Homebrew/APT/release)
-│   ├── cli/                 # the command line (P16, docs/cli.md): Main, help, tree.go; spec (the tree as data), args (parser), connect (options → config.Connection, failures → exit codes), output (envelope, renderers, Sink), safety (the PostgreSQL classifier; funcs_gen.go and keywords_gen.go from scripts/gen-safety-funcs.sh; calls.go the function calls in a statement, settings.go SET and set_config, names.go names as the server compares them; writes.go the table writes --max-rows-affected checks, on the server in cmd/query_writes.go), audit (audit.jsonl), agent (guide, schema), cmd (profile, query, plan handlers)
+│   ├── cli/                 # the command line (P16, docs/cli.md): Main, help, tree.go; spec (the tree as data), args (parser), connect (options → config.Connection, failures → exit codes), output (envelope, renderers, Sink), safety (the PostgreSQL classifier; funcs_gen.go and keywords_gen.go from scripts/gen-safety-funcs.sh; calls.go the function calls in a statement, settings.go SET and set_config, names.go names as the server compares them; destructive.go Destructive, the whole-table UPDATE/DELETE, TRUNCATE and DROP the query window asks about, apart from the classes; writes.go the table writes --max-rows-affected checks, on the server in cmd/query_writes.go), audit (audit.jsonl), agent (guide, schema), cmd (profile, query, plan handlers)
 │   └── tui/                 # the application: app shell, Object Explorer, Details, Properties, query panels, dialogs
-│       ├── generate_scripts_dialog.go # Generate Scripts... on a database: General (engine pgMS or the local pg_dump --schema-only, privileges, query window or file) and Objects (scripting.ObjectGroups ticks); runs as a Background Task
+│       ├── generate_scripts_dialog.go # Generate Scripts... on a database: General (engine pgMS or the local pg_dump; schema, data or both; privileges; query window or file) and Objects (the checklist, a Kind row and a filter)
+│       ├── generate_scripts_run.go # its run as a Background Task, streamed into a file or opened in a query window
 │       ├── sqledit/         # what makes a tuikit editor a PostgreSQL editor: highlighter (routine bodies as code), line states, Ctrl+Enter statement, indent, paired tokens at the caret, word rules, the tabs that are data (literals, COPY rows)
-│       ├── sqlparse/        # completion scope: tokens, cursor context, the query tree (CTEs, derived tables, aliases, set operations, DML targets), clause state, PL/pgSQL statements as the SQL they run and the names they can use, what a DDL statement or GRANT takes, the incremental statement-span cache, the table names a script needs to exist (table_names.go)
+│       ├── sqlparse/        # completion scope: tokens, cursor context, the query tree (CTEs, derived tables, aliases, set operations, DML targets), clause state, PL/pgSQL statements as the SQL they run and the names they can use, what a DDL statement or GRANT takes, a parenthesised option list, the incremental statement-span cache, the table names a script needs to exist (table_names.go)
 │       ├── planview/        # EXPLAIN viewer control: a native TabGroup of Plan, Tree, JSON, Text and Summary pages; Plan/Tree share one operator child (operator_page.go) with Node Properties; toolbar commands (commands.go)
 │       ├── topoview/        # placement of the Replication Topology graph's cards and routing of its links, on rectangles only: physical trees, layered and compact logical graphs, obstacle routing within a budget, badges
 │       ├── dashboard/       # Activity Monitor dashboards as containers.ChartSections over a plain view model
@@ -199,7 +200,7 @@ pgms/
 │       ├── activity_monitor_tooltip.go # a History chart's pinned readout (charts.Pin): bucket times, follow, drop
 │       ├── app.go           # root App: NewApp, Run (tuikit loop.EventLoop via eventLoop), buildUI, layoutAll, draw, wake queue (postAndWake, drainPending), quit, setStatus/logStatus
 │       ├── app_connections.go # Object Explorer's connections: connectServer (background dial, cancel), rememberConnection, Disconnect, closeConnections; activeServerConn/connOrFirst; connectForActivityMonitor (the panel's own RoleActivityMonitor connection)
-│       ├── app_dialogs.go   # dialogOf lazy slots: one accessor per dialog type, registered in App.modals on first use; setScreen, builtDialog
+│       ├── app_dialogs.go   # dialogOf lazy slots: one accessor per dialog type, registered in App.modals on first use; setScreen, builtDialog; chooseSaveFile and its siblings, every local file or folder prompt (the desktop's picker, or the File dialog)
 │       ├── app_explorer_data.go # the App's side of Object Explorer: loadChildren (background, latest, repair on panic), selection → status bar, database-privilege priming and Details, the node context menu, refreshSelected
 │       ├── app_events.go    # handleKey/handleGlobalKey (app-wide bindings), handleMouse, routeRelease, gesture ownership, overlay snapshot
 │       ├── app_focus.go     # which half has the keyboard (PanelManager.Focused()): explorer/panels focus, hiding and showing Object Explorer, Ctrl+Tab cycle, next/prev/jump panel
@@ -217,11 +218,14 @@ pgms/
 │       ├── completion_arguments.go # a call's parameters as `name => ` where an argument starts (the overloads that fit what is given), procedures after CALL
 │       ├── completion_candidates.go # IntelliSense's popup rows: relations, schemas, routines, types, columns, references (pgsql.QuoteIdent on every insert; a typed `"` is kept by completion_provider.go's finishItems), nameMatch, sortItems, softenExactMatches
 │       ├── completion_ddl.go # what DDL, GRANT, COPY and the maintenance statements take (sqlparse.DDLAt): objects of the kind named, routines with their argument types, a table's columns and the constraints each statement takes (takesConstraint; ON CONFLICT ON CONSTRAINT's too), types
+│       ├── completion_ddl_names.go # the objects only DDL names, without those the server refuses there: roles, databases, tablespaces, extensions, access methods, sequences, indexes, and a trigger with its ON
 │       ├── completion_expand.go # a `*`'s or `o.*`'s columns written out, all columns of an INSERT's empty list; all of them or nothing
 │       ├── completion_follow.go # the fixed words after a statement's leading keyword, a set operator, a WITH's list or a sort item; statementFinalWords, Soft once typed in full
 │       ├── completion_inventory.go # IntelliSense's metadata: one pgmo.Catalog, with the tables' constraints read beside it, per identity and database (completionKey), loaded on first use (latest, repair on panic), indexed by schema and name, search_path lookups, the editors waiting on a load
 │       ├── completion_joins.go # a join's condition where its ON starts, from the foreign keys between its two sides (either direction, composite, a partition through its parents)
 │       ├── completion_keywords.go # IntelliSense's keyword lists per position: a statement's first word, after a FROM item, beside an expression's columns
+│       ├── completion_names.go # those names' lists (completionNames), one per kind, a database's or its cluster's, each read on its first use; readCompletionNames marks what the server refuses (sqlparse.DDLUse)
+│       ├── completion_option_lists.go # the options in a list's parentheses (sqlparse.OptionListAt): EXPLAIN, VACUUM, COPY and the like, storage parameters by relation and access method, each from the version that has it
 │       ├── completion_plpgsql.go # what a PL/pgSQL body adds to completion: its statements' first words by block, the words RETURN, FOR, RAISE and the like take, its own names and a row variable's fields
 │       ├── completion_provider.go # the SQL editor's completion provider (installCompletion): the cursor's statement and scope (sqlparse), then relations, columns, members, types or keywords by position
 │       ├── completion_relations.go # resolving a statement's references to columns: relations through the search_path, CTEs ahead of tables, derived tables' and CTE bodies' select lists, functions' result columns, alias column lists
@@ -331,7 +335,7 @@ pgms/
 │       ├── notifications_panel_rows.go # its inbox between the session's goroutine and the UI's, grid, filter, summary line, details (JSON laid out) and export table
 │       ├── notifications_panel_toolbar.go # its toolbar (Listen..., Channels, Reconnect, Clear, Export), keys and mouse; exportTextTable and writeTextTable, shared with the Health Report's export
 │       ├── object_explorer.go # Object Explorer pane: explorerNode, the TreeView driven by a controls.TreeModel (rows, Reload, SetChildren, selection survival by nodeKey), ReloadFolders and ReloadListing after a write, roots per connection, node paths
-│       ├── options_dialog.go # Tools > Options (icons, color theme, cell/text lengths, indent, fetch rows, IntelliSense, export) and applyColorTheme
+│       ├── options_dialog.go # Tools > Options, a propsheet.PropertySheet with a page per settings group (Appearance, Query Editor, Results, Client Tools), saved to config.json; and applyColorTheme
 │       ├── panel_title.go   # connectionHeader, and the ⟳ title HeaderBar a TitleFrame panel keeps (newRefreshHeader, setRefreshHeader, panelHeader)
 │       ├── prop_apply.go    # the Properties OK/Apply/Script Changes pipeline: dirty pages' applies in order, pgmo's statement observer telling which reached the server (those reload), Details staleness; the spinner naming the session a run waits on (watchBlocking); the script opened in a query window on the dialog's connection and database
 │       ├── prop_comment.go  # the Comment page every sheet shows (COMMENT ON; clearing removes it): commentPage for an object its owner writes, over commentForm
@@ -349,6 +353,7 @@ pgms/
 │       ├── progress_job.go  # runWithProgress: a menu-driven write behind tuikit's progress dialog (Cancel, the reveal delay, serverWriteTimeout)
 │       ├── query_panel.go   # QueryPanel (P9.4): editor over results behind a splitter, its connection/session/transaction-state fields, Results To Grid/Text/File mode, Dirty/Text, layout, focus
 │       ├── query_panel_draw.go # the connection bar's data (a controls.HeaderBar: server | user (pid), the database as its action; the open-transaction mark tranMark, its badge), the results status line (the grid's own row, the TabGroup's footer under the other pages) and its Max fetch rows alert; the panel's label and hover preview in the tab drop-down (ListTitle, ListPreview)
+│       ├── query_panel_destructive.go # confirmDestructive: the question before a run (option, off by default) over safety.Destructive
 │       ├── query_panel_exec.go # Execute/Execute Selection on the session in the background, Cancel (cancel request), Reconnect, Close, endTransaction, setResult
 │       ├── query_panel_input.go # keys (F5, Ctrl+Enter, Ctrl+R, Ctrl+PgUp/PgDn, splitter) and mouse routing with drag zones: connection bar, editor, splitter, or the results TabGroup (which owns capture inside the results area)
 │       ├── query_panel_export.go # Results To File (the destination asked first, rows streamed to CSV through a temp file committed only by a clean run) and Export Results (the set on screen, in the order shown, to CSV/TSV/JSON/XML; gokit export, kinds by type OID)
@@ -391,7 +396,7 @@ pgms/
 │       ├── sequence_props.go # Sequence Properties: General (owner, every ALTER SEQUENCE option, Restart with, bounds following AS), Privileges, Comment
 │       ├── server_settings_props.go # Server Settings (the Settings folder's and each setting's Properties): Settings (pg_settings filtered, the selected one's details, ALTER SYSTEM SET/RESET then pg_reload_conf), Configuration Files (pg_file_settings, read-only)
 │       ├── table_props.go   # Table Properties: General (owner, row-level security), Columns and Constraints (read-only grid + detail), Storage (size, tablespace, storage parameters; storageForm, shared), Privileges, Comment
-│       ├── tasks.go # the Background Tasks registry over tuikit's loop.Tasks: wiring, the status bar's "N tasks running", each finish's wording
+│       ├── tasks.go # the Background Tasks registry over tuikit's loop.Tasks: wiring, each finish's wording
 │       ├── tasks_dialog.go # Tools > Background Tasks: every task, running or finished, and Cancel Task
 │       ├── text_encoding.go # decodeTextFile/encodeTextFile: a query file's bytes ↔ editor text by its BOM and line ends (gokit textenc)
 │       ├── tablespace_props.go # Tablespace Properties: General (owner, location, size), Options (the four planner/I/O parameters), Privileges, Comment

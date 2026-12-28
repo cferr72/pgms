@@ -14,9 +14,9 @@ anywhere under `~/go`. **"gotuikit" is `github.com/radix29/tuikit` at
 
 | Repo | Module | Path | Baseline commit | Commit date | Nearest tag |
 |---|---|---|---|---|---|
-| gosmo | `github.com/radix29/gosmo` | `~/go/gosmo` | `0428b8c20cdd267d0eb7ec72636ccc6c5dfcfad3` | 2026-12-26 12:34:52 +01:00 | `v0.6.2-71-g0428b8c` |
-| gossms | `github.com/radix29/gossms` | `~/go/gossms` | `730c96dcbbaf4de65113db6c8cc30ed3f6cc7a61` | 2026-12-27 21:01:20 +01:00 | `v1.0.3-244-g730c96d` |
-| tuikit | `github.com/radix29/tuikit` | `~/go/tuikit` | `b5f05886569af4e2513ee933c81189079bc46019` | 2026-12-26 12:34:59 +01:00 | `v0.3.0-87-gb5f0588` |
+| gosmo | `github.com/radix29/gosmo` | `~/go/gosmo` | `4366e2c16826e312c266e553f4e3da56fb3346d1` | 2026-12-28 12:18:22 +01:00 | `v0.6.2-83-g4366e2c` |
+| gossms | `github.com/radix29/gossms` | `~/go/gossms` | `f842eab49e7d70a04f11c72d9ee700b2235cfc9c` | 2026-12-28 12:54:27 +01:00 | `v1.0.3-274-gf842eab4` |
+| tuikit | `github.com/radix29/tuikit` | `~/go/tuikit` | `fd6718635dfc74ca8484d908a106b2fd03a9f02a` | 2026-12-28 12:22:16 +01:00 | `v0.3.0-109-gfd67186` |
 | gotuipic | `github.com/radix29/gotuipic` | `~/go/gotuipic` | `f552036a8246efc21015e3b1ff123491650bcf1a` | 2026-11-26 15:38:17 +01:00 | `v0.0.4-1-gf552036` (pgms and gossms require v0.0.4) |
 
 Toolchain at baseline: Go 1.27 (siblings' `go` directive 1.27.4; local
@@ -28,9 +28,9 @@ Run periodically, and before each pgmo/pgms release:
 
 ```bash
 cd ~/go
-git -C gosmo  fetch -q && git -C gosmo  log --oneline --no-merges 0428b8c20cdd..origin/main
-git -C gossms fetch -q && git -C gossms log --oneline --no-merges 730c96dcbbaf..origin/main
-git -C tuikit fetch -q && git -C tuikit log --oneline --no-merges b5f05886569a..origin/main
+git -C gosmo  fetch -q && git -C gosmo  log --oneline --no-merges 4366e2c16826..origin/main
+git -C gossms fetch -q && git -C gossms log --oneline --no-merges f842eab49e7d..origin/main
+git -C tuikit fetch -q && git -C tuikit log --oneline --no-merges fd6718635dfc..origin/main
 git -C gotuipic fetch -q && git -C gotuipic log --oneline --no-merges f552036a8246..origin/main
 # detail for one commit, excluding tests and SQL Server-only files:
 git -C gosmo show --stat <sha>
@@ -57,8 +57,9 @@ why, breaking or not, impact on gossms), then logged here until a tag holds it.
 | T22 | `propsheet.ListEditor` refuses a name typed but never added; new `propsheet.NotAdded(noun, button)` is that validator, for a page's own Add field (`4c45ca0`) | OK dropped the name and reported success, in pgms and gossms alike; pgms's own wrapper is gone (W104) | No: additive, but a form with such a name now fails `Validate` | Fixes the same loss there (its plan's C20, done) |
 | T23 | `controls.GridData.Compare`, an optional ascending comparison per column for the native sort; nil is today's order, blanks stay last | A cell alone cannot tell the version `1.13` from the decimal, so Details sorted it before `1.5` | No: additive | None: gossms does not set it |
 | T24 | `controls.HeaderBar.Badge`, a short alert-coloured mark at the right edge that keeps its width (`e3c2935`, made for gossms) | The open-transaction mark | No: additive | gossms's own `TRAN n` |
+| T25 | `dialogs.FileDialog.ShowNative*`, the desktop's own file window, and `NoNative` to turn it off; `ShowNativeFolder` (`cc2ee1d`, `2300dac`, made for gossms) | W125 | Removes the legacy folder picker | In use there |
 
-Changes through T24 are on tuikit `main`; the tag they wait for is W48
+Changes through T25 are on tuikit `main`; the tag they wait for is W48
 (`open-threads.md` § Open work).
 
 Stdlib-only helpers belong in `gokit` (`decisions.md` D11), not tuikit.
@@ -72,9 +73,7 @@ when the next full review is logged. A partial review says which commits it took
 
 | Date | Repo | Reviewed range | Ported | n/a | Notes |
 |---|---|---|---|---|---|
-| 2026-12-28 | gossms | partial: `d6ec21d5` (#264) only | #264 (the Connect dialog's [NEW] row; Profile... names a new connection without overwriting a saved profile) | — | Adapted: Host/Service for Server; Connect stays ungated, so Enter or a double-click on an empty [NEW] focuses Host (`OnActivate`), and the Connect button dials it without New's name (`connectOptions`); Entra connections are not saved, so New's name is not applied to them. pgms's own: deleting the last saved row beside [NEW] is New afresh; a name New gives a connection already saved under it keeps the saved ceiling; Profile... on [NEW] checks the form's key as Connect does; a [NEW] label too wide leads with "+ "; a name saved with a new connection moves off another instance's entry (`addOrUpdate`, as `SetProfile`), a reconnect's carried-over name does not. Also taken: `3afd2cfd`'s Remember on a query window's Connect (as the live connection had it, the SSH secret's too) |
-| 2026-12-27 | gossms | `02f1901..730c96d` (2) | `12a7e7b` (Commit and Rollback Transaction, the open-transaction mark, "Transaction left open") | `12a7e7b`'s count, `TRAN ?` and `NOEXEC` check: `TxStatus` comes with every reply and blocks do not nest. `cad3341`'s per-platform argument lists, positional binding and `sys`/`dbo` lookup | Already in pgms: `cad3341`'s system routine names and arguments (the catalog snapshot includes `pg_catalog`). pgms's own: Commit is withheld in a failed transaction, and "left open" is not said with Autocommit off. Next to review: `67f8949` (#258, the active query target in the status bar) |
-| 2026-12-27 | gossms | `9f3f133..02f1901` (11) | `9507de1` (Theme on the Connect dialog; not its Classic default, `decisions.md` § Default theme), `b6b09dc` (the key tests `gokit/secret` already has) | `3092959` (readability only), `1af578b`, `7859b48` (docs) | Already in pgms, where gossms took them from: `08958ab`, `4615bcd`, `de7d9be`, `08ee8e4`, `9636bb4`'s idea (PostgreSQL has no module signatures) and `9734966`'s warnings and Compare Showplan folder. `9734966`'s lost-link hang is go-mssqldb's message stream; pgx returns the read error |
-| 2026-12-27 | gosmo | `76f425c..0428b8c` (3) | — | `6e7fbb5` (signatures, startup procedures) | Already in pgmo: `c36ada7` (`WithNotices`), `b2a9dbd` (the row-scan, sweep and script-change guards) |
-| 2026-12-27 | tuikit | `a02af6e..b5f0588` (3) | — | `533a67e`, `6db2962` (go.sum, a test screen's `EventQ`) | `4c45ca0` is T22, in use since W104 |
-| 2026-12-27 | gotuipic | `f552036`, nothing new | — | — | |
+| 2026-12-28 | gossms | `730c96d..f842eab` (20) | `4243bada` (W121), `02b2c694`, `b5b52e6b`, `1bdbdaea` (W122), `764d120a` (W123), `a2f35da7` (W124), `889034e6`, `fc5ade04` (W125), `67f8949` (W126), `1c013d0b` (W127), `5380d964` (W128), `0b3f3c51` (W129), `82f0aac5`, `5a8c0425` (W130), `d6ec21d5`, `3afd2cfd` (the Connect dialog's [NEW]) | `f842eab4`, `b4545a40`, `86731020` (tests, readability, docs) | Already in pgms: `4f3d4ae3` (Find Object; its all-databases scope declined), `22645b05`, `04012443`. W129 differs: Data is `pg_dump`'s (`decisions.md` § Generate Scripts); Script Data as INSERT is not ported. Next to review: what follows `f842eab` |
+| 2026-12-28 | gosmo | `0428b8c..4366e2c` (8) | `65c16ad`'s object selection (W129, pgmo's `Select` and `ListDatabaseObjects`) | `52b6e50`, `5bf9c9e`, `2367864`, `feed640` (SQL Server catalog reads), `7fc4242`, `2dcb384` | `567de6e`: pgmo addresses a trigger by schema, relation and name. `65c16ad`'s data scripter: `pg_dump` |
+| 2026-12-28 | tuikit | `b5f0588..fd67186` (13) | `cc2ee1d`, `2300dac` (T25) | — | The fixes (`520c81a` to `9746618`, `50575ac`, `e3c2935`) are in use through the `replace` directive |
+| 2026-12-28 | gotuipic | `f552036`, nothing new | — | — | |

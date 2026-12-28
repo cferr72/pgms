@@ -411,7 +411,7 @@ func RestoreStep(line string) bool {
 
 // Restore runs pg_restore of o.Path into dbName of the cluster co connects
 // to — with o.Create, dbName is where it connects first, and the archive's
-// own database is created (SchemaOnly's connection handling, version recheck
+// own database is created (Script's connection handling, version recheck
 // and cancellation). Cancelling stops pg_restore wherever it is: what it
 // restored stays, unless o.SingleTransaction rolls it back.
 //

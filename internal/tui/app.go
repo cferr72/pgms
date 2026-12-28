@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -152,6 +153,12 @@ type App struct {
 	// completionParams is the configuration parameters it offers, one per
 	// server identity (connectionIdentity, completion_settings.go).
 	completionParams map[string]*completionSettings
+	// completionServerNames is the cluster's names DDL takes, one set per
+	// server identity (completion_names.go).
+	completionServerNames map[string]completionNameSet
+	// completionLanding is set while a landed load refreshes the popups that
+	// waited for it (refreshCompletions).
+	completionLanding bool
 
 	// saves is the background config saves (app_saves.go).
 	saves appSaves
@@ -432,6 +439,37 @@ func (a *App) undersizeHint() string {
 	return hint
 }
 
+// statusLine is the status bar's text, w columns wide: the active query tab's
+// connection, the last message, and the counts of servers connected and tasks
+// running (gossms 67f8949). The connection is read on each draw, so it follows
+// the tab without a message of its own, and it is left out when it and the
+// message do not both fit: the connection bar still shows it.
+func (a *App) statusLine(w int) string {
+	const separator = "  |  "
+	var parts []string
+	if qp := a.activeQueryPanel(); qp != nil {
+		target := "Query: " + qp.statusConnection()
+		message := core.TruncateLine(a.statusText, w)
+		if message == "" || core.DisplayWidth(target+separator+message) <= w {
+			parts = append(parts, target)
+		}
+	}
+	if a.statusText != "" {
+		parts = append(parts, a.statusText)
+	}
+	count := func(n int, what, state string) {
+		switch {
+		case n == 1:
+			parts = append(parts, "1 "+what+" "+state)
+		case n > 1:
+			parts = append(parts, fmt.Sprintf("%d %ss %s", n, what, state))
+		}
+	}
+	count(len(a.connections), "server", "connected")
+	count(a.tasks.Running(), "task", "running")
+	return strings.Join(parts, separator)
+}
+
 func (a *App) draw() {
 	s := a.screen
 	w, h := s.Size()
@@ -473,7 +511,7 @@ func (a *App) draw() {
 				textW -= posW + 2
 			}
 		}
-		core.DrawTextLine(s, 1, r.Y, textW, statusStyle, a.statusText+a.runningTasksSuffix())
+		core.DrawTextLine(s, 1, r.Y, textW, statusStyle, a.statusLine(textW))
 	}
 	a.drawStatusMenu(s)
 	a.panels.DrawContent(s)

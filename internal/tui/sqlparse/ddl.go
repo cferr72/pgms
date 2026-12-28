@@ -19,7 +19,7 @@ import "slices"
 //   - of a table's constraints each statement takes some (ConstraintUse).
 
 // DDLKind is a set of kinds of object.
-type DDLKind uint16
+type DDLKind uint32
 
 const (
 	DDLTable DDLKind = 1 << iota // a partitioned one is DDLPartitioned
@@ -34,6 +34,14 @@ const (
 	DDLDataType
 	DDLDomain
 	DDLSchema
+	DDLIndex
+	DDLSequence
+	DDLTrigger
+	DDLRole
+	DDLDatabase
+	DDLTablespace
+	DDLExtension
+	DDLIndexMethod // an access method of an index
 
 	ddlTables    = DDLTable | DDLPartitioned
 	ddlRelations = ddlTables | DDLView | DDLMaterializedView | DDLForeignTable
@@ -70,11 +78,13 @@ const (
 type DDL struct {
 	Place DDLPlace
 	Kinds DDLKind
+	// Use is what the statement does with the object.
+	Use DDLUse
 	// System reports that the server's own objects are worth offering: they
 	// can be granted and copied, not dropped.
 	System bool
 	// Table is the relation or routine the position is about, nil when none.
-	// COMMENT ON CONSTRAINT names its table past the cursor (ConstraintTable).
+	// COMMENT ON CONSTRAINT and DROP TRIGGER name theirs past the cursor (OnTable).
 	Table *FromRef
 	// Constraints is what a DDLConstraint's statement does with it.
 	Constraints ConstraintUse
@@ -115,6 +125,7 @@ var ddlObjects = []struct {
 	{[]string{"foreign", "server"}, 0},
 	{[]string{"event", "trigger"}, 0},
 	{[]string{"access", "method"}, 0},
+	{[]string{"user", "mapping"}, 0},
 	{[]string{"table"}, ddlTables},
 	{[]string{"view"}, DDLView},
 	{[]string{"function"}, DDLFunction},
@@ -124,13 +135,13 @@ var ddlObjects = []struct {
 	{[]string{"type"}, DDLDataType | DDLDomain},
 	{[]string{"domain"}, DDLDomain},
 	{[]string{"schema"}, DDLSchema},
-	{[]string{"index"}, 0},
-	{[]string{"sequence"}, 0},
-	{[]string{"role"}, 0},
-	{[]string{"user"}, 0},
-	{[]string{"database"}, 0},
-	{[]string{"tablespace"}, 0},
-	{[]string{"extension"}, 0},
+	{[]string{"index"}, DDLIndex},
+	{[]string{"sequence"}, DDLSequence},
+	{[]string{"role"}, DDLRole},
+	{[]string{"user"}, DDLRole},
+	{[]string{"database"}, DDLDatabase},
+	{[]string{"tablespace"}, DDLTablespace},
+	{[]string{"extension"}, DDLExtension},
 	{[]string{"language"}, 0},
 	{[]string{"server"}, 0},
 	{[]string{"collation"}, 0},
@@ -138,7 +149,7 @@ var ddlObjects = []struct {
 	{[]string{"subscription"}, 0},
 	{[]string{"statistics"}, 0},
 	{[]string{"parameter"}, 0},
-	{[]string{"trigger"}, 0},
+	{[]string{"trigger"}, DDLTrigger},
 	{[]string{"policy"}, 0},
 	{[]string{"rule"}, 0},
 	{[]string{"constraint"}, 0},
@@ -365,6 +376,8 @@ func DDLAt(tokens []Token) (d DDL, ok bool) {
 		return r.alter()
 	case "create":
 		return r.create()
+	case "set":
+		return r.sessionRole()
 	case "grant", "revoke":
 		return r.grant()
 	case "comment":
@@ -410,17 +423,16 @@ func DDLAt(tokens []Token) (d DDL, ok bool) {
 		}
 		return r.list(DDL{Kinds: ddlTables | DDLMaterializedView, Keywords: []string{"USING INDEX"}}, "USING INDEX")
 	case "reindex":
-		switch {
-		case r.skip("table"):
-			d.Kinds = ddlTables | DDLMaterializedView
-		case r.skip("schema"):
-			d.Kinds = DDLSchema
-		default:
-			return d, false
+		return r.reindex(), true
+	case "reassign":
+		if !r.skip("owned", "by") {
+			return DDL{Keywords: []string{"OWNED BY"}}, r.done()
 		}
-		r.skip("concurrently")
-		d.System, d.Keywords = true, []string{"CONCURRENTLY"}
-		return r.list(d)
+		if to := topLevel(toks, "to"); to >= 0 {
+			r.i = to + 1
+			return r.role(), true
+		}
+		return r.roles(DDLOwned, ddlRoleWords, []string{"TO"}), true
 	}
 	return d, false
 }
@@ -452,6 +464,9 @@ func (r *ddlReader) onTable(kinds DDLKind, before ...string) (d DDL, table *From
 }
 
 func (r *ddlReader) drop() (DDL, bool) {
+	if r.skip("owned", "by") {
+		return r.roles(DDLOwned, ddlRoleWords, ddlDropTail), true
+	}
 	from := r.i
 	kinds, ok := r.object()
 	if !ok {
@@ -462,7 +477,14 @@ func (r *ddlReader) drop() (DDL, bool) {
 	switch ddlWord(r.toks[from]) {
 	case "trigger", "policy", "rule":
 		if r.done() {
-			return DDL{Keywords: ddlIfExists}, true
+			words := ddlIfExists
+			if exists {
+				words = nil
+			}
+			if kinds == DDLTrigger {
+				return trigger(DDLDropped, words...), true
+			}
+			return DDL{Keywords: words}, true
 		}
 		d, _, past := r.onTable(ddlTables | DDLView | DDLForeignTable)
 		if past {
@@ -470,14 +492,21 @@ func (r *ddlReader) drop() (DDL, bool) {
 		}
 		return d, true
 	}
-	d := DDL{Kinds: kinds}
+	if kinds&ddlSingle != 0 && topLevelComma(r.toks) {
+		return DDL{}, true
+	}
+	d := DDL{Kinds: kinds, Use: DDLDropped}
 	if !exists {
 		d.Keywords = ddlIfExists
 		if ddlWord(r.toks[from]) == "index" && !concurrent {
 			d.Keywords = []string{"IF EXISTS", "CONCURRENTLY"}
 		}
 	}
-	return r.list(d, ddlDropTail...)
+	tail, ok := ddlDropTails[kinds]
+	if !ok {
+		tail = ddlDropTail
+	}
+	return r.list(d, tail...)
 }
 
 func (r *ddlReader) comment() (DDL, bool) {
@@ -498,8 +527,11 @@ func (r *ddlReader) comment() (DDL, bool) {
 	switch ddlWord(r.toks[from]) {
 	case "trigger", "policy", "rule", "constraint":
 		if r.done() {
-			if ddlWord(r.toks[from]) == "constraint" {
+			switch ddlWord(r.toks[from]) {
+			case "constraint":
 				return DDL{Place: DDLConstraint, Constraints: ConstraintComment}, true
+			case "trigger":
+				return trigger(DDLNamed), true
 			}
 			return DDL{}, true
 		}
@@ -510,16 +542,6 @@ func (r *ddlReader) comment() (DDL, bool) {
 		return d, true
 	}
 	return r.list(DDL{Kinds: kinds}, "IS")
-}
-
-// ConstraintTable is the table after names past the cursor of a COMMENT ON
-// CONSTRAINT, "ON t IS ...", nil when it is not there.
-func ConstraintTable(after []Token) *FromRef {
-	r := &ddlReader{toks: after}
-	if !r.skip("on") {
-		return nil
-	}
-	return r.name()
 }
 
 // NamesConflictConstraint reports whether tokens, an INSERT's up to the name
@@ -534,8 +556,11 @@ func (r *ddlReader) grant() (DDL, bool) {
 		tail = "FROM"
 	}
 	on := topLevel(r.toks, "on")
+	if d, ok := r.grantee(on < 0); ok {
+		return d, true
+	}
 	if on < 0 {
-		return DDL{}, false
+		return r.granted(), true
 	}
 	r.i = on + 1
 	if r.skip("all") {
@@ -561,17 +586,10 @@ func (r *ddlReader) grant() (DDL, bool) {
 
 func (r *ddlReader) alter() (DDL, bool) {
 	if r.skip("default", "privileges") {
-		if on := topLevel(r.toks, "on"); on >= 0 {
-			if on+1 == len(r.toks) {
-				return DDL{Keywords: []string{"TABLES", "SEQUENCES", "FUNCTIONS", "ROUTINES", "TYPES", "SCHEMAS"}}, true
-			}
-			return DDL{Keywords: []string{"TO", "FROM"}}, true
-		}
-		if in := topLevel(r.toks, "schema"); in >= 0 && topLevel(r.toks, "grant") < 0 && topLevel(r.toks, "revoke") < 0 {
-			r.i = in + 1
-			return r.list(DDL{Kinds: DDLSchema}, "GRANT", "REVOKE")
-		}
-		return DDL{Keywords: []string{"FOR ROLE", "IN SCHEMA", "GRANT", "REVOKE"}}, true
+		return r.defaultPrivileges(), true
+	}
+	if d, ok := r.newOwner(); ok {
+		return d, true
 	}
 	from := r.i
 	kinds, ok := r.object()
@@ -582,6 +600,9 @@ func (r *ddlReader) alter() (DDL, bool) {
 	switch ddlWord(r.toks[from]) {
 	case "trigger", "policy", "rule":
 		if r.done() {
+			if kinds == DDLTrigger {
+				return trigger(DDLAltered), true
+			}
 			return DDL{}, true
 		}
 		d, table, past := r.onTable(ddlTables | DDLView | DDLForeignTable)
@@ -598,8 +619,11 @@ func (r *ddlReader) alter() (DDL, bool) {
 		return DDL{Keywords: ddlIfExists}, r.done()
 	}
 	if r.done() {
-		d := DDL{Place: DDLObject, Kinds: kinds}
-		if !exists && !only && kinds&ddlRelations != 0 {
+		d := DDL{Place: DDLObject, Kinds: kinds, Use: DDLAltered}
+		switch {
+		case kinds == DDLRole:
+			d.Keywords = append([]string{"ALL"}, ddlRoleWords...)
+		case !exists && !only && kinds&(ddlRelations|DDLIndex|DDLSequence) != 0:
 			d.Keywords = ddlIfExists
 		}
 		return d, true
@@ -621,8 +645,20 @@ func (r *ddlReader) alter() (DDL, bool) {
 		return alterRelation(rest, name), true
 	case kinds&(DDLDataType|DDLDomain) != 0:
 		return alterType(rest), true
+	case len(rest) == 0:
+		tail, ok := ddlAlterTails[kinds]
+		if !ok {
+			tail = []string{"RENAME TO", "OWNER TO", "SET SCHEMA"}
+		}
+		return DDL{Keywords: tail}, true
+	case kinds&(DDLIndex|DDLDatabase) != 0 && endsWith(rest, "set", "tablespace") && len(rest) == 2:
+		return tablespace(), true
+	case kinds == DDLRole && startsWith(rest, "in", "database") && len(rest) == 2:
+		return DDL{Place: DDLObject, Kinds: DDLDatabase}, true
+	case kinds == DDLIndex && startsWith(rest, "attach", "partition") && len(rest) == 2:
+		return DDL{Place: DDLObject, Kinds: DDLIndex}, true
 	}
-	return DDL{Keywords: []string{"RENAME TO", "OWNER TO", "SET SCHEMA"}}, true
+	return DDL{}, true
 }
 
 // alterType reads the last action of an ALTER TYPE or DOMAIN.
@@ -744,6 +780,15 @@ func alterRelation(toks []Token, table *FromRef) DDL {
 	case "of":
 		if r.done() {
 			return DDL{Place: DDLType}
+		}
+	case "enable", "disable":
+		return r.switchTrigger(verb == "enable", table)
+	case "set":
+		switch {
+		case r.done():
+			return DDL{Keywords: []string{"SCHEMA", "TABLESPACE", "LOGGED", "UNLOGGED", "ACCESS METHOD", "WITHOUT CLUSTER"}}
+		case r.skip("tablespace") && r.done():
+			return tablespace()
 		}
 	}
 	return DDL{}
@@ -909,7 +954,7 @@ func (r *ddlReader) create() (DDL, bool) {
 		}
 		return d, true
 	}
-	return DDL{}, false
+	return r.createRole()
 }
 
 // policy reads a CREATE or ALTER POLICY past its table.
@@ -917,13 +962,20 @@ func (r *ddlReader) policy(table *FromRef) DDL {
 	if firstOpen(r.rest()) >= 0 {
 		return DDL{Place: DDLExpression, Table: table}
 	}
+	if to := topLevel(r.rest(), "to"); to >= 0 {
+		if to > 0 && ddlWord(r.rest()[to-1]) == "rename" {
+			return DDL{}
+		}
+		r.i += to + 1
+		if using, check := topLevel(r.rest(), "using"), topLevel(r.rest(), "check"); using < 0 && check < 0 {
+			return r.roles(DDLNamed, ddlGranteeWords, []string{"USING", "WITH CHECK"})
+		}
+	}
 	switch lastWord(r.rest()) {
 	case "as":
 		return DDL{Keywords: []string{"PERMISSIVE", "RESTRICTIVE"}}
 	case "for":
 		return DDL{Keywords: []string{"ALL", "SELECT", "INSERT", "UPDATE", "DELETE"}}
-	case "to":
-		return DDL{Keywords: []string{"PUBLIC", "CURRENT_USER", "SESSION_USER"}}
 	}
 	return DDL{Keywords: []string{"AS PERMISSIVE", "AS RESTRICTIVE", "FOR", "TO", "USING", "WITH CHECK", "RENAME TO"}}
 }
@@ -979,8 +1031,11 @@ func (r *ddlReader) createIndex() DDL {
 		}
 		return expression
 	}
-	if len(rest) > 0 && (lastWord(rest) == "using" || lastWord(rest) == "tablespace") {
-		return DDL{}
+	switch lastWord(rest) {
+	case "using":
+		return DDL{Place: DDLObject, Kinds: DDLIndexMethod}
+	case "tablespace":
+		return tablespace()
 	}
 	return DDL{Keywords: []string{"USING", "INCLUDE", "NULLS NOT DISTINCT", "WITH", "TABLESPACE", "WHERE"}}
 }
@@ -1037,6 +1092,9 @@ func (r *ddlReader) createTable() (DDL, bool) {
 			return DDL{Place: DDLExpression, Columns: cols}, true
 		}
 		return DDL{}, true
+	}
+	if endsWith(rest, "tablespace") {
+		return tablespace(), true
 	}
 	if endsWith(rest, "partition", "by") {
 		return DDL{Keywords: []string{"RANGE", "LIST", "HASH"}}, true

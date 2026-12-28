@@ -110,12 +110,19 @@ func (st *sessionStrip) Draw(s tcell.Screen) {
 	}
 }
 
+// Cell IDs the Query menu's items run (sessionMenuItems).
+const (
+	sessIDSearchPath = "search_path"
+	sessIDTimeout    = "statement_timeout"
+	sessIDAutocommit = "autocommit"
+)
+
 // buildSessionTools defines the session cells, in sessTool* order.
 func (p *QueryPanel) buildSessionTools() {
 	p.sessionTools = controls.ToolRow{ReasonOnly: true, Cells: []controls.ToolCell{
-		{Action: func() { p.promptSetting(query.SettingSearchPath) }},
-		{Action: func() { p.promptSetting(query.SettingStatementTimeout) }},
-		{Action: p.toggleAutocommit, KeepVisible: true},
+		{ID: sessIDSearchPath, Action: func() { p.promptSetting(query.SettingSearchPath) }},
+		{ID: sessIDTimeout, Action: func() { p.promptSetting(query.SettingStatementTimeout) }},
+		{ID: sessIDAutocommit, Action: p.toggleAutocommit, KeepVisible: true},
 	}}
 	p.sessionTools.Disabled, p.sessionTools.Reason, p.sessionTools.Status = p.sessionToolDisabled, p.sessionToolReason, p.app.setStatus
 }
@@ -403,22 +410,22 @@ func (a *App) useDatabaseMenuItem(sc *db.ServerConn, node *explorerNode) control
 // sessionMenuItems are the Query menu's way to the connection bar's controls
 // from the keyboard, each under its control's own gate.
 func (a *App) sessionMenuItems() []controls.MenuItem {
-	cell := func(label string, i int) controls.MenuItem {
+	cell := func(label, id string, i int) controls.MenuItem {
 		return controls.MenuItem{Label: label,
-			Action: func() { a.withQueryPanel(func(qp *QueryPanel) { qp.sessionTools.RunCell(i) }) },
+			Action: func() { a.withQueryPanel(func(qp *QueryPanel) { qp.sessionTools.RunID(id) }) },
 			Enabled: func() bool {
 				qp := a.activeQueryPanel()
 				return qp != nil && !qp.sessionToolDisabled(i)
 			}}
 	}
-	autocommit := cell("Autocommit", sessToolAutocommit)
+	autocommit := cell("Autocommit", sessIDAutocommit, sessToolAutocommit)
 	autocommit.Checked = func() bool { qp := a.activeQueryPanel(); return qp != nil && !qp.manualCommit }
 	return []controls.MenuItem{
 		{Label: "Change Database...",
 			Action:  func() { a.withQueryPanel((*QueryPanel).openDatabasePicker) },
 			Enabled: func() bool { qp := a.activeQueryPanel(); return qp != nil && qp.databaseReason() == "" }},
-		cell("Set search_path...", sessToolSearchPath),
-		cell("Set statement_timeout...", sessToolTimeout),
+		cell("Set search_path...", sessIDSearchPath, sessToolSearchPath),
+		cell("Set statement_timeout...", sessIDTimeout, sessToolTimeout),
 		autocommit,
 	}
 }

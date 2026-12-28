@@ -9,6 +9,7 @@ import (
 	"github.com/radix29/tuikit/controls"
 	"github.com/radix29/tuikit/core"
 	"github.com/radix29/tuikit/dialogs"
+	"github.com/radix29/tuikit/propsheet"
 	"github.com/radix29/tuikit/theme"
 	"github.com/radix29/tuikit/tuikittest"
 )
@@ -322,20 +323,21 @@ func TestRightClickOnADialogFieldOpensTheClipboardMenu(t *testing.T) {
 	a := newFrameApp(100, 30)
 	d := a.optionsDialog()
 	d.Show()
+	d.SelectPage(optionsPageEditor)
 	a.modals.Sync()
 	a.draw()
-	scr := screenOf(a)
-	if _, _, ok := scr.Find("Indent size (spaces):"); !ok {
+	x, y, ok := screenOf(a).Find("Indent size")
+	if !ok {
 		t.Fatal("Options did not draw its indent field")
 	}
 	// The label is padded to the shared column: click inside the box itself.
-	fx, y := d.fIndentWidth.InputX()+1, d.fIndentWidth.Bounds().Y
+	fx := x + propsheet.LabelWidth + 2
 	a.handleMouse(tcell.NewEventMouse(fx, y, tcell.Button2, tcell.ModNone))
 	a.handleMouse(tcell.NewEventMouse(fx, y, tcell.ButtonNone, tcell.ModNone))
 	if !a.contextMenu.OverlayActive() {
 		t.Fatal("right-click on the field opened no menu")
 	}
-	if got := a.activeClipboardTarget(); got != d.fIndentWidth {
-		t.Errorf("clipboard target = %T, want the indent field the click focused", got)
+	if a.activeClipboardTarget() == nil || d.ClipboardTargetToken() != any(d.fIndentWidth) {
+		t.Errorf("clipboard target = %T, want the indent field the click focused", d.ClipboardTargetToken())
 	}
 }

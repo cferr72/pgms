@@ -20,8 +20,8 @@ import (
 
 // FindObjectDialog is Tools > Find Object... (Ctrl+P): the objects of one
 // database by name, by a column's name or by their definition's text, to show
-// in Object Explorer, script or open the Properties of. pgMS's own: gossms has
-// none. Names and columns are searched as the text is typed, definitions,
+// in Object Explorer, script or open the Properties of. pgMS's own, written
+// before gossms's Search Objects. Names and columns are searched as the text is typed, definitions,
 // which the server renders one by one, on Enter alone.
 //
 // Enter is one rule in every mode: hits that do not answer the form yet are

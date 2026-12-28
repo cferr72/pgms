@@ -24,13 +24,16 @@ const (
 	notifyToolExport
 )
 
+// notifyIDReconnect is the Reconnect cell's ID, which F5 runs.
+const notifyIDReconnect = "reconnect"
+
 func (p *NotificationsPanel) buildTools() {
 	p.Tools.Cells = []controls.ToolCell{
 		{ID: "listen", Label: "Listen...", Action: p.promptListen},
 		{ID: "channels", Action: func() {
 			p.Tools.ShowMenu(p.app.contextMenu, notifyToolChannels, p.Bounds(), p.channelItems())
 		}},
-		{ID: "reconnect", Label: "Reconnect", Action: func() { p.listen(nil) }},
+		{ID: notifyIDReconnect, Label: "Reconnect", Action: func() { p.listen(nil) }},
 		{ID: "clear", Label: "Clear", Action: p.clearAll},
 		{ID: "export", Label: "Export ▾", Action: func() {
 			p.Tools.ShowMenu(p.app.contextMenu, notifyToolExport, p.Bounds(), p.exportItems())
@@ -105,7 +108,7 @@ func (p *NotificationsPanel) HandleKey(ev *tcell.EventKey) bool {
 	}
 	if ev.Key() == tcell.KeyF5 { // nothing to read again: what arrived is shown
 		if p.toolRefusal(notifyToolReconnect) == "" {
-			p.Tools.RunCell(notifyToolReconnect)
+			p.Tools.RunID(notifyIDReconnect)
 		}
 		return true
 	}
@@ -152,7 +155,7 @@ func (p *NotificationsPanel) export(f export.Format, ext string) {
 // goroutine: t must not change after the call. The status bar says what is
 // exported ("the health report") and how many units ("row(s)") were.
 func (a *App) exportTextTable(title, name, what, units string, f export.Format, columns []string, t export.Table) {
-	a.fileDialog().ShowSave(title, name, func(path string) {
+	a.chooseSaveFile(title, name, func(path string) {
 		neutralize := !a.cfg.ExportKeepFormulas
 		a.setStatus("Exporting " + what + " to " + path + "...")
 		a.safego("exporting "+what, func() {
@@ -165,7 +168,7 @@ func (a *App) exportTextTable(title, name, what, units string, f export.Format, 
 				a.setStatus(fmt.Sprintf("Exported %d %s to %s", t.Len(), units, path))
 			})
 		})
-	})
+	}, nil)
 }
 
 // writeTextTable writes a table of text columns to path, whole or not at all.

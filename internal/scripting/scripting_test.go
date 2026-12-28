@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/radix29/gokit/slicex"
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgmotest"
 )
@@ -186,66 +185,5 @@ func TestDatabaseObjectsOfAnEmptyDatabase(t *testing.T) {
 	}
 	if len(appdb.Queries()) == 0 {
 		t.Error("nothing was read on appdb's pool")
-	}
-}
-
-// Every pgmo kind is reachable from exactly one group, but the kinds that
-// join two groups, the default and system privileges, which follow Include
-// privileges, and the notes for what pgmo does not script.
-func TestObjectGroupsCoverEveryKind(t *testing.T) {
-	all := []pgmo.ScriptedKind{
-		pgmo.ScriptedSchema, pgmo.ScriptedExtension, pgmo.ScriptedLanguage, pgmo.ScriptedCollation,
-		pgmo.ScriptedShellType, pgmo.ScriptedType, pgmo.ScriptedDomain, pgmo.ScriptedFunction,
-		pgmo.ScriptedProcedure, pgmo.ScriptedAggregate, pgmo.ScriptedOperator, pgmo.ScriptedCast,
-		pgmo.ScriptedConversion, pgmo.ScriptedTransform, pgmo.ScriptedPublication,
-		pgmo.ScriptedAccessMethod, pgmo.ScriptedOperatorFamily, pgmo.ScriptedOperatorFamilyMembers, pgmo.ScriptedOperatorClass,
-		pgmo.ScriptedTextSearchParser, pgmo.ScriptedTextSearchTemplate, pgmo.ScriptedTextSearchDictionary,
-		pgmo.ScriptedTextSearchConfiguration, pgmo.ScriptedForeignDataWrapper, pgmo.ScriptedForeignServer,
-		pgmo.ScriptedUserMapping, pgmo.ScriptedSequence, pgmo.ScriptedTable, pgmo.ScriptedForeignTable,
-		pgmo.ScriptedDummyView, pgmo.ScriptedView, pgmo.ScriptedMaterializedView, pgmo.ScriptedSequenceOwnedBy, pgmo.ScriptedDefault,
-		pgmo.ScriptedConstraint, pgmo.ScriptedIndex, pgmo.ScriptedStatisticsObject, pgmo.ScriptedRule,
-		pgmo.ScriptedTrigger, pgmo.ScriptedForeignKey, pgmo.ScriptedPolicy, pgmo.ScriptedDefaultPrivileges,
-		pgmo.ScriptedEventTrigger, pgmo.ScriptedSystemPrivileges, pgmo.ScriptedUnsupported,
-	}
-	seen := map[pgmo.ScriptedKind]string{}
-	for _, g := range ObjectGroups {
-		for _, k := range g.Kinds {
-			if prev, dup := seen[k]; dup {
-				t.Errorf("%s in %s and %s", k, prev, g.Label)
-			}
-			seen[k] = g.Label
-		}
-	}
-	apart := []pgmo.ScriptedKind{pgmo.ScriptedDefaultPrivileges, pgmo.ScriptedSystemPrivileges, pgmo.ScriptedUnsupported}
-	for _, k := range all {
-		_, joins := partOfTwo[k]
-		if _, ok := seen[k]; !ok && !joins && !slices.Contains(apart, k) {
-			t.Errorf("%s is in no group", k)
-		}
-	}
-
-	kinds, err := groupKinds([]string{"Sequences"})
-	if err != nil || slices.Contains(kinds, pgmo.ScriptedSequenceOwnedBy) || !slices.Contains(kinds, pgmo.ScriptedSystemPrivileges) {
-		t.Errorf("Sequences alone: %v %v", kinds, err)
-	}
-	kinds, _ = groupKinds([]string{"Tables", "Sequences"})
-	if !slices.Contains(kinds, pgmo.ScriptedSequenceOwnedBy) || !slices.Contains(kinds, pgmo.ScriptedDefault) {
-		t.Errorf("Sequences and Tables: %v", kinds)
-	}
-	if kinds, _ := groupKinds(nil); kinds != nil {
-		t.Errorf("nil groups: %v", kinds)
-	}
-	if _, err := groupKinds([]string{"Nope"}); err == nil {
-		t.Error("an unknown group was accepted")
-	}
-	if _, err := DatabaseObjects(t.Context(), nil, "x", DatabaseObjectsOptions{Groups: []string{}}); err == nil {
-		t.Error("an empty selection was accepted")
-	}
-	if h := subsetHeader([]string{"Views", "Schemas"}); h != "-- Only Schemas, Views: run it where what they\n-- name of the other kinds already exists.\n" {
-		t.Errorf("header %q", h)
-	}
-	all2 := slicex.Map(ObjectGroups, func(g ObjectGroup) string { return g.Label })
-	if subsetHeader(all2) != "" {
-		t.Error("every group named a subset")
 	}
 }

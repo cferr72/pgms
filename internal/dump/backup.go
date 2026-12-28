@@ -403,7 +403,7 @@ func CheckDestination(o DumpOptions) (exists bool, err error) {
 }
 
 // Dump runs pg_dump on dbName of the cluster co connects to, writing o.Path
-// (SchemaOnly's connection handling, version recheck and cancellation).
+// (Script's connection handling, version recheck and cancellation).
 //
 // pg_dump writes a staging file or directory beside o.Path, renamed over it
 // once pg_dump succeeds: a failed or cancelled run leaves no half-written

@@ -127,7 +127,7 @@ func (a *App) chooseImportFile(node *explorerNode, title string, then func(path 
 	if !a.requireConn(resolveConn(node)) {
 		return
 	}
-	a.fileDialog().ShowOpen(title+" (.csv, .tsv, .jsonl)", "", func(path string) {
+	a.chooseOpenFile(title+" (.csv, .tsv, .jsonl)", "", func(path string) {
 		f, ok := dataload.FormatOf(path)
 		if !ok {
 			a.setStatus(filepath.Base(path) + " was not imported: only .csv, .tsv and .jsonl (as pgms writes it) are read")
@@ -136,7 +136,7 @@ func (a *App) chooseImportFile(node *explorerNode, title string, then func(path 
 		if a.requireConn(resolveConn(node)) {
 			then(path, f)
 		}
-	})
+	}, nil)
 }
 
 func (d *ImportDataDialog) show(sc *db.ServerConn, dbName string, table pgmo.ObjectName, schema, path string, f dataload.Format) {
@@ -682,6 +682,7 @@ func copyCommand(spec dataload.LoadSpec, money bool) string {
 	if money {
 		setting = "-- SET lc_monetary = 'C';\n"
 	}
-	return "-- Then the file's rows, in psql:\n" + setting + "-- \\copy " + into + " FROM '" + strings.ReplaceAll(spec.Path, "'", "''") +
+	return "-- Then the file's rows, in psql:\n" + setting + "-- \\copy " + into + " FROM '" +
+		pgsql.CommentSafe(strings.ReplaceAll(spec.Path, "'", "''")) +
 		"' WITH (" + options + ")\n"
 }

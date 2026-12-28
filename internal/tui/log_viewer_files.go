@@ -179,11 +179,10 @@ func (lv *LogViewer) export() {
 	if lv.deadlocks {
 		name = "deadlocks-" + name
 	}
-	lv.app.fileDialog().ShowSave("Export Log", name, func(path string) {
-		// Rendered on the UI goroutine, with only the write off it: filterShown
-		// reuses shown's backing array.
-		text := lv.exportText()
-		n := len(lv.shown)
+	// Rendered now, on the UI goroutine: filterShown reuses shown's backing
+	// array, and a desktop picker leaves the filter and the file list usable.
+	text, n := lv.exportText(), len(lv.shown)
+	lv.app.chooseSaveFile("Export Log", name, func(path string) {
 		lv.app.safego("exporting the server log", func() {
 			err := fileutil.WriteAtomic(path, []byte(text), 0o644)
 			lv.app.postAndWake(func() {
@@ -195,7 +194,7 @@ func (lv *LogViewer) export() {
 			})
 		})
 		lv.app.setStatus(fmt.Sprintf("Exporting %d entries to %s...", n, path))
-	})
+	}, nil)
 }
 
 // logFileExt is a file name's extension without the dot.

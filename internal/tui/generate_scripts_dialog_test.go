@@ -3,16 +3,19 @@ package tui
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgmotest"
 	"github.com/radix29/pgms/internal/config"
 	"github.com/radix29/pgms/internal/db"
 	"github.com/radix29/pgms/internal/dump"
-	"github.com/radix29/pgms/internal/scripting"
 	"github.com/radix29/tuikit/propsheet"
 )
 
@@ -28,9 +31,9 @@ func TestEntraGenerateScriptsNeverDiscoversOrRunsExternalTools(t *testing.T) {
 				discoveries.Add(1)
 				return &dump.Client{}, nil
 			}
-			d.runPgDump = func(context.Context, *dump.Client, *db.ServerConn, string, dump.SchemaOptions) (string, error) {
+			d.runPgDump = func(context.Context, *dump.Client, *db.ServerConn, string, dump.ScriptOptions, io.Writer) ([]string, error) {
 				runs.Add(1)
-				return "", nil
+				return nil, nil
 			}
 			d.show(sc, pgmotest.DefaultDatabase)
 			drainUntil(t, a, func() bool { return d.engine != nil }, "Entra General page")
@@ -55,8 +58,9 @@ func TestEntraGenerateScriptsNeverDiscoversOrRunsExternalTools(t *testing.T) {
 			if len(a.tasks.All()) != 0 || len(fake.Queries()) != before {
 				t.Fatal("an Entra marker without an owner read the catalog")
 			}
-			text, err := runPgDump(context.Background(), nil, &db.ServerConn{Opts: sc.Opts}, "postgres", dump.SchemaOptions{})
-			if text != "" || err == nil || err.Error() != entraUnsupportedMessage {
+			var text strings.Builder
+			_, err := runPgDump(context.Background(), nil, &db.ServerConn{Opts: sc.Opts}, "postgres", dump.ScriptOptions{}, &text)
+			if text.Len() != 0 || err == nil || err.Error() != entraUnsupportedMessage {
 				t.Fatal("direct external execution did not reject before client/connection access")
 			}
 			d.Dismiss()
@@ -103,18 +107,22 @@ func TestDatabaseMenuOffersGenerateScripts(t *testing.T) {
 	}
 }
 
-// The defaults: the pgMS engine, no privileges, a new query window, pg_dump
-// offered when found.
+// The defaults: the pgMS engine, the schema, no privileges, a new query
+// window, pg_dump offered when found and data only with it.
 func TestGenerateScriptsDefaults(t *testing.T) {
 	_, d, _, _ := genScriptsFixture(t, nil)
-	if d.engine.Selected() != genScriptsPgMS || d.perms.Checked() || d.output.Selected() != genScriptsToQuery {
-		t.Error("defaults are not pgMS, no privileges, new query window")
+	if d.engine.Selected() != genScriptsPgMS || d.perms.Checked() || d.output.Selected() != genScriptsToQuery ||
+		d.content.Selected() != genScriptsSchema {
+		t.Error("defaults are not pgMS, the schema, no privileges, new query window")
 	}
-	if !d.engine.OptionEnabled(genScriptsPgDump) || d.engine.Options()[genScriptsPgDump] != "pg_dump 99.1 --schema-only" {
+	if !d.engine.OptionEnabled(genScriptsPgDump) || d.engine.Options()[genScriptsPgDump] != "pg_dump 99.1" {
 		t.Errorf("pg_dump option = %q enabled %v", d.engine.Options()[genScriptsPgDump], d.engine.OptionEnabled(genScriptsPgDump))
 	}
-	if d.groups() != nil {
-		t.Errorf("an unvisited Objects page chose %v, want every group", d.groups())
+	if d.content.OptionEnabled(genScriptsData) || d.content.OptionEnabled(genScriptsBoth) {
+		t.Error("the pgMS engine offers data")
+	}
+	if r, missing := d.request(); missing != "" || r.objects != nil || r.dump.Data {
+		t.Errorf("an unvisited Objects page: %+v %q", r, missing)
 	}
 }
 
@@ -147,37 +155,114 @@ func formText(f *propsheet.Form) []string {
 	return out
 }
 
-// The Objects page: every group ticked; a subset is passed on, none is
-// refused, and pg_dump refuses a subset.
-func TestGenerateScriptsObjectsPage(t *testing.T) {
+// Data is pg_dump's: it goes to a file, and switching back to the pgMS
+// engine returns to the schema and the user's output.
+func TestGenerateScriptsDataNeedsPgDumpAndAFile(t *testing.T) {
+	_, d, _, _ := genScriptsFixture(t, nil)
+	d.engine.Edit(genScriptsPgDump)
+	d.content.Edit(genScriptsBoth)
+	if d.output.Selected() != genScriptsToFile || d.output.OptionEnabled(genScriptsToQuery) {
+		t.Error("data is not forced into a file")
+	}
+	d.content.Edit(genScriptsData)
+	if d.perms.Enabled() {
+		t.Error("privileges offered for data alone")
+	}
+	d.engine.Edit(genScriptsPgMS)
+	if d.content.Selected() != genScriptsSchema || d.output.Selected() != genScriptsToQuery ||
+		!d.output.OptionEnabled(genScriptsToQuery) {
+		t.Errorf("content %d, output %d", d.content.Selected(), d.output.Selected())
+	}
+}
+
+// The Objects page: everything ticked is no selection; the pgMS engine takes
+// any pick, pg_dump tables, views and sequences alone.
+func TestGenerateScriptsObjectsPick(t *testing.T) {
 	a, d, _, _ := genScriptsFixture(t, nil)
-	d.SelectPage(genScriptsObjectsPage)
-	if d.kinds == nil {
-		t.Fatal("the Objects page did not build")
-	}
-	if len(d.kinds.Values()) != len(scripting.ObjectGroups) || d.groups() != nil {
-		t.Fatalf("rows %d, groups %v", len(d.kinds.Values()), d.groups())
-	}
-	d.kinds.Toggle(0, 0) // Schemas off
-	if g := d.groups(); len(g) != len(scripting.ObjectGroups)-1 || slices.Contains(g, "Schemas") {
-		t.Errorf("groups = %v", g)
-	}
-
-	d.engine.SetSelected(genScriptsPgDump)
-	d.script()
-	if !d.Visible() || len(a.tasks.All()) != 0 {
-		t.Error("pg_dump ran on a subset")
-	}
-
-	d.engine.SetSelected(genScriptsPgMS)
-	for i := range scripting.ObjectGroups {
-		if d.kinds.Values()[i][0] {
-			d.kinds.Toggle(i, 0)
+	d.objects = newGenScriptsObjects([]pgmo.ScriptedObject{
+		{Kind: pgmo.ScriptedSchema, Name: "s", Label: "schema s"},
+		{Kind: pgmo.ScriptedType, Schema: "s", Name: "mood", Label: "type s.mood"},
+		{Kind: pgmo.ScriptedTable, Schema: "s", Name: "T", Label: `table s."T"`},
+		{Kind: pgmo.ScriptedView, Schema: "s", Name: "v", Label: "view s.v"},
+	})
+	tick := func(on ...int) {
+		for i, o := range d.objects.items {
+			o.ticked = slices.Contains(on, i)
 		}
 	}
+	if r, missing := d.request(); missing != "" || r.objects != nil || r.dump.Tables != nil {
+		t.Fatalf("all ticked: %+v %q", r, missing)
+	}
+
+	tick()
 	d.script()
 	if !d.Visible() || len(a.tasks.All()) != 0 {
 		t.Error("an empty selection ran")
+	}
+
+	tick(2)
+	r, missing := d.request()
+	if missing != "" || r.objects == nil || !r.objects(pgmo.ScriptedObject{Kind: pgmo.ScriptedSchema, Name: "s", Label: "schema s"}) ||
+		r.objects(pgmo.ScriptedObject{Kind: pgmo.ScriptedView, Schema: "s", Name: "v", Label: "view s.v"}) {
+		t.Errorf("pgMS pick: %+v %q", r, missing)
+	}
+
+	d.engine.Edit(genScriptsPgDump)
+	if r, missing = d.request(); missing != "" || !slices.Equal(r.dump.Tables, []string{`"s"."T"`}) {
+		t.Errorf("pg_dump pick: %q %q", r.dump.Tables, missing)
+	}
+	tick(1, 2)
+	d.script()
+	if !d.Visible() || len(a.tasks.All()) != 0 {
+		t.Error("pg_dump ran with a type picked")
+	}
+	d.content.Edit(genScriptsData)
+	if r, missing = d.request(); missing != "" || !slices.Equal(r.dump.Tables, []string{`"s"."T"`}) {
+		t.Errorf("data of a pick with a type: %q %q", r.dump.Tables, missing)
+	}
+	tick(3)
+	if _, missing = d.request(); missing != "Tick a table under Objects." {
+		t.Errorf("data with no table ticked: %q", missing)
+	}
+}
+
+// A script to a file is streamed there, and replaces it only when finished.
+func TestGenerateScriptsDataToAFile(t *testing.T) {
+	a, d, _, sc := genScriptsFixture(t, nil)
+	path := filepath.Join(t.TempDir(), "x.sql")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fail := true
+	d.runPgDump = func(_ context.Context, _ *dump.Client, _ *db.ServerConn, _ string, o dump.ScriptOptions, w io.Writer) ([]string, error) {
+		if !o.Data || !o.Schema {
+			t.Errorf("options %+v", o)
+		}
+		io.WriteString(w, "\\restrict k\nINSERT 1;\n")
+		if fail {
+			return nil, errors.New("pg_dump broke")
+		}
+		return []string{"circular"}, nil
+	}
+	d.engine.Edit(genScriptsPgDump)
+	d.content.Edit(genScriptsBoth)
+	r, missing := d.request()
+	if missing != "" {
+		t.Fatal(missing)
+	}
+	for _, want := range []string{"old", "\\restrict k\nINSERT 1;\n"} {
+		n := len(a.tasks.All())
+		d.run(sc, pgmotest.DefaultDatabase, r, path)
+		task := a.tasks.All()[n]
+		drainUntil(t, a, func() bool { return task.Done }, "the task to finish")
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != want {
+			t.Errorf("file = %q %v, want %q", got, err, want)
+		}
+		fail = false
+	}
+	if !strings.HasSuffix(a.statusText, " to "+path+" (1 warnings: circular)") {
+		t.Errorf("status = %q", a.statusText)
 	}
 }
 
@@ -251,13 +336,14 @@ func TestGenerateScriptsCancelStopsTheRun(t *testing.T) {
 // window gets its script without the \restrict lines it could not run.
 func TestGenerateScriptsThroughPgDump(t *testing.T) {
 	a, d, _, sc := genScriptsFixture(t, nil)
-	gotOpts := dump.SchemaOptions{NoPrivileges: true}
-	d.runPgDump = func(_ context.Context, c *dump.Client, got *db.ServerConn, dbName string, o dump.SchemaOptions) (string, error) {
+	gotOpts := dump.ScriptOptions{NoPrivileges: true}
+	d.runPgDump = func(_ context.Context, c *dump.Client, got *db.ServerConn, dbName string, o dump.ScriptOptions, w io.Writer) ([]string, error) {
 		if c != d.pgDump || got != sc || dbName != pgmotest.DefaultDatabase {
 			t.Errorf("ran %v on %v/%s", c, got, dbName)
 		}
 		gotOpts = o
-		return "\\restrict k\nCREATE TABLE t ();\n\\unrestrict k\n", nil
+		_, err := io.WriteString(w, "\\restrict k\nCREATE TABLE t ();\n\\unrestrict k\n")
+		return nil, err
 	}
 	d.engine.SetSelected(genScriptsPgDump)
 	d.perms.SetChecked(true)

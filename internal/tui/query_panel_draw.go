@@ -40,8 +40,14 @@ func (p *QueryPanel) drawBody(s tcell.Screen) {
 	p.updateResultsStatus()
 	// Per draw: the palette can change at run time.
 	p.results.SetTrailingSeparator(theme.Active().ShowGridTrailingSeparator)
-	p.messages.SetGutterVisible(!theme.Active().HideOutputLineNumbers)
 	p.tabs.DrawContent(s)
+}
+
+// syncMessagesGutter shows Messages' line numbers unless the palette hides
+// them. Run when the panel is built and on a theme change (App.setColorTheme),
+// not in Draw: clicks are hit-tested against the gutter.
+func (p *QueryPanel) syncMessagesGutter() {
+	p.messages.SetGutterVisible(!theme.Active().HideOutputLineNumbers)
 }
 
 // updateResultsStatus pushes the status line into the grid, which draws
@@ -117,6 +123,24 @@ func (p *QueryPanel) connInfoParts() (text, action string) {
 		return text + " " + p.database + " (disconnected)", ""
 	}
 	return text, core.Truncate(p.database, sessionLabelMax) + " ▾"
+}
+
+// statusConnection is the panel's connection for the status bar, "server /
+// database" (gossms 67f8949): the session's own database, never the picker's.
+func (p *QueryPanel) statusConnection() string {
+	var server, database string
+	switch {
+	case p.connectingTo != "":
+		server, database = "Connecting to "+p.connectingTo, p.connectingDB
+	case p.connected():
+		server, database = p.headerServerName(headerNameMax), p.database
+	default:
+		return "Not connected"
+	}
+	if database != "" {
+		return server + " / " + database
+	}
+	return server
 }
 
 // headerNameMax caps the profile or server name in the connection bar, so a

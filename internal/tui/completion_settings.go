@@ -62,9 +62,7 @@ func (a *App) startSettingsLoad(s *completionSettings, sc *db.ServerConn) {
 		}
 		waiters := s.waiters
 		s.waiters = nil
-		for _, ed := range waiters {
-			ed.RefreshCompletion()
-		}
+		a.refreshCompletions(waiters)
 	}
 	a.safegoRepair("loading IntelliSense's configuration parameters", func() {
 		if a.completionParams[key] == s {

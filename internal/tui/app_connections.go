@@ -92,7 +92,7 @@ func (a *App) connectEntra(parent context.Context, opts config.Connection, cfg *
 		}
 		a.connections = append(a.connections, sc)
 		a.explorer.ExpandNode(a.addServerRoot(sc))
-		a.setStatus("Connected to " + sc.Label())
+		a.setStatus("Opened Object Explorer connection to " + sc.Label())
 		a.connectStartupPanel(sc)
 	}
 	a.setStatus("Signing in to Microsoft Entra...")
@@ -213,7 +213,7 @@ func (a *App) connectServer(ctx context.Context, opts config.Connection, done fu
 				a.connections = append(a.connections, sc)
 				// Expanded immediately, as SSMS opens a new connection.
 				a.explorer.ExpandNode(a.addServerRoot(sc))
-				a.setStatus("Connected to " + sc.Label())
+				a.setStatus("Opened Object Explorer connection to " + sc.Label())
 				a.rememberConnection(opts)
 				a.connectStartupPanel(sc)
 			}

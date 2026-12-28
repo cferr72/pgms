@@ -93,10 +93,10 @@ func runToFile(ctx context.Context, sess *query.Session, text, path string, neut
 }
 
 // promptResultsFile asks where a Results To File run writes, then hands the
-// path to run; cancelling the dialog runs nothing. Before the run, as SSMS
-// asks: rows stream as read, so the file must exist by the first one.
+// path to run; cancelling it, or closing the panel under it, runs nothing.
+// Before the run, as SSMS asks: rows stream as read, so the file must exist by the first one.
 func (p *QueryPanel) promptResultsFile(run func(path string)) {
-	p.app.fileDialog().ShowSave("Results To File", "results.csv", run)
+	p.app.chooseSaveFile("Results To File", "results.csv", run, func() bool { return p.app.panelHosted(p) })
 }
 
 // reportExport adds a Results To File run's outcome to its Messages and the
@@ -182,7 +182,7 @@ func (p *QueryPanel) exportResults(f export.Format, ext string) {
 			rows = controls.PermutedSource{Src: set, Perm: s.perm}
 		}
 	}
-	p.app.fileDialog().ShowSave("Export Results", p.exportFileName(ext), func(path string) {
+	p.app.chooseSaveFile("Export Results", p.exportFileName(ext), func(path string) {
 		n, neutralize := rows.Len(), !p.app.cfg.ExportKeepFormulas
 		p.app.safego("exporting results", func() {
 			err := writeResultSet(path, f, set, rows, neutralize)
@@ -195,7 +195,7 @@ func (p *QueryPanel) exportResults(f export.Format, ext string) {
 			})
 		})
 		p.app.setStatus(fmt.Sprintf("Exporting %d row(s) to %s...", n, path))
-	})
+	}, nil)
 }
 
 // exportFileName suggests the export's name: the script's own name, or

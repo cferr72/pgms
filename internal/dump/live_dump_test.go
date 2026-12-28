@@ -23,7 +23,7 @@ var livedb = flag.String("livedb", "", "libpq connection string of a live cluste
 
 // The local pg_dump dumps the lab cluster's database through the options
 // pgMS connects with: the service, the password from ~/.pgpass.
-func TestLiveSchemaOnly(t *testing.T) {
+func TestLiveSchemaScript(t *testing.T) {
 	if *livedb == "" {
 		t.Skip("-livedb not set")
 	}
@@ -42,7 +42,7 @@ func TestLiveSchemaOnly(t *testing.T) {
 	if err := c.CheckServer(srv.Version()); err != nil {
 		t.Skip(err)
 	}
-	text, err := c.SchemaOnly(ctx, co, srv.Version(), srv.CurrentDatabase(), SchemaOptions{})
+	text, err := scriptText(c, ctx, co, srv.Version(), srv.CurrentDatabase(), ScriptOptions{Schema: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestLiveSchemaOnly(t *testing.T) {
 	// over the ~/.pgpass the service would read: a wrong one fails.
 	wrong := co
 	wrong.Password = "not-the-password:pgms"
-	if _, err := c.SchemaOnly(ctx, wrong, srv.Version(), srv.CurrentDatabase(), SchemaOptions{}); err == nil ||
+	if _, err := scriptText(c, ctx, wrong, srv.Version(), srv.CurrentDatabase(), ScriptOptions{Schema: true}); err == nil ||
 		!strings.Contains(err.Error(), "password authentication failed") {
 		t.Errorf("a wrong password: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestLiveSchemaOnly(t *testing.T) {
 	// passfile keyword, the run's own).
 	home, _ := os.UserHomeDir()
 	wrong.ConnString += " passfile=" + quoteValue(filepath.Join(home, ".pgpass"))
-	if _, err := c.SchemaOnly(ctx, wrong, srv.Version(), srv.CurrentDatabase(), SchemaOptions{}); err == nil ||
+	if _, err := scriptText(c, ctx, wrong, srv.Version(), srv.CurrentDatabase(), ScriptOptions{Schema: true}); err == nil ||
 		!strings.Contains(err.Error(), "password authentication failed") {
 		t.Errorf("a wrong password over a passfile: %v", err)
 	}
@@ -84,12 +84,12 @@ func TestLiveSchemaOnly(t *testing.T) {
 		}
 		t.Setenv("PGSERVICEFILE", file)
 		given := pgmo.ConnectionOptions{Service: "pgms_test", Password: cfg.Password}
-		if _, err := c.SchemaOnly(ctx, given, srv.Version(), srv.CurrentDatabase(), SchemaOptions{}); err != nil {
+		if _, err := scriptText(c, ctx, given, srv.Version(), srv.CurrentDatabase(), ScriptOptions{Schema: true}); err != nil {
 			t.Errorf("a password given over the service's: %v", err)
 		}
 	})
 
-	if _, err := c.SchemaOnly(ctx, co, srv.Version(), "no_such_database_pgms", SchemaOptions{}); err == nil ||
+	if _, err := scriptText(c, ctx, co, srv.Version(), "no_such_database_pgms", ScriptOptions{Schema: true}); err == nil ||
 		!strings.Contains(err.Error(), "no_such_database_pgms") {
 		t.Errorf("a missing database: %v", err)
 	}
@@ -380,4 +380,11 @@ func TestLiveDumpGlobals(t *testing.T) {
 	if _, err := c.DumpGlobals(ctx, low, srv.Version(), GlobalsOptions{Path: path, NoRolePasswords: true}); err != nil {
 		t.Errorf("a role not a superuser, without passwords: %v", err)
 	}
+}
+
+// scriptText is Script's script as a string.
+func scriptText(c *Client, ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion, dbName string, o ScriptOptions) (string, error) {
+	var b strings.Builder
+	_, err := c.Script(ctx, co, server, dbName, o, &b)
+	return b.String(), err
 }

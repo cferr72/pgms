@@ -258,9 +258,16 @@ func (d *CopyTableDialog) setJob(to *db.ServerConn, database string, spec datalo
 					return "", err
 				}
 			}
-			return "-- Then pgMS sends the rows of " + pgsql.CommentSafe(pgsql.QualifiedName(spec.Source.Schema, spec.Source.Name)+
-				" in database "+pgsql.QuoteIdent(dbName)) + " to:\n-- COPY " + pgsql.CommentSafe(name) + " FROM STDIN\n", nil
+			return copyTableNote(spec.Source, dbName, spec.Target), nil
 		},
 		after: func() { d.app.afterLoad(to, database, spec.Target.Schema, spec.Target.Name, spec.Create) },
 	}
+}
+
+// copyTableNote is the copy's rows as a script can say them, in comments: they
+// are not SQL.
+func copyTableNote(source pgmo.ObjectName, database string, target pgmo.ObjectName) string {
+	return "-- Then pgMS sends the rows of " + pgsql.CommentSafe(pgsql.QualifiedName(source.Schema, source.Name)+
+		" in database "+pgsql.QuoteIdent(database)) +
+		" to:\n-- COPY " + pgsql.CommentSafe(pgsql.QualifiedName(target.Schema, target.Name)) + " FROM STDIN\n"
 }

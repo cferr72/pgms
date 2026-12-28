@@ -309,13 +309,23 @@ func TestCommandServicePassword(t *testing.T) {
 	check(pgmo.ConnectionOptions{Password: "typed"})
 }
 
-func TestSchemaOnlyArgs(t *testing.T) {
-	if got := schemaOnlyArgs(SchemaOptions{NoPrivileges: true}); !slices.Equal(got,
-		[]string{"--schema-only", "--encoding=UTF8", "--no-privileges"}) {
-		t.Errorf("args %q", got)
-	}
-	if got := schemaOnlyArgs(SchemaOptions{}); slices.Contains(got, "--no-privileges") {
-		t.Errorf("args %q", got)
+// Script's arguments for each content, the privileges and the tables.
+func TestScriptArgs(t *testing.T) {
+	for _, c := range []struct {
+		o    ScriptOptions
+		want []string
+	}{
+		{ScriptOptions{Schema: true}, []string{"--schema-only", "--encoding=UTF8"}},
+		{ScriptOptions{Schema: true, NoPrivileges: true}, []string{"--schema-only", "--encoding=UTF8", "--no-privileges"}},
+		{ScriptOptions{Data: true}, []string{"--data-only", "--inserts", "--encoding=UTF8"}},
+		{ScriptOptions{Schema: true, Data: true}, []string{"--inserts", "--encoding=UTF8"}},
+		{ScriptOptions{Data: true, Tables: []string{TablePattern("S.x", `a*"b`), TablePattern("public", "t")}},
+			[]string{"--data-only", "--inserts", "--encoding=UTF8", "--strict-names",
+				`--table="S.x"."a*""b"`, `--table="public"."t"`}},
+	} {
+		if got := scriptArgs(c.o); !slices.Equal(got, c.want) {
+			t.Errorf("scriptArgs(%+v) = %q, want %q", c.o, got, c.want)
+		}
 	}
 }
 

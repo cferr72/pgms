@@ -60,7 +60,7 @@ func (a *App) openQueryWithTextAndExecute(sc *db.ServerConn, database, text stri
 
 // openQueryWithTextThen is openQueryWithText with onConnected run once the
 // window's connection lands (connectForQueryPanel): a caller's status
-// message set then is not overwritten by "Connected to …" (gossms
+// message set then is not overwritten by "Opened query session …" (gossms
 // 1613e24866d7, app_panel_actions.go).
 func (a *App) openQueryWithTextThen(sc *db.ServerConn, database, text string, onConnected func()) *QueryPanel {
 	qp := NewQueryPanel(a, a.nextQueryTitle())
@@ -257,7 +257,7 @@ func (a *App) dialQueryPanelUsing(ctx context.Context, qp *QueryPanel, opts conf
 			}
 			qp.conn, qp.session, qp.profile = newConn, sess, profile
 			qp.database, qp.pid, qp.tx, qp.settings = state.Database, state.PID, state.Tx, state.Settings
-			a.setStatus(fmt.Sprintf("Connected to %s, database %s (PID %d)", target, state.Database, state.PID))
+			a.setStatus(fmt.Sprintf("Opened query session %d on %s", state.PID, target))
 			if onConnected != nil {
 				onConnected()
 			}
@@ -400,13 +400,13 @@ func (a *App) saveQueryPanel(qp *QueryPanel, saveAs bool, then func()) {
 	if initial == "" {
 		// The panel's own extension, not always .sql: a JSON cell value
 		// offered as query.sql would turn SQL on the save (writeQueryFile).
-		initial = "query" + qp.lang.Ext()
+		initial = filepath.Join(a.scriptFolder(), "query"+qp.lang.Ext())
 	}
 	title := "Save Query"
 	if saveAs {
 		title = "Save Query As"
 	}
-	a.fileDialog().ShowSave(title, initial, func(path string) {
+	a.chooseSaveFile(title, initial, func(path string) {
 		if a.refuseSaveOverOpenFile(path, qp) {
 			return
 		}
@@ -415,7 +415,7 @@ func (a *App) saveQueryPanel(qp *QueryPanel, saveAs bool, then func()) {
 			return
 		}
 		write(path)
-	})
+	}, nil)
 }
 
 // confirmStep runs next, after a question with No focused when ask is set.

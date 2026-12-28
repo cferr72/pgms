@@ -44,6 +44,8 @@ type completionInventory struct {
 	// sequences are the names a FROM can name that relations lacks: completion
 	// does not offer them there, query_panel_names.go must not mark them.
 	sequences map[pgmo.ObjectName]bool
+	// identitySequences are the ones the server refuses to drop.
+	identitySequences map[pgmo.ObjectName]bool
 	// foreignKeys index the catalog's by the table they are on.
 	foreignKeys map[pgmo.ObjectName][]*pgmo.CatalogForeignKey
 	// constraints are the user tables', by table (setConstraints). Empty when
@@ -53,6 +55,14 @@ type completionInventory struct {
 	// settings is the server's configuration parameters, read on their own
 	// first use (completion_settings.go).
 	settings *completionSettings
+
+	// names is the database's names that only DDL takes, serverNames the
+	// cluster's, shared by its databases: each kind read on its own first use
+	// (completion_names.go). nil when nothing can be read.
+	names, serverNames completionNameSet
+
+	// version is the server's, 0 unknown.
+	version pgmo.ServerVersion
 
 	// waiters are the editors whose popup showed the loading placeholder,
 	// re-asked (RefreshCompletion) when the load lands.
@@ -95,8 +105,15 @@ func (a *App) completionInventoryFor(sc *db.ServerConn, database string, since t
 		a.completion[key] = inv
 	}
 	inv.settings = a.completionSettingsFor(sc)
+	if inv.names == nil {
+		inv.names = completionNameSet{}
+	}
+	inv.serverNames = a.completionServerNamesFor(sc)
+	if sc.Server != nil {
+		inv.version = sc.Server.Version()
+	}
 	stale := inv.catalog == nil && inv.err == nil || inv.sc == nil || !inv.sc.IsOpen() || inv.loadedAt.Before(since)
-	if !inv.loading && stale {
+	if !inv.loading && stale && !a.completionRetryHeld(inv.err) {
 		a.startCompletionLoad(key, inv, sc)
 	}
 	if inv.loading && ed != nil && !slices.Contains(inv.waiters, ed) {
@@ -104,6 +121,20 @@ func (a *App) completionInventoryFor(sc *db.ServerConn, database string, since t
 	}
 	return inv
 }
+
+// refreshCompletions asks the providers of waiters again, a load having landed.
+func (a *App) refreshCompletions(waiters []*editor.Editor) {
+	a.completionLanding = true
+	defer func() { a.completionLanding = false }()
+	for _, ed := range waiters {
+		ed.RefreshCompletion()
+	}
+}
+
+// completionRetryHeld reports that what last failed to load with err is not to
+// be tried again now: a landing load is asking, not the user. A failure would
+// otherwise start the next try itself, for as long as the popup stays open.
+func (a *App) completionRetryHeld(err error) bool { return a.completionLanding && err != nil }
 
 // startCompletionLoad reads the catalog in the background and installs it
 // on the UI goroutine, unless a newer load superseded it or the entry left
@@ -136,9 +167,7 @@ func (a *App) startCompletionLoad(key string, inv *completionInventory, sc *db.S
 		}
 		waiters := inv.waiters
 		inv.waiters = nil
-		for _, ed := range waiters {
-			ed.RefreshCompletion()
-		}
+		a.refreshCompletions(waiters)
 	}
 	a.safegoRepair("loading the IntelliSense catalog", func() {
 		// A panic: forget the entry, so the next keystroke retries cleanly,
@@ -182,14 +211,18 @@ func (a *App) reloadCompletion(sc *db.ServerConn, database string) {
 	}
 	a.startCompletionLoad(key, inv, sc)
 	a.reloadSettings(sc)
+	a.reloadNames(inv.names, sc, database)
+	a.reloadNames(a.completionServerNames[connectionIdentity(sc)], sc, database)
 }
 
 // purgeCompletion drops every inventory read through sc, on disconnect.
 func (a *App) purgeCompletion(sc *db.ServerConn) {
 	a.purgeSettings(sc)
+	a.purgeServerNames(sc)
 	for key, inv := range a.completion {
 		if inv.sc == sc || sc.IsEntra() && strings.HasPrefix(key, connectionIdentity(sc)+"\x00") {
 			inv.load.Abandon()
+			inv.names.purge(nil)
 			if sc.IsEntra() {
 				for _, ed := range inv.waiters {
 					ed.CloseCompletion()
@@ -221,6 +254,10 @@ func (inv *completionInventory) apply(cat *pgmo.Catalog) {
 	inv.sequences = make(map[pgmo.ObjectName]bool, len(cat.Sequences))
 	for _, n := range cat.Sequences {
 		inv.sequences[n] = true
+	}
+	inv.identitySequences = make(map[pgmo.ObjectName]bool, len(cat.IdentitySequences))
+	for _, n := range cat.IdentitySequences {
+		inv.identitySequences[n] = true
 	}
 	inv.routines = map[string]map[string][]*pgmo.CatalogRoutine{}
 	for i := range cat.Routines {

@@ -167,9 +167,11 @@ func (d *ExportDataDialog) export(hideOnStart bool) {
 		return
 	}
 	showing := d.ctx
-	d.app.exportData(d.sc, d.source, d.format, d.text, func() {
-		if hideOnStart && d.Visible() && d.ctx == showing {
+	d.app.chooseExportFile(d.sc, d.source, d.format, func(path string) {
+		// Read again: a desktop picker leaves the sheet usable, and what it shows
+		// now is what the user expects exported.
+		if d.ready() && d.app.startExport(d.sc, d.source, d.format, d.text, path) && hideOnStart {
 			d.Dismiss()
 		}
-	})
+	}, func() bool { return d.Visible() && d.ctx == showing })
 }

@@ -39,6 +39,15 @@ Added as code lands.
 - **A query tab's database is fixed by its connection.** Changing it
   reconnects the tab; the status bar shows the database from the session
   (`current_database()`), never from what the picker last asked for.
+- **The status bar separates the active tab's connection from the last event**
+  (gossms `67f8949`): `App.statusLine` reads "Query: server / database" from the
+  active query tab on each draw. When it and the message do not both fit, the
+  message wins; the connection bar still shows it. A tab change must not post a
+  status message.
+- **State a click is hit-tested against is not set in Draw**: Messages' gutter
+  follows the palette through `App.setColorTheme` (gossms `5380d964`).
+- **A key or menu item runs a toolbar cell by ID** (`ToolRow.RunID`), never by
+  index (gossms `1c013d0b`, `tool_keys_test.go`).
 - **Transaction state is shown, not guessed**: the connection bar reads it from
   pgconn's `TxStatus` after each statement (`I`, `T`, `E`). An open one is
   `tranMark`'s `TRAN` / `TRAN FAILED`, the header's `Badge` and in the tab list
@@ -75,10 +84,27 @@ Added as code lands.
 
 ### Dialogs
 
-- **Options, Connection Profile and Filter Settings are
+- **Options is a `propsheet.PropertySheet`**, a page per group (gossms
+  `82f0aac5`): a page must show all its rows at 80x24
+  (`TestOptionsPagesFitAnEightyColumnScreen`), so a new setting that does not
+  fit starts a page. Rows are rebuilt by every Show and Apply; `showing`, not a
+  row, tells one showing from the next. The tree-style row's Dirty and Revert
+  cover the themes not on show.
+- **A path on this machine goes through `App.chooseSaveFile`,
+  `chooseOpenFile`, `chooseOpenFiles` or `chooseFolder`**, never `fileDialog()`
+  directly: they open the desktop's picker and fall back to the File dialog
+  (SSH, no display, no `zenity`, or Options' "Always use the built-in file
+  dialog"). The desktop's picker is not modal to the TUI, so a callback
+  re-checks what it captured (session, database, `search_path`), reads a sheet's
+  choices again instead of using those from before the prompt, and passes
+  `wanted` when the asking dialog can close: it identifies the showing (a
+  widget or context `show` replaces), not just visibility. Closing and quitting
+  go through their checks again after a Save. The picker asks about an
+  overwrite itself. Tests: `native_picker_test.go`, over a fake `zenity`.
+- **Connection Profile and Filter Settings are
   `propsheet.FormDialog`s** (gossms `73bde4f`, `3fc45ef`): the dialog owns
   layout, focus ring, buttons, mouse capture and clipboard routing; fields,
-  validation and saving stay here. Options opens on OK (`InitialButton`).
+  validation and saving stay here.
   Profile is two `FieldRow`s with a `Hint` row for a refusal, cleared by the
   name field's `OnChange` so typing, Cut and Paste agree. Filter rebuilds one
   `FieldsRow` per property with `Form.SetRows` on every showing;
@@ -86,7 +112,7 @@ Added as code lands.
   `FormDialog.FocusRow`. Its status line holds `filterHint` when there is no
   refusal. A new flat dialog starts from `FormDialog`, not
   `dialogs.FieldRing`. Tests: `profile_dialog_test.go`,
-  `filter_dialog_test.go`, `options_dialog_test.go`.
+  `filter_dialog_test.go`.
 - **Back Up, Restore and Back Up Globals are `propsheet.FormDialog`s whose
   other views replace the form in place** (gossms `daa66e5`, `ff03fe5`, `6b9d703`).
   Rows come from `backup_common.go` (`serverRow`, `pathRow`, `besideRow`,
@@ -320,6 +346,10 @@ Added as code lands.
   just opened. Tests: `topology_input_test.go`. A field opened over the
   footer is one more stop, with bounds only while it is open
   (`topology_filter.go`).
+- **A failed completion load is retried by a keystroke, never by its own
+  landing**: refresh waiting editors through `App.refreshCompletions`, and test
+  `completionRetryHeld` before starting a load. The refresh asks the provider
+  again, so a stale list that fails to reload otherwise reloads without end.
 - **An asynchronous reading waits for the gesture and any popup to end**
   (gossms `91a6135`, `3ae4024`): `ReplicationDashboard.apply` asks
   `regions.InteractionBusy()`, `TopologyDashboard.receive` `panes.Held()` and

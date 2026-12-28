@@ -724,7 +724,26 @@ func copyStatement(st *Statement, toks []token) {
 // class.
 func explain(st *Statement, toks []token, prepared map[string]Statement) int {
 	st.Class = spec.ClassRead
-	i, analyze := 1, false
+	i, analyze := explained(toks)
+	if !analyze || i >= len(toks) {
+		return -1
+	}
+	inner := classifyStatement(toks[i:], prepared)
+	st.Leader = "EXPLAIN ANALYZE " + inner.Leader
+	st.Class, st.Object, st.Flags, st.Reason = inner.Class, inner.Object, inner.Flags, inner.Reason
+	if len(inner.Writes) > 0 {
+		st.Flags |= FlagUncounted // the tag is EXPLAIN's
+	}
+	if inner.Class != spec.ClassRead && inner.Reason == "" {
+		st.Reason = "EXPLAIN ANALYZE runs the statement"
+	}
+	return -1
+}
+
+// explained is the index of the statement the EXPLAIN toks explains, past its
+// options, and whether ANALYZE is on: the statement runs.
+func explained(toks []token) (i int, analyze bool) {
+	i = 1
 	if i < len(toks) && toks[i].punct("(") {
 		end := closing(toks, i)
 		for i++; i < end; i++ {
@@ -741,19 +760,7 @@ func explain(st *Statement, toks []token, prepared map[string]Statement) int {
 			i++
 		}
 	}
-	if !analyze || i >= len(toks) {
-		return -1
-	}
-	inner := classifyStatement(toks[i:], prepared)
-	st.Leader = "EXPLAIN ANALYZE " + inner.Leader
-	st.Class, st.Object, st.Flags, st.Reason = inner.Class, inner.Object, inner.Flags, inner.Reason
-	if len(inner.Writes) > 0 {
-		st.Flags |= FlagUncounted // the tag is EXPLAIN's
-	}
-	if inner.Class != spec.ClassRead && inner.Reason == "" {
-		st.Reason = "EXPLAIN ANALYZE runs the statement"
-	}
-	return -1
+	return i, analyze
 }
 
 // explainAnalyze reports whether an EXPLAIN option's name is ANALYZE: the

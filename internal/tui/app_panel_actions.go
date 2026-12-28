@@ -31,7 +31,17 @@ import (
 // and the last one opened or raised is active. More than manyFilesToOpen ask
 // first (openChosenFiles).
 func (a *App) openQueryFile() {
-	a.fileDialog().ShowOpenMulti("Open Query File", "", a.openChosenFiles)
+	a.chooseOpenFiles("Open Query File", a.scriptFolder(), a.openChosenFiles)
+}
+
+// scriptFolder is where File > Open and a new query's first Save start: the
+// Options setting, or "" (the working directory) when it is unset or no longer
+// an existing directory (gossms a2f35da7).
+func (a *App) scriptFolder() string {
+	if dir, ok := scriptFolderPath(a.cfg.SQLScriptFolder); ok {
+		return dir
+	}
+	return ""
 }
 
 // manyFilesToOpen is the most files File > Open opens without asking: each
@@ -406,11 +416,11 @@ func (a *App) savePlanPanel(pp *PlanPanel, saveAs bool) {
 	if initial == "" {
 		initial = core.SafeFileName(pp.Title()) + planFileExt
 	}
-	a.fileDialog().ShowSave("Save Execution Plan", initial, func(path string) {
+	a.chooseSaveFile("Save Execution Plan", initial, func(path string) {
 		if !a.refuseSaveOverOpenFile(path, pp) {
 			write(path)
 		}
-	})
+	}, nil)
 }
 
 // saveExecutionPlanAs runs File > Save Execution Plan As..., which works from
@@ -437,14 +447,14 @@ func (a *App) saveExecutionPlanSource(from openPlan) {
 		initial = cmp.Or(pp.filePath, initial)
 	}
 	doc := from.plan.JSON
-	a.fileDialog().ShowSave("Save Execution Plan", initial, func(path string) {
+	a.chooseSaveFile("Save Execution Plan", initial, func(path string) {
 		if a.refuseSaveOverOpenFile(path, saving) {
 			return
 		}
 		if a.writePlanFile(path, doc) && detached && pp.planView.Plan() == from.plan {
 			pp.filePath = path
 		}
-	})
+	}, nil)
 }
 
 // activePlan returns the plan the active panel is showing — a plan panel's,

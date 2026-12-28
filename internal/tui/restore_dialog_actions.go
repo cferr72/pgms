@@ -19,21 +19,22 @@ import (
 	"github.com/radix29/tuikit/dialogs"
 )
 
-// browseFile opens the file dialog on this machine's filesystem —
+// browseFile asks for the archive on this machine's filesystem —
 // pg_restore reads the archive where it runs, unlike SQL Server's RESTORE,
 // which gossms browses the server for. A directory-format dump is picked by
-// its toc.dat (dump.ArchivePath): the dialog chooses files.
+// its toc.dat (dump.ArchivePath): the prompt chooses files.
 func (d *RestoreDialog) browseFile() {
 	start := strings.TrimSpace(d.fFile.Value())
 	if start == "" {
 		start, _ = os.UserHomeDir()
 		start += string(filepath.Separator)
 	}
-	d.app.fileDialog().ShowOpen("Select Backup (a folder's toc.dat for the directory format)", start,
+	file := d.fFile // this showing's: show builds a new one
+	d.app.chooseOpenFile("Select Backup (a folder's toc.dat for the directory format)", start,
 		func(path string) {
 			d.fFile.SetValue(dump.ArchivePath(path))
 			d.syncForm()
-		})
+		}, func() bool { return d.Visible() && d.mode == restoreModeForm && d.fFile == file })
 }
 
 // pickFromHistory opens the local backup history's archives (P13.6), in

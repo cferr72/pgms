@@ -10,7 +10,7 @@ import "strings"
 type SettingPlace uint8
 
 const (
-	SettingNothing SettingPlace = iota // a role, a snapshot, what follows a value
+	SettingNothing SettingPlace = iota // a snapshot, what follows a value
 	SettingWords                       // only Keywords
 	SettingName                        // a parameter Use takes
 	SettingValue                       // a value of the parameter Name
@@ -38,7 +38,8 @@ type Setting struct {
 }
 
 // SettingAt reads tokens, a statement's up to the name being typed. ok is false
-// in any other statement, and in an ALTER ahead of its SET or RESET.
+// in any other statement, in an ALTER ahead of its SET or RESET, and where a SET
+// names a role (DDLAt).
 func SettingAt(tokens []Token) (s Setting, ok bool) {
 	toks := unqualified(tokens)
 	if len(toks) == 0 {
@@ -47,6 +48,9 @@ func SettingAt(tokens []Token) (s Setting, ok bool) {
 	r := &ddlReader{toks: toks, i: 1}
 	switch ddlWord(toks[0]) {
 	case "set":
+		if _, ok := (&ddlReader{toks: toks, i: 1}).sessionRole(); ok {
+			return s, false
+		}
 		words := []string{"LOCAL", "SESSION", "TIME ZONE", "ROLE", "SESSION AUTHORIZATION", "TRANSACTION", "CONSTRAINTS"}
 		switch {
 		case r.skip("local"):
@@ -76,6 +80,9 @@ func (r *ddlReader) alterSetting() (Setting, bool) {
 		set, reset = SettingSystem, SettingSystem
 	case r.skip("database"):
 		r.i++ // its name
+		if startsWith(r.rest(), "set", "tablespace") {
+			return Setting{}, false // DDLAt's
+		}
 		words = append(words, "TABLESPACE")
 	case r.skip("role"), r.skip("user"):
 		r.i++ // its name, or ALL
@@ -118,7 +125,7 @@ func (r *ddlReader) assignment(use SettingUse, words []string) Setting {
 			return Setting{Place: SettingWords, Keywords: []string{"LOCAL", "DEFAULT"}}
 		}
 		return Setting{}
-	case "role", "session", "authorization", "characteristics", "transaction", "constraints", "tablespace",
+	case "role", "session", "authorization", "characteristics", "transaction", "constraints",
 		"schema", "names", "catalog", "xml":
 		return Setting{} // not a parameter's name, or one with a syntax of its own
 	}
