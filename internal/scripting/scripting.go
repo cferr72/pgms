@@ -517,9 +517,9 @@ type DatabaseObjectsOptions struct {
 	// IncludePermissions adds each object's privileges and the database's
 	// default privileges.
 	IncludePermissions bool
-	// Groups limits the script to these ObjectGroups labels; nil is every
-	// group. An empty, non-nil list is refused: it would script nothing.
-	Groups []string
+	// Select picks the objects (ObjectScriptOptions.Select, see Selection);
+	// nil is every one.
+	Select func(pgmo.ScriptedObject) bool
 	// Progress, if not nil, is ObjectScriptOptions.Progress: called on the
 	// caller's goroutine, it counts every entry the script holds, the noted
 	// and partial ones included.
@@ -528,24 +528,21 @@ type DatabaseObjectsOptions struct {
 
 // DatabaseObjects scripts the user objects of dbName as one script that
 // replays into an empty database (pgmo's ScriptDatabaseObjectList): every
-// one, or those of o.Groups, which still take their place in the order of
+// one, or those o.Select keeps, which still take their place in the order of
 // the whole.
 func DatabaseObjects(ctx context.Context, srv *pgmo.Server, dbName string, o DatabaseObjectsOptions) (*DatabaseObjectsResult, error) {
-	if o.Groups != nil && len(o.Groups) == 0 {
-		return nil, errors.New("no kind of object chosen to script")
-	}
-	kinds, err := groupKinds(o.Groups)
-	if err != nil {
-		return nil, err
-	}
 	opts := pgmo.DefaultScriptOptions()
 	opts.IncludePrivileges = o.IncludePermissions
 	s := pgmo.NewScripter(srv.DatabaseRef(dbName), opts)
-	r, err := s.ScriptDatabaseObjectList(ctx, pgmo.ObjectScriptOptions{Kinds: kinds, Progress: o.Progress})
+	r, err := s.ScriptDatabaseObjectList(ctx, pgmo.ObjectScriptOptions{Select: o.Select, Progress: o.Progress})
 	if err != nil {
 		return nil, err
 	}
-	res := &DatabaseObjectsResult{Text: DatabaseObjectsHeader + subsetHeader(o.Groups) + r.String(), Warnings: r.Warnings}
+	header := DatabaseObjectsHeader
+	if o.Select != nil {
+		header += selectionHeader
+	}
+	res := &DatabaseObjectsResult{Text: header + r.String(), Warnings: r.Warnings}
 	res.Objects, res.Notes = countScripted(r.Objects)
 	return res, nil
 }

@@ -1089,26 +1089,36 @@ protocol.
   above Rename/Delete. Login and group roles are both "Script Role as". Not
   gated: every role reads the catalogs pgmo scripts from.
 
-## Generate Scripts: gossms's sheet, an Objects page of kinds, pg_dump as a second engine
+## Generate Scripts: gossms's sheet, a checklist of objects, pg_dump for data
 
-- **gossms's script-only sheet, ported**: Generate Scripts... under Script
-  Database as, not gated (it reads the catalog); Script closes the sheet
-  and the run is a Background Task with progress and Cancel and no
-  timeout. Tools > Background Tasks and the status bar's "N tasks
-  running" are gossms's `tasks.go` and `tasks_dialog.go`.
-- **The "objects picker" picks kinds**, on an Objects page: one row per
-  `scripting.ObjectGroups` entry, Object Explorer's words, passed to
-  pgmo's `ObjectScriptOptions.Kinds`. A kind that only restates a link
-  (a sequence's OWNED BY) is scripted when both its groups are; the
-  database's default privileges follow Include privileges. A subset's
-  header names its groups and says to run it where the rest exists.
-  Nothing ticked is refused. No per-object picker: pgmo filters by kind.
+- **gossms's script-only sheet, ported** (`0b3f3c51`): Generate Scripts... under
+  Script Database as, not gated (it reads the catalog); Script closes the
+  sheet and the run is a Background Task with progress and Cancel and no
+  timeout. A file is asked for before the run, over the sheet, and streamed
+  into (W129).
+- **Objects are picked one by one** (W129, replacing the picking of kinds): a
+  checklist from pgmo's `ListDatabaseObjects`, passed as
+  `ObjectScriptOptions.Select`. Unlike gosmo's, pgmo's `Select` is asked only
+  about objects that are not part of another: a table's foreign keys, indexes,
+  triggers, policies and statistics objects follow it, because a part's schema
+  is not its table's. A schema holding a picked object is picked. What a picked
+  object needs by `pg_depend` and was left out is a warning in the script's
+  header, not added; a string function body records no dependency. Everything
+  ticked is no selection, so what was created since the list was read is
+  scripted too.
 - **pg_dump is a second engine, not a replacement**: offered when one is
   found (§ Client tools) whose major version is at least the server's
-  (pg_dump refuses a newer server), greyed with the reason otherwise. It
-  scripts every kind,
-  so a subset is refused with it. Include privileges maps to the absence
-  of `--no-privileges`; owners are scripted by both engines.
+  (pg_dump refuses a newer server), greyed with the reason otherwise.
+  Include privileges maps to the absence of `--no-privileges`; owners are
+  scripted by both engines.
+- **Data is pg_dump's alone** (`--inserts`, `--data-only`): pgmo has no data
+  scripter. With the pgMS engine Data is greyed. A script with data goes to a
+  file, never a query window.
+- **A selection with pg_dump is `--table`**, quoted patterns with
+  `--strict-names`: it picks tables, views, materialized views, sequences and
+  foreign tables, and writes no schema, type or extension. With definitions in
+  the script, any other kind ticked is refused; with data alone, other kinds
+  hold no rows and are ignored, and a table must be ticked.
 - **The query window gets the dump without `\restrict`/`\unrestrict`**
   (pg_dump 17.6+): psql meta-commands the server would refuse as SQL. A
   file keeps them, for psql. `--encoding=UTF8` whatever the database's.
@@ -2559,7 +2569,8 @@ All hidden before 19.
 
 ## Find Object
 
-Tools > Find Object... (`Ctrl+P`), pgMS's own: gossms has none.
+Tools > Find Object... (`Ctrl+P`), pgMS's own; gossms has Search Objects
+(`4f3d4ae3`), written since.
 
 - **Enter is one rule**: hits that do not answer the form yet are searched for,
   hits that do are acted on. Names and columns also search 250 ms after the last

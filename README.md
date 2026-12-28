@@ -92,7 +92,8 @@ sudo apt-get update && sudo apt-get install pgms
   whole or by WHERE, ORDER BY and columns, to CSV, TSV, JSON, XML or `.jsonl`; a
   table to another
   schema, database or connected server. Each load is one transaction.
-- **Script As** and Generate Scripts for every object family.
+- **Script As** and Generate Scripts for every object family; Generate Scripts
+  takes all or some objects and, through `pg_dump`, their data.
 - **Maintenance**: VACUUM (plain, ANALYZE, FREEZE, FULL), ANALYZE, REINDEX
   (and CONCURRENTLY), CLUSTER, REPACK (PostgreSQL 19: plain, ANALYZE, by an
   index, CONCURRENTLY) and REFRESH MATERIALIZED VIEW from Object

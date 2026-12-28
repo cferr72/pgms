@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,6 +33,7 @@ import (
 
 	"github.com/radix29/gokit/slicex"
 	"github.com/radix29/pgmo"
+	"github.com/radix29/pgmo/pgsql"
 
 	"github.com/radix29/pgms/internal/config"
 )
@@ -260,55 +262,91 @@ func (c *Client) Recheck(ctx context.Context, server pgmo.ServerVersion) error {
 	return c.CheckServer(server)
 }
 
-// SchemaOptions are what SchemaOnly passes pg_dump.
-type SchemaOptions struct {
+// ScriptOptions are what Script passes pg_dump.
+type ScriptOptions struct {
+	// Schema writes the definitions, Data the rows as INSERT statements; at
+	// least one is set.
+	Schema, Data bool
 	// NoPrivileges leaves out GRANT and REVOKE (--no-privileges).
 	NoPrivileges bool
+	// Tables limits the dump to these relations — tables, views,
+	// materialized views, sequences and foreign tables — each a TablePattern.
+	// Every one must match (--strict-names). pg_dump then writes nothing
+	// else: no schema, type or extension.
+	Tables []string
 }
 
-// SchemaOnly runs `pg_dump --schema-only` on dbName of the cluster co
-// connects to and returns its script, UTF-8 whatever the database's
-// encoding. co is the connection's own options (db.ServerConn.Options), dbName
-// replacing its database; how they reach pg_dump is command's. server is
-// the connected server's version, checked against the client's version,
-// read again, first (Recheck). Cancelling ctx kills pg_dump.
-func (c *Client) SchemaOnly(ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion,
-	dbName string, o SchemaOptions) (string, error) {
+// TablePattern is the --table pattern matching the relation schema.name
+// alone: quoted, its case and any wildcard are taken literally.
+func TablePattern(schema, name string) string {
+	return pgsql.QuoteIdentAlways(schema) + "." + pgsql.QuoteIdentAlways(name)
+}
+
+// Script runs pg_dump on dbName of the cluster co connects to and writes its
+// plain script to w as it comes, UTF-8 whatever the database's encoding, and
+// returns pg_dump's warnings. co is the connection's own options
+// (db.ServerConn.Options), dbName replacing its database; how they reach
+// pg_dump is command's. server is the connected server's version, checked
+// against the client's version, read again, first (Recheck). Cancelling ctx
+// kills pg_dump. On an error w holds part of a script.
+func (c *Client) Script(ctx context.Context, co pgmo.ConnectionOptions, server pgmo.ServerVersion,
+	dbName string, o ScriptOptions, w io.Writer) ([]string, error) {
 	// A copy: c may be read on another goroutine (a dialog's label).
 	cur := *c
 	c = &cur
 	if err := c.Recheck(ctx, server); err != nil {
-		return "", err
+		return nil, err
 	}
 	co.Database = dbName
-	cmd, files, err := c.command(ctx, co, schemaOnlyArgs(o))
+	cmd, files, err := c.command(ctx, co, scriptArgs(o))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer files.remove()
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = w, &stderr
 	err = files.start(cmd)
 	if err == nil {
 		err = cmd.Wait()
 	}
 	if err != nil {
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return nil, ctx.Err()
 		}
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return "", fmt.Errorf("%s: %s", c, msg)
+			return nil, fmt.Errorf("%s: %s: %w", c, msg, err)
 		}
-		return "", fmt.Errorf("%s: %w", c, err)
+		return nil, fmt.Errorf("%s: %w", c, err)
 	}
-	return stdout.String(), nil
+	var warnings []string
+	for line := range strings.Lines(stderr.String()) {
+		if _, msg, ok := strings.Cut(strings.TrimSpace(line), "warning: "); ok {
+			warnings = append(warnings, msg)
+		}
+	}
+	return warnings, nil
 }
 
-// schemaOnlyArgs is SchemaOnly's pg_dump arguments but the connection.
-func schemaOnlyArgs(o SchemaOptions) []string {
-	args := []string{"--schema-only", "--encoding=UTF8"}
+// scriptArgs is Script's pg_dump arguments but the connection.
+func scriptArgs(o ScriptOptions) []string {
+	var args []string
+	switch {
+	case !o.Data:
+		args = append(args, "--schema-only")
+	case !o.Schema:
+		args = append(args, "--data-only", "--inserts")
+	default:
+		args = append(args, "--inserts")
+	}
+	args = append(args, "--encoding=UTF8")
 	if o.NoPrivileges {
 		args = append(args, "--no-privileges")
+	}
+	if len(o.Tables) > 0 {
+		args = append(args, "--strict-names")
+		for _, t := range o.Tables {
+			args = append(args, "--table="+t)
+		}
 	}
 	return args
 }

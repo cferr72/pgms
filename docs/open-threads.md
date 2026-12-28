@@ -230,6 +230,11 @@ Offline tests pass; Browser is live-tested on Azure PostgreSQL and MSIT Fabric.
   table.
 - pg_dump ignores Custom Properties (including `role`).
 - A partial Generate Scripts is not closed under dependencies.
+- Generate Scripts through pg_dump: a newer client's script sets what an older
+  server refuses (pg_dump 18's `SET transaction_timeout`, before PostgreSQL
+  17), which psql reports and passes over, and a query window stops at. A
+  selection is one `--table` argument per object, so thousands may pass
+  Windows' command-line limit (pg_dump 17's `--filter` would avoid it).
 - Maintenance: no schema scope, database CLUSTER, foreign table ANALYZE,
   VERBOSE, PARALLEL, SKIP_LOCKED, INDEX_CLEANUP or TABLESPACE. The progress
   dialog is modal.
