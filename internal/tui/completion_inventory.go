@@ -113,7 +113,7 @@ func (a *App) completionInventoryFor(sc *db.ServerConn, database string, since t
 		inv.version = sc.Server.Version()
 	}
 	stale := inv.catalog == nil && inv.err == nil || inv.sc == nil || !inv.sc.IsOpen() || inv.loadedAt.Before(since)
-	if !inv.loading && stale {
+	if !inv.loading && stale && !a.completionRetryHeld(inv.err) {
 		a.startCompletionLoad(key, inv, sc)
 	}
 	if inv.loading && ed != nil && !slices.Contains(inv.waiters, ed) {
@@ -121,6 +121,20 @@ func (a *App) completionInventoryFor(sc *db.ServerConn, database string, since t
 	}
 	return inv
 }
+
+// refreshCompletions asks the providers of waiters again, a load having landed.
+func (a *App) refreshCompletions(waiters []*editor.Editor) {
+	a.completionLanding = true
+	defer func() { a.completionLanding = false }()
+	for _, ed := range waiters {
+		ed.RefreshCompletion()
+	}
+}
+
+// completionRetryHeld reports that what last failed to load with err is not to
+// be tried again now: a landing load is asking, not the user. A failure would
+// otherwise start the next try itself, for as long as the popup stays open.
+func (a *App) completionRetryHeld(err error) bool { return a.completionLanding && err != nil }
 
 // startCompletionLoad reads the catalog in the background and installs it
 // on the UI goroutine, unless a newer load superseded it or the entry left
@@ -153,9 +167,7 @@ func (a *App) startCompletionLoad(key string, inv *completionInventory, sc *db.S
 		}
 		waiters := inv.waiters
 		inv.waiters = nil
-		for _, ed := range waiters {
-			ed.RefreshCompletion()
-		}
+		a.refreshCompletions(waiters)
 	}
 	a.safegoRepair("loading the IntelliSense catalog", func() {
 		// A panic: forget the entry, so the next keystroke retries cleanly,

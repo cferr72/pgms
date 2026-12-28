@@ -156,6 +156,9 @@ type App struct {
 	// completionServerNames is the cluster's names DDL takes, one set per
 	// server identity (completion_names.go).
 	completionServerNames map[string]completionNameSet
+	// completionLanding is set while a landed load refreshes the popups that
+	// waited for it (refreshCompletions).
+	completionLanding bool
 
 	// saves is the background config saves (app_saves.go).
 	saves appSaves

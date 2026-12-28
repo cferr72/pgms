@@ -136,9 +136,7 @@ func (a *App) startNamesLoad(s completionNameSet, kind sqlparse.DDLKind, sc *db.
 		}
 		waiters := n.waiters
 		n.waiters = nil
-		for _, ed := range waiters {
-			ed.RefreshCompletion()
-		}
+		a.refreshCompletions(waiters)
 	}
 	a.safegoRepair("loading IntelliSense's names", func() {
 		if s[kind] == n {
@@ -168,7 +166,7 @@ func (c *sqlCompletion) names(inv *completionInventory, kind sqlparse.DDLKind) (
 		set[kind] = n
 	}
 	unread := !n.read && n.err == nil || n.read && n.loadedAt.Before(c.since) || n.sc != nil && !n.sc.IsOpen()
-	if !n.loading && unread && inv.sc != nil && inv.sc.IsOpen() {
+	if !n.loading && unread && !c.app.completionRetryHeld(n.err) && inv.sc != nil && inv.sc.IsOpen() {
 		c.app.startNamesLoad(set, kind, inv.sc, inv.database)
 	}
 	if n.loading && c.ed != nil && !slices.Contains(n.waiters, c.ed) {

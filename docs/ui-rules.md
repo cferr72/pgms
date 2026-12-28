@@ -346,6 +346,10 @@ Added as code lands.
   just opened. Tests: `topology_input_test.go`. A field opened over the
   footer is one more stop, with bounds only while it is open
   (`topology_filter.go`).
+- **A failed completion load is retried by a keystroke, never by its own
+  landing**: refresh waiting editors through `App.refreshCompletions`, and test
+  `completionRetryHeld` before starting a load. The refresh asks the provider
+  again, so a stale list that fails to reload otherwise reloads without end.
 - **An asynchronous reading waits for the gesture and any popup to end**
   (gossms `91a6135`, `3ae4024`): `ReplicationDashboard.apply` asks
   `regions.InteractionBusy()`, `TopologyDashboard.receive` `panes.Held()` and

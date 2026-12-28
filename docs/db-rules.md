@@ -112,6 +112,9 @@ PostgreSQL's rules:
 - **Identifiers** go through `pgmo/pgsql.QuoteIdent`, literals through
   `pgsql.QuoteLiteral`; a name inside a literal (`'schema.table'::regclass`)
   needs both: `QuoteLiteral(QualifiedName(s, n))`.
+- **A name, path or value in a `--` comment** goes through
+  `pgsql.CommentSafe`: quoting keeps a line break, which ends the comment and
+  leaves the rest to run (Import Data, a CSV header cell holding one).
 - **A `'…'` continuing an `E'…'`** (only white space and `--` comments between,
   a CR or LF among them) has backslash escapes too, with no `E` to show it.
   Lexing part-way through a statement must carry `sqltext.State`, never restart

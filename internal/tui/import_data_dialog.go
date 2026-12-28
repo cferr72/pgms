@@ -661,8 +661,8 @@ func loadedText(rows int64, name string, warnings []string) string {
 // window takes \copy. With money the session has to read it as pgMS does
 // (dataload.UseFileSettings).
 func copyCommand(spec dataload.LoadSpec, money bool) string {
-	into := pgsql.QualifiedName(spec.Schema, spec.Table) + " (" +
-		strings.Join(slicex.Map(spec.Plan.LoadColumns(), pgsql.QuoteIdent), ", ") + ")"
+	into := pgsql.CommentSafe(pgsql.QualifiedName(spec.Schema, spec.Table) + " (" +
+		strings.Join(slicex.Map(spec.Plan.LoadColumns(), pgsql.QuoteIdent), ", ") + ")")
 	enc, _ := dataload.EncodingByName(cmp.Or(spec.Options.Encoding, dataload.Encodings[0].Name))
 	if spec.Format == dataload.JSONL || len(spec.Plan.Load) < len(spec.Plan.Columns) || enc.Server == "" {
 		return "-- Then pgMS sends the file's rows to:\n-- COPY " + into + " FROM STDIN\n"
@@ -681,6 +681,7 @@ func copyCommand(spec dataload.LoadSpec, money bool) string {
 	if money {
 		setting = "-- SET lc_monetary = 'C';\n"
 	}
-	return "-- Then the file's rows, in psql:\n" + setting + "-- \\copy " + into + " FROM '" + strings.ReplaceAll(spec.Path, "'", "''") +
+	return "-- Then the file's rows, in psql:\n" + setting + "-- \\copy " + into + " FROM '" +
+		pgsql.CommentSafe(strings.ReplaceAll(spec.Path, "'", "''")) +
 		"' WITH (" + options + ")\n"
 }

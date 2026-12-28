@@ -145,6 +145,25 @@ func TestImportScriptSetsMoney(t *testing.T) {
 	}
 }
 
+// A header cell may hold a line break, which would end the comment the COPY is
+// in and leave the rest of the name to run.
+func TestLoadScriptCommentsHoldLineBreaks(t *testing.T) {
+	for _, name := range []string{"t.csv", "t.jsonl"} {
+		spec := dataload.LoadSpec{Path: "/tmp/a\nb/" + name, Schema: "app", Table: "T\nu", Plan: &dataload.Plan{}}
+		spec.Format, _ = dataload.FormatOf(name)
+		spec.Plan.Add("f", &pgmo.Column{Name: "a\r\nDROP TABLE x; --"}, "")
+		scripts := []string{copyCommand(spec, true),
+			copyTableNote(pgmo.ObjectName{Schema: "s", Name: "a\nb"}, "d\ne", pgmo.ObjectName{Schema: "app", Name: "T\nu"})}
+		for _, script := range scripts {
+			for line := range strings.Lines(script) {
+				if !strings.HasPrefix(line, "--") || strings.Contains(line, "\r") {
+					t.Errorf("%q is outside the comment in\n%s", line, script)
+				}
+			}
+		}
+	}
+}
+
 func TestImportNewTableRefuses(t *testing.T) {
 	d := openImport(t, "t.csv", "a,b\n1,2\n", nil, pgmo.UsedName{Schema: "app", Name: "t"})
 	if _, err := jobScript(t, &d.dataSheet); err == nil || !strings.Contains(err.Error(), "already exists") {
