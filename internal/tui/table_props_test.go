@@ -137,6 +137,17 @@ func TestColumnAndConstraintTexts(t *testing.T) {
 	if got != "r: SELECT, UPDATE*; PUBLIC: SELECT" {
 		t.Errorf("grants %q", got)
 	}
+	// One privilege from two grantors is one entry, with the grant option if
+	// either gave it.
+	got = grantsText([]pgmo.PrivilegeGrant{
+		{Grantee: "r", Grantor: "o", Privilege: pgmo.PrivilegeSelect, Grantable: true},
+		{Grantee: "r", Grantor: "o", Privilege: pgmo.PrivilegeUpdate},
+		{Grantee: "r", Grantor: "x", Privilege: pgmo.PrivilegeSelect},
+		{Grantee: "r", Grantor: "x", Privilege: pgmo.PrivilegeUpdate, Grantable: true},
+	})
+	if got != "r: SELECT*, UPDATE*" {
+		t.Errorf("grants by two grantors %q", got)
+	}
 	fk := &pgmo.Constraint{Kind: pgmo.ConstraintForeignKey, ReferencedTable: pgmo.ObjectName{Schema: "app", Name: "P"},
 		ReferencedColumns: []string{"id"}, OnUpdate: pgmo.ForeignKeyNoAction, OnDelete: pgmo.ForeignKeyCascade, Match: pgmo.ForeignKeyMatchSimple}
 	if got := constraintReferencesText(fk); got != `app."P" (id)` {

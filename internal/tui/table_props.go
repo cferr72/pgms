@@ -203,7 +203,8 @@ func inheritedText(isLocal bool, inheritCount int) string {
 }
 
 // grantsText summarises an ACL as "role: SELECT, UPDATE*; PUBLIC: SELECT",
-// * marking the grant option; "(none)" for none.
+// * marking the grant option; "(none)" for none. A privilege several grantors
+// gave is named once, with the grant option if any of them gave it.
 func grantsText(grants []pgmo.PrivilegeGrant) string {
 	if len(grants) == 0 {
 		return "(none)"
@@ -217,6 +218,11 @@ func grantsText(grants []pgmo.PrivilegeGrant) string {
 		st := privGrant
 		if g.Grantable {
 			st = privGrantWith
+		}
+		if i := slices.IndexFunc(held[g.Grantee], func(e *privEdit) bool { return e.privilege == g.Privilege }); i >= 0 {
+			e := held[g.Grantee][i]
+			e.current = max(e.current, st)
+			continue
 		}
 		held[g.Grantee] = append(held[g.Grantee], &privEdit{privilege: g.Privilege, current: st})
 	}
