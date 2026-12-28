@@ -498,15 +498,16 @@ func pageProcedureGeneral(k routineKey) propPage {
 			)
 			ref := procedureRef(k, p)
 			apply := func(ctx context.Context) error {
-				if picker != nil {
-					if to, ok := picker.ChangedTo(); ok {
-						if err := ref.SetOwner(ctx, to); err != nil {
-							return err
-						}
+				if definer.Dirty() {
+					if err := ref.Alter(ctx, pgmo.ProcedureChanges{SecurityDefiner: new(definer.Checked())}); err != nil {
+						return err
 					}
 				}
-				if definer.Dirty() {
-					return ref.Alter(ctx, pgmo.ProcedureChanges{SecurityDefiner: new(definer.Checked())})
+				// Last: the role may not alter the procedure once it is another's.
+				if picker != nil {
+					if to, ok := picker.ChangedTo(); ok {
+						return ref.SetOwner(ctx, to)
+					}
 				}
 				return nil
 			}

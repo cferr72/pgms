@@ -143,20 +143,21 @@ func pageTableGeneral(sc *db.ServerConn, dbName, schema, name string) propPage {
 			}
 			apply := func(ctx context.Context) error {
 				ref := sc.Server.DatabaseRef(dbName).TableRef(schema, name)
-				if picker != nil {
-					if to, ok := picker.ChangedTo(); ok {
-						if err := ref.SetOwner(ctx, to); err != nil {
-							return err
-						}
-					}
-				}
 				if rls.Dirty() {
 					if err := ref.SetRowSecurity(ctx, rls.Checked()); err != nil {
 						return err
 					}
 				}
 				if force.Dirty() {
-					return ref.SetForceRowSecurity(ctx, force.Checked())
+					if err := ref.SetForceRowSecurity(ctx, force.Checked()); err != nil {
+						return err
+					}
+				}
+				// Last: the role may not alter the table once it is another's.
+				if picker != nil {
+					if to, ok := picker.ChangedTo(); ok {
+						return ref.SetOwner(ctx, to)
+					}
 				}
 				return nil
 			}

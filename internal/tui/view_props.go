@@ -114,14 +114,16 @@ func pageViewGeneral(sc *db.ServerConn, dbName, schema, name string) propPage {
 			)
 			apply := func(ctx context.Context) error {
 				ref := sc.Server.DatabaseRef(dbName).ViewRef(schema, name)
+				if err := ref.Alter(ctx, viewChanges(r)); err != nil {
+					return err
+				}
+				// Last: the role may not alter the view once it is another's.
 				if r.owner != nil {
 					if to, ok := r.owner.ChangedTo(); ok {
-						if err := ref.SetOwner(ctx, to); err != nil {
-							return err
-						}
+						return ref.SetOwner(ctx, to)
 					}
 				}
-				return ref.Alter(ctx, viewChanges(r))
+				return nil
 			}
 			return ownerGated(sc, propsheet.NewForm(rows...), apply, v.Owner)
 		},
