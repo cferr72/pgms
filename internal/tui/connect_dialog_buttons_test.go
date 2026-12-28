@@ -699,6 +699,7 @@ func TestConnectClickedConnectFocusesCancel(t *testing.T) {
 	}
 	d.stopConnecting()
 }
+
 // Profile... on [NEW] names what Connect would dial: a Connection String
 // typed and not yet applied, enabling it on its own and judged in place of
 // the fields under it; one that does not parse names nothing.
