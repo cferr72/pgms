@@ -231,10 +231,10 @@ func sequenceLimit(ctx context.Context, r *reader) ([]Finding, string, error) {
 		return nil, "", err
 	}
 	var out []Finding
-	hidden := 0
+	hidden := map[pgmo.OID]bool{}
 	for _, s := range all {
 		if s.Hidden {
-			hidden++
+			hidden[s.OID] = true
 			continue
 		}
 		limit, col := s.Limit()
@@ -286,11 +286,34 @@ func sequenceLimit(ctx context.Context, r *reader) ([]Finding, string, error) {
 		}
 		out = append(out, f)
 	}
-	partly := ""
-	if hidden > 0 {
-		partly = fmt.Sprintf("%s could not be read: that needs SELECT or USAGE on the sequence", plural(hidden, "sequence"))
+	partly, err := unreadSequences(ctx, r, hidden)
+	return out, partly, err
+}
+
+// unreadSequences says why the hidden sequences could not be read, "" for
+// none: a missing privilege or, on a standby, that they are unlogged, which no
+// privilege helps.
+func unreadSequences(ctx context.Context, r *reader, hidden map[pgmo.OID]bool) (string, error) {
+	unlogged := 0
+	if len(hidden) > 0 && r.rep.Standby {
+		all, err := r.db.Sequences(ctx, userObjects())
+		if err != nil {
+			return "", err
+		}
+		for _, s := range all {
+			if hidden[s.OID] && s.Persistence == pgmo.PersistenceUnlogged {
+				unlogged++
+			}
+		}
 	}
-	return out, partly, nil
+	var why []string
+	if n := len(hidden) - unlogged; n > 0 {
+		why = append(why, plural(n, "sequence")+" could not be read: that needs SELECT or USAGE on the sequence")
+	}
+	if unlogged > 0 {
+		why = append(why, plural(unlogged, "sequence")+" could not be read: an unlogged sequence holds no value on a standby")
+	}
+	return strings.Join(why, "; "), nil
 }
 
 // publicCreate finds the schemas any role may create objects in.

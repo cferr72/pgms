@@ -3,6 +3,7 @@ package health
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -231,6 +232,50 @@ func TestSequenceLimitSharedColumns(t *testing.T) {
 		}
 		if _, fix, _ := strings.Cut(got.Fix, "need the change too.\n"); fix != want {
 			t.Errorf("%s: the fix is\n%s\nwant\n%s", c.name, fix, want)
+		}
+	}
+}
+
+// A standby holds no value of an unlogged sequence, whatever the role may read:
+// only the others are a missing privilege.
+func TestSequenceLimitHidden(t *testing.T) {
+	const denied = "that needs SELECT or USAGE on the sequence"
+	const unlogged = "an unlogged sequence holds no value on a standby"
+	usage := func(oid uint32) []any {
+		return []any{oid, "public", fmt.Sprint("s", oid), "bigint", int64(1), int64(math.MaxInt64), int64(1), false,
+			true, nil, "", "", "", ""}
+	}
+	sequence := func(oid uint32, persistence string) []any {
+		return []any{oid, "public", fmt.Sprint("s", oid), "app", false, "", persistence, "bigint",
+			int64(1), int64(1), int64(1), int64(math.MaxInt64), int64(1), false, "", "", "", false, false,
+			[]string{}, []string{}, []string{}, []bool{}, ""}
+	}
+	for _, c := range []struct {
+		name     string
+		standby  bool
+		unlogged []uint32
+		want     string
+	}{
+		{"a primary", false, []uint32{1, 2, 3}, "3 sequences could not be read: " + denied},
+		{"a standby, none unlogged", true, nil, "3 sequences could not be read: " + denied},
+		{"a standby, all unlogged", true, []uint32{1, 2, 3}, "3 sequences could not be read: " + unlogged},
+		{"a standby, one unlogged", true, []uint32{2},
+			"2 sequences could not be read: " + denied + "; 1 sequence could not be read: " + unlogged},
+	} {
+		var usages, sequences [][]any
+		for oid := uint32(1); oid <= 3; oid++ {
+			persistence := "p"
+			if slices.Contains(c.unlogged, oid) {
+				persistence = "u"
+			}
+			usages, sequences = append(usages, usage(oid)), append(sequences, sequence(oid, persistence))
+		}
+		f := pgmotest.New(t)
+		f.On("pg_catalog.pg_sequence_last_value", pgmotest.Rows(usages...))
+		f.On("c.relpersistence::", pgmotest.Rows(sequences...))
+		r := checkWith(t, f, "sequence-limit", time.Second, func(r *reader) { r.rep.Standby = c.standby })
+		if r.Status != NotChecked || r.Reason != c.want {
+			t.Errorf("%s: %s: %q, want %q", c.name, r.Status, r.Reason, c.want)
 		}
 	}
 }
