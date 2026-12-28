@@ -34,7 +34,7 @@ func (s *probeSession) Parse(_ context.Context, script string, _ ...query.Option
 }
 
 func TestProbeAggregates(t *testing.T) {
-	cols := []*pgmo.Column{{Name: "id"}, {Name: "Flag"}, {Name: "b"}, {Name: "p"}}
+	cols := []*pgmo.Column{{Name: "id"}, {Name: "Flag"}, {Name: "b"}, {Name: "p"}, {Name: "geom"}}
 	sess := &probeSession{refuse: map[string]string{
 		`min("Flag")`: undefinedFunction, `char_length("Flag")`: undefinedFunction, `octet_length("Flag")`: undefinedFunction,
 		"char_length(id)": undefinedFunction, "octet_length(id)": undefinedFunction,
@@ -42,6 +42,9 @@ func TestProbeAggregates(t *testing.T) {
 		// A point[]: min(p) prepares, and fails on two values.
 		"count(DISTINCT p)": undefinedFunction, "bool_and(p)": undefinedFunction,
 		"char_length(p)": undefinedFunction, "octet_length(p)": undefinedFunction,
+		// PostGIS's geometry casts to text and to bytea: from 18, which has
+		// min(bytea), min(geom) fits both.
+		"min(geom)": "42725", "bool_and(geom)": undefinedFunction,
 	}}
 	got, err := probeAggregates(context.Background(), sess, cols, "app.t")
 	if err != nil {
@@ -52,6 +55,7 @@ func TestProbeAggregates(t *testing.T) {
 		{distinct: true, min: "bool_and", max: "bool_or"},
 		{distinct: true, length: "octet_length"},
 		{},
+		{distinct: true, length: "char_length"},
 	}
 	for i, pc := range got {
 		if pc.agg != want[i] {
