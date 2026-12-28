@@ -11,10 +11,10 @@ package sqlparse
 type DDLUse uint8
 
 const (
-	DDLNamed   DDLUse = 0         // COMMENT, GRANT ... ON, REINDEX, OWNER TO
+	DDLNamed   DDLUse = 0         // COMMENT, GRANT ... ON, REINDEX, OWNER TO, SET ROLE
 	DDLDropped DDLUse = 1 << iota // DROP
 	DDLAltered                    // ALTER
-	DDLMember                     // GRANT role TO role, either side
+	DDLMember                     // GRANT role TO role, either side; CREATE ROLE's IN ROLE, ROLE, ADMIN
 	DDLOwned                      // DROP OWNED BY, REASSIGN OWNED BY
 	DDLStored                     // SET TABLESPACE and the like: relations go there
 	DDLCurrent                    // REINDEX DATABASE: the database connected to
@@ -55,12 +55,86 @@ func (r *ddlReader) roles(use DDLUse, words, tail []string) DDL {
 }
 
 // role is roles for a place that takes one.
-func (r *ddlReader) role(tail ...string) DDL {
-	d := r.roles(DDLNamed, ddlRoleWords, tail)
+func (r *ddlReader) role(tail ...string) DDL { return r.roleOr(ddlRoleWords, tail...) }
+
+// roleOr is role where words, not CURRENT_USER and the like, may stand for the
+// name.
+func (r *ddlReader) roleOr(words []string, tail ...string) DDL {
+	d := r.roles(DDLNamed, words, tail)
 	if topLevelComma(r.toks) {
 		return DDL{}
 	}
 	return d
+}
+
+// sessionRole reads a SET ROLE or SET SESSION AUTHORIZATION, LOCAL or SESSION
+// ahead of either. ok is false in any other SET.
+func (r *ddlReader) sessionRole() (DDL, bool) {
+	switch {
+	case r.skip("session", "authorization"), r.skip("local", "session", "authorization"), r.skip("session", "session", "authorization"):
+		return r.roleOr([]string{"DEFAULT"}), true
+	case r.skip("role"), r.skip("local", "role"), r.skip("session", "role"):
+		// It is a parameter too: SET role = r.
+		if !r.done() && (r.toks[r.i].Kind == TokenOther || ddlWord(r.toks[r.i]) == "to") {
+			r.i++
+		}
+		return r.roleOr([]string{"NONE"}), true
+	}
+	return DDL{}, false
+}
+
+// createRole reads a CREATE of what has an owner or members, past CREATE. ok is
+// false but where it names a role.
+func (r *ddlReader) createRole() (DDL, bool) {
+	switch {
+	case r.skip("schema"):
+		r.skip("if", "not", "exists")
+		if !r.skip("authorization") && (r.name() == nil || !r.skip("authorization")) {
+			return DDL{}, false
+		}
+		if len(r.rest()) > 1 {
+			return DDL{}, false // the statements of its objects
+		}
+		return r.role(), true
+	case r.skip("tablespace"):
+		if r.name() == nil || !r.skip("owner") {
+			return DDL{}, false
+		}
+		return r.role("LOCATION"), true
+	case r.skip("database"):
+		if r.name() == nil {
+			return DDL{}, false
+		}
+		r.skip("with")
+		for !r.done() { // name [=] value
+			owner := r.skip("owner")
+			if !owner && !r.skip("connection", "limit") {
+				r.i++
+			}
+			if !r.done() && r.toks[r.i].Kind == TokenOther {
+				r.i++
+			}
+			if owner && r.done() {
+				return r.roleOr([]string{"DEFAULT"}), true
+			}
+			r.i++
+		}
+	case startsWith(r.rest(), "user", "mapping"):
+	case r.skip("role"), r.skip("user"), r.skip("group"):
+		if r.name() == nil {
+			return DDL{}, false
+		}
+		for !r.done() {
+			if !r.skip("in", "role") && !r.skip("in", "group") && !r.skip("role") && !r.skip("user") && !r.skip("admin") {
+				r.i++
+				continue
+			}
+			if d, _, ok := r.names(DDL{Kinds: DDLRole, Use: DDLMember, Keywords: ddlRoleWords}, nil); ok {
+				return d, true
+			}
+		}
+	}
+	return DDL{}, false
 }
 
 // topLevelComma reports a comma outside parentheses.

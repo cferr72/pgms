@@ -376,6 +376,8 @@ func DDLAt(tokens []Token) (d DDL, ok bool) {
 		return r.alter()
 	case "create":
 		return r.create()
+	case "set":
+		return r.sessionRole()
 	case "grant", "revoke":
 		return r.grant()
 	case "comment":
@@ -952,7 +954,7 @@ func (r *ddlReader) create() (DDL, bool) {
 		}
 		return d, true
 	}
-	return DDL{}, false
+	return r.createRole()
 }
 
 // policy reads a CREATE or ALTER POLICY past its table.
