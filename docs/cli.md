@@ -1460,15 +1460,17 @@ a sequence, function or other kind is exit 2 naming its kind, anything else
   `distinct`, `min`, `max`, `min_len`, `max_len`. What a column gets is
   what the server accepts for its type, asked first by preparing each
   aggregate on the session (`Session.Parse`: parsed, never run, no row
-  read; a refusal is SQLSTATE `42883`): `distinct` is `count(DISTINCT c)`,
+  read; a refusal is SQLSTATE `42883`, or `42725` where the call is
+  ambiguous): `distinct` is `count(DISTINCT c)`,
   `min`/`max` `min(c)`/`max(c)` where the type sorts (`point[]` prepares and
   then fails) or else `bool_and`/`bool_or` (boolean's),
   `min_len`/`max_len` `char_length` (characters: text, `char(n)` without
   its padding, `name`) or else `octet_length` (bytes: `bytea`, bit
   strings). So json, `point` and `xml` get `rows` and `nulls` alone, `uuid`
   and ranges `distinct` without `min`/`max`, and `bytea` `min`/`max` from
-  18 — the server's version and extensions decide, not a type list. Any
-  other refusal (`42501`) fails the profile. `--top-values n` adds set
+  18 (where PostGIS's `geometry`, which casts to both `text` and `bytea`,
+  loses them) — the server's version and extensions decide, not a type
+  list. Any other refusal (`42501`) fails the profile. `--top-values n` adds set
   `top_values`: each column with `distinct`, its `n` most frequent values
   (NULL counts as one) by count, then value, one `SELECT … GROUP BY …
   LIMIT n` per column. `count(DISTINCT)` sorts every column, so on a large

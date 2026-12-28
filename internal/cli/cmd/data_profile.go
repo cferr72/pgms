@@ -90,15 +90,21 @@ var aggregateProbes = []aggregateProbe{
 	{"octet_length(%s)", true, func(a *profileAgg) { a.length = "octet_length" }},
 }
 
-// undefinedFunction is the SQLSTATE of an aggregate or function the type
-// does not take: "function min(uuid) does not exist", "could not identify
-// an equality operator for type json" (42883, on 15 through 18).
-const undefinedFunction = "42883"
+// The SQLSTATEs of an aggregate or function the type does not take.
+const (
+	// undefinedFunction: "function min(uuid) does not exist", "could not
+	// identify an equality operator for type json" (on 15 through 18).
+	undefinedFunction = "42883"
+	// ambiguousFunction: "function min(geometry) is not unique". The type
+	// casts implicitly to two types that take it: PostGIS's geometry to
+	// text and to bytea, which has a min from 18.
+	ambiguousFunction = "42725"
+)
 
 // probeAggregates pairs each column with the aggregates its type takes,
 // asking the server: each probe is prepared (Session.Parse), never run, so
-// it reads no row. A refusal other than 42883 — the role may not read the
-// object — fails the profile with it.
+// it reads no row. A refusal other than 42883 and 42725 — the role may not
+// read the object — fails the profile with it.
 func probeAggregates(ctx context.Context, sess Session, cols []*pgmo.Column, object string) ([]profiledColumn, error) {
 	out := make([]profiledColumn, len(cols))
 	for i, c := range cols {
@@ -116,7 +122,7 @@ func probeAggregates(ctx context.Context, sess Session, cols []*pgmo.Column, obj
 			}
 			for _, m := range qr.Messages {
 				switch {
-				case m.Err != nil && m.Err.Code == undefinedFunction:
+				case m.Err != nil && (m.Err.Code == undefinedFunction || m.Err.Code == ambiguousFunction):
 				case m.Err != nil:
 					e := sqlError(m)
 					if e.Code == output.CodePermissionDenied {

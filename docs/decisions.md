@@ -2175,6 +2175,7 @@ gossms's `data` group but `data import` (`docs/cli.md` § Data).
   `bool_and`/`bool_or`, and an extension's type brings its own; a list would
   be wrong somewhere. So each aggregate is prepared on the session first
   (`Session.Parse`: no row read) and kept where the server accepts it, `42883`
+  (no such function) or `42725` (ambiguous, by the type's implicit casts)
   meaning it does not. Up to five prepares per column, once per call. gossms's
   (max) rule — no distinct or min/max on a LOB — has no counterpart: `text` is
   every string's type here.
