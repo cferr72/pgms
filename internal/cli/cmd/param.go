@@ -153,37 +153,6 @@ var ambiguousDate = regexp.MustCompile(`[0-9]+(?:[-/.][0-9]+)+`)
 
 var isoDate = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 
-// intervalNumber is one number of an interval with its sign: 1, -2:03:04.5,
-// or SQL's year-month 1-2.
-var intervalNumber = regexp.MustCompile(`[-+]?\s*[0-9][0-9:.]*(?:-[0-9]+)?`)
-
-// leadingMinus reports an interval of several numbers whose first alone has a
-// sign, a minus: -1 day 2:03:04. IntervalStyle sql_standard reads the minus as
-// the whole interval's, the other styles as that number's.
-func leadingMinus(v string) bool {
-	numbers := intervalNumber.FindAllString(v, -1)
-	return len(numbers) > 1 && strings.HasPrefix(strings.TrimLeft(v, " @"), "-") &&
-		!slices.ContainsFunc(numbers[1:], func(n string) bool { return n[0] == '-' || n[0] == '+' })
-}
-
-// intervalText is one value inside an array's, a range's or a composite's
-// text: quoted, or up to the next comma or bracket.
-var intervalText = regexp.MustCompile(`"[^"]*"|[^",(){}\[\]]+`)
-
-// findLeadingMinus is the first leadingMinus in value, empty for none.
-func findLeadingMinus(value string) string {
-	values := []string{value}
-	if v := strings.TrimSpace(value); v != "" && strings.ContainsRune("{[(", rune(v[0])) {
-		values = intervalText.FindAllString(v, -1)
-	}
-	for _, v := range values {
-		if v = strings.Trim(v, `"`); leadingMinus(v) {
-			return v
-		}
-	}
-	return ""
-}
-
 // checkParamValue refuses a value the server would read one way under one
 // setting and another way under another, with no error:
 //
@@ -221,4 +190,35 @@ func checkParamValue(p param, t query.ParamType) error {
 		}
 	}
 	return nil
+}
+
+// intervalNumber is one number of an interval with its sign: 1, -2:03:04.5,
+// or SQL's year-month 1-2.
+var intervalNumber = regexp.MustCompile(`[-+]?\s*[0-9][0-9:.]*(?:-[0-9]+)?`)
+
+// leadingMinus reports an interval of several numbers whose first alone has a
+// sign, a minus: -1 day 2:03:04. IntervalStyle sql_standard reads the minus as
+// the whole interval's, the other styles as that number's.
+func leadingMinus(v string) bool {
+	numbers := intervalNumber.FindAllString(v, -1)
+	return len(numbers) > 1 && strings.HasPrefix(strings.TrimLeft(v, " @"), "-") &&
+		!slices.ContainsFunc(numbers[1:], func(n string) bool { return n[0] == '-' || n[0] == '+' })
+}
+
+// intervalText is one value inside an array's, a range's or a composite's
+// text: quoted, or up to the next comma or bracket.
+var intervalText = regexp.MustCompile(`"[^"]*"|[^",(){}\[\]]+`)
+
+// findLeadingMinus is the first leadingMinus in value, empty for none.
+func findLeadingMinus(value string) string {
+	values := []string{value}
+	if v := strings.TrimSpace(value); v != "" && strings.ContainsRune("{[(", rune(v[0])) {
+		values = intervalText.FindAllString(v, -1)
+	}
+	for _, v := range values {
+		if v = strings.Trim(v, `"`); leadingMinus(v) {
+			return v
+		}
+	}
+	return ""
 }
