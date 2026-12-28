@@ -290,6 +290,11 @@ func (c *Collector) collectOne(index int, passCtx context.Context, conn Connecti
 	})
 	read(FamilySubscriptions, func() (ResultState, time.Time, error) {
 		all := func(ctx context.Context) ([]*pgmo.Subscription, error) {
+			// A standby holds its primary's rows of pg_subscription, and applies
+			// none of them.
+			if r.node.Role == RoleStandby {
+				return nil, nil
+			}
 			return reader.Subscriptions(ctx, pgmo.ObjectFilter{})
 		}
 		state, err := readRows(ctx, all, func(row *pgmo.Subscription) {
