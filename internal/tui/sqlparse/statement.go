@@ -66,7 +66,8 @@ func DMLStatementStarts(tokens []Token) []int {
 		default:
 			// After DDL: SELECT may be a privilege or an event there.
 			starting = prev.Kind == TokenIdent && !identFold(prev, "revoke") || prev.Kind == TokenParenClose ||
-				prev.Kind == TokenLiteral || prev.Kind == TokenStar || leadsSetting(tokens[lead:i])
+				prev.Kind == TokenLiteral || prev.Kind == TokenStar || closesSubscript(prev) ||
+				prev.Kind == TokenKeyword && ddlEnds[prev.Text] || leadsSetting(tokens[lead:i])
 			if !starting {
 				continue
 			}
@@ -80,6 +81,16 @@ func DMLStatementStarts(tokens []Token) []int {
 	}
 	return starts
 }
+
+// ddlEnds are the keywords a statement that defines something may end with, and
+// none of its own SELECT, DROP or GRANT follows: DROP NOT NULL, DROP DEFAULT,
+// WHERE b = true, MATCH FULL, RESET ALL, BEGIN ATOMIC ... END.
+var ddlEnds = map[string]bool{
+	"NULL": true, "DEFAULT": true, "TRUE": true, "FALSE": true, "UNIQUE": true, "FULL": true, "ALL": true, "END": true,
+}
+
+// closesSubscript reports whether t is the ']' of a[1], ARRAY[1] or int[].
+func closesSubscript(t Token) bool { return t.Kind == TokenOther && t.Text == "]" }
 
 // leadsDML reports whether the keyword at toks[i] can begin a query or a
 // data-modifying statement. SELECT is reserved; the others may name something,
@@ -165,7 +176,9 @@ func namesColumn(toks []Token, i int) bool {
 		return false
 	}
 	switch p := toks[i-1]; p.Kind {
-	case TokenComma, TokenOther, TokenCast, TokenArrow:
+	case TokenOther:
+		return !closesSubscript(p)
+	case TokenComma, TokenCast, TokenArrow:
 		return true
 	case TokenKeyword:
 		return p.Text == "SELECT" || p.Text == "DISTINCT"

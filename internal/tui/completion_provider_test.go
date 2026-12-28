@@ -631,3 +631,23 @@ func TestCompletionInALongScript(t *testing.T) {
 		}
 	}
 }
+
+// A statement with no ';' before it is completed as its own, whatever word the
+// one above ends with.
+func TestCompletionAfterStatementWithoutSemicolon(t *testing.T) {
+	for _, before := range []string{
+		"ALTER TABLE items ALTER sku DROP NOT NULL",
+		"ALTER TABLE items ALTER sku DROP DEFAULT",
+		"COMMENT ON TABLE items IS NULL",
+		"SELECT skus[1] FROM items ORDER BY skus[1]",
+	} {
+		want, _ := complete(t, before+";\nDELETE FROM orders WHERE |")
+		got, _ := complete(t, before+"\nDELETE FROM orders WHERE |")
+		if _, ok := hasLabel(want, "customer"); !ok {
+			t.Fatalf("after %q;: %q", before, itemRows(want))
+		}
+		if !slices.Equal(itemRows(got), itemRows(want)) {
+			t.Errorf("after %q\ngot  %q\nwant %q", before, itemRows(got), itemRows(want))
+		}
+	}
+}
