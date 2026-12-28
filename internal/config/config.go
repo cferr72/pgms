@@ -714,8 +714,11 @@ func mergeSettings(cur, base, dst *Config) {
 const MaxSavedConnections = 30
 
 // AddOrUpdate saves a successful connection. Name is set to
-// conn.GeneratedName(), the dedup key: a match is replaced, and its Profile and
-// MaxAllow carry over. The entry moves to the end (most recent) and the oldest
+// conn.GeneratedName(), the dedup key: a match is replaced. When conn has no
+// Profile, the match's Profile and MaxAllow carry over, and that carried-over
+// name moves nothing. A Profile conn brings replaces the match's and is taken,
+// with its MaxAllow, off any other entry holding it (ignoring case). The entry
+// moves to the end (most recent) and the oldest
 // unnamed entries are trimmed to MaxSavedConnections. Runtime-only authentication
 // methods are ignored without touching history or the original saved profile.
 func (c *Config) AddOrUpdate(conn Connection) {
@@ -739,7 +742,8 @@ func (c *Config) AddOrUpdate(conn Connection) {
 // The carry-over happens here so a replayed op takes the profile the file holds
 // then, which another instance may have changed.
 func addOrUpdate(list []Connection, conn Connection) []Connection {
-	if conn.Profile == "" {
+	named := conn.Profile != ""
+	if !named {
 		if i := slices.IndexFunc(list, func(e Connection) bool {
 			return e.Profile != "" && keyMatches(e, conn.Name)
 		}); i >= 0 {
@@ -747,6 +751,16 @@ func addOrUpdate(list []Connection, conn Connection) []Connection {
 		}
 	}
 	list, _ = removeConnection(list, conn.Name)
+	if named {
+		// A name another instance gave a different entry moves to this one,
+		// as profileOp.applyTo does: names stay unique, the later save wins.
+		// Not a carried-over name: a reconnect renames nothing.
+		for j := range list {
+			if strings.EqualFold(list[j].Profile, conn.Profile) {
+				list[j].Profile, list[j].MaxAllow = "", ""
+			}
+		}
+	}
 	list = append(list, conn)
 	return trimUnnamed(list)
 }

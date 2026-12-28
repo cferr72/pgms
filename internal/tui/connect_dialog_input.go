@@ -130,6 +130,12 @@ func (d *ConnectDialog) HandleMouse(ev *tcell.EventMouse) bool {
 	if ev.Buttons() == tcell.Button1 && d.ButtonGroup().HitTest(ev.Position()) {
 		d.gesture.Arm(ev, nil)
 		d.HandleButtonGroupMouse(ev)
+		// A clicked button takes the row's focus, but the keyboard stays in
+		// its field: Enter there is Connect again, not that button. Not while
+		// the click started an attempt: Cancel is the live control then.
+		if d.Visible() && !d.connecting && !d.onButtons() {
+			d.ButtonGroup().SetFocusedID(connectBtnConnect)
+		}
 		return true
 	}
 	mx, my := ev.Position()

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -211,6 +212,59 @@ func TestALaterProfileNameMovesOffAnotherInstancesEntry(t *testing.T) {
 	got := Load()
 	if pa, pb := profileOf(t, got, "a"), profileOf(t, got, "b"); pa.Profile != "" || pb.Profile != "dev" {
 		t.Errorf("a=%q b=%q, want the name on b only", pa.Profile, pb.Profile)
+	}
+}
+
+// A new connection saved under a name (the Connect dialog's New) takes it
+// off the entry another instance gave it meanwhile, as SetProfile does:
+// one name, one entry on disk.
+func TestANewConnectionsNameMovesOffAnotherInstancesEntry(t *testing.T) {
+	scratchConfigDir(t)
+	ca := Connection{Host: "a", User: "alice"}
+	seed := Load()
+	seed.AddOrUpdate(ca)
+	if err := seed.Save(); err != nil {
+		t.Fatal(err)
+	}
+	a, b := Load(), Load()
+	if err := a.SetProfile(ca.GeneratedName(), "Dev", AllowRead); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Save(); err != nil {
+		t.Fatal(err)
+	}
+	b.AddOrUpdate(Connection{Host: "b", User: "alice", Profile: "dev", MaxAllow: AllowWrite})
+	if err := b.Save(); err != nil {
+		t.Fatal(err)
+	}
+	got := Load()
+	if pa, pb := profileOf(t, got, "a"), profileOf(t, got, "b"); pa.Profile != "" || pa.MaxAllow != "" || pb.Profile != "dev" {
+		t.Errorf("a=%q/%q b=%q, want the name on b only", pa.Profile, pa.MaxAllow, pb.Profile)
+	}
+	if p, err := got.ProfileByName("dev"); err != nil || p.Host != "b" {
+		t.Errorf("dev resolves to %q (%v), want b", p.Host, err)
+	}
+}
+
+// A plain reconnect, its name carried over, moves no name: an entry sharing
+// it (a hand-edited config) keeps its own name and ceiling.
+func TestAReconnectMovesNoName(t *testing.T) {
+	ca, cb := Connection{Host: "x", User: "u"}, Connection{Host: "y", User: "u"}
+	ca.Name, cb.Name = ca.GeneratedName(), cb.GeneratedName()
+	list := addOrUpdate(nil, ca)
+	list = addOrUpdate(list, cb)
+	list[0].Profile, list[0].MaxAllow = "prod", AllowAdmin
+	list[1].Profile, list[1].MaxAllow = "Prod", AllowRead
+	list = addOrUpdate(list, ca)
+	if !slices.ContainsFunc(list, func(e Connection) bool {
+		return e.Host == "x" && e.Profile == "prod" && e.MaxAllow == AllowAdmin
+	}) {
+		t.Errorf("x lost its carried-over prod/admin: %+v", list)
+	}
+	if i := slices.IndexFunc(list, func(e Connection) bool { return e.Host == "y" }); i < 0 {
+		t.Errorf("y is gone: %+v", list)
+	} else if e := list[i]; e.Profile != "Prod" || e.MaxAllow != AllowRead {
+		t.Errorf("y became %q/%q, want Prod/read", e.Profile, e.MaxAllow)
 	}
 }
 

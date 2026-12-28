@@ -9,7 +9,12 @@ import (
 	"github.com/radix29/tuikit/core"
 )
 
-// applyHistory fills the form from History row i.
+// applyHistory fills the form from History row i. Choosing a saved row
+// leaves New; the [NEW] row stays listed as it reads until the next Show or
+// New, and choosing it again is New on an empty form, the name it was given
+// still its own. The rows must not move here: this runs from the ListBox's
+// OnSelect, and dropping a row under the pointer paired a double-click's
+// second press with the next connection (gossms d6ec21d).
 func (d *ConnectDialog) applyHistory(i int) {
 	if d.usingEntra() {
 		return
@@ -17,14 +22,29 @@ func (d *ConnectDialog) applyHistory(i int) {
 	if i < 0 || i >= len(d.historyConns) {
 		return
 	}
-	d.PreFill(&d.historyConns[i])
+	if d.newRow(i) {
+		if !d.isNew {
+			d.clearForm()
+			d.isNew = true
+		}
+		return
+	}
+	conn := d.historyConns[i]
+	d.PreFill(&conn)
 }
 
+// newRow reports whether History row i is the [NEW] row.
+func (d *ConnectDialog) newRow(i int) bool { return d.newRowShown && i == 0 }
+
 // syncHistorySelection moves the History highlight onto the row the form is
-// showing, matched on the saved-connection key; a form matching nothing
-// saved leaves it.
+// showing, matched on the saved-connection key; in New, the [NEW] row. A
+// form matching nothing saved leaves it.
 func (d *ConnectDialog) syncHistorySelection() {
 	if d.usingEntra() {
+		return
+	}
+	if d.isNew {
+		d.history.SetSelected(0)
 		return
 	}
 	opts, _ := d.currentOptions()
@@ -47,7 +67,7 @@ func (d *ConnectDialog) deleteSelectedHistory() {
 		return
 	}
 	i := d.history.Selected()
-	if i < 0 || i >= len(d.historyConns) || d.app == nil || d.app.cfg == nil {
+	if i < 0 || i >= len(d.historyConns) || d.newRow(i) || d.app == nil || d.app.cfg == nil {
 		return
 	}
 	name := d.historyConns[i].GeneratedName()
@@ -65,8 +85,14 @@ func (d *ConnectDialog) deleteSelectedHistory() {
 				}
 			})
 			d.reloadHistory()
-			if len(d.historyConns) == 0 {
-				d.resetForm()
+			if d.savedCount() == 0 {
+				// With [NEW] listed, the list is never empty: New afresh, not
+				// back onto that row with the name it was given.
+				if d.newRowShown {
+					d.startNew()
+				} else {
+					d.resetForm()
+				}
 				return
 			}
 			// Onto the row that took the deleted one's place, so highlight and
@@ -79,7 +105,8 @@ func (d *ConnectDialog) deleteSelectedHistory() {
 
 // profileSelectedHistory opens the Profile dialog on the highlighted saved
 // connection (config.Config.SetProfile). The highlight stays on the same
-// entry, which reloadHistory may renumber.
+// entry, which reloadHistory may renumber. On the [NEW] row it names the
+// connection being typed instead (profileNew).
 func (d *ConnectDialog) profileSelectedHistory() {
 	if d.usingEntra() {
 		d.app.setStatus(entraUnsupportedMessage)
@@ -87,6 +114,23 @@ func (d *ConnectDialog) profileSelectedHistory() {
 	}
 	i := d.history.Selected()
 	if i < 0 || i >= len(d.historyConns) || d.app == nil || d.app.cfg == nil {
+		return
+	}
+	if d.newRow(i) {
+		d.applyHistory(i) // New, if a saved row had left it
+		// What Connect would dial: a Connection String typed and not yet
+		// applied names the server, not the fields under it.
+		if !d.applyConnStr() {
+			d.app.alertDialog().ShowAlert("Connection Profile", "The connection string does not parse: "+d.connStrErr)
+			return
+		}
+		if d.noServerTyped() {
+			// The string parsed but names no server: nothing to name yet.
+			d.app.setStatus("Profile...: type a host or service to name first")
+			d.focusWidget(d.fHost)
+			return
+		}
+		d.profileNew()
 		return
 	}
 	conn := d.historyConns[i]
@@ -104,11 +148,35 @@ func (d *ConnectDialog) profileSelectedHistory() {
 		d.reloadHistory()
 		d.refreshConnectionTitles()
 		for j, c := range d.historyConns {
-			if c.GeneratedName() == key {
+			// [NEW]'s zero Connection keys like a bare saved one.
+			if !d.newRow(j) && c.GeneratedName() == key {
 				d.history.SetSelected(j)
 				break
 			}
 		}
+		return nil
+	})
+}
+
+// profileNew is Profile... on the [NEW] row: the name and ceiling are kept
+// for the connection the form makes, and saved with it once it succeeds. Only
+// a name no saved connection has is taken, as SetProfile would refuse.
+func (d *ConnectDialog) profileNew() {
+	conn, _ := d.currentOptions()
+	key := ""
+	if !d.noServerTyped() {
+		key = conn.GeneratedName() // as Connect checks it
+	}
+	conn.Profile, conn.MaxAllow = d.newProfile, d.newAllow
+	d.app.profileDialog().ShowProfile(conn, func(name string, allow config.AllowClass) error {
+		if name == "" {
+			allow = ""
+		} else if err := d.newProfileClash(name, key); err != nil {
+			return err
+		}
+		d.newProfile, d.newAllow = name, allow
+		d.historyItems[0] = d.newRowLabel()
+		d.history.SetItems(d.historyItems)
 		return nil
 	})
 }
@@ -124,14 +192,61 @@ func (d *ConnectDialog) refreshConnectionTitles() {
 }
 
 // reloadHistory refills the History pane from the saved connections, most
-// recent first.
+// recent first, after the [NEW] row while it is shown.
 func (d *ConnectDialog) reloadHistory() {
 	d.historyConns = nil
 	if d.app != nil && d.app.cfg != nil {
 		d.historyConns = d.app.cfg.MatchByHost("")
 	}
-	items := slicex.Map(d.historyConns, matchLabel)
-	d.history.SetItems(items)
+	d.historyItems = slicex.Map(d.historyConns, matchLabel)
+	if d.newRowShown {
+		d.historyConns = append([]config.Connection{{}}, d.historyConns...)
+		d.historyItems = append([]string{d.newRowLabel()}, d.historyItems...)
+	}
+	d.history.SetItems(d.historyItems)
+}
+
+// newRowLabel is the [NEW] row's label: "[NEW]", or once Profile... named it
+// "[name]" alone, as a saved row leads; then, once an attempt has failed, that
+// connection follows as a saved row would read it. Not the form as typed: the
+// row would change on every keystroke.
+func (d *ConnectDialog) newRowLabel() string {
+	conn := d.newTried
+	conn.Profile = d.newProfile
+	if conn.Host == "" && conn.Service == "" {
+		if conn.Profile != "" {
+			return "[" + core.Truncate(conn.Profile, matchProfileWidth) + "]"
+		}
+		return "[NEW]"
+	}
+	lead := "[NEW] "
+	if conn.Profile != "" {
+		lead = ""
+	}
+	if label := labelAfter(lead, conn, historyLabelWidth); lead == "" || core.DisplayWidth(label) <= historyLabelWidth {
+		return label
+	}
+	// What a saved row fits whole: a shorter lead, not the user cut.
+	return labelAfter("+ ", conn, historyLabelWidth)
+}
+
+// newAttemptFailed names the [NEW] row after the attempt that just failed.
+func (d *ConnectDialog) newAttemptFailed(opts config.Connection) {
+	if !d.isNew || !d.newRowShown || len(d.historyItems) == 0 {
+		return
+	}
+	d.newTried = opts
+	d.historyItems[0] = d.newRowLabel()
+	d.history.SetItems(d.historyItems)
+}
+
+// savedCount is how many saved connections History lists, the [NEW] row not
+// one of them.
+func (d *ConnectDialog) savedCount() int {
+	if d.newRowShown {
+		return len(d.historyConns) - 1
+	}
+	return len(d.historyConns)
 }
 
 // History row label budget: the ListBox's selection marker ("▸ ") and, once
@@ -186,10 +301,14 @@ func matchLabel(c config.Connection) string {
 
 // connectionLabel is matchLabel fitted to width columns; width 0 is whole,
 // for a message naming the connection, its SSH bastion included.
-func connectionLabel(c config.Connection, width int) string {
-	prefix := ""
+func connectionLabel(c config.Connection, width int) string { return labelAfter("", c, width) }
+
+// labelAfter is connectionLabel led by lead, which the host and database give
+// room to (the [NEW] row's "[NEW] ").
+func labelAfter(lead string, c config.Connection, width int) string {
+	prefix := lead
 	if c.Profile != "" {
-		prefix = "[" + core.Truncate(c.Profile, matchProfileWidth) + "] "
+		prefix += "[" + core.Truncate(c.Profile, matchProfileWidth) + "] "
 	}
 	host := c.Host
 	if host == "" && c.Service != "" {
