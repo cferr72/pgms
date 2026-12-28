@@ -1224,9 +1224,10 @@ pgms query run -p dev --file by-id.sql --param 1=42:int4 --param "2=O'Brien:text
 - **Dates are ISO 8601**: a type that is or holds (through a domain, array,
   range, multirange or composite) `date`, `timestamp` or `timestamptz`
   refuses a value with a numeric date other than `YYYY-MM-DD`
-  (`01/02/2026`, `02.01.2026`, `26-01-02`), since the server reads those by
-  the session's `DateStyle`. A number run after `:` is a time's seconds or
-  zone and is not checked.
+  (`01/02/2026`, `02.01.2026`, `26-01-02`, `01 02 2026`), or with a month's
+  name and a two-digit year (`26 Jan 02`), since the server reads those by
+  the session's `DateStyle`. `2 Jan 2026` is taken. A number run after `:` is
+  a time's seconds or zone and is not checked.
 - **`money` is refused**, held in another type too: its input reads
   separators and the currency sign by `lc_monetary`, so `12.50` can be 1250.
   Bind `numeric` and cast in the SQL (`$1::numeric::money`).
