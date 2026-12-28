@@ -302,6 +302,12 @@ func (c *sqlCompletion) appendObject(items []editor.CompletionItem, n objectName
 func (c *sqlCompletion) ddlRoutineItems(pos *completionPosition, inv *completionInventory, path []string, schema string, d sqlparse.DDL, offered func(string) bool) []editor.CompletionItem {
 	pl := strings.ToLower(pos.cur.Prefix)
 	trigger := d.Kinds&sqlparse.DDLTriggerFunction != 0
+	// Where the server looks a function up by its name alone it counts the
+	// aggregates too (checked on pg15, pg18 and pg19).
+	counted := d.Kinds
+	if counted&sqlparse.DDLFunction != 0 {
+		counted |= sqlparse.DDLAggregate
+	}
 	var items []editor.CompletionItem
 	for i := range inv.catalog.Routines {
 		r := &inv.catalog.Routines[i]
@@ -330,7 +336,7 @@ func (c *sqlCompletion) ddlRoutineItems(pos *completionPosition, inv *completion
 			it.Detail = r.Kind // one row for them all
 		case trigger:
 			it.Text += "()"
-		case d.Kinds == sqlparse.DDLAggregate, len(inv.named(same, r.Name, d.Kinds)) > 1:
+		case d.Kinds == sqlparse.DDLAggregate, len(inv.named(same, r.Name, counted)) > 1:
 			sig := signature(r, d.Kinds)
 			it.Text += "(" + sig + ")"
 			it.Label += "(" + sig + ")"
