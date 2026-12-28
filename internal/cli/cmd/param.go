@@ -153,6 +153,37 @@ var ambiguousDate = regexp.MustCompile(`[0-9]+(?:[-/.][0-9]+)+`)
 
 var isoDate = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 
+// intervalNumber is one number of an interval with its sign: 1, -2:03:04.5,
+// or SQL's year-month 1-2.
+var intervalNumber = regexp.MustCompile(`[-+]?\s*[0-9][0-9:.]*(?:-[0-9]+)?`)
+
+// leadingMinus reports an interval of several numbers whose first alone has a
+// sign, a minus: -1 day 2:03:04. IntervalStyle sql_standard reads the minus as
+// the whole interval's, the other styles as that number's.
+func leadingMinus(v string) bool {
+	numbers := intervalNumber.FindAllString(v, -1)
+	return len(numbers) > 1 && strings.HasPrefix(strings.TrimLeft(v, " @"), "-") &&
+		!slices.ContainsFunc(numbers[1:], func(n string) bool { return n[0] == '-' || n[0] == '+' })
+}
+
+// intervalText is one value inside an array's, a range's or a composite's
+// text: quoted, or up to the next comma or bracket.
+var intervalText = regexp.MustCompile(`"[^"]*"|[^",(){}\[\]]+`)
+
+// findLeadingMinus is the first leadingMinus in value, empty for none.
+func findLeadingMinus(value string) string {
+	values := []string{value}
+	if v := strings.TrimSpace(value); v != "" && strings.ContainsRune("{[(", rune(v[0])) {
+		values = intervalText.FindAllString(v, -1)
+	}
+	for _, v := range values {
+		if v = strings.Trim(v, `"`); leadingMinus(v) {
+			return v
+		}
+	}
+	return ""
+}
+
 // checkParamValue refuses a value the server would read one way under one
 // setting and another way under another, with no error:
 //
@@ -162,12 +193,20 @@ var isoDate = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 //     seconds or its zone, not a date.
 //   - money's input reads its separators and currency sign by lc_monetary,
 //     so 12.50 can be 1250.
+//   - interval's input reads the minus of -1 day 2:03:04 by IntervalStyle
+//     (leadingMinus).
 //
 // Anything else the type's input function refuses, the server reports.
 func checkParamValue(p param, t query.ParamType) error {
 	if t.Money {
 		return usageError(fmt.Sprintf("--param %s: %s reads its separators by the server's lc_monetary, so the amount is not certain", p.name(), t.Name),
 			"Bind numeric and cast in the SQL: $"+strconv.Itoa(p.n)+"::numeric::money.")
+	}
+	if t.Intervals {
+		if v := findLeadingMinus(p.value); v != "" {
+			return usageError(fmt.Sprintf("--param %s: %q is read by the session's IntervalStyle, so the sign of what follows the first number is not certain", p.name(), v),
+				"Give each number its own sign: -1 day -2:03:04, or -1 day +2:03:04.")
+		}
 	}
 	if !t.Dates {
 		return nil

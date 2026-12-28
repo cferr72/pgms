@@ -1230,6 +1230,10 @@ pgms query run -p dev --file by-id.sql --param 1=42:int4 --param "2=O'Brien:text
 - **`money` is refused**, held in another type too: its input reads
   separators and the currency sign by `lc_monetary`, so `12.50` can be 1250.
   Bind `numeric` and cast in the SQL (`$1::numeric::money`).
+- **An `interval` with a minus on its first number alone is refused** when
+  another number follows (`-1 day 2:03:04`), held in another type too: under
+  `IntervalStyle` `sql_standard` the minus is the whole interval's, under the
+  others that number's. Sign each (`-1 day -2:03:04`, `-1 day +2:03:04`).
 - The audit log records each value as `sha256:<hex>` (§ Audit log).
 
 ## Checking SQL
