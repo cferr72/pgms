@@ -258,8 +258,8 @@ func (d *CopyTableDialog) setJob(to *db.ServerConn, database string, spec datalo
 					return "", err
 				}
 			}
-			return "-- Then pgMS sends the rows of " + pgsql.QualifiedName(spec.Source.Schema, spec.Source.Name) +
-				" in database " + pgsql.QuoteIdent(dbName) + " to:\n-- COPY " + name + " FROM STDIN\n", nil
+			return "-- Then pgMS sends the rows of " + pgsql.CommentSafe(pgsql.QualifiedName(spec.Source.Schema, spec.Source.Name)+
+				" in database "+pgsql.QuoteIdent(dbName)) + " to:\n-- COPY " + pgsql.CommentSafe(name) + " FROM STDIN\n", nil
 		},
 		after: func() { d.app.afterLoad(to, database, spec.Target.Schema, spec.Target.Name, spec.Create) },
 	}
