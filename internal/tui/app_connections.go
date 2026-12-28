@@ -193,7 +193,7 @@ func (a *App) connectServer(ctx context.Context, opts config.Connection, done fu
 	a.setStatus(fmt.Sprintf("Connecting to %s...", target))
 
 	a.safego("connecting to the server", func() {
-		sc, err := db.Connect(ctx, opts, db.RoleExplorer)
+		sc, err := db.Connect(ctx, unnamed(opts), db.RoleExplorer)
 		a.postAndWake(func() {
 			wanted := true
 			if done != nil {
@@ -258,6 +258,15 @@ func (a *App) reportConnectError(target string, err error, wanted bool) {
 		a.alertDialog().ShowAlert("Connection Error",
 			fmt.Sprintf("Could not connect to %s: %s", target, cause))
 	}
+}
+
+// unnamed is opts as a live connection carries them: without the profile name
+// and ceiling a New saves with it. Names are the saved entry's, looked up for
+// display (profileOf), so one cleared, deleted or moved later leaves no
+// connection still showing it.
+func unnamed(opts config.Connection) config.Connection {
+	opts.Profile, opts.MaxAllow = "", ""
+	return opts
 }
 
 // rememberConnection saves a connection the Connect dialog just made for its

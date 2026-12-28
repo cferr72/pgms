@@ -882,3 +882,23 @@ func TestCancelAbortsTheAttempt(t *testing.T) {
 		t.Errorf("a cancelled attempt left %d connections, %d saved", len(a.connections), len(a.cfg.Connections))
 	}
 }
+
+// A query window's Connect pre-fills its live connection, whose password and
+// SSH secret were in memory only unless asked for: Remember stays as it was,
+// or the reconnect would save them (gossms 3afd2cfd).
+func TestConnectForQueryPanelKeepsRememberAsTheConnectionHadIt(t *testing.T) {
+	for _, remember := range []bool{false, true} {
+		a, d := newConnectApp(t)
+		qp := a.openQueryWithText(nil, "", "")
+		qp.conn = &db.ServerConn{Opts: config.Connection{Host: "live.example", User: "u",
+			Password: "pw", RememberPassword: remember,
+			SSH: config.SSHTunnel{Host: "bastion", User: "s", Auth: config.SSHAuthPassword, Secret: "sp", RememberSecret: remember}}}
+		d.ShowForQueryPanel(qp, nil)
+		opts, _ := d.connectOptions()
+		if d.cbRemember.Checked() != remember || opts.RememberPassword != remember || opts.SSH.RememberSecret != remember {
+			t.Errorf("remembered %v: Remember Password %v, saved %v, SSH %v", remember,
+				d.cbRemember.Checked(), opts.RememberPassword, opts.SSH.RememberSecret)
+		}
+		d.Hide()
+	}
+}

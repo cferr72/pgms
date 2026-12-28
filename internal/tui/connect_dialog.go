@@ -195,6 +195,22 @@ type ConnectDialog struct {
 	// behind its rows, most recent first (config.Config.MatchByHost("")).
 	history      *controls.ListBox
 	historyConns []config.Connection
+	historyItems []string // history's labels, historyConns' in order
+
+	// isNew is set by New: the form is a connection not yet saved, and History
+	// leads with a [NEW] row (historyConns[0], a zero Connection; newRowShown)
+	// standing for it, so Profile... names the connection being typed instead
+	// of the saved one still highlighted. newProfile and newAllow are that name
+	// and ceiling, saved with the connection once it succeeds
+	// (config.Config.AddOrUpdate); newTried is the last attempt that failed,
+	// which the row then names. Choosing a saved row, or any PreFill, leaves
+	// the mode; the row itself stays until the next Show or New (applyHistory).
+	// gossms d6ec21d.
+	isNew       bool
+	newRowShown bool
+	newProfile  string
+	newAllow    config.AllowClass
+	newTried    config.Connection
 
 	// Layout, computed by layoutFields and read back by Draw. paneRuleX is
 	// the vertical rule's column, or -1 in one-pane mode.
@@ -318,6 +334,12 @@ func NewConnectDialog(app *App) *ConnectDialog {
 	d.history.OnSelect = func(i int) { d.applyHistory(i) }
 	d.history.OnActivate = func(i int) {
 		d.applyHistory(i)
+		// An empty [NEW] row is no connection: Connect would dial libpq's
+		// defaults, and save them under a name Profile... meant for another.
+		if d.newRow(i) && d.noServerTyped() {
+			d.focusWidget(d.fHost)
+			return
+		}
 		d.ButtonGroup().Run(connectBtnConnect)
 	}
 
@@ -605,6 +627,7 @@ func (d *ConnectDialog) service() string {
 // Remember Password is ticked for an entry carrying a password (or an
 // unreadable one), so it stays remembered until deliberately unticked.
 func (d *ConnectDialog) PreFill(c *config.Connection) {
+	d.isNew = false
 	d.setAuthentication(c.AuthMethod)
 	d.fHost.SetValue(c.Host)
 	d.fPort.SetValue("")
@@ -702,6 +725,15 @@ func (d *ConnectDialog) syncRows() {
 // resetForm clears the right pane to its built state, focus on Host. History
 // is left alone.
 func (d *ConnectDialog) resetForm() {
+	d.clearForm()
+	d.setTab(connectTabProperties)
+	d.ButtonGroup().SetFocusedID(connectBtnConnect)
+	d.focusWidget(d.fHost)
+}
+
+// clearForm is resetForm leaving focus where it is (choosing the [NEW] row
+// from the History list keeps the list focused).
+func (d *ConnectDialog) clearForm() {
 	d.setAuthentication(config.AuthPassword)
 	for _, f := range d.inputFields() {
 		f.SetValue("")
@@ -717,9 +749,6 @@ func (d *ConnectDialog) resetForm() {
 	d.setConnStrErr("")
 	d.fConnStr.SetText("")
 	d.connStrBuilt = "" // not typed: refreshConnStr rebuilds it
-	d.setTab(connectTabProperties)
-	d.ButtonGroup().SetFocusedID(connectBtnConnect)
-	d.focusWidget(d.fHost)
 	d.refreshConnStr()
 }
 
@@ -750,7 +779,18 @@ func (d *ConnectDialog) Show() {
 	if !d.usingEntra() {
 		d.setService(d.service())
 	}
+	// An empty New form is nothing to come back to.
+	if d.isNew && d.formEmpty() {
+		d.isNew = false
+	}
+	// Dropping the [NEW] row moves every saved row up one: the highlight with
+	// them, or a form edited off its row would reopen on the next connection.
+	sel, dropped := d.history.Selected(), d.newRowShown && !d.isNew
+	d.newRowShown = d.isNew
 	d.reloadHistory()
+	if dropped {
+		d.history.SetSelected(max(0, sel-1))
+	}
 	// Open on the most recent connection (as SSMS does), but only into an
 	// empty form.
 	if len(d.historyConns) > 0 && d.formEmpty() {
@@ -769,6 +809,15 @@ func (d *ConnectDialog) Show() {
 	}
 }
 
+// startNew is New: an empty form on a [NEW] History row of its own (isNew).
+func (d *ConnectDialog) startNew() {
+	d.resetForm()
+	d.isNew, d.newRowShown = true, true
+	d.newProfile, d.newAllow, d.newTried = "", "", config.Connection{}
+	d.reloadHistory()
+	d.history.SetSelected(0)
+}
+
 // ShowForQueryPanel opens the dialog to connect qp (an Execute in a window
 // with no connection), then runs then (nil for nothing) on success. A window
 // that had a connection pre-fills it, in its database.
@@ -785,6 +834,11 @@ func (d *ConnectDialog) ShowForQueryPanel(qp *QueryPanel, then func()) {
 			opts.Database = qp.database
 		}
 		d.PreFill(&opts)
+		// PreFill ticks Remember for any password or SSH secret, as a History
+		// entry wants; a live connection's was in memory only unless asked
+		// for (gossms 3afd2cfd).
+		d.cbRemember.SetChecked(opts.RememberPassword)
+		d.ssh.cbRemember.SetChecked(opts.SSH.RememberSecret)
 	}
 	d.Show()
 	// Onto the form, not History: Enter there re-fills from the highlighted

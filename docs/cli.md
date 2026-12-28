@@ -319,6 +319,11 @@ dialog's **Profile...** button, on the History row selected, sets
   or `admin` (the default, and what a missing field means). A value this
   build does not know reads as `read`.
 
+On the **[NEW]** row that **New** adds, Profile... names the connection being
+typed instead; the name is saved with it only once it connects. A connection
+already saved under another name is refused (choose its row); one saved under
+the same name keeps its saved ceiling.
+
 Both are stored on the connection in `config.json` (`profile`, `max_allow`),
 outside the data a saved password is sealed to, so naming a connection never
 invalidates its password (`internal/config/profile.go`).

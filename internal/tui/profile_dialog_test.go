@@ -454,3 +454,79 @@ func TestProfileDialogWrappedRefusalKeepsTheConnectionVisible(t *testing.T) {
 		t.Error("a two-line refusal scrolled the form")
 	}
 }
+
+// New then Profile... names the connection being typed, never the saved one
+// that was highlighted: it once renamed that one (gossms d6ec21d: localhost's
+// profile became the name meant for 127.0.0.1). The name is saved with the
+// connection once it succeeds, and choosing a saved row leaves New.
+func TestConnectProfileAfterNewNamesTheNewConnection(t *testing.T) {
+	scratchConfigHome(t)
+	d := twoPaneConnectDialog(t, config.Connection{Host: "localhost", User: "app"})
+	if err := d.app.cfg.SetProfile(d.historyConns[0].GeneratedName(), "Local", config.AllowAdmin); err != nil {
+		t.Fatal(err)
+	}
+	d.ButtonGroup().Run(connectBtnNew)
+	d.fHost.SetValue("127.0.0.1")
+	d.fUser.SetValue("app")
+	d.ButtonGroup().Run(connectBtnProfile)
+	pd := d.app.profileDialog()
+	if pd.connection.Text() != "127.0.0.1 app" || pd.fName.Value() != "" {
+		t.Fatalf("Profile... opened on %q named %q, want the new connection, unnamed", pd.connection.Text(), pd.fName.Value())
+	}
+	typeProfileName(pd, "local")
+	pd.HandleKey(key(tcell.KeyEnter))
+	if !pd.Visible() || !strings.Contains(pd.status.Text(), "already used") {
+		t.Fatalf("a name the saved connection has was taken: visible %v, %q", pd.Visible(), pd.status.Text())
+	}
+	pd.fName.SetValue("Loopback")
+	pd.HandleKey(key(tcell.KeyEnter))
+	if pd.Visible() || !d.newRow(d.history.Selected()) {
+		t.Fatalf("OK: visible %v, selected row %d", pd.Visible(), d.history.Selected())
+	}
+	if l := d.historyItems[0]; l != "[Loopback]" {
+		t.Errorf("[NEW] row reads %q, want the profile name alone", l)
+	}
+	opts, _ := d.connectOptions()
+	d.newAttemptFailed(opts) // what a failed Connect reports
+	if l := d.historyItems[0]; l != "[Loopback] 127.0.0.1 app" || !d.isNew {
+		t.Errorf("after a failed Connect the row reads %q (isNew %v), want the name then the connection", l, d.isNew)
+	}
+	if c := d.app.cfg.Connections[0]; c.Profile != "Local" {
+		t.Fatalf("the saved connection was renamed to %q", c.Profile)
+	}
+	d.app.rememberConnection(opts) // what a successful Connect saves
+	if got, err := d.app.cfg.ProfileByName("Loopback"); err != nil || got.Host != "127.0.0.1" {
+		t.Fatalf("ProfileByName(Loopback) = %+v, %v", got, err)
+	}
+	if got, err := d.app.cfg.ProfileByName("Local"); err != nil || got.Host != "localhost" {
+		t.Fatalf("ProfileByName(Local) = %+v, %v", got, err)
+	}
+
+	d.reloadHistory()
+	d.history.SetSelected(2)
+	d.applyHistory(2)
+	if d.isNew || d.fHost.Value() != "localhost" || d.historyConns[d.history.Selected()].Profile != "Local" {
+		t.Fatalf("choosing a saved row: isNew %v, form %q, highlight %+v", d.isNew, d.fHost.Value(), d.historyConns[d.history.Selected()])
+	}
+}
+
+// Naming a bare saved connection (libpq's defaults, no field) keeps the
+// highlight on it while [NEW] is listed: [NEW]'s zero Connection has the same
+// key, and the highlight once jumped onto it.
+func TestConnectProfileOfABareConnectionBesideNewKeepsItsRow(t *testing.T) {
+	scratchConfigHome(t)
+	d := twoPaneConnectDialog(t, config.Connection{})
+	d.ButtonGroup().Run(connectBtnNew)
+	d.history.SetSelected(1)
+	d.applyHistory(1)
+	d.ButtonGroup().Run(connectBtnProfile)
+	pd := d.app.profileDialog()
+	pd.fName.SetValue("Bare")
+	pd.accept()
+	if pd.Visible() {
+		t.Fatalf("Profile OK refused: %s", pd.status.Text())
+	}
+	if i := d.history.Selected(); d.newRow(i) || d.historyConns[i].Profile != "Bare" {
+		t.Errorf("after naming the bare row the highlight is on row %d (%q)", i, d.historyItems[i])
+	}
+}
