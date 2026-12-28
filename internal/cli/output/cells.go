@@ -50,7 +50,9 @@ func jsonCell(c *string, k cellKind, width int) any {
 	case k == kindBool && (*c == "f" || *c == "false"):
 		return false
 	case k == kindJSON && json.Valid([]byte(*c)):
-		return json.RawMessage(*c)
+		// json.Valid lets a byte that is not UTF-8 through: the runes have
+		// U+FFFD for it, as the encoder writes a string.
+		return json.RawMessage(string([]rune(*c)))
 	}
 	return clip(*c, width)
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/radix29/gokit/fileutil"
 )
@@ -46,6 +47,7 @@ type outFile struct {
 	rec    *recordWriter // csv, tsv
 	jsonl  *jsonlWriter  // jsonl
 	sets   []Set         // json, markdown, text: rendered whole at Finish
+	lossy  int           // json, jsonl: values with bytes that are not UTF-8, written as U+FFFD
 	err    error
 }
 
@@ -192,6 +194,7 @@ func (s *Sink) Row(cells []string, isNull []bool) error {
 // row routes one row; its cell pointers are valid during the call only.
 func (s *Sink) row(set *Set, row []*string) error {
 	if f := s.file; f != nil {
+		f.countLossy(row)
 		switch {
 		case f.rec != nil:
 			f.fail(f.rec.row(row, len(set.Columns)))
@@ -236,6 +239,33 @@ func copyRow(row []*string) []*string {
 	return out
 }
 
+// countLossy counts row's values that JSON cannot hold: a SQL_ASCII database's
+// text may be in any encoding, and encoding/json writes U+FFFD for each byte
+// that is not UTF-8. The other formats write the bytes as they are.
+func (f *outFile) countLossy(row []*string) {
+	if f.format != FormatJSON && f.format != FormatJSONL {
+		return
+	}
+	for _, c := range row {
+		if c != nil && !utf8.ValidString(*c) {
+			f.lossy++
+		}
+	}
+}
+
+// lossyWarning is what the file lost to countLossy's values, "" for nothing.
+func (f *outFile) lossyWarning() string {
+	if f.lossy == 0 {
+		return ""
+	}
+	values := "1 value is"
+	if f.lossy > 1 {
+		values = fmt.Sprintf("%d values are", f.lossy)
+	}
+	return fmt.Sprintf("%s not valid UTF-8, which JSON cannot hold: --out-file %s has U+FFFD for each byte that is not. "+
+		"A .csv or .tsv file keeps the bytes.", values, f.path)
+}
+
 func (f *outFile) fail(err error) {
 	if err != nil && f.err == nil {
 		f.err = err
@@ -271,7 +301,8 @@ func (s *Sink) Add(sets []Set) {
 // or none when they were streamed or went to the file). failed — an error or a
 // cancel — discards --out-file and leaves the destination unchanged, which a
 // warning says; otherwise the file is completed and renamed into place, and
-// r.OutFile set. The error is a stdout or file write failure, as a
+// r.OutFile set, with a warning, in the file too, when a JSON file could not
+// hold every byte. The error is a stdout or file write failure, as a
 // GENERAL_ERROR *Error.
 func (s *Sink) Finish(r *Result, failed bool) error {
 	r.Sets = s.sets
@@ -289,6 +320,9 @@ func (s *Sink) Finish(r *Result, failed bool) error {
 			r.Warnings = append(r.Warnings, fmt.Sprintf("--out-file %s was not written: the command did not succeed, "+
 				"so the file is unchanged.", f.path))
 		default:
+			if w := f.lossyWarning(); w != "" {
+				r.Warnings = append(r.Warnings, w)
+			}
 			if err := f.finish(r, s.o); err != nil {
 				f.st.Abort()
 				errs = append(errs, NewError(CodeGeneralError, fmt.Sprintf("writing --out-file %s: %v", f.path, err),

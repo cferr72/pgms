@@ -645,6 +645,9 @@ and `outFile` naming the path.
   was, and a warning says so.
 - A `.json`, `.md` or `.txt` file is rendered at the end, so its rows are held
   in memory; prefer `.csv`, `.tsv` or `.jsonl` for large results.
+- A SQL_ASCII database's text may not be UTF-8, which JSON cannot hold: a
+  `.json` or `.jsonl` file has U+FFFD for each such byte, and a warning counts
+  the values. `.csv` and `.tsv` keep the bytes.
 
 ## Exit codes
 
