@@ -940,10 +940,10 @@ func (r *ddlReader) createTrigger() DDL {
 		return d
 	case endsWith(rest, "execute", "function"), endsWith(rest, "execute", "procedure"):
 		return DDL{Place: DDLObject, Kinds: DDLTriggerFunction, System: true}
+	case firstOpen(rest) >= 0, topLevel(rest, "execute") >= 0 && lastWord(rest) != "execute":
+		return DDL{} // a WHEN's condition, its IS DISTINCT FROM included
 	case endsWith(rest, "from"):
 		return DDL{Place: DDLObject, Kinds: ddlTables}
-	case firstOpen(rest) >= 0, topLevel(rest, "execute") >= 0 && lastWord(rest) != "execute":
-		return DDL{}
 	}
 	return DDL{Keywords: []string{"FOR EACH ROW", "FOR EACH STATEMENT", "WHEN", "EXECUTE FUNCTION", "REFERENCING", "DEFERRABLE", "INITIALLY DEFERRED"}}
 }
