@@ -217,6 +217,42 @@ func TestMaintBackupHistoryMarksPartial(t *testing.T) {
 	}
 }
 
+// A history that could not be read is no history without backups.
+func TestMaintBackupHistoryUnread(t *testing.T) {
+	for _, c := range []struct {
+		name, file string
+		exit, rows int
+		want       string // in the error, or in a warning
+	}{
+		{"missing", "", 0, 0, ""},
+		{"not JSON", `{"backups": [`, 1, 0, "did not parse"},
+		{"another shape", `[]`, 1, 0, "did not parse"},
+		{"one bad value", `{"backups": [5, {"server": "db1:5432", "system_id": "77", "database": "app", "kind": "database", "format": "custom", "path": "/a"}]}`,
+			0, 1, "read only in part"},
+	} {
+		useHistory(t)
+		if c.file != "" {
+			path := filepath.Join(t.TempDir(), "h.json")
+			if err := os.WriteFile(path, []byte(c.file), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			config.UseBackupHistory(config.LoadBackupHistoryFrom(path))
+		}
+		var ran []string
+		exit, env := runDumpTool(t, &ran, "backup-history", "app")
+		said := fmt.Sprint(env["errors"], env["warnings"])
+		if exit != c.exit || !strings.Contains(said, c.want) || c.want == "" && said != "[] []" {
+			t.Errorf("%s: exit %d, %s; want %d, %q", c.name, exit, said, c.exit, c.want)
+		}
+		if exit != 0 {
+			continue
+		}
+		if rows := contextSet(t, env, "backups"); len(rows) != c.rows {
+			t.Errorf("%s: %d rows, want %d", c.name, len(rows), c.rows)
+		}
+	}
+}
+
 func TestMaintRestore(t *testing.T) {
 	for _, c := range []struct {
 		argv []string
