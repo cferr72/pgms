@@ -577,3 +577,56 @@ func TestOutFile(t *testing.T) {
 		}
 	}
 }
+
+// TestOutFileInvalidUTF8: JSON holds no byte that is not UTF-8, so a .json or
+// .jsonl file with U+FFFD for one says so, in the file too; a .csv keeps the
+// byte and warns of nothing, as a file of valid text does.
+func TestOutFileInvalidUTF8(t *testing.T) {
+	valid, invalid := "é \uFFFD", "x\xe9y"
+	document := `{"k":"x` + "\xe9" + `y"}` // a json column's text goes into the file as it is
+	columns := []Column{{Name: "a", Type: "text"}, {Name: "b", Type: "json"}}
+	for _, c := range []struct {
+		ext  string
+		rows [][]*string
+		want string
+	}{
+		{".jsonl", [][]*string{{&invalid, &valid}, {nil, &document}}, "2 values are not valid UTF-8"},
+		{".json", [][]*string{{&invalid, &valid}, {nil, &valid}}, "1 value is not valid UTF-8"},
+		{".jsonl", [][]*string{{&valid, nil}}, ""},
+		{".json", [][]*string{{&valid, nil}}, ""},
+		{".csv", [][]*string{{&invalid, &invalid}}, ""},
+	} {
+		path := filepath.Join(t.TempDir(), "out"+c.ext)
+		s, err := NewSink(io.Discard, Options{Format: FormatText, OutFile: path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		feed(t, s, []Set{{Columns: columns, Rows: c.rows}})
+		r := &Result{Command: "data export"}
+		if err := s.Finish(r, false); err != nil {
+			t.Fatal(err)
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.want == "" {
+			if len(r.Warnings) != 0 {
+				t.Errorf("%s: warnings %q, want none", c.ext, r.Warnings)
+			}
+			if c.ext == ".csv" && !bytes.Contains(body, []byte(invalid)) {
+				t.Errorf(".csv lost the byte: %q", body)
+			}
+			continue
+		}
+		if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], c.want) {
+			t.Errorf("%s: warnings %q, want one with %q", c.ext, r.Warnings, c.want)
+		}
+		if !utf8.Valid(body) {
+			t.Errorf("%s: the file is not UTF-8: %q", c.ext, body)
+		}
+		if !bytes.Contains(body, []byte(c.want)) {
+			t.Errorf("%s: the file's warnings do not say it: %s", c.ext, body)
+		}
+	}
+}
